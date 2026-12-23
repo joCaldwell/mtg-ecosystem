@@ -3,8 +3,7 @@
 // Never point this at hosted data. Run with the fixture server already up.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { chromium } from "playwright-core";
-import { BROWSER_ARGS, VIEWPORTS, newContext, opt, originArg, watchPage, settle, scrollUntilVisible, axe, closeBrowser } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, newContext, openBrowser, opt, originArg, watchPage, settle, scrollUntilVisible, axe, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8853");
 const deckId = Number(opt("deck") ?? 2);
@@ -12,7 +11,7 @@ const read = async () => (await (await fetch(`${origin}/api/decks/${deckId}`, { 
 const before = await read();
 const cards = before.cards.filter(card => !card.maybe && card.role === "card").slice(0, 2);
 assert.equal(cards.length, 2);
-const browser = await chromium.launch({ args: BROWSER_ARGS }), results = [];
+const browser = await openBrowser({ args: BROWSER_ARGS }), results = [];
 try {
   for (const width of [1440]) {
     const context = await newContext(browser, { origin, vp: VIEWPORTS[width], user: 1, frozenNow: "2026-10-20T17:00:00Z", notes: { blocked: new Set(), imageFailures: new Set() } });
@@ -25,7 +24,7 @@ try {
     const open = async card => { await scrollUntilVisible(page, row(card), VIEWPORTS[width]); await row(card).click(); await settle(page, watch); await panel.getByRole("heading", { name: card.name, exact: true }).waitFor(); assert.equal(await nav.count(), 0); };
     const back = async label => { await panel.getByRole("button", { name: `Back to ${label}`, exact: true }).click(); await settle(page, watch); assert.equal(await current(label).getAttribute("aria-current"), "true"); };
     // Agent views appear once preferences say an agent or memories exist.
-    await page.goto(`${origin}/deck/${deckId}`); await current("Brief").waitFor(); await current("Memories").waitFor();
+    await page.goto(`${origin}/deck/${deckId}`, { waitUntil: "domcontentloaded" }); await current("Brief").waitFor(); await current("Memories").waitFor();
     for (const label of ["Brief", "Power", "Stats", "Checks", "Memories", "History"]) {
       const link = current(label);
       await link.focus(); await link.press("Enter"); await settle(page, watch);
@@ -80,7 +79,7 @@ try {
   }
   const context = await newContext(browser, { origin, vp: VIEWPORTS[1440], user: 1, frozenNow: "2026-10-20T17:00:00Z", notes: { blocked: new Set(), imageFailures: new Set() } });
   const page = await context.newPage(), watch = watchPage(page);
-  await page.goto(`${origin}/deck/${deckId}`);
+  await page.goto(`${origin}/deck/${deckId}`, { waitUntil: "domcontentloaded" });
   const panel = page.getByRole("complementary", { name: "Deck panel" });
   await panel.getByRole("button", { name: "Edit the thesis", exact: true }).click();
   const draft = panel.getByRole("textbox", { name: "Thesis", exact: true }); await draft.fill("Unsaved shared popup draft");
@@ -129,7 +128,7 @@ try {
     });
     try {
       const page = await context.newPage();
-      await page.goto(`${origin}/deck/${deckId}`);
+      await page.goto(`${origin}/deck/${deckId}`, { waitUntil: "domcontentloaded" });
       const cardRef = name => page.locator("button[data-card-ref]").and(page.getByRole("button", { name, exact: true }));
       const request = page.waitForRequest(lateLookup);
       await cardRef(lateCard.name).first().press("Enter");

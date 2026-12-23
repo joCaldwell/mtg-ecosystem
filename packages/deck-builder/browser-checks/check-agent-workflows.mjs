@@ -1,10 +1,9 @@
 // Run only against the disposable fixture server. Real browser events exercise
 // focus ownership; a committed response is deliberately dropped to test retry.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
 import { Database } from '../src/sqlite.ts';
 import { CHECKS_ROOT } from './lib/paths.mjs';
-import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { openBrowser, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 import { join } from 'node:path';
 
 const base = originArg('http://127.0.0.1:8879');
@@ -13,7 +12,7 @@ const api = async (path, method = 'GET', body) => {
   assert.equal(response.ok, true, `${method} ${path}: ${response.status}`);
   return response.json();
 };
-const browser = await chromium.launch({ headless: true });
+const browser = await openBrowser({ args: [] });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
 await stubExternal(context, base);
@@ -24,9 +23,9 @@ await context.addInitScript(() => {
   Object.defineProperty(document, 'visibilityState', { get: () => window.auditVisibility });
 });
 const until = async predicate => {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 300; attempt++) {
     if (await predicate()) return;
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 15));
   }
   throw new Error('Expected state did not arrive');
 };
@@ -50,10 +49,10 @@ try {
   await b.evaluate(() => window.dispatchEvent(new Event('focus')));
   await until(() => focusIs(2));
   await a.evaluate(() => { window.dispatchEvent(new Event('mousemove')); document.dispatchEvent(new Event('visibilitychange')); });
-  await a.waitForTimeout(150);
+  await a.waitForTimeout(80);
   assert.equal(await focusIs(2), true, 'hover and visibility do not steal');
   await b.evaluate(() => { window.auditVisibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pointerdown')); });
-  await a.waitForTimeout(150);
+  await a.waitForTimeout(80);
   assert.equal(await focusIs(2), true, 'hidden owner retains read context');
   await a.evaluate(() => window.dispatchEvent(new Event('keydown')));
   await until(() => focusIs(4));
@@ -62,9 +61,9 @@ try {
 
   const reads = [];
   a.on('request', request => { if (request.method() === 'GET' && request.url().includes('/api/')) reads.push(new URL(request.url()).pathname); });
-  await a.waitForTimeout(250); reads.length = 0;
+  await a.waitForTimeout(120); reads.length = 0;
   await api('/api/decks/2/cards/' + (await api('/api/decks/2')).state.cards[0].oracle_id, 'PATCH', { tag_ids: [] });
-  await a.waitForTimeout(250);
+  await a.waitForTimeout(120);
   assert.ok(!reads.includes('/api/decks/4'), 'another deck edit must not reload the open composite');
   reads.length = 0;
   await api('/api/memories', 'POST', { scope: 'deck', deck_id: 4, text: 'Browser audit preference' });

@@ -32,7 +32,7 @@ async function admissionFixture(source: string) {
   return { executable, adapter: createNativeAdmission(executable, identity), close: () => rm(path, { recursive: true, force: true }) };
 }
 
-test("native admission enforces exact process transport, role rejections, fail-closed errors, abort and env guards", async () => {
+test("native admission enforces exact process transport, role rejections, fail-closed errors, abort and env guards", { concurrency: true }, async () => {
   // Real process transport sends exact Commander-included list without inheriting secrets
   const ok = await admissionFixture(readStdin + `if(process.argv[2]!=='admit-client'||r.operation!=='admit'||r.decks.some(d=>d.cards.reduce((n,c)=>n+c.count,0)!==100)||Object.keys(process.env).some(k=>k!=="LD_LIBRARY_PATH"))process.exit(2);` + accepted);
   try {
@@ -49,14 +49,14 @@ test("native admission enforces exact process transport, role rejections, fail-c
   assert.deepEqual(await unused.admit(seat2("companion"), sig), { state: "unsupported", code: "companion", seat: 2 });
 
   // Rejection, identity drift, deck substitution, oversized stdout, stderr leakage, malformed JSON
-  for (const [source, state] of [
+  await Promise.all(([
     [readStdin + answer(`r.decks.map((d,i)=>i===1?{status:'rejected',detail:'private-native-detail',inspection:{card_gaps:[{oracle_id:'fixture-card',issues:[{code:'unsupported',reason_code:'effect'}]}]}}:{status:'admitted',deck:d})`), "unsupported"],
     [readStdin + `r.catalog_sha256='wrong';` + accepted, "unavailable"],
     [readStdin + `r.decks[1].cards[1].count=98;` + accepted, "unavailable"],
     [`process.stdout.write('x'.repeat(70000))`, "unavailable"],
     [`console.error('operator-secret');process.exit(1)`, "unavailable"],
     [`console.log('{bad-json')`, "unavailable"],
-  ] as const) {
+  ] as const).map(async ([source, state]) => {
     const f = await admissionFixture(source);
     try {
       const r = await f.adapter.admit(decks, sig);
@@ -64,7 +64,7 @@ test("native admission enforces exact process transport, role rejections, fail-c
       if (r.state === "unsupported") assert.deepEqual(r, { state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "fixture-card", reasons: ["unsupported:effect"] }] });
       assert.ok(!JSON.stringify(r).includes("secret") && !JSON.stringify(r).includes("private-native-detail"));
     } finally { await f.close(); }
-  }
+  }));
 
   // Abort & partial env config
   const hang = await admissionFixture(`setInterval(()=>{},1000)`), ac = new AbortController();
@@ -77,7 +77,7 @@ test("native admission enforces exact process transport, role rejections, fail-c
   } finally { await hang.close(); }
 });
 
-test("resident catalog service verifies build identity, restarts across crashes, keeps aborts safe, and falls back when unavailable", async () => {
+test("resident catalog service verifies build identity, restarts across crashes, keeps aborts safe, and falls back when unavailable", { concurrency: true }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "native-catalog-svc-"));
   const counterFile = join(dir, "starts");
   const executable = join(dir, "fake-catalog-service");
@@ -116,34 +116,36 @@ process.stdin.setEncoding("utf8").on("data", chunk => {
   await writeFile(executable, script); await chmod(executable, 0o700);
   const service = createNativeCatalogService({ executable, identity, env: () => ({ ...catalogEnvironment(), COUNTER_FILE: counterFile }) });
   const adapter = createNativeAdmission(executable, identity, service);
-  let wrongService: ReturnType<typeof createNativeCatalogService> | undefined;
-  let brokenService: ReturnType<typeof createNativeCatalogService> | undefined;
+  const wrongService = createNativeCatalogService({ executable, identity: { ...identity, engine_build_id: "other-build" }, env: () => catalogEnvironment() });
+  const wrongAdapter = createNativeAdmission(executable, { ...identity, engine_build_id: "other-build" }, wrongService);
+  const brokenService = createNativeCatalogService({ executable, identity, env: () => ({ ...catalogEnvironment(), FAIL_SERVICE: "1" }) });
+  const fallbackAdapter = createNativeAdmission(executable, identity, brokenService);
   try {
-    const res = await adapter.admit(decks, new AbortController().signal);
+    const [res, wrongRes, fallbackRes] = await Promise.all([
+      adapter.admit(decks, new AbortController().signal),
+      wrongAdapter.admit(decks, AbortSignal.timeout(2_000)),
+      fallbackAdapter.admit(decks, AbortSignal.timeout(5_000)),
+    ]);
     assert.deepEqual(res, { state: "supported", identity, decks: decks.map(d => d.cards) });
     assert.equal(service.rssKb(), 12345);
     assert.equal(Number(readFileSync(counterFile, "utf8")), 2);
-
-    wrongService = createNativeCatalogService({ executable, identity: { ...identity, engine_build_id: "other-build" }, env: () => catalogEnvironment() });
-    const wrongAdapter = createNativeAdmission(executable, { ...identity, engine_build_id: "other-build" }, wrongService);
-    assert.equal((await wrongAdapter.admit(decks, AbortSignal.timeout(2_000))).state, "unavailable");
-
-    brokenService = createNativeCatalogService({ executable, identity, env: () => ({ ...catalogEnvironment(), FAIL_SERVICE: "1" }) });
-    const fallbackAdapter = createNativeAdmission(executable, identity, brokenService);
-    assert.deepEqual(await fallbackAdapter.admit(decks, AbortSignal.timeout(5_000)), { state: "supported", identity, decks: decks.map(d => d.cards) });
+    assert.equal(wrongRes.state, "unavailable");
+    assert.deepEqual(fallbackRes, { state: "supported", identity, decks: decks.map(d => d.cards) });
   } finally {
-    await Promise.all([service.close(), wrongService?.close(), brokenService?.close()]);
+    await Promise.all([service.close(), wrongService.close(), brokenService.close()]);
     await rm(dir, { recursive: true, force: true });
   }
 });
-test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail; its saved answers still count", async () => {
+test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail; its saved answers still count", { concurrency: true }, async () => {
   const fixture = await admissionFixture(`process.stdin.resume();console.error('GET http://127.0.0.1:9/v1?token=x\\nError: "native resume(0) failed: Busy" at 0123456789abcdef0123456789abcdef');process.exit(3)`);
   const events: GameDiagnosticEvent[] = [], directory = await mkdtemp(join(tmpdir(), "native-exit-"));
   const adapter = createNativeLifecycle({ executable: fixture.executable, identity, directory, humanOrigin: "http://127.0.0.1:8787", diagnostic: event => { events.push(event); } });
   const game = { id: "d".repeat(32), deck, bots: [deck, deck, deck], identity } as GameRecord;
   try {
     await assert.rejects(adapter.ensure(game, AbortSignal.timeout(5_000)));
-    await new Promise(resolve => setTimeout(resolve, 300));
+    for (let waited = 0; waited < 2_000 && !events.some(event => event.source === "adapter" && event.stage === "child"); waited += 10) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
     assert.deepEqual(events.find(event => event.source === "adapter" && event.stage === "child"), { source: "adapter", game_id: game.id, stage: "child", cause: "child_exit", exit_code: 3, stderr_tail: ['Error: "native resume(0) failed: Busy" at [redacted]'] });
     // What the game does by itself (`advance`) is a record but no answer.
     const worker = join(directory, game.id, "registry", "matches", game.id, "worker");

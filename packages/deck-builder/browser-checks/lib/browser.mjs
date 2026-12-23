@@ -3,10 +3,21 @@
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { chromium } from "playwright-core";
 
 const require = createRequire(import.meta.url);
 const AXE_SOURCE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+
+/**
+ * Connects to the suite's shared Chromium server when `CHECKS_WS_ENDPOINT` is
+ * set (and Chromium is requested); otherwise launches a standalone browser.
+ */
+export async function openBrowser({ browserType = chromium, args = BROWSER_ARGS, headless = true } = {}) {
+  const ws = process.env.CHECKS_WS_ENDPOINT;
+  if (ws && browserType === chromium) return browserType.connect(ws);
+  return browserType.launch({ headless, ...(browserType === chromium ? { args } : {}) });
+}
 
 /**
  * Closes a check's browser, on its failing path too (call it from `finally`).
@@ -42,12 +53,19 @@ export function originArg(fallback = "http://127.0.0.1:8830") {
 
 /** Refuse external requests. Optionally stub the local catalog route. */
 export async function stubExternal(context, origin, { realImages = false, notes } = {}) {
-  await context.route(url => url.origin !== origin, route => {
-    notes?.blocked.add(new URL(route.request().url()).origin);
-    return route.abort();
-  });
-  if (!realImages) await context.route(url => url.origin === origin && url.pathname.startsWith("/api/card-images/"),
-    route => route.fulfill({ contentType: "image/png", body: PIXEL_PNG }));
+  // When run.mjs launched Chromium with --host-resolver-rules and serve.ts
+  // with --stub-images, skip context.route() so Chromium keeps its immutable
+  // asset cache active and avoids per-request CDP round trips.
+  if (process.env.CHECKS_DNS_BLOCKED !== "1") {
+    await context.route(url => url.origin !== origin, route => {
+      notes?.blocked.add(new URL(route.request().url()).origin);
+      return route.abort();
+    });
+  }
+  if (!realImages && process.env.CHECKS_SERVER_STUB_IMAGES !== "1") {
+    await context.route(url => url.origin === origin && url.pathname.startsWith("/api/card-images/"),
+      route => route.fulfill({ contentType: "image/png", body: PIXEL_PNG }));
+  }
 }
 
 /** The four capture viewports. Under 1100 px the device is touch (coarse pointer), as tablets and phones are. */
@@ -177,9 +195,9 @@ export async function settle(page, watch, { timeout = 15000 } = {}) {
   while (performance.now() - start < timeout) {
     if (watch.inflight() === 0) {
       quietSince ??= performance.now();
-      if (performance.now() - quietSince > 100) break;
+      if (performance.now() - quietSince >= 20) break;
     } else quietSince = null;
-    await page.waitForTimeout(25);
+    await page.waitForTimeout(10);
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -190,18 +208,19 @@ export async function settle(page, watch, { timeout = 15000 } = {}) {
     // Under the 3 s at which installed timers are held, or this would never fire.
     await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; setTimeout(r, 2500); }))));
   });
-  let last = "";
+  const domSig = () => page.evaluate(() => {
+    const b = document.body;
+    return `${b.getElementsByTagName("*").length}:${b.innerText.length}:${scrollY}:${document.activeElement?.tagName}`;
+  });
+  const twoFrames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  let last = await domSig();
   for (let i = 0; i < 40; i++) {
-    const sig = await page.evaluate(() => {
-      const b = document.body;
-      return `${b.getElementsByTagName("*").length}:${b.innerText.length}:${scrollY}:${document.activeElement?.tagName}`;
-    });
+    await twoFrames();
+    const sig = await domSig();
     if (sig === last) break;
     last = sig;
-    await page.waitForTimeout(60);
+    await page.waitForTimeout(25);
   }
-  // Two frames, so the last layout is painted.
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
 /**
@@ -235,6 +254,7 @@ export async function park(page, vp) {
  */
 export async function scrollUntilVisible(page, locator, vp, { maxSteps = 60, step = 450, margin = 0, top = false } = {}) {
   let previous = null;
+  let scrolled = false;
   for (let i = 0; i < maxSteps; i++) {
     const box = await locator.boundingBox();
     // In view: entirely, or (top) with its top in the upper part of the screen.
@@ -261,9 +281,10 @@ export async function scrollUntilVisible(page, locator, vp, { maxSteps = 60, ste
     const distance = Math.round(Math.min(step, Math.max(40, need)));
     await page.mouse.move(at.x, at.y);
     await page.mouse.wheel(0, down ? distance : -distance);
-    await page.waitForTimeout(150);
+    scrolled = true;
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   }
-  await park(page, vp);
+  if (scrolled) await park(page, vp);
 }
 
 /** First-viewport shot, and a full-page shot when the window itself scrolls past the viewport. */

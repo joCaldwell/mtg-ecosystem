@@ -8,9 +8,8 @@
 // CHECKS_SHOTS=<dir> saves screenshots at 1440×900 and 1280×800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { chromium } from 'playwright-core';
 import { expandView } from '../src/playtest/lean.ts';
-import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { openBrowser, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
@@ -45,7 +44,7 @@ const tokens = async () => {
     .map((o) => ({ owner: o.owner, name: view.session.cards[o.oracle_id].name }));
 };
 
-const browser = await chromium.launch({ headless: true });
+const browser = await openBrowser({ args: [] });
 try {
   for (const [width, height] of shots ? [[1440, 900], [1280, 800]] : [[1440, 900]]) {
     view = await api('GET');

@@ -16,7 +16,7 @@
     "dev:web": "vite",
     "check": "node scripts/run-check.mjs",
     "build": "node scripts/run-check.mjs --typecheck",
-    "build:web": "node ../game-server/sdk/scripts/build.mjs && vite build",
+    "build:web": "node scripts/build-web.mjs",
     "test": "node ../game-server/sdk/scripts/build.mjs && node --test 'test/**/*.test.ts'",
     "install:launcher": "node scripts/install-launcher.mjs",
     "uninstall:launcher": "node scripts/install-launcher.mjs --uninstall"

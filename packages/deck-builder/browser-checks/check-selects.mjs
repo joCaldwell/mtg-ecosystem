@@ -8,13 +8,12 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
-import { BROWSER_ARGS, VIEWPORTS, newContext, opt, originArg, watchPage, settle, scrollUntilVisible, shoot, closeBrowser } from './lib/browser.mjs';
+import { BROWSER_ARGS, VIEWPORTS, newContext, openBrowser, opt, originArg, watchPage, settle, scrollUntilVisible, shoot, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8871');
 const out = opt('out');
 if (out) mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ args: BROWSER_ARGS });
+const browser = await openBrowser({ args: BROWSER_ARGS });
 const results = [];
 const api = async path => {
   const response = await fetch(origin + path, { headers: { Cookie: 'checks_user=1' } });
@@ -68,12 +67,14 @@ async function assertUnclipped(page, name) {
 }
 
 try {
+  // Reuse one 1440 context across /design and every migrated control so the HTTP
+  // and JS caches stay warm across navigations.
+  const session = await open(1440), { page, watch, vp } = session;
+  const width = 1440;
   // ---- the keyboard contract, at /design where every state exists ----
   {
-    const session = await open(1440), { page, watch } = session;
-    await page.goto(origin + '/design'); await settle(page, watch);
+    await page.goto(origin + '/design', { waitUntil: 'domcontentloaded' }); await settle(page, watch);
     await page.getByRole('tab', { name: 'Forms', exact: true }).click().catch(() => {});
-    await settle(page, watch);
     const combo = name => page.getByRole('combobox', { name, exact: true });
     const example = combo('Select example');
     await example.waitFor();
@@ -138,18 +139,16 @@ try {
       await finds.focus(); for (const key of keys) await page.keyboard.press(key);
       assert.deepEqual([await value(finds), await expanded(finds)], [wanted, false], keys.join(' '));
     }
-    await session.context.close();
     results.push({ keyboardContract: true });
   }
 
   // ---- every migrated control at 1440 ----
-  for (const width of [1440]) {
-    const session = await open(width), { page, watch, vp } = session;
+  {
     const combo = (name, scope = page) => scope.getByRole('combobox', { name, exact: true });
-    const capture = async name => { await settle(page, watch); if (out) await shoot(page, join(out, `${name}-${width}.png`), { full: false }); assert.deepEqual(watch.errors, [], name); };
+    const capture = async name => { if (out) { await settle(page, watch); await shoot(page, join(out, `${name}-${width}.png`), { full: false }); } assert.deepEqual(watch.errors, [], name); };
 
     // Lifecycle filter: a value changes the roster, and the list stays open only when asked.
-    await page.goto(origin + '/decks'); await settle(page, watch);
+    await page.goto(origin + '/decks', { waitUntil: 'domcontentloaded' }); await settle(page, watch);
     for (const category of ['archived', 'paper', 'theorycrafted', 'all']) {
       await choose(session, combo('Lifecycle'), category);
       // Clearing the filter restores the initially folded archive. Count its links too.
@@ -173,14 +172,14 @@ try {
     await page.keyboard.press('Escape'); await settle(page, watch);
     assert.equal(await dialog.count(), 0, 'A second Escape closes the dialog');
 
-    await page.goto(origin + '/memories'); await settle(page, watch);
+    await page.goto(origin + '/memories', { waitUntil: 'domcontentloaded' }); await settle(page, watch);
     const composer = page.locator('textarea').first();
     await composer.fill('Unsaved scope draft');
     await choose(session, combo('Scope'), 'global');
     assert.equal(await composer.inputValue(), 'Unsaved scope draft');
     await choose(session, combo('Scope'), 'all');
 
-    await page.goto(origin + '/settings#connections'); await settle(page, watch);
+    await page.goto(origin + '/settings#connections', { waitUntil: 'domcontentloaded' }); await settle(page, watch);
     await choose(session, combo('Connection method'), 'codex');
     await page.getByLabel('Codex configuration', { exact: true }).waitFor();
     await choose(session, combo('Connection method'), 'claude-code');
@@ -200,7 +199,7 @@ try {
     assert.deepEqual((await api('/api/settings')).price_source, settings.price_source);
 
     // The deck: toolbar choices, and the card panel's writes.
-    await page.goto(origin + `/deck/${deckId}`); await settle(page, watch);
+    await page.goto(origin + `/deck/${deckId}`, { waitUntil: 'domcontentloaded' }); await settle(page, watch);
     // The visible word beside a control is its label: it opens and closes it.
     const groupLabel = page.locator('label').filter({ hasText: /^Group/, has: combo('Group the list') });
     const word = await groupLabel.evaluate(label => {
@@ -236,7 +235,7 @@ try {
     assert(!before.cards.some(item => item.oracle_id === roleCard.oracle_id), 'temporary Companion is absent before this check');
     const roleResponse = await session.context.request.post(`${origin}/api/decks/${deckId}/cards`, { headers: { Origin: origin }, data: { oracle_id: roleCard.oracle_id } });
     assert(roleResponse.ok());
-    await page.goto(origin + `/deck/${deckId}`); await settle(page, watch);
+    await page.goto(origin + `/deck/${deckId}`, { waitUntil: 'domcontentloaded' }); await settle(page, watch);
     const roleRow = page.locator(`[data-deck-list] button[data-oracle-id="${roleCard.oracle_id}"]`).first();
     await scrollUntilVisible(page, roleRow, vp); await roleRow.click(); await settle(page, watch);
     // Board is not a select: a pressed button writes the role and shows it.
@@ -252,38 +251,40 @@ try {
 
     // Near the bottom edge a list stays on screen, and the panel does not move.
     if (width >= 1100) {
-      await page.setViewportSize({ width, height: 620 }); await settle(page, watch);
+      await page.setViewportSize({ width, height: 620 });
       await scrollUntilVisible(page, primary, { ...vp, height: 620 });
       const panelTop = await page.locator('[data-deck-panel]').evaluate(el => el.getBoundingClientRect().top);
       await primary.focus(); await primary.press('Enter');
       await assertUnclipped(page, 'near the edge');
       assert.equal(await page.locator('[data-deck-panel]').evaluate(el => el.getBoundingClientRect().top), panelTop, 'Opening shifts nothing');
       await page.keyboard.press('Escape');
-      await page.setViewportSize({ width, height: vp.height }); await settle(page, watch);
+      await page.setViewportSize({ width, height: vp.height });
     }
 
     // The power editor: a dialog of several, none changed by opening and leaving.
     if (width >= 1100) {
-      await page.getByRole('button', { name: /^Back to/ }).click(); await settle(page, watch);
+      await page.getByRole('button', { name: /^Back to/ }).click();
       await page.getByRole('navigation', { name: 'Deck panel views' }).getByRole('button', { name: 'Power', exact: true }).click();
-      await page.getByRole('button', { name: 'Assess deck', exact: true }).click(); await settle(page, watch);
+      await page.getByRole('button', { name: 'Assess deck', exact: true }).click();
       dialog = page.getByRole('dialog', { name: 'Assess the current deck', exact: true });
+      await dialog.waitFor();
       const controls = await dialog.getByRole('combobox').all();
       assert(controls.length >= 4);
       for (const control of controls) {
         await control.focus(); await control.press('End'); await assertUnclipped(page, 'power editor');
-        await page.keyboard.press('Enter'); await settle(page, watch);
+        await page.keyboard.press('Enter');
       }
       await capture('power-editor');
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click(); await settle(page, watch);
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 
       await page.getByRole('button', { name: 'More', exact: true }).click(); await page.locator('[focusgroup~="menu"] button, [role="menuitem"]').filter({ hasText: /^Compare$/ }).click();
       dialog = page.getByRole('dialog', { name: 'Compare decks', exact: true });
+      await dialog.waitFor();
       const compare = combo('Compare with', dialog);
       assert.equal(await focused(compare), true, 'data-autofocus reaches the trigger');
       const other = decks.find(deck => deck.id !== deckId);
       await choose(session, compare, other.id); await capture('compare');
-      await dialog.getByRole('button', { name: 'Close', exact: true }).first().click(); await settle(page, watch);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
     }
     await session.context.close();
     const removedRoleCard = await fetch(`${origin}/api/decks/${deckId}/cards/${roleCard.oracle_id}`, { method: 'DELETE', headers: { Cookie: 'checks_user=1', Origin: origin } });

@@ -5,11 +5,12 @@
 //
 //   node run.mjs [--dist <dir>] [--concurrency 6] [--only <regex>] [--real-images]
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CHECKS_ROOT, seedPaths } from "./lib/paths.mjs";
+import { chromium } from "playwright-core";
+import { seedPaths } from "./lib/paths.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => {
@@ -25,31 +26,25 @@ const SEEDS = { default: defaultSeed, longNotes };
 /** @type {Array<{ file: string; seed: keyof typeof SEEDS; mode: "shared" | "isolated"; args?: (ctx: { origin: string; seedPath: string }) => string[] }>} */
 const SUITE = [
   // Longest checks first to minimize tail latency across the worker pool.
-  { file: "check-selects.mjs", seed: "default", mode: "isolated" },
-  { file: "check-copies.mjs", seed: "default", mode: "isolated" },
-  { file: "check-panel-inspection.mjs", seed: "default", mode: "shared" },
   { file: "check-product-shell.mjs", seed: "default", mode: "isolated" },
-  { file: "check-guest-library.mjs", seed: "default", mode: "shared" },
-  { file: "check-modern-navigation.mjs", seed: "default", mode: "shared" },
-  { file: "check-long-maybe.mjs", seed: "longNotes", mode: "shared" },
+  { file: "check-selects.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-table.mjs", seed: "default", mode: "isolated" },
   { file: "check-review-clarity.mjs", seed: "default", mode: "isolated" },
-  { file: "check-deck-workspace.mjs", seed: "default", mode: "isolated" },
+  { file: "check-guest-library.mjs", seed: "default", mode: "shared" },
+  { file: "check-panel-inspection.mjs", seed: "default", mode: "shared" },
+  { file: "check-copies.mjs", seed: "default", mode: "isolated" },
   { file: "check-feature-modernization.mjs", seed: "default", mode: "isolated" },
-  { file: "check-agent-workflows.mjs", seed: "default", mode: "isolated" },
+  { file: "check-modern-navigation.mjs", seed: "default", mode: "shared" },
   { file: "check-modern-primitives.mjs", seed: "default", mode: "shared" },
-  {
-    file: "check-header-scroll.mjs",
-    seed: "default",
-    mode: "shared",
-    args: ({ origin, seedPath }) => ["--seed", seedPath, "--origin", origin],
-  },
+  { file: "check-deck-workspace.mjs", seed: "default", mode: "shared" },
   { file: "check-playtest-new-game.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-log.mjs", seed: "default", mode: "isolated" },
-  { file: "check-deck-dialog-workflows.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-token.mjs", seed: "default", mode: "isolated" },
-  { file: "check-card-controls.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-optimistic.mjs", seed: "default", mode: "isolated" },
+  { file: "check-agent-workflows.mjs", seed: "default", mode: "isolated" },
+  { file: "check-card-controls.mjs", seed: "default", mode: "isolated" },
+  { file: "check-long-maybe.mjs", seed: "longNotes", mode: "shared" },
+  { file: "check-deck-dialog-workflows.mjs", seed: "default", mode: "isolated" },
   { file: "check-agent-contact.mjs", seed: "default", mode: "isolated" },
 ];
 
@@ -75,12 +70,10 @@ const stubImages = !flag("real-images");
 const totalStart = performance.now();
 
 let dist = arg("dist") ? resolve(arg("dist")) : null;
-let tempBuildRoot = null;
 let buildMs = 0;
 if (!dist) {
   const buildStart = performance.now();
-  tempBuildRoot = join(CHECKS_ROOT, "build", `suite-${process.pid}`);
-  const built = spawnSync(process.execPath, [join(HERE, "serve.ts"), "--build-only", "--build-dir", tempBuildRoot], {
+  const built = spawnSync(process.execPath, [join(HERE, "serve.ts"), "--build-only"], {
     cwd: HERE,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
@@ -92,26 +85,50 @@ if (!dist) {
 }
 
 const activeServers = new Set();
+const activeBrowsers = new Set();
+const BROWSER_SERVER_ARGS = [
+  "--disable-smooth-scrolling",
+  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE [::1]",
+];
 /** A server on a port the operating system picks (serve.ts --port 0); its ready line names the origin. */
-async function startServer(seedPath) {
-  const proc = spawn(process.execPath, [join(HERE, "serve.ts"), "--port", "0", "--seed", seedPath, "--dist", dist], {
+async function startServer(seedPath, { reusable = false } = {}) {
+  const args = [
+    join(HERE, "serve.ts"), "--port", "0", "--seed", seedPath, "--dist", dist,
+    ...(reusable ? ["--reusable"] : []),
+    ...(stubImages ? ["--stub-images"] : []),
+  ];
+  const proc = spawn(process.execPath, args, {
     cwd: HERE,
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: [reusable ? "pipe" : "ignore", "ignore", "pipe"],
   });
   activeServers.add(proc);
-  const origin = await new Promise((done, reject) => {
-    let err = "";
-    const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error(`serve.ts timed out: ${err}`)); }, 30_000);
-    proc.stderr.on("data", (d) => {
-      err += String(d);
-      const ready = err.match(/CHECKS READY (http:\/\/127\.0\.0\.1:\d+) /);
-      if (ready) { clearTimeout(timer); done(ready[1]); }
-    });
-    proc.once("error", (e) => { clearTimeout(timer); reject(e); });
-    proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`serve.ts exited ${code}: ${err}`)); });
+  let err = "";
+  let waiter = null;
+  const onData = (d) => {
+    err += String(d);
+    if (waiter) waiter(err);
+  };
+  proc.stderr.on("data", onData);
+  const waitLine = (pattern, label) => new Promise((done, reject) => {
+    const check = (buf) => {
+      const m = buf.match(pattern);
+      if (m) { clearTimeout(timer); waiter = null; done(m); }
+    };
+    const timer = setTimeout(() => { waiter = null; proc.kill("SIGKILL"); reject(new Error(`serve.ts ${label} timed out: ${err}`)); }, 30_000);
+    proc.once("error", (e) => { clearTimeout(timer); waiter = null; reject(e); });
+    proc.once("exit", (code) => { clearTimeout(timer); waiter = null; reject(new Error(`serve.ts exited ${code}: ${err}`)); });
+    waiter = check;
+    check(err);
   });
+  const ready = await waitLine(/CHECKS READY (http:\/\/127\.0\.0\.1:\d+) /, "start");
+  const origin = ready[1];
   return {
     origin,
+    reset: async () => {
+      err = "";
+      proc.stdin.write("RESET\n");
+      await waitLine(/RESET READY http:\/\/127\.0\.0\.1:\d+/, "reset");
+    },
     stop: async () => {
       activeServers.delete(proc);
       if (proc.exitCode === null) {
@@ -125,10 +142,16 @@ async function startServer(seedPath) {
   };
 }
 
-function runCheck(entry, origin) {
+function runCheck(entry, origin, wsEndpoint) {
   const seedPath = SEEDS[entry.seed];
   const cliArgs = entry.args ? entry.args({ origin, seedPath }) : ["--origin", origin];
-  const env = { ...process.env, CHECKS_URL: origin, ...(stubImages ? { CHECKS_STUB_IMAGES: "1" } : {}) };
+  const env = {
+    ...process.env,
+    CHECKS_URL: origin,
+    CHECKS_WS_ENDPOINT: wsEndpoint,
+    CHECKS_DNS_BLOCKED: "1",
+    ...(stubImages ? { CHECKS_STUB_IMAGES: "1", CHECKS_SERVER_STUB_IMAGES: "1" } : {}),
+  };
   const start = performance.now();
   return new Promise((done) => {
     const child = spawn(process.execPath, [join(HERE, entry.file), ...cliArgs], {
@@ -158,7 +181,7 @@ function runCheck(entry, origin) {
 
 const cleanup = () => {
   for (const proc of activeServers) proc.kill("SIGTERM");
-  if (tempBuildRoot) rmSync(tempBuildRoot, { recursive: true, force: true });
+  for (const srv of activeBrowsers) void srv.close().catch(() => {});
 };
 process.on("SIGINT", () => { cleanup(); process.exit(130); });
 process.on("SIGTERM", () => { cleanup(); process.exit(143); });
@@ -167,29 +190,48 @@ const checksStart = performance.now();
 const sharedServers = new Map();
 const results = [];
 try {
-  // Start one shared server per seed needed by shared checks.
+  // Start one shared fixture server per read-only seed, and one reusable Chromium
+  // browser server per worker (avoids both 20 cold launches and cross-worker contention).
   const sharedSeeds = [...new Set(selected.filter((e) => e.mode === "shared").map((e) => e.seed))];
   await Promise.all(sharedSeeds.map(async (key) => {
     sharedServers.set(key, await startServer(SEEDS[key]));
   }));
 
   const queue = [...selected];
-  const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-    while (queue.length) {
-      const entry = queue.shift();
-      let isolated = null;
-      try {
-        const origin = entry.mode === "shared"
-          ? sharedServers.get(entry.seed).origin
-          : (isolated = await startServer(SEEDS[entry.seed])).origin;
-        const result = await runCheck(entry, origin);
+  const workerCount = Math.min(concurrency, queue.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    const workerServers = new Map();
+    const browserServer = await chromium.launchServer({ headless: true, args: BROWSER_SERVER_ARGS });
+    activeBrowsers.add(browserServer);
+    const wsEndpoint = browserServer.wsEndpoint();
+    try {
+      while (queue.length) {
+        const entry = queue.shift();
+        let origin;
+        if (entry.mode === "shared") {
+          origin = sharedServers.get(entry.seed).origin;
+        } else {
+          let server = workerServers.get(entry.seed);
+          if (!server) {
+            server = await startServer(SEEDS[entry.seed], { reusable: true });
+            workerServers.set(entry.seed, server);
+          } else {
+            await server.reset();
+          }
+          origin = server.origin;
+        }
+        const result = await runCheck(entry, origin, wsEndpoint);
         results.push(result);
         const status = result.ok ? "PASS" : "FAIL";
         const detail = result.ok ? "" : ` :: ${(result.err || result.out).trim().split("\n").slice(-5).join(" | ")}`;
         console.log(`${status} ${entry.file.padEnd(36)} ${String(result.ms).padStart(5)}ms${detail}`);
-      } finally {
-        if (isolated) await isolated.stop();
       }
+    } finally {
+      activeBrowsers.delete(browserServer);
+      await Promise.all([
+        browserServer.close().catch(() => {}),
+        ...[...workerServers.values()].map((s) => s.stop()),
+      ]);
     }
   });
   await Promise.all(workers);

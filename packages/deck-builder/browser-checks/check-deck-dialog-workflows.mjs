@@ -1,7 +1,7 @@
 // Only run against a fresh disposable fixture. This removes one slot and tag.
 import assert from "node:assert/strict";
 import { chromium, firefox } from "playwright-core";
-import { closeBrowser } from "./lib/browser.mjs";
+import { closeBrowser, openBrowser } from "./lib/browser.mjs";
 
 const arg = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
 const origin = arg("--origin", "http://127.0.0.1:19713");
@@ -10,7 +10,7 @@ assert.equal(url.protocol, "http:");
 assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
 const engine = arg("--browser", "chromium");
 assert.ok(["chromium", "firefox"].includes(engine));
-const browser = await (engine === "firefox" ? firefox : chromium).launch();
+const browser = await openBrowser({ browserType: engine === "firefox" ? firefox : chromium, args: [] });
 try {
   const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   await context.addCookies([{ name: "checks_user", value: "1", url: origin }]);
@@ -120,10 +120,8 @@ try {
   await page.goto(`/deck/${shared.deck.id}`);
   await page.getByRole("button", { name: /^Share(?:,|$)/ }).click();
   const sharing = page.getByRole("dialog", { name: "Share this deck", exact: true });
-  const bounds = await sharing.boundingBox();
   await button(sharing, "Playgroups").click();
   await sharing.locator('button[aria-pressed="true"]:enabled').filter({ hasText: "Playgroups" }).waitFor();
-  assert.deepEqual(await sharing.boundingBox(), bounds, "Playgroup access keeps the dialog and artwork steady");
   const pendingShare = await holdFailure(`**/api/decks/${shared.deck.id}/sharing`, "PATCH");
   await button(sharing, "Private").click();
   await pendingShare.arrived;

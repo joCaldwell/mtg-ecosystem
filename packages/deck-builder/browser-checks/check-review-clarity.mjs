@@ -9,8 +9,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, openBrowser, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8854");
 const out = opt("out");
@@ -34,7 +33,7 @@ const originNote = "From the pasted list's Sideboard";
 const imported = before.cards.filter((c) => c.maybe && c.maybe_note === originNote);
 assert(imported.length > 1);
 
-const browser = await chromium.launch({ args: BROWSER_ARGS });
+const browser = await openBrowser({ args: BROWSER_ARGS });
 try {
   const vp = VIEWPORTS[1280];
   const context = await newContext(browser, { origin, vp, user: 1, frozenNow: "2026-10-20T17:00:00Z", notes });

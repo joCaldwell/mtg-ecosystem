@@ -44,6 +44,7 @@ export default defineConfig({
         outDir = resolve(config.root, config.build.outDir);
       },
       async closeBundle() {
+        if (process.env.MULTIVERSE_SKIP_PRECOMPRESS === "1") return;
         const assetsDir = resolve(outDir, "assets");
         if (!outDir || !existsSync(assetsDir)) return;
         const files = readdirSync(assetsDir, { withFileTypes: true })
