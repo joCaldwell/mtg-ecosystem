@@ -4,7 +4,7 @@ import type { Decision, DecisionContext, Observation } from '@multiverse/game-se
 import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -301,6 +301,13 @@ test('a cost core words at length is asked in those words', () => {
   const casualty = 'Sacrifice a creature with power 3 or greater', short = 'Sacrifice a creature';
   assert.equal(askedPrompt(cost('sacrifice_cost'), { prompt: 'Choose cards', detail: casualty }), casualty);
   assert.equal(askedPrompt(cost('sacrifice_cost'), { prompt: short, detail: 'At most one may be one the spell still needs' }), short);
+  // Scapeshift, Sylvan Scrying's kin: core words a range by its most.
+  const asks = (min: number, max: number, prompt = 'Sacrifice 3 lands') => {
+    const asked = { ...cost('resolution'), shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min, max, repeat: false }], rules: [] } } as unknown as Decision;
+    return [askedPrompt(asked, { prompt }), pickProgress(asked, [[]], askedPrompt(asked, { prompt }))];
+  };
+  assert.deepEqual([asks(0, 3), asks(1, 3), asks(3, 3)].map(([asked]) => asked), ['Sacrifice any number of lands', 'Sacrifice one or more lands', 'Sacrifice 3 lands']);
+  assert.match(asks(0, 2, 'Choose creatures')[1]!, /up to 2/);
 });
 
 test('an offer, a choice of player or a trigger\'s target shows what it does unless that repeats its question, and no name its question already says', () => {

@@ -24,7 +24,7 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
   const oracle = sourceOracle(row);
   const apart = object && (object.face_down || entry?.ability?.ability.ability === 'printed') && namedApart(object, oracle);
   if (object && !apart) return { object };
-  if (oracle) return { oracle_id: oracle };
+  if (oracle) return { oracle_id: oracle, ...(row?.text ? { shows: { says: row.text } } : {}) };
   if (row?.source_name) return row.source_name;
   const trigger = entry?.triggered?.ability;
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;

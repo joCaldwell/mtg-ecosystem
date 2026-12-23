@@ -13,9 +13,9 @@ function focusables(menu: HTMLElement | null): HTMLElement[] {
 
 /** A card or seat menu in a `FloatPanel` beside its card (or at the
  * pointer): a deeper list drills into the same panel with Back, and
- * one-line entries open in place. Focus returns to the card unless the menu
- * was dismissed outside, or by Escape after a pointer opened it: Space then
- * goes on instead of pressing the card or button again. */
+ * one-line entries open in place. A choice, Close or Escape returns focus to
+ * the card only when a key opened the menu: after a pointer, Space goes on
+ * instead of pressing the card or button again. */
 export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
   label: string;
   items: readonly PlayMenuItem[];
@@ -24,7 +24,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
   /** A card's sides: the menu opens past one of them, never over the card. */
   beside?: { readonly left: number; readonly right: number } | undefined;
   returnFocus: HTMLElement | null;
-  /** `inside` is true when a choice or key in the menu closed it. */
+  /** `inside` is true when the menu handed focus back to its card. */
   onClose: (inside: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -63,6 +63,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
     if (how === 'inside' && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     onClose(how === 'inside');
   }
+  const done = () => close(byKeyboard ? 'inside' : 'outside');
   function back() {
     if (!path.length) return;
     refocus.current = path.at(-1)!;
@@ -83,7 +84,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
     if (e.key === 'Escape') {
       e.preventDefault();
       if (typing && entry) { refocus.current = entry; setEntry(null); return; }
-      if (path.length) back(); else close(byKeyboard ? 'inside' : 'outside');
+      if (path.length) back(); else done();
       return;
     }
     if (e.key === 'ArrowLeft' && !typing && path.length) { e.preventDefault(); back(); return; }
@@ -95,7 +96,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
     all[next]?.focus();
   }
   return <FloatPanel panelRef={root} tabIndex={-1} layoutKey={path.join('/')} title={title} onBack={path.length ? back : undefined}
-    onDismiss={() => close('inside')} onKeyDown={keyDown} onContextMenu={(e) => e.preventDefault()}
+    onDismiss={done} onKeyDown={keyDown} onContextMenu={(e) => e.preventDefault()}
     source={() => beside ? { left: beside.left, right: beside.right, top: y, bottom: y } : { left: x, right: x, top: y, bottom: y }}>
     <ul ref={list} role="menu" aria-label={title} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
       {shown.map((item) => {
@@ -107,7 +108,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
             <form data-menu-input="" className={float.line} style={{ paddingInlineStart: '.125rem' }} onSubmit={(e) => {
               e.preventDefault();
               const value = new FormData(e.currentTarget).get('value');
-              if (typeof value === 'string' && (value.trim() || input.clears)) { input.onSubmit(value.trim()); close('inside'); }
+              if (typeof value === 'string' && (value.trim() || input.clears)) { input.onSubmit(value.trim()); done(); }
             }}>
               <input name="value" className={float.field} aria-label={item.label} placeholder={input.placeholder} defaultValue={input.initial ?? ''}
                 {...(input.number ? { type: 'number', min: 0, step: 1, inputMode: 'numeric' as const } : {})}
@@ -123,7 +124,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
               if (sub) { open(item.id); return; }
               if (item.input) { setEntry(item.id); return; }
               item.onSelect?.();
-              if (!item.keepOpen) close('inside');
+              if (!item.keepOpen) done();
               else e.currentTarget.focus();
             }}
             onKeyDown={(e) => {

@@ -954,6 +954,16 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
 });
+
+test('after a menu choice made with the mouse, Space sends the attack the bar offers', async ({ page }) => {
+  const proof = await host(page, 'attack');
+  await page.getByRole('button', { name: /^Seat 3: actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Attack with every creature that can', exact: true }).click();
+  await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeEnabled();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[3], [3]] }]);
+});
 test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
   const proof = await host(page, 'block');
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
