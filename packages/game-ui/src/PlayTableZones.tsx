@@ -19,9 +19,15 @@ import styles from './PlayTable.module.css';
 export function moveFocus(table: HTMLElement, from: HTMLElement, key: string): boolean {
   const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
   if (!step || !from.hasAttribute('data-play-card')) return false;
-  const bands = Array.from(table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]'))
-    .map((band) => Array.from(band.querySelectorAll<HTMLElement>('[data-play-card]')))
-    .filter((cards) => cards.length > 0);
+  // Opponents face the viewer. Their front rows form one band above ours.
+  const rivals: HTMLElement[][] = [], own: HTMLElement[][] = [];
+  for (const band of table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]')) {
+    const cards = band.querySelectorAll<HTMLElement>('[data-play-card]');
+    const row = band.dataset.playRow;
+    if (row) (rivals[Number(row)] ??= []).push(...cards);
+    else own.push([...cards]);
+  }
+  const bands = [...rivals.reverse(), ...own].filter(cards => cards.length > 0);
   const at = bands.findIndex((cards) => cards.includes(from));
   if (at < 0) return false;
   let to: HTMLElement | undefined;
@@ -46,7 +52,7 @@ export function focusBoardChoice(table: HTMLElement | null | undefined): void {
 }
 
 /** The battlefield background: a drag-box selects, a plain click clears. */
-export function Battlefield({ children, seat, order }: { children: ReactNode; seat?: PlaySeat | undefined;
+export function Battlefield({ children, seat, order, mat }: { mat?: boolean; children: ReactNode; seat?: PlaySeat | undefined;
   /** Every lane's slots in order (laneOrder): a change slides the whole board's cards. */
   order: string }) {
   const { select } = usePlay();
@@ -92,13 +98,13 @@ export function Battlefield({ children, seat, order }: { children: ReactNode; se
     select(ids, s.additive ? 'add' : 'replace');
   }
   // Another player's board lies on their mat (the felt takes their colour).
-  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
+  return <div ref={field} className={styles.field} data-play-field={mat ? undefined : ''} data-play-mat={mat ? '' : undefined} role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
     {...drop.state}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}
     // Lanes overlap rather than scroll; a corner button at the edge must not
     // scroll the board sideways when it takes focus.
-    onScroll={(e) => { if (e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
+    onScroll={(e) => { if (!mat && e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
     {children}
     {box && <span className={styles.box} style={box} aria-hidden="true" />}
   </div>;

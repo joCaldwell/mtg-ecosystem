@@ -189,7 +189,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * primary command with what was passed; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt }: {
+  back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -233,6 +233,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** Ends Full control this turn: the chip is then its button. */
   readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
+  readonly layout?: { active: boolean; toggle: () => void; limit: number; mats: number; onMatsChange: (count: number) => void } | undefined;
   /** Receives the stack button's room, for PlayTable to fill. */
   readonly stackSlot: (element: HTMLElement | null) => void;
   /** The Log and Effects drawers share the table's side panel. */
@@ -245,7 +246,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** Battlefield rows: auto, or always 2 or 3. */
   readonly rows?: PlayRows | undefined;
   readonly onRowsChange?: ((rows: PlayRows) => void) | undefined;
-  /** Set to open the Game menu at a point, as a right-click on the table does. */
+  /** Set to open Settings at a point, as a right-click on the table does. */
   readonly menuAt?: RefObject<((x: number, y: number) => void) | null> | undefined;
   /** Card marks, such as marked damage, on table cards. */
   readonly cardMarks?: boolean | undefined;
@@ -375,7 +376,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   </> : null;
   return <>
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
-      start={back && <LiveBackControl back={back} />}
+      start={<>{back && <LiveBackControl back={back} />}
+        {layout && <TableBarButton icon="panorama" label={layout.active ? 'Switch to focused view (V)' : 'Switch to panoramic view (V)'}
+          aria-keyshortcuts="V" onClick={layout.toggle} />}</>}
       lead={<>
         {full && (onCancelFull
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
@@ -413,6 +416,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
             ...(onTextCardsChange ? [{ kind: 'radio', id: 'cards', label: 'Cards', value: textCards ? 'text' : 'images',
               options: [{ value: 'images', label: 'Images' }, { value: 'text', label: 'Text' }],
               onChange: (value: string) => onTextCardsChange(value === 'text') } as const] : []),
+            ...(layout ? [{ kind: 'radio', id: 'mats', label: 'Panorama mats', value: String(Math.min(layout.mats, layout.limit)),
+              options: [2, 3, 4].filter(n => n <= layout.limit).map(n => ({ value: String(n), label: n })),
+              onChange: (value: string) => layout.onMatsChange(Number(value)) } as const] : []),
             ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Battlefield rows', value: String(rows),
               options: [{ value: 'auto', label: 'Auto' }, { value: '2', label: '2' }, { value: '3', label: '3' }],
               onChange: (value: string) => onRowsChange(value === '2' ? 2 : value === '3' ? 3 : 'auto') } as const] : []),

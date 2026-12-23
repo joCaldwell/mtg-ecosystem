@@ -57,8 +57,12 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
   its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
-  a public pile in the Gallery). Creatures attacking you show as a front row on your
-  board; blockers drop on them. Centred reorderable battlefield
+  a public pile in the Gallery). Live play starts focused. V or the layout button
+  toggles Panorama, with your board and rail below up to three opponents. Changing
+  views keeps the decision and assigned seats. A choice confined to a hidden
+  battlefield borrows a mat until answered, undone or manually replaced.
+  Blockers drop on attackers where
+  shown, with off-screen attackers against you on your front row. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
   when three rows would hold unreadably small cards). Identical permanents group
