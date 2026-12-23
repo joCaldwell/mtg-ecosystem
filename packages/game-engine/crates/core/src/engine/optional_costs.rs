@@ -9,7 +9,8 @@ use std::borrow::Cow;
 
 mod picks;
 pub(super) use picks::{
-    PickSlot, object_reduction, open_pick, open_pick_decision, pick_slots, revise_after_departure,
+    PickSlot, most_reduction, object_reduction, open_pick, open_pick_decision, pick_slots,
+    reduction_may_rise, revise_after_departure,
 };
 
 /// One of a face's cast options with the key that names it.
