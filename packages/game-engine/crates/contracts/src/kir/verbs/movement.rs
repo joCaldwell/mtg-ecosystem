@@ -154,13 +154,11 @@ pub enum Destination {
         attacking: Option<AttackEntry>,
         #[serde(default, skip_serializing_if = "EntryFace::is_front")]
         face: EntryFace,
-    },
-    /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
-    BattlefieldWithEffects {
-        controller: PlayerExpr,
-        /// CR 122.6, 614.1c: as on `Battlefield`.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        counters: Vec<EntryCounter>,
+        /// CR 301.5e, 303.4i: the one permanent each entrant enters attached
+        /// to. An Aura that can't enchant it stays where it is; any other
+        /// card that can't be attached enters unattached.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<SetExpr>,
         /// CR 611.2e: fixed changes applied with entry to this incarnation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Change>,
@@ -192,6 +190,19 @@ pub enum AttackEntry {
 }
 
 impl Destination {
+    /// CR 110.2a: onto the battlefield under `controller`, as printed.
+    pub const fn battlefield(controller: PlayerExpr) -> Self {
+        Self::Battlefield {
+            controller,
+            tapped: false,
+            counters: vec![],
+            attacking: None,
+            face: EntryFace::Front,
+            attached: None,
+            changes: vec![],
+        }
+    }
+
     /// CR 406.3: plain exile, face up and with no counters.
     pub const fn exile() -> Self {
         Self::Exile {
@@ -255,9 +266,7 @@ impl Destination {
     /// Counters the moved object enters its new zone with (CR 122.6).
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {
-            Self::Battlefield { counters, .. }
-            | Self::BattlefieldWithEffects { counters, .. }
-            | Self::Exile { counters, .. } => counters,
+            Self::Battlefield { counters, .. } | Self::Exile { counters, .. } => counters,
             _ => &[],
         }
     }

@@ -262,6 +262,8 @@ pub(super) fn discard_replacement(
                         counters,
                         attacking: None,
                         face: kir::EntryFace::Front,
+                        attached: None,
+                        changes: vec![],
                     },
                     reveal: false,
                 },

@@ -1,9 +1,8 @@
 //! Evaluated verb operand views, slot classification (`classes`), and `Verb::evaluated`.
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, EventObjectRole, Fixed, Lasting, LibraryPartitionDestination, PermissionCost,
-    PlayAction, PlayCost, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until,
-    Verb,
+    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, PermissionCost, PlayAction,
+    PlayCost, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until, Verb,
 };
 
 use super::slots::{
@@ -260,9 +259,7 @@ impl<'a> Evaluated<'a> {
                     .into_iter()
                     .map(|class| (slot(0), class))
                     .collect();
-                if let Destination::Battlefield { controller, .. }
-                | Destination::BattlefieldWithEffects { controller, .. } = to
-                {
+                if let Destination::Battlefield { controller, .. } = to {
                     out.push((slot(1), OperandClass::player(controller)));
                 }
                 out
@@ -285,20 +282,12 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
-    /// CR 611.2e: the move of a target, or of the card an event's object
-    /// became, creates these fixed changes on its actual entrant.
+    /// CR 611.2e: the fixed changes this move creates on each entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
-                what:
-                    SetExpr::One {
-                        object:
-                            Ref::Target { .. }
-                            | Ref::EventObject {
-                                role: EventObjectRole::ZoneChangeSuccessor,
-                            },
-                    },
-                to: Destination::BattlefieldWithEffects { changes, .. },
+                to: Destination::Battlefield { changes, .. },
+                ..
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }

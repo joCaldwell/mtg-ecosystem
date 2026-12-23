@@ -165,7 +165,7 @@ fn validate_effect_node_match(
             remaining.as_ref(),
         ),
         (Node::Do(verb @ Verb::Move { .. }), ResolvedEffectKind::Continuous { targets, .. }) => {
-            path.is_empty() && continuous::valid_entry_effect(txn, e, verb, targets)
+            continuous::valid_entry_effect(txn, e, verb, targets)
         }
         (
             Node::Do(Verb::ExchangeControl { what }),

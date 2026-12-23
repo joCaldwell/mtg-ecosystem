@@ -568,7 +568,6 @@ pub(super) fn modify(
 pub(super) fn on_entry(
     program: &mut SpellProgram,
     instruction: Instruction,
-    context: Context,
 ) -> Result<(), Failure> {
     let gap = || step("modify-characteristics", "entry_result");
     let Instruction::Kernel {
@@ -603,49 +602,41 @@ pub(super) fn on_entry(
     if let kir::Node::Keep { node, .. } = moved {
         *moved = std::mem::replace(&mut **node, kir::Node::Seq(Vec::new()));
     }
-    let kir::Node::Do(Verb::Move {
-        what: SetExpr::One { object },
-        to,
-    }) = moved
-    else {
-        return Err(gap());
-    };
-    let you = PlayerExpr::you(context);
-    let kir::Destination::Battlefield {
-        controller,
-        tapped: false,
-        counters,
-        attacking: None,
-        face: kir::EntryFace::Front,
-    } = to
-    else {
-        return Err(gap());
-    };
-    let bound = match object {
-        Ref::Target { slot } => {
-            *controller == you
-                && program
-                    .targets
-                    .get(*slot as usize)
-                    .is_some_and(TargetSpec::graveyard_creature)
-        }
-        Ref::EventObject {
-            role: kir::EventObjectRole::ZoneChangeSuccessor,
-        } => true,
-        _ => false,
-    };
-    if *block != source_block || !bound {
+    if *block != source_block {
         return Err(gap());
     }
     if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
         return Err(step("modify-characteristics", "entry_haste"));
     }
-    *to = kir::Destination::BattlefieldWithEffects {
-        controller: controller.clone(),
-        counters: std::mem::take(counters),
-        changes,
+    let Some(kir::Destination::Battlefield { changes: given, .. }) = entering(moved) else {
+        return Err(gap());
     };
+    given.extend(changes);
     Ok(())
+}
+
+/// Whether a step lowered alone is `whole`, which a later sentence may have
+/// told how its card enters ([`on_entry`]).
+pub(crate) fn same_but_entry(step: &kir::Node, whole: &kir::Node) -> bool {
+    let plain = |node: &kir::Node| {
+        let mut node = node.clone();
+        if let Some(kir::Destination::Battlefield { changes, .. }) = entering(&mut node) {
+            changes.clear();
+        }
+        node
+    };
+    step == whole || plain(step) == plain(whole)
+}
+
+/// Where the one move of an instruction puts its cards, offered or chosen.
+fn entering(node: &mut kir::Node) -> Option<&mut kir::Destination> {
+    match node {
+        kir::Node::Do(Verb::Move { to, .. }) => Some(to),
+        kir::Node::Optional { node, .. }
+        | kir::Node::Choose { body: node, .. }
+        | kir::Node::ForEach { body: node, .. } => entering(node),
+        _ => None,
+    }
 }
 
 fn all_creature_types(change: &ast::TypeChange, op: ast::TypeChangeCardTypesOperation) -> bool {

@@ -13,6 +13,8 @@ use mtg_contracts::kir::{SearchGroup, SearchSpec};
 mod entry;
 mod search_group;
 
+pub(crate) use entry::EntryTerms;
+
 /// The bounds of a search: the cards that may be found, in object order, and
 /// how many must and may be found (CR 701.23b, d).
 pub(in crate::engine) struct SearchBounds {

@@ -251,7 +251,7 @@ impl Walk<'_, '_> {
                     tapped: false,
                     counters,
                     face: EntryFace::FaceDown(FaceDownEntry { listing: None, .. }),
-                    attacking: None,
+                    ..
                 },
         }) = step.as_ref()
         else {

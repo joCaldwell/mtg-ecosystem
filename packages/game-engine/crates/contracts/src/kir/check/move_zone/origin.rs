@@ -184,6 +184,7 @@ impl Walk<'_, '_> {
                     one: self.single_vars.contains(id),
                     taker: pool.and_then(|pool| pool.taker.clone()),
                     owner: pool.and_then(|pool| pool.owner.clone()),
+                    creature: pool.is_some_and(|pool| pool.creature),
                     ..Origin::new(Named::Pick, at)
                 }
             }
@@ -273,6 +274,7 @@ impl Walk<'_, '_> {
     fn origin_of_filter<'a>(&self, zone: &ZoneExpr, filter: &Pred) -> Result<Origin<'a>, KirError> {
         let origin = |at| Origin {
             whole: filter.is_empty(),
+            creature: filter.only_creatures(),
             ..Origin::new(Named::Filter, at)
         };
         Ok(match zone {

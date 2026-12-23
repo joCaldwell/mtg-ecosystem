@@ -19,6 +19,7 @@ use super::{StepProgress, StepResult, departed_facts};
 use crate::engine::{
     ActualJournal, AttachmentHost, BatchCause, CommittedBatch, EventGroup, FaceDownExile,
     InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, Zone, face_down,
+    kir::EntryTerms,
 };
 
 mod library;
@@ -29,7 +30,7 @@ pub(super) use origins::linked_matching;
 
 use library::{library_depth, library_placements, next_library_order, order_library_entrants};
 use origins::{
-    MoveOrigin, entering_face, exiled_present, exiled_source_move, manifest_member,
+    MoveOrigin, entry_terms, exiled_present, exiled_source_move, manifest_member,
     manifest_member_present, move_controller, owner_return, picked_in_order, reads_filter,
     stack_spell_target, surviving_move_members,
 };
@@ -294,8 +295,7 @@ fn begin_move(
                 &[],
                 &[],
                 &[],
-                Some(player),
-                entering_face(to),
+                &entry_terms(txn, &task, to, Some(player))?,
             )?
             .is_none()
         {
@@ -428,71 +428,50 @@ fn commit_battlefield_moves(
         }
         return face_down::commit_entry(txn, cause, player, entry, live).map(Some);
     }
-    if owners {
-        // CR 110.2a, 608.2f: one event; each entrant under its owner.
-        let Destination::Battlefield {
-            tapped, attacking, ..
-        } = to
-        else {
-            return Err("owner return outside the battlefield".into());
+    // CR 110.2a, 608.2f: one event, each entrant under the named player or,
+    // in an owner return, its owner.
+    let player = if owners {
+        None
+    } else {
+        let Some(Resolved::Present(player)) = move_controller(txn, task, to)? else {
+            return Err("battlefield move lost its controller".into());
         };
-        let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
-        let entering = txn.search_entrants(live, hosts, None, entering_face(to))?;
-        return if entering.is_empty() {
-            Ok(None)
-        } else {
-            txn.commit_entry_group(
-                cause,
-                None,
-                &entering,
-                (*tapped, attacking, entering_face(to)),
-                &[],
-                None,
-                paid,
-                revealed,
-                vec![],
-            )
-            .map(Some)
-        };
-    }
-    let Some(controller) = move_controller(txn, task, to)? else {
-        return Err("battlefield move lost its controller".into());
+        Some(player)
     };
-    let (tapped, attacking) = match to {
-        Destination::Battlefield {
-            tapped, attacking, ..
-        } => (*tapped, attacking.as_ref()),
-        _ => (false, None),
+    let Destination::Battlefield {
+        tapped,
+        attacking,
+        changes,
+        ..
+    } = to
+    else {
+        return Err("entry outside the battlefield".into());
     };
-    let attacking = txn.evaluated_entry_attack(task, attacking)?;
-    let Resolved::Present(player) = controller else {
-        return Err("battlefield move lost its controller".into());
-    };
-    let counters = to.entry_counters();
-    let counters = counters
+    let counters = to
+        .entry_counters()
         .iter()
         .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
             Resolved::Present(count) => Ok((entry.counter.clone(), count)),
             _ => Err("entry counter amount is unmeasured".to_string()),
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let entering = txn.search_entrants(live, hosts, Some(player), entering_face(to))?;
+    let terms = EntryTerms {
+        tapped: *tapped,
+        attacking: txn.evaluated_entry_attack(task, attacking.as_ref())?,
+        counters: &counters,
+        changed: !changes.is_empty(),
+        ..entry_terms(txn, task, to, player)?
+    };
+    let entering = txn.search_entrants(live, hosts, &terms)?;
     if entering.is_empty() {
-        Ok(None)
-    } else {
-        txn.commit_entry_group(
-            cause,
-            Some(player),
-            &entering,
-            (tapped, attacking, entering_face(to)),
-            &counters,
-            Some(player),
-            paid,
-            revealed,
-            vec![],
-        )
-        .map(Some)
+        return Ok(None);
     }
+    if terms.changed {
+        // CR 611.2e: the effect it creates is read from this step.
+        txn.install_kernel(task.clone());
+    }
+    txn.commit_entry_group(cause, player, &entering, &terms, paid, revealed, vec![])
+        .map(Some)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -702,24 +681,23 @@ fn commit_moves(
     } else {
         None
     };
-    let mut live =
-        if to.shuffles().is_some() && matches!(what, SetExpr::Union { .. }) {
-            // CR 400.7, 800.4a: recheck each frozen incarnation in the
-            // origin of its own part, including a graveyard beside a source.
-            let Resolved::Present(current) = rules_txn.move_members(task, &what)? else {
-                return Err("missing shuffle union".into());
-            };
-            objects
-                .iter()
-                .copied()
-                .filter(|id| {
-                    current.contains(id)
-                        && rules_txn.is_live(rules_txn.state.rules.cards[&id.card].owner)
-                })
-                .collect()
-        } else {
-            surviving_move_members(rules_txn, task, &what, objects)?
+    let mut live = if to.shuffles().is_some() && matches!(what, SetExpr::Union { .. }) {
+        // CR 400.7, 800.4a: recheck each frozen incarnation in the
+        // origin of its own part, including a graveyard beside a source.
+        let Resolved::Present(current) = rules_txn.move_members(task, &what)? else {
+            return Err("missing shuffle union".into());
         };
+        objects
+            .iter()
+            .copied()
+            .filter(|id| {
+                current.contains(id)
+                    && rules_txn.is_live(rules_txn.state.rules.cards[&id.card].owner)
+            })
+            .collect()
+    } else {
+        surviving_move_members(rules_txn, task, &what, objects)?
+    };
     let stack_move = stack_spell_target(rules_txn, rules_txn.kernel_root()?, &what)?
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
@@ -773,11 +751,7 @@ fn commit_moves(
         _ => BTreeMap::new(),
     };
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
-        if matches!(
-            to,
-            Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. }
-        ) || owners.is_some()
-        {
+        if matches!(to, Destination::Battlefield { .. }) {
             commit_battlefield_moves(
                 txn,
                 task,

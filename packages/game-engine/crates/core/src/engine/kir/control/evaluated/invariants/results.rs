@@ -260,7 +260,7 @@ fn validate_battlefield_result(
         }
         Verb::Move {
             what,
-            to: Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. },
+            to: Destination::Battlefield { .. },
         } => match what {
             SetExpr::Past {
                 of: Past::Kept { id },

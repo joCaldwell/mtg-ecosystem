@@ -242,6 +242,8 @@ struct CardPool {
     taker: Option<PlayerExpr>,
     /// The one player whose hand or graveyard they came from.
     owner: Option<PlayerExpr>,
+    /// Only creature cards.
+    creature: bool,
 }
 
 /// CR 401.4, 701.20e: whose cards an inspected variable shows.

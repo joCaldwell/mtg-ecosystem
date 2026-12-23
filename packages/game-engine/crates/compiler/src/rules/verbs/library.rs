@@ -754,7 +754,7 @@ fn destination(
     tapped: bool,
 ) -> Result<kir::Destination, Failure> {
     if zone_is(to, ast::Zone::Battlefield, None, None) {
-        return Ok(moving::entry(player.clone(), tapped, None));
+        return Ok(moving::entry(player.clone(), tapped));
     }
     moving::place(to, None, |printed| printed == owner)
         .filter(|to| !tapped && matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard))

@@ -15,6 +15,23 @@ use crate::engine::{
     Slot, SlotRole, Zone, events, faces, kir, publish,
 };
 
+/// How one effect brings its cards onto the battlefield.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct EntryTerms<'a> {
+    /// CR 110.2a: the player they enter under; none is each card's owner.
+    pub under: Option<PlayerId>,
+    pub face: EnteringFace,
+    /// CR 301.5e, 303.4i: the effect names what the cards enter attached to;
+    /// `Some(None)` is a named host that isn't there.
+    pub onto: Option<Option<AttachmentHost>>,
+    pub tapped: bool,
+    pub attacking: Option<EntryAttack>,
+    /// CR 122.6: counters the effect gives each entrant.
+    pub counters: &'a [(CounterKind, Quantity)],
+    /// CR 611.2e: the resolving move's changes apply to each entrant.
+    pub changed: bool,
+}
+
 impl RulesTxn {
     /// CR 303.4f: the objects a found Aura could enchant as it enters: on
     /// the battlefield already, allowed by its enchant restriction under the
@@ -49,10 +66,9 @@ impl RulesTxn {
         &self,
         found: &[ObjectId],
         hosts: &[(ObjectId, AttachmentHost)],
-        foreign: Option<PlayerId>,
-        entering: EnteringFace,
+        terms: &EntryTerms<'_>,
     ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
-        search_entrants(self, found, hosts, foreign, entering)
+        search_entrants(self, found, hosts, terms)
     }
 
     /// The next entry question of a battlefield search: first each found
@@ -62,8 +78,7 @@ impl RulesTxn {
     /// the payments already chosen (CR 119.4, 614.1c), then each entrant
     /// with an entry reveal, whether or not a hand card matches (CR
     /// 701.20a). `hosts`, `paid` and `revealed` must be exactly the answers
-    /// given so far, in that order; `foreign` is the controller the cards
-    /// enter under when it is not their owner.
+    /// given so far, in that order.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(in crate::engine) fn next_entry_question(
@@ -73,12 +88,9 @@ impl RulesTxn {
         hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
-        foreign: Option<PlayerId>,
-        entering: EnteringFace,
+        terms: &EntryTerms<'_>,
     ) -> Result<Option<EntryQuestion>, String> {
-        next_entry_question(
-            self, player, found, hosts, paid, revealed, foreign, entering,
-        )
+        next_entry_question(self, player, found, hosts, paid, revealed, terms)
     }
 
     /// The saved answers of a battlefield search are, structurally, its own
@@ -102,8 +114,7 @@ impl RulesTxn {
 
     /// CR 110.2a, 303.4f, 614.1c, 614.12, 701.20a: `entering` enters the
     /// battlefield together, each Aura attached to its chosen host, under
-    /// `player`'s control or the `foreign` controller's for cards `player`
-    /// does not own. Chosen entry life payments precede the one simultaneous
+    /// the control its terms name. Chosen entry life payments precede the one simultaneous
     /// entry, and the revealed hand cards stay publicly known. `extra`
     /// occurrences join the same event.
     #[allow(clippy::too_many_arguments)]
@@ -113,16 +124,12 @@ impl RulesTxn {
         cause: BatchCause,
         payer: Option<PlayerId>,
         entering: &[(ObjectId, Option<AttachmentHost>)],
-        entry: (bool, Option<EntryAttack>, EnteringFace),
-        counters: &[(CounterKind, Quantity)],
-        foreign: Option<PlayerId>,
+        terms: &EntryTerms<'_>,
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
         extra: Vec<ProposedEvent>,
     ) -> Result<CommittedBatch, String> {
-        commit_entry_group(
-            self, cause, payer, entering, entry, counters, foreign, paid, revealed, extra,
-        )
+        commit_entry_group(self, cause, payer, entering, terms, paid, revealed, extra)
     }
 
     /// The decision that asks one card-entry question.
@@ -245,23 +252,31 @@ fn search_entrants(
     txn: &RulesTxn,
     found: &[ObjectId],
     hosts: &[(ObjectId, AttachmentHost)],
-    foreign: Option<PlayerId>,
-    entering: EnteringFace,
+    terms: &EntryTerms<'_>,
 ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
     let mut entrants = vec![];
     for object in found {
-        let Some(entrant) = faces::entrant(txn, *object, entering)? else {
+        let Some(entrant) = faces::entrant(txn, *object, terms.face)? else {
             continue;
         };
-        match txn.entry_hosts(entrant, foreign)? {
-            None => entrants.push((*object, None)),
-            // CR 303.4g: a chosen host that has since left (its
-            // controller conceded) leaves the Aura in its original zone.
+        match txn.entry_hosts(entrant, terms.under)? {
+            // CR 301.5e, 303.4h: what can't be attached enters unattached.
+            None => {
+                let host = match terms.onto.flatten() {
+                    Some(host) if txn.equipment_may_enter(*object, host)? => Some(host),
+                    _ => None,
+                };
+                entrants.push((*object, host));
+            }
+            // CR 303.4g, 303.4i: a chosen host that has since left (its
+            // controller conceded), or a named one it can't enchant,
+            // leaves the Aura in its original zone.
             Some(legal) => {
-                if let Some((_, host)) = hosts.iter().find(|(aura, _)| aura == object)
-                    && legal.contains(host)
+                let chosen = || Some(hosts.iter().find(|(aura, _)| aura == object)?.1);
+                if let Some(host) = terms.onto.unwrap_or_else(chosen)
+                    && legal.contains(&host)
                 {
-                    entrants.push((*object, Some(*host)));
+                    entrants.push((*object, Some(host)));
                 }
             }
         }
@@ -277,18 +292,18 @@ fn next_entry_question(
     hosts: &[(ObjectId, AttachmentHost)],
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
-    foreign: Option<PlayerId>,
-    entering: EnteringFace,
+    terms: &EntryTerms<'_>,
 ) -> Result<Option<EntryQuestion>, String> {
     let entrant = |object: ObjectId| {
-        faces::entrant(txn, object, entering)?.ok_or_else(|| "entrant has no face".to_owned())
+        faces::entrant(txn, object, terms.face)?.ok_or_else(|| "entrant has no face".to_owned())
     };
     let mut attached = hosts.iter().peekable();
-    for object in found {
-        let Some(aura) = faces::entrant(txn, *object, entering)? else {
+    // CR 303.4f: a host the effect names is not asked for.
+    for object in found.iter().filter(|_| terms.onto.is_none()) {
+        let Some(aura) = faces::entrant(txn, *object, terms.face)? else {
             continue;
         };
-        let Some(legal) = txn.entry_hosts(aura, foreign)? else {
+        let Some(legal) = txn.entry_hosts(aura, terms.under)? else {
             continue;
         };
         // An answered Aura stays answered, even if its host has left
@@ -339,7 +354,7 @@ fn next_entry_question(
     }
     let mut committed = Quantity::zero();
     let mut answered = paid.iter();
-    for (object, _) in txn.search_entrants(found, hosts, foreign, entering)? {
+    for (object, _) in txn.search_entrants(found, hosts, terms)? {
         let Some(amount) = txn.entry_life_cost(entrant(object)?)? else {
             continue;
         };
@@ -365,7 +380,7 @@ fn next_entry_question(
         return Err("search entry payment without an entrant".into());
     }
     let mut answered = revealed.iter();
-    for (object, _) in txn.search_entrants(found, hosts, foreign, entering)? {
+    for (object, _) in txn.search_entrants(found, hosts, terms)? {
         let Some(EntryChoice::Reveal(filter)) = txn.entry_choice(entrant(object)?)? else {
             continue;
         };
@@ -531,9 +546,7 @@ fn commit_entry_group(
     cause: BatchCause,
     payer: Option<PlayerId>,
     entering: &[(ObjectId, Option<AttachmentHost>)],
-    (tapped, attacking, face): (bool, Option<EntryAttack>, EnteringFace),
-    counters: &[(CounterKind, Quantity)],
-    foreign: Option<PlayerId>,
+    terms: &EntryTerms<'_>,
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
     extra: Vec<ProposedEvent>,
@@ -547,6 +560,14 @@ fn commit_entry_group(
         .collect();
     occurrences.extend(extra);
     let entries = EventGroup::Simultaneous { occurrences };
+    let EntryTerms {
+        tapped,
+        attacking,
+        face,
+        counters,
+        changed,
+        ..
+    } = *terms;
     let mut overrides = vec![];
     let mut payments = vec![];
     let mut shown = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
@@ -555,7 +576,7 @@ fn commit_entry_group(
         // effect has put it onto the battlefield; with none named, its owner.
         let owner = txn.state.rules.cards[&object.card].owner;
         let player = payer.unwrap_or(owner);
-        let mut controller = foreign.filter(|p| owner != *p);
+        let mut controller = terms.under.filter(|p| owner != *p);
         if tapped && host.is_none() && controller.is_none() {
             // Exile is shared (CR 400.1), so it is admitted beside the
             // owner's own zones; the owner controls the entrant here.
@@ -613,6 +634,7 @@ fn commit_entry_group(
             || !counters.is_empty()
             || attacking.is_some()
             || face != EnteringFace::Front
+            || changed
         {
             overrides.push((
                 *object,
@@ -624,6 +646,7 @@ fn commit_entry_group(
                     counters,
                     attacking,
                     face,
+                    changed,
                     exiled_face_down: None,
                     bestowed: false,
                 },

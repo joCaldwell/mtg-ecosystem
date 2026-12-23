@@ -29,6 +29,7 @@ pub(super) use control::{
 };
 pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
+pub(crate) use exec::library::EntryTerms;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A

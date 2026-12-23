@@ -47,6 +47,24 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "zone 4=G0; inc 4=0",
         ),
         (
+            "an exiled creature comes back with the counter its return gives",
+            &[record!("094c4486-6cae-4268-850e-ff0082e5ad10")],
+            "any; 0H Daydream; 0B Grizzly Bears; 0B Plains",
+            "play 0 t=1 pay=2",
+            "zone 1=B; inc 1=2; ctr 1:+1/+1=1; pt 1=3/3",
+        ),
+        (
+            "CR 611.2e: a card said to be 4/4 enters as one, so its power counts as it enters",
+            &[
+                record!("4df179b4-7c6b-4e63-9d7d-62f4df377989"),
+                record!("d9a7e5a6-3e41-4fc6-987a-18fe1b9d67dd"),
+                record!("280148c5-3a2f-48f7-a147-4578f2068073"),
+            ],
+            "any; 0B Admiral Brass, Unsinkable; 0B Elemental Bond; 0G Kukemssa Pirates; libs Island*4",
+            "choice; t 2; choice; opt y; settle_stack",
+            "zone 2=B; pt 2=4/4; has_kw 2=haste; hand 0=1",
+        ),
+        (
             "thrilling discovery discards two chosen cards, then draws three",
             &[THRILLING_DISCOVERY],
             "0H Thrilling Discovery; 0B Mountain; 0B Plains; 0H Grizzly Bears*3",

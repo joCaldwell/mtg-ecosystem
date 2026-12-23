@@ -39,19 +39,11 @@ impl SpellProgram {
         };
         // CR 401.4, 701.24d: cards of your graveyard go to your library
         // together, which is still shuffled when none were chosen.
-        let library = matches!(
+        // CR 608.2f: those returned to the battlefield enter together.
+        let own = matches!(
             node.verb(),
             Some(kir::Verb::Move {
-                to: kir::Destination::Library { .. },
-                ..
-            })
-        );
-        // CR 608.2f: creature cards returned from your graveyard to the
-        // battlefield enter together.
-        let reanimate = matches!(
-            node.verb(),
-            Some(kir::Verb::Move {
-                to: kir::Destination::Battlefield { .. },
+                to: kir::Destination::Library { .. } | kir::Destination::Battlefield { .. },
                 ..
             })
         );
@@ -64,12 +56,11 @@ impl SpellProgram {
             && matches!(node.verb(), Some(kir::Verb::Damage { .. }));
         self.targets.iter().all(|target| {
             target.domain.is_battlefield_permanent()
-                || library
+                || own
                     && matches!(
                         target.domain,
                         TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
                     )
-                || reanimate && target.domain == TargetDomain::OwnGraveyardCreatureCard
                 || graveyard && matches!(target.domain, TargetDomain::GraveyardCard { .. })
                 || damage && target.domain == TargetDomain::AnyDamageTarget
         }) && node.batches_targets(self.targets.len())

@@ -130,16 +130,6 @@ impl VerbDesc for MoveZone {
         Ok(())
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::Move {
-                to: Destination::BattlefieldWithEffects { .. },
-                ..
-            } => unaudited("entry effects require a direct instruction"),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::ReturnFromLinkedExile => {
@@ -158,14 +148,15 @@ impl Walk<'_, '_> {
 
     /// Where a search puts its cards.
     pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
-        if matches!(
-            search.to,
-            Destination::Battlefield {
-                face: EntryFace::Transformed,
-                ..
-            }
-        ) {
-            return unaudited("transformed search entry");
+        if let Destination::Battlefield {
+            face,
+            attached,
+            changes,
+            ..
+        } = &search.to
+            && (*face == EntryFace::Transformed || attached.is_some() || !changes.is_empty())
+        {
+            return unaudited("search entry modifiers");
         }
         self.destination(&search.to)
     }
@@ -191,12 +182,15 @@ impl Walk<'_, '_> {
                 counters,
                 attacking,
                 face,
+                attached,
+                changes,
             } => {
                 // CR 708.2a: only a successor move supplies a listing.
                 // Manifest's audited member, or a card chosen from a hand,
                 // uses the default (CR 701.40a).
                 if let Some(entry) = face.face_down() {
-                    if *tapped || !counters.is_empty() || attacking.is_some() {
+                    if *tapped || !counters.is_empty() || attacking.is_some() || !changes.is_empty()
+                    {
                         return unaudited("face-down entry modifiers");
                     }
                     match entry.listing.as_deref() {
@@ -209,7 +203,12 @@ impl Walk<'_, '_> {
                 self.attack_entry(attacking.as_ref())?;
                 counters
                     .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))
+                    .try_for_each(|entry| self.amount(&entry.amount))?;
+                attached.iter().try_for_each(|host| self.set(host))?;
+                if changes.is_empty() {
+                    return Ok(());
+                }
+                self.entry_changes(changes)
             }
             Destination::Exile {
                 counters,
@@ -241,17 +240,6 @@ impl Walk<'_, '_> {
             | Destination::OwnerHand
             | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard => Ok(()),
-            Destination::BattlefieldWithEffects {
-                controller,
-                counters,
-                changes,
-            } => {
-                self.player(controller)?;
-                counters
-                    .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))?;
-                self.entry_changes(changes)
-            }
         }
     }
 
@@ -332,9 +320,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                     }
                     LibraryPlace::Shuffled { .. } => Capability::OwnerLibraryShuffleMoveV1,
                 },
-                Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
-                    Capability::GraveyardRecursionV1
-                }
+                Destination::Battlefield { .. } => Capability::GraveyardRecursionV1,
                 _ => Capability::PermanentRemovalV1,
             });
         }

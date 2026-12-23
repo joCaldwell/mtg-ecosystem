@@ -11,7 +11,8 @@ use mtg_contracts::{
 use super::super::super::{Binding, Task};
 use super::super::Taken;
 use crate::engine::{
-    ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, Zone, faces::EnteringFace,
+    AttachmentHost, Object, ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, Zone,
+    faces::EnteringFace, kir::EntryTerms,
 };
 
 impl RulesTxn {
@@ -79,9 +80,7 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::Library { .. } => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
-        Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
-            Zone::Battlefield
-        }
+        Destination::Battlefield { .. } => Zone::Battlefield,
         Destination::OneTappedRestOwnerHand => {
             return Err("search destination outside a search".into());
         }
@@ -422,15 +421,37 @@ pub(in crate::engine::kir::control::evaluated) fn linked_matching(
     Ok(members)
 }
 
-/// CR 712.11: the face a battlefield move brings its cards in with.
-pub(super) fn entering_face(to: &Destination) -> EnteringFace {
-    match to {
-        Destination::Battlefield {
-            face: EntryFace::Transformed,
-            ..
-        } => EnteringFace::Transformed,
-        _ => EnteringFace::Front,
+/// How a battlefield move brings its cards in under `under`: the face they
+/// show (CR 712.11), and the host its words name, which is no host unless it
+/// is one permanent on the battlefield (CR 301.5e, 303.4i).
+pub(super) fn entry_terms(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &Destination,
+    under: Option<PlayerId>,
+) -> Result<EntryTerms<'static>, String> {
+    let mut terms = EntryTerms {
+        under,
+        ..EntryTerms::default()
+    };
+    if let Destination::Battlefield { face, attached, .. } = to {
+        if *face == EntryFace::Transformed {
+            terms.face = EnteringFace::Transformed;
+        }
+        if let Some(host) = attached {
+            let hosts = match txn.evaluated_objects(task, host)? {
+                Resolved::Present(hosts) => hosts,
+                Resolved::Absent(_) => vec![],
+            };
+            let present =
+                |id: &ObjectId| txn.current(*id).is_ok_and(Object::present_on_battlefield);
+            terms.onto = Some(match hosts[..] {
+                [host] if present(&host) => Some(AttachmentHost::Object(host)),
+                _ => None,
+            });
+        }
     }
+    Ok(terms)
 }
 
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
@@ -448,10 +469,7 @@ pub(super) fn move_controller(
     to: &Destination,
 ) -> Result<Option<Resolved<PlayerId>>, String> {
     Ok(match to {
-        Destination::Battlefield { controller, .. }
-        | Destination::BattlefieldWithEffects { controller, .. } => {
-            Some(txn.measured_player(task, controller)?)
-        }
+        Destination::Battlefield { controller, .. } => Some(txn.measured_player(task, controller)?),
         _ => None,
     })
 }

@@ -1191,9 +1191,10 @@ fn apply_occurrence_leaf(
             object,
             destination,
         } => {
-            let (intended, entry) =
+            let (intended, mut entry) =
                 entry_gift::entry_terms(_txn, authority, *object, *destination)?;
-            let (attached_to, attacking) = (entry.attached_to, entry.attacking);
+            let changed = entry_override(authority.entry_overrides(), *object).changed;
+            let attacking = entry.attacking;
             let face_down = matches!(
                 authority,
                 BatchAuthority::SpellToStack {
@@ -1201,14 +1202,19 @@ fn apply_occurrence_leaf(
                     ..
                 }
             );
-            if let Some(target) = attached_to {
+            if let Some(target) = entry.attached_to {
                 // CR 110.2a, 303.4e: "you" is the player it enters under.
                 let state = entry_state.unwrap_or(_txn);
                 let you = match intended {
                     Some((player, _)) => player,
                     None => state.current(*object)?.controller,
                 };
-                if !state.aura_may_enter(*object, target, you)? {
+                if (state.structural_characteristics(*object)?).has_subtype("Equipment") {
+                    // CR 301.5e: it enters all the same.
+                    if !state.equipment_may_enter(*object, target)? {
+                        entry.attached_to = None;
+                    }
+                } else if !state.aura_may_enter(*object, target, you)? {
                     // CR 303.4g: what was given up for another entrant can
                     // take the chosen host, or its legality, with it.
                     if state.zone(*object) == Some(Zone::Stack) {
@@ -1217,6 +1223,7 @@ fn apply_occurrence_leaf(
                     return Ok(EventFacts::default());
                 }
             }
+            let attached_to = entry.attached_to;
             let movement = _txn.apply_move(
                 *object,
                 *destination,
@@ -1271,10 +1278,8 @@ fn apply_occurrence_leaf(
             };
             // CR 611.2e: ETB observers see the effect and the successful
             // entry together. A redirect has no battlefield recipient.
-            let effect = authority
-                .entry_effect()
-                .filter(|_| movement.destination == Zone::Battlefield)
-                .map(|block| effects::entry_effect(_txn, movement.successor, block))
+            let effect = (changed && movement.destination == Zone::Battlefield)
+                .then(|| effects::entry_effect(_txn, movement.successor))
                 .transpose()?;
             EventFacts {
                 attachment,

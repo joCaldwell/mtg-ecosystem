@@ -96,6 +96,8 @@ pub(super) fn lower_death_trigger(
                             amount: kir::Amount::fixed(1),
                         }],
                         attacking: None,
+                        attached: None,
+                        changes: vec![],
                     },
                 }),
                 block,

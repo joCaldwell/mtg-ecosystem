@@ -465,13 +465,7 @@ pub(crate) fn until_put(
                 // found card is still in the library; one that left it isn't.
                 Put::FoundHand => put(found.id(), None, Destination::OwnerHand),
                 Put::FoundEnters { may, tapped } => {
-                    let to = Destination::Battlefield {
-                        face: kir::EntryFace::Front,
-                        controller: you.clone(),
-                        tapped,
-                        counters: vec![],
-                        attacking: None,
-                    };
+                    let to = moving::entry(you.clone(), tapped);
                     let enters = put(found.id(), None, to);
                     if may {
                         crate::compose::control::optional(you.clone(), Box::new(enters))?

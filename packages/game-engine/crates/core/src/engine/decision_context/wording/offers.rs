@@ -194,7 +194,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             (true, true) => ("Choose a card to cloak", "Cloak", "Cloak none"),
             (true, false) => ("Choose cards to cloak", "Cloak", "Cloak none"),
         },
-        Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
+        Some(Battlefield { .. }) => {
             let land = max == 1
                 && (node.and_then(Node::card_pick)).is_some_and(|pick| {
                     (pick.filter.0).contains(&Atom::Type {

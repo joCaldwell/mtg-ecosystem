@@ -247,12 +247,7 @@ pub(crate) fn immediate_mana_program(program: &SpellProgram) -> bool {
     if !program.targets.is_empty() {
         return false;
     }
-    let to_library = |destination: &Destination| {
-        matches!(
-            destination,
-            Destination::Library { .. }
-        )
-    };
+    let to_library = |destination: &Destination| matches!(destination, Destination::Library { .. });
     let from_library = |what: &SetExpr| {
         matches!(
             what,

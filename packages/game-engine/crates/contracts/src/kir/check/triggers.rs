@@ -158,6 +158,9 @@ impl Walk<'_, '_> {
                 TakeFrom::Target { slot } => {
                     self.reference(&Ref::Target { slot })?;
                 }
+                TakeFrom::SourceSuccessor => {
+                    self.reference(&Ref::SourceSuccessor)?;
+                }
                 TakeFrom::Event { .. } | TakeFrom::Became => {}
             }
         }
@@ -218,6 +221,10 @@ impl Walk<'_, '_> {
                 } else {
                     TakenEntry::facts(id, domain.records_controller())
                 })
+            }
+            TakeFrom::SourceSuccessor => {
+                self.reference(&Ref::SourceSuccessor)?;
+                Ok(TakenEntry::objects(id, true, Home::Public))
             }
             // Only a keyword's own trigger takes it ([`Node::rebound`],
             // [`Node::delayed_permanent_move`]).

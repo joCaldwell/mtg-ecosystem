@@ -484,10 +484,13 @@ pub(super) fn pronoun(
 /// CR 603.7c: the object of its creator's event, or the creator's permanent
 /// target, that this created trigger's pronoun names, for an action on it.
 pub(super) fn taken(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let resolved = references::object(object)?;
+    if let Ok(ResolvedRef::SourceSuccessor(_)) = referent(&resolved) {
+        return cx.vars.takes.source_successor().map(SetExpr::kept);
+    }
     if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         return None;
     }
-    let resolved = references::object(object)?;
     let id = match referent(&resolved).ok()? {
         ResolvedRef::Target(target) => {
             let (id, permanent) = taken_target(cx, target.slot)?;

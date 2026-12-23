@@ -49,6 +49,16 @@ impl RulesTxn {
         aura_may_enter(self, object, target, controller)
     }
 
+    /// CR 301.5e, 702.16d: whether the Equipment card `object` may enter
+    /// attached to `host`.
+    pub(super) fn equipment_may_enter(
+        &self,
+        object: ObjectId,
+        host: AttachmentHost,
+    ) -> Result<bool, String> {
+        equipment_may_enter(self, object, host)
+    }
+
     /// CR 303.4a, 702.5a: whether an Aura with `aura`'s values enchants a
     /// player. The caller names the moment: a live Aura's copiable values, or
     /// a card's printed face.
@@ -311,6 +321,21 @@ fn aura_may_enter(
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         })
+}
+fn equipment_may_enter(
+    txn: &RulesTxn,
+    object: ObjectId,
+    host: AttachmentHost,
+) -> Result<bool, String> {
+    let equipment = txn.structural_characteristics(object)?;
+    let Some(host) = host.object().filter(|_| equipment.has_subtype("Equipment")) else {
+        return Ok(false);
+    };
+    Ok(object != host
+        && (txn.current(host))
+            .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+        && txn.attachment_legal(object, host)?
+        && !txn.protected_from(host, txn.color_layer(object)?.as_ref())?)
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
     printed_enchant(definition).is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)

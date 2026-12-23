@@ -5,10 +5,10 @@ use super::*;
 use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
-    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, LibraryPlace,
-    NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent,
-    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb,
-    ZoneExpr,
+    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
+    LibraryPlace, NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
+    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange,
+    Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{

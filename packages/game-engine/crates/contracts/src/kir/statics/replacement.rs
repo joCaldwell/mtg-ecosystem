@@ -139,8 +139,11 @@ pub(super) fn validate_replacement(
                     counters,
                     attacking: None,
                     face: EntryFace::Front,
+                    attached: None,
+                    changes,
                 } => {
-                    matches!(cause, Some(MoveCause::Discard { .. }))
+                    changes.is_empty()
+                        && matches!(cause, Some(MoveCause::Discard { .. }))
                         && *controller == PlayerExpr::static_controller()
                         && counters
                             .iter()

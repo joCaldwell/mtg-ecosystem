@@ -257,8 +257,7 @@ fn valid_effect_creation(
     Ok(match (verb, &effect.kind) {
         (Some(verb @ Verb::Move { .. }), kind) => {
             if let (Some(id), Some(changes)) = (entrant, verb.entry_changes()) {
-                effect.origin.path.is_empty()
-                    && txn.current(id)?.zone == Zone::Battlefield
+                txn.current(id)?.zone == Zone::Battlefield
                     && characteristics::entry_kind(changes, id)? == *kind
             } else {
                 false

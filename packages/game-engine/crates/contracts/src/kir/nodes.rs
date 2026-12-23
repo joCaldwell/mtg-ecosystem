@@ -556,6 +556,9 @@ pub enum TakeFrom {
     Event { role: EventObjectRole },
     /// The creator's announced target in this slot.
     Target { slot: u32 },
+    /// The card the enclosing trigger's Aura became ([`Ref::SourceSuccessor`]).
+    #[serde(deserialize_with = "no_operands")]
+    SourceSuccessor,
     /// The object this resolving spell becomes (CR 400.7a, 608.3a).
     #[serde(deserialize_with = "no_operands")]
     Became,

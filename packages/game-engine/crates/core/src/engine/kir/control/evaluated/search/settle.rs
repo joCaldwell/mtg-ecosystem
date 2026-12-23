@@ -2,10 +2,10 @@
 use mtg_contracts::kir::{Destination, EntryFace, SearchSpec};
 
 use super::{EntryAnswers, SearchGroup, SearchPhase, StepResult, Task, next_entry};
-use crate::engine::kir::exec::library::EntryQuestion;
+use crate::engine::kir::exec::library::{EntryQuestion, EntryTerms};
 use crate::engine::{
     AttachmentHost, CommittedBatch, EventGroup, Frame, InstructionOutcome, ObjectId, PlayerId,
-    ProposedEvent, Quantity, RulesTxn, Zone, faces,
+    ProposedEvent, Quantity, RulesTxn, Zone,
 };
 
 impl RulesTxn {
@@ -184,8 +184,7 @@ fn settle_found_cards(
         txn.search_entrants(
             RulesTxn::entry_cards(destination, found),
             &answers.hosts,
-            None,
-            faces::EnteringFace::Front,
+            &EntryTerms::default(),
         )?
     } else {
         found.iter().map(|o| (*o, None)).collect()
@@ -216,9 +215,11 @@ fn settle_found_cards(
             cause,
             Some(player),
             &entering,
-            (tapped, attacking, faces::EnteringFace::Front),
-            &[],
-            None,
+            &EntryTerms {
+                tapped,
+                attacking,
+                ..EntryTerms::default()
+            },
             &answers.paid,
             &answers.revealed,
             extra,
@@ -324,12 +325,7 @@ pub(super) fn settle_group(
             .iter()
             .find(|(answered, _)| answered == owner)
             .map_or(&none, |(_, answers)| answers);
-        entering.extend(txn.search_entrants(
-            cards,
-            &answers.hosts,
-            None,
-            faces::EnteringFace::Front,
-        )?);
+        entering.extend(txn.search_entrants(cards, &answers.hosts, &EntryTerms::default())?);
         found.extend_from_slice(cards);
         paid.extend_from_slice(&answers.paid);
         revealed.extend_from_slice(&answers.revealed);
@@ -350,9 +346,10 @@ pub(super) fn settle_group(
         cause,
         None,
         &entering,
-        (tapped, None, faces::EnteringFace::Front),
-        &[],
-        None,
+        &EntryTerms {
+            tapped,
+            ..EntryTerms::default()
+        },
         &paid,
         &revealed,
         vec![],
@@ -382,8 +379,7 @@ fn search_entry_question(
         &answers.hosts,
         &answers.paid,
         &answers.revealed,
-        None,
-        faces::EnteringFace::Front,
+        &EntryTerms::default(),
     )
 }
 

@@ -581,13 +581,7 @@ impl ActivatedAbility {
                 source_block: block,
                 node: kir::Node::Do(kir::Verb::Move {
                     what: kir::SetExpr::source(),
-                    to: kir::Destination::Battlefield {
-                        controller: kir::PlayerExpr::you(Context::Activated),
-                        tapped: false,
-                        counters: vec![],
-                        attacking: None,
-                        face: kir::EntryFace::Front,
-                    },
+                    to: kir::Destination::battlefield(kir::PlayerExpr::you(Context::Activated)),
                 })
                 .keep(0),
             },

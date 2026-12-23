@@ -14,6 +14,7 @@ pub(crate) use declarations::*;
 pub(crate) use procedures::*;
 pub(crate) use statics::*;
 pub(crate) use triggers::*;
+pub(crate) use verbs::same_but_entry;
 pub(crate) use verbs::{
     MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result,
     card_result, cast_keyword_name, cast_keyword_operands, casts_own_graveyard_card,

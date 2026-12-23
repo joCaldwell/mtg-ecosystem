@@ -264,8 +264,7 @@ impl Walk<'_, '_> {
             Destination::Library {
                 at: LibraryPlace::Top,
                 ..
-            } if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
-            {
+            } if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) => {
                 return Ok(());
             }
             _ => return unaudited("search destination"),

@@ -390,8 +390,7 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
     let Ok(()) = node.try_walk(kir::Edges::BODIES, &mut |node| {
         if let Node::Do(kir::Verb::Move {
             what: kir::SetExpr::Revealed { var, except, .. },
-            to:
-                D::Library { .. },
+            to: D::Library { .. },
         }) = node
         {
             if *var == chosen {

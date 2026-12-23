@@ -195,13 +195,16 @@ fn push_step_instruction(
     program: &mut SpellProgram,
     s: &ast::Effect,
     instruction: Instruction,
-    context: Context,
 ) -> Result<(), Failure> {
     let Instruction::Kernel { node, .. } = &instruction;
     if kir::reads_past(node)
-        && matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some())
+        && match s {
+            ast::Effect::ModifyCharacteristics(m) => m.stated_as.is_some(),
+            ast::Effect::SetPt(m) => m.duration.is_none(),
+            _ => false,
+        }
     {
-        continuous::on_entry(program, instruction, context)?;
+        continuous::on_entry(program, instruction)?;
     } else {
         program.instructions.push(instruction);
         crate::references::lowered(s, program.instructions.len() - 1);
@@ -544,7 +547,7 @@ fn lower_sentence_steps<'a>(
         }
         let Instruction::Kernel { node, .. } = &instruction;
         let read = kir::past_reads(node).unwrap_or_default();
-        push_step_instruction(program, s, instruction, context)?;
+        push_step_instruction(program, s, instruction)?;
         if let Some((range, _)) = &member_sequence
             && at == *range.end()
         {

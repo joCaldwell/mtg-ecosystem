@@ -895,19 +895,16 @@ fn create_resolved_effect(
 pub(in crate::engine) fn entry_effect(
     txn: &mut RulesTxn,
     successor: ObjectId,
-    block: u32,
 ) -> Result<Box<ResolvedEffect>, String> {
-    let frame = txn.kernel_root()?.clone();
-    let entry = txn.entry(frame.stack_id)?;
-    let changes = txn
-        .program_for(entry)?
-        .instructions
-        .get(frame.cursor as usize)
-        .and_then(Instruction::verb)
-        .and_then(Verb::entry_changes)
-        .ok_or("entry effect without a move")?;
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Err("entry effect outside a move".into());
+    };
+    let (node, block) = txn.node_at(task)?;
+    let changes =
+        (node.verb().and_then(Verb::entry_changes)).ok_or("entry effect without a move")?;
     let kind = entry_kind(changes, successor)?;
-    let effect = resolved_effect(txn, (&frame, &[]), kind, &Until::Indefinite, block)?;
+    let (frame, path) = (txn.kernel_root()?.clone(), task.path().to_vec());
+    let effect = resolved_effect(txn, (&frame, &path), kind, &Until::Indefinite, block)?;
     damage::install_entry_effect(txn, effect, successor)
 }
 

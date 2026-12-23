@@ -173,6 +173,7 @@ impl Walk<'_, '_> {
                 hand,
                 taker: None,
                 owner: None,
+                creature: false,
             });
         } else {
             self.permanent_choices.push((var, set.clone(), false));

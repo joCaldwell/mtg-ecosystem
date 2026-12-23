@@ -105,44 +105,15 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         let Some(listing) = characteristics.as_deref() else {
             return Err(step("move-zone", "entry.faceDown.characteristics"));
         };
-        return successor_move(
-            cx,
-            movement,
-            false,
-            vec![],
-            None,
-            kir::EntryFace::FaceDown(lower_listing(listing)?),
-        )?
-        .ok_or_else(|| step("move-zone", "entry.faceDown.successor"));
-    }
-    let (counters, attacking, face) = entry_modifiers(cx, entry.as_deref())?;
-    let turned = face != kir::EntryFace::Front;
-    if (!counters.is_empty() || attacking.is_some() || turned)
-        && !library::zone_is(to, ast::Zone::Battlefield, None, None)
-    {
-        return Err(step("move-zone", "entry_modifier"));
-    }
-    // CR 122.6: only a printed target or a dies trigger's returned card
-    // carries entry counters.
-    let uncountered = || {
-        if counters.is_empty() {
-            Ok(())
-        } else {
-            Err(step("move-zone", "entry_modifier"))
+        let mut to = Destination::battlefield(PlayerExpr::you(cx.context));
+        if let Destination::Battlefield { face, .. } = &mut to {
+            *face = kir::EntryFace::FaceDown(lower_listing(listing)?);
         }
-    };
-    // CR 712.11: a text says "transformed" of its own card, which it has just
-    // exiled, or which died.
-    let unmodified = || {
-        if counters.is_empty() && !turned {
-            Ok(())
-        } else {
-            Err(step("move-zone", "entry_modifier"))
-        }
-    };
+        return successor_move(cx, movement, to)?
+            .ok_or_else(|| step("move-zone", "entry.faceDown.successor"));
+    }
     let what = what.as_ref();
     let you = PlayerExpr::you(cx.context);
-    let own_entry = |attacking| moving::entry(you.clone(), *tapped == Some(true), attacking);
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -150,27 +121,24 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if order.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        let to = moving::arrival(cx, you.clone(), *tapped == Some(true), entry.as_deref())?;
         if let Some(set) = owners_set(cx, who.as_deref(), what, controller.as_ref())? {
-            unmodified()?;
             return Ok(Instruction::Kernel {
-                node: owner_return(cx, set, faced(own_entry(attacking), face)),
+                node: owner_return(cx, set, to),
                 source_block: cx.source_block,
             });
         }
         if let Some(who) = who.as_deref()
             && !matches!(controller, Some(ast::EffectMoveZoneController::You))
-            && let Some(pick) = moving::own_pick(cx, who, what, own_entry(attacking))?
+            && let Some(pick) = moving::own_pick(cx, who, what, to.clone())?
         {
-            unmodified()?;
             return Ok(pick);
         }
         // CR 701.20a, 110.2a: "they put" gives control to the
         // inspected library's owner only if the account names that player.
         if let Some((set, owner)) = referent::inspection(what) {
             let controller = match (who.as_deref(), controller) {
-                (None, None | Some(ast::EffectMoveZoneController::You)) => {
-                    PlayerExpr::you(cx.context)
-                }
+                (None, None | Some(ast::EffectMoveZoneController::You)) => you,
                 (Some(actor), None)
                     if matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var))
                         && referent::player(cx, actor)?.as_ref() == Some(&owner) =>
@@ -179,16 +147,9 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 }
                 _ => return Err(step("move-zone", "battlefield_entry_modifier")),
             };
-            unmodified()?;
             return Ok(cx.act(Verb::Move {
                 what: set,
-                to: Destination::Battlefield {
-                    face: kir::EntryFace::Front,
-                    controller,
-                    tapped: *tapped == Some(true),
-                    counters: vec![],
-                    attacking,
-                },
+                to: moving::under(to, controller),
             }));
         }
         if who.is_some() {
@@ -198,37 +159,29 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if *controller != Some(ast::EffectMoveZoneController::Owner)
             && let Some(set) = crate::operands::chosen_objects(what)
         {
-            unmodified()?;
-            return Ok(cx.act(Verb::Move {
-                what: set,
-                to: own_entry(attacking),
-            }));
+            return Ok(cx.act(Verb::Move { what: set, to }));
         }
         if let Some(set) = card_result::counted_group(cx, what) {
             if controller.is_some() || tapped.is_some() || entry.is_some() {
                 return Err(step("move-zone", "counted_entry_modifier"));
             }
-            return Ok(cx.act(Verb::Move {
-                what: set,
-                to: moving::entry(you, false, None),
-            }));
+            return Ok(cx.act(Verb::Move { what: set, to }));
         }
         if crate::compose::linked_exile::read(what) {
             // CR 603.6c: once the source has left, its leaves trigger returns
             // the cards as their links are released.
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
-                && !(*tapped == Some(true) || attacking.is_some())
+                && tapped.is_none()
+                && entry.is_none()
                 && cx
                     .event
                     .source_object(kir::EventObjectRole::LeftBattlefield)
                 && !cx.event.source_object(kir::EventObjectRole::Died)
             {
-                uncountered()?;
                 return Ok(cx.act(Verb::ReturnFromLinkedExile));
             }
         }
         if let Some(what) = named::live(cx, what)? {
-            uncountered()?;
             let acted = what.kept_id().and_then(|id| named::acted_object(cx, id));
             let controller = match (controller, acted) {
                 // CR 110.2a: the owner of the one object is known already.
@@ -237,40 +190,23 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 }
                 (Some(ast::EffectMoveZoneController::Owner), None) => {
                     return Ok(Instruction::Kernel {
-                        node: owner_return(cx, what, faced(own_entry(attacking), face)),
+                        node: owner_return(cx, what, to),
                         source_block: cx.source_block,
                     });
                 }
-                (None | Some(ast::EffectMoveZoneController::You), _) => PlayerExpr::you(cx.context),
+                (None | Some(ast::EffectMoveZoneController::You), _) => you,
             };
             return Ok(cx.act(Verb::Move {
                 what,
-                to: Destination::Battlefield {
-                    face,
-                    controller,
-                    tapped: *tapped == Some(true),
-                    counters: vec![],
-                    attacking,
-                },
+                to: moving::under(to, controller),
             }));
         }
-        if let Some(instruction) = successor_move(
-            cx,
-            movement,
-            *tapped == Some(true),
-            counters.clone(),
-            attacking,
-            face,
-        )? {
+        if let Some(instruction) = successor_move(cx, movement, to.clone())? {
             return Ok(instruction);
-        }
-        if turned {
-            return Err(step("move-zone", "entry_modifier"));
         }
         if *controller == Some(ast::EffectMoveZoneController::Owner) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        let entry = own_entry(attacking);
         if let Some(set) = graveyard_set(cx, what)? {
             // CR 110.2a: your graveyard's cards, or every graveyard's.
             if !matches!(&set, SetExpr::Matching { zone, .. }
@@ -279,14 +215,9 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             {
                 return Err(operand("set", "graveyard_entry_owner"));
             }
-            unmodified()?;
-            return Ok(cx.act(Verb::Move {
-                what: set,
-                to: entry,
-            }));
+            return Ok(cx.act(Verb::Move { what: set, to }));
         }
-        if let Some(choice) = chosen(cx, what, entry.clone())? {
-            unmodified()?;
+        if let Some(choice) = chosen(cx, what, to.clone())? {
             return Ok(choice);
         }
         // CR 608.2c: "that card" names the card the account resolved it to,
@@ -298,8 +229,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         // card" filter's battle type (`CardTypeName::PERMANENT`) matches no
         // admitted card, so no battle is announced here.
         if let Some(slot) = referent::own_graveyard_card(cx, what)? {
-            unmodified()?;
-            return Ok(Instruction::move_target(slot, entry, cx.source_block));
+            return Ok(Instruction::move_target(slot, to, cx.source_block));
         }
         let slot = graveyard_target(cx, what, false)?;
         if controller.is_none()
@@ -310,17 +240,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         {
             return Err(step("move-zone", "battlefield_entry_controller"));
         }
-        return Ok(Instruction::move_target(
-            slot,
-            Destination::Battlefield {
-                face: kir::EntryFace::Front,
-                controller: PlayerExpr::you(cx.context),
-                tapped: *tapped == Some(true),
-                counters,
-                attacking,
-            },
-            cx.source_block,
-        ));
+        return Ok(Instruction::move_target(slot, to, cx.source_block));
+    }
+    if entry.is_some() {
+        return Err(step("move-zone", "entry_modifier"));
     }
     // CR 400.3, 401.4, 608.2c, 701.20a: inspected cards, or the rest of a
     // choice among a library prefix's inspected cards, go to their owner's
@@ -472,22 +395,12 @@ fn owners_set(
     }
 }
 
-/// CR 712.11: `to` with the face its entrants show.
-fn faced(mut to: Destination, entering: kir::EntryFace) -> Destination {
-    if let Destination::Battlefield { face, .. } = &mut to {
-        *face = entering;
-    }
-    to
-}
-
 /// CR 110.2a, 608.2f: each member of `set` enters under its owner's
 /// control, all in one entry event.
-pub(super) fn owner_return(cx: &StepCx<'_>, set: SetExpr, mut to: Destination) -> kir::Node {
+pub(super) fn owner_return(cx: &StepCx<'_>, set: SetExpr, to: Destination) -> kir::Node {
     let member = cx.vars.bind();
     let object = Ref::BoundVar { id: member.id() };
-    if let Destination::Battlefield { controller, .. } = &mut to {
-        *controller = PlayerExpr::OwnerOf { object };
-    }
+    let to = moving::under(to, PlayerExpr::OwnerOf { object });
     kir::Node::ForEach {
         var: member.id(),
         over: kir::Domain::Objects { set },
@@ -563,11 +476,7 @@ pub(super) fn chosen(
     let Some(cards) = chosen_cards(what, &Owner::Your)? else {
         return Ok(None);
     };
-    let ChosenCards {
-        from,
-        up_to,
-        ..
-    } = cards;
+    let ChosenCards { from, up_to, .. } = cards;
     if to.orders() {
         if up_to && cards.count > 1 {
             return Err(operand("chosen_cards", "library_order"));
@@ -581,64 +490,6 @@ pub(super) fn chosen(
         cards,
         to,
     )))
-}
-
-/// CR 122.6, 614.1c, 712.11: the counters a battlefield move gives its
-/// entrant and the face it enters with.
-/// CR 508.4: the controller chooses freely unless the effect names a defender.
-pub(super) fn entry_modifiers(
-    cx: &mut StepCx<'_>,
-    entry: Option<&ast::BattlefieldEntryModifiers>,
-) -> Result<
-    (
-        Vec<kir::EntryCounter>,
-        Option<kir::AttackEntry>,
-        kir::EntryFace,
-    ),
-    Failure,
-> {
-    let Some(entry) = entry else {
-        return Ok((vec![], None, kir::EntryFace::Front));
-    };
-    let ast::BattlefieldEntryModifiers {
-        counters,
-        attacking,
-        blocking: None,
-        attached_to: None,
-        face: face @ (None | Some(ast::BattlefieldEntryModifiersFace::Transformed)),
-        face_down: None,
-    } = entry
-    else {
-        return Err(step("move-zone", "entry_modifier"));
-    };
-    let face = match face {
-        Some(_) => kir::EntryFace::Transformed,
-        None => kir::EntryFace::Front,
-    };
-    let attacking = match attacking.as_deref() {
-        None => None,
-        Some(ast::BattlefieldEntryModifiersAttacking::Choice(_)) => {
-            Some(kir::AttackEntry::Chosen { player: None })
-        }
-        Some(ast::BattlefieldEntryModifiersAttacking::Defender(named)) => {
-            let unsupported = || step("move-zone", "entry_attacking_defender");
-            let ast::AmountCounterCountOn::PlayerRef(who) = named.defender.as_ref() else {
-                return Err(unsupported());
-            };
-            Some(
-                combat::entry_defender(cx, who, named.or_planeswalker_they_control.is_some())
-                    .ok_or_else(unsupported)?,
-            )
-        }
-    };
-    let counters = match counters {
-        None if attacking.is_some() || face == kir::EntryFace::Transformed => {
-            return Ok((vec![], attacking, face));
-        }
-        Some(counters) if !counters.is_empty() => counters,
-        _ => return Err(step("move-zone", "entry_modifier")),
-    };
-    Ok((fixed_entry_counters(counters)?, attacking, face))
 }
 
 /// CR 122.6: a stated number of counters each. `additional` reads the same:
@@ -668,25 +519,13 @@ pub(crate) fn fixed_entry_counters(
 fn successor_move(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
-    tapped: bool,
-    counters: Vec<kir::EntryCounter>,
-    attacking: Option<kir::AttackEntry>,
-    face: kir::EntryFace,
+    mut to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
-    let mut to = Destination::Battlefield {
-        face,
-        controller: PlayerExpr::you(cx.context),
-        tapped,
-        counters,
-        attacking,
-    };
     let Some(object) = referent::successor(cx, &movement.what, &to)? else {
         return Ok(None);
     };
-    if let Destination::Battlefield { controller, .. } = &mut to
-        && movement.controller == Some(ast::EffectMoveZoneController::Owner)
-    {
-        *controller = PlayerExpr::OwnerOf { object };
+    if movement.controller == Some(ast::EffectMoveZoneController::Owner) {
+        to = moving::under(to, PlayerExpr::OwnerOf { object });
     }
     Ok(Some(cx.act(Verb::Move {
         what: SetExpr::One { object },

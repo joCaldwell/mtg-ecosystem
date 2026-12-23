@@ -275,35 +275,79 @@ pub(super) fn shuffled(cx: &StepCx<'_>, what: &SetExpr) -> Option<Destination> {
     Some(Destination::shuffled_into(whose))
 }
 
-/// CR 110.2a, 508.4: how cards enter the battlefield under `controller`.
-pub(super) fn entry(
-    controller: PlayerExpr,
-    tapped: bool,
-    attacking: Option<kir::AttackEntry>,
-) -> Destination {
-    Destination::Battlefield {
-        face: kir::EntryFace::Front,
-        controller,
-        tapped,
-        counters: vec![],
-        attacking,
+/// CR 110.2a: how cards enter the battlefield under `controller`.
+pub(super) fn entry(controller: PlayerExpr, enters_tapped: bool) -> Destination {
+    let mut to = Destination::battlefield(controller);
+    if let Destination::Battlefield { tapped, .. } = &mut to {
+        *tapped = enters_tapped;
     }
+    to
 }
 
-/// CR 122.6, 508.4, 712.11: the printed entry modifiers, over [`entry`].
+/// [`entry`] under another player's control.
+pub(super) fn under(mut to: Destination, player: PlayerExpr) -> Destination {
+    if let Destination::Battlefield { controller, .. } = &mut to {
+        *controller = player;
+    }
+    to
+}
+
+/// CR 122.6, 303.4i, 508.4, 712.11: the printed entry modifiers, over
+/// [`entry`]: its counters, face and host, and what it enters attacking (its
+/// controller's free choice unless the effect names a defender).
 pub(super) fn arrival(
     cx: &mut StepCx<'_>,
     controller: PlayerExpr,
     tapped: bool,
     modifiers: Option<&ast::BattlefieldEntryModifiers>,
 ) -> Result<Destination, Failure> {
-    let (counters, attacking, face) = move_zone::entry_modifiers(cx, modifiers)?;
-    Ok(Destination::Battlefield {
-        face,
-        controller,
-        tapped,
+    let Some(modifiers) = modifiers else {
+        return Ok(entry(controller, tapped));
+    };
+    let ast::BattlefieldEntryModifiers {
         counters,
         attacking,
+        blocking: None,
+        attached_to,
+        face: face @ (None | Some(ast::BattlefieldEntryModifiersFace::Transformed)),
+        face_down: None,
+    } = modifiers
+    else {
+        return Err(step("move-zone", "entry_modifier"));
+    };
+    let attacking = match attacking.as_deref() {
+        None => None,
+        Some(ast::BattlefieldEntryModifiersAttacking::Choice(_)) => {
+            Some(kir::AttackEntry::Chosen { player: None })
+        }
+        Some(ast::BattlefieldEntryModifiersAttacking::Defender(named)) => {
+            let unsupported = || step("move-zone", "entry_attacking_defender");
+            let ast::AmountCounterCountOn::PlayerRef(who) = named.defender.as_ref() else {
+                return Err(unsupported());
+            };
+            Some(
+                combat::entry_defender(cx, who, named.or_planeswalker_they_control.is_some())
+                    .ok_or_else(unsupported)?,
+            )
+        }
+    };
+    Ok(Destination::Battlefield {
+        controller,
+        tapped,
+        counters: move_zone::fixed_entry_counters(counters.as_deref().unwrap_or_default())?,
+        attacking,
+        face: match face {
+            Some(_) => kir::EntryFace::Transformed,
+            None => kir::EntryFace::Front,
+        },
+        attached: match attached_to.as_deref() {
+            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {
+                Some(attach::entry_host(cx, host)?)
+            }
+            Some(_) => return Err(step("move-zone", "entry_player_host")),
+            None => None,
+        },
+        changes: vec![],
     })
 }
 

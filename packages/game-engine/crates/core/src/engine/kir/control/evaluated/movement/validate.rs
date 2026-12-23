@@ -8,11 +8,10 @@ use super::super::super::{Binding, Stage, Task};
 use super::super::StepProgress;
 use super::library::{next_library_order, validate_library_orders};
 use super::origins::{
-    entering_face, linked_members, move_controller, owner_return, reads_filter, taken_past,
+    entry_terms, linked_members, move_controller, owner_return, reads_filter, taken_past,
 };
 use crate::engine::{
-    AttachmentHost, Candidate, Decision, ObjectId, PlayerId, Rules, RulesTxn,
-    faces::{self, EnteringFace},
+    AttachmentHost, Candidate, Decision, ObjectId, PlayerId, Rules, RulesTxn, faces,
     kir::EntryQuestion,
 };
 
@@ -70,13 +69,10 @@ pub(super) fn entry_question(
     let paid: Vec<_> = paid.iter().filter(|(o, _)| enters(o)).copied().collect();
     let revealed: Vec<_> = (revealed.iter().filter(|(o, _)| enters(o)).copied()).collect();
     let (node, _) = txn.node_at(task)?;
-    let (owners, entering) = match node.verb() {
-        Some(Verb::Move { what, to }) => {
-            (owner_return(txn, task, what)?.is_some(), entering_face(to))
-        }
-        _ => (false, EnteringFace::Front),
+    let Some(Verb::Move { what, to }) = node.verb() else {
+        return Err("entry question outside a move".into());
     };
-    if !owners {
+    if owner_return(txn, task, what)?.is_none() {
         if !txn.is_live(mover) {
             return Ok(None);
         }
@@ -87,11 +83,11 @@ pub(super) fn entry_question(
                 &hosts,
                 &paid,
                 &revealed,
-                Some(mover),
-                entering,
+                &entry_terms(txn, task, to, Some(mover))?,
             )?
             .map(|question| (mover, question)));
     }
+    let terms = entry_terms(txn, task, to, None)?;
     let mut asked = None;
     for owner in txn.apnap_seats().collect::<Vec<_>>() {
         let owns = |object: &ObjectId| txn.state.rules.cards[&object.card].owner == owner;
@@ -106,7 +102,7 @@ pub(super) fn entry_question(
             continue;
         }
         asked = txn
-            .next_entry_question(owner, &found, &hosts, &paid, &revealed, None, entering)?
+            .next_entry_question(owner, &found, &hosts, &paid, &revealed, &terms)?
             .map(|question| (owner, question));
     }
     Ok(asked)
@@ -173,8 +169,12 @@ fn move_performable(
     ) {
         return Ok(!objects.is_empty());
     }
+    let terms = entry_terms(txn, task, to, Some(player))?;
+    if terms.onto.is_some() {
+        return Ok(!txn.search_entrants(&objects, &[], &terms)?.is_empty());
+    }
     for object in objects {
-        if let Some(entrant) = faces::entrant(txn, object, entering_face(to))?
+        if let Some(entrant) = faces::entrant(txn, object, terms.face)?
             && txn
                 .entry_hosts(entrant, Some(player))?
                 .is_none_or(|hosts| !hosts.is_empty())
@@ -310,8 +310,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                     hosts,
                     paid,
                     revealed,
-                    Some(*controller),
-                    entering_face(to),
+                    &entry_terms(txn, task, to, Some(*controller))?,
                 )?;
             }
         }

@@ -322,7 +322,7 @@ fn lower_at(
     match s {
         ast::Effect::MoveZone(movement) => {
             if let Some((pool, filter)) = revealed_group(cx, &movement.what)? {
-                reads_only(s, &["what", "to", "order", "tapped", "controller"])?;
+                reads_only(s, &["what", "to", "order", "tapped", "controller", "entry"])?;
                 let to = destination(cx, movement)?;
                 let left = except(pool, &crate::references::prefix_picks())?;
                 // A card that may stay behind is not one of the rest, so
@@ -359,7 +359,7 @@ fn lower_at(
             if movement.optional.is_some()
                 && let Some((pool, slots)) = slots(cx, &movement.what)?
             {
-                reads_only(s, &["what", "to", "optional"])?;
+                reads_only(s, &["what", "to", "optional", "entry"])?;
                 let to = destination(cx, movement)?;
                 // Each pick leaves out only the one before it.
                 if !leaves_library(&to) {
@@ -390,7 +390,15 @@ fn lower_at(
             };
             reads_only(
                 s,
-                &["what", "to", "optional", "order", "tapped", "controller"],
+                &[
+                    "what",
+                    "to",
+                    "optional",
+                    "order",
+                    "tapped",
+                    "controller",
+                    "entry",
+                ],
             )?;
             let to = destination(cx, movement)?;
             let chosen = cx.vars.bind().hold();
@@ -546,7 +554,10 @@ fn picked(
 
 /// Where a selecting move puts the chosen cards: onto the battlefield
 /// under your control (CR 110.2a), or one of your own zones.
-fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destination, Failure> {
+fn destination(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+) -> Result<Destination, Failure> {
     let ast::EffectMoveZone {
         tapped,
         controller,
@@ -565,11 +576,8 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
         {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        return Ok(moving::entry(
-            PlayerExpr::you(cx.context),
-            *tapped == Some(true),
-            None,
-        ));
+        let you = PlayerExpr::you(cx.context);
+        return moving::arrival(cx, you, *tapped == Some(true), movement.entry.as_deref());
     }
     if tapped.is_some() {
         return Err(step("move-zone", "entry_modifier"));
@@ -607,10 +615,12 @@ pub(super) fn inspected_destination(
         _ if to.zone == ast::Zone::Library && to.position.is_some() && !own => {
             Err(reject("library_owner"))
         }
-        Some(to @ Destination::Library {
-            at: kir::LibraryPlace::Top | kir::LibraryPlace::Bottom,
-            ..
-        }) if library => Ok(to),
+        Some(
+            to @ Destination::Library {
+                at: kir::LibraryPlace::Top | kir::LibraryPlace::Bottom,
+                ..
+            },
+        ) if library => Ok(to),
         _ => rejected("inspected_zone"),
     }
 }
@@ -667,7 +677,7 @@ pub(super) fn shuffle_rest(
 pub(super) fn earlier_cards(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    to: impl FnOnce(&StepCx<'_>, bool) -> Result<Destination, Failure>,
+    to: impl FnOnce(&mut StepCx<'_>, bool) -> Result<Destination, Failure>,
 ) -> Result<Option<Instruction>, Failure> {
     let ast::ObjectRef::Filter(selected) = what else {
         return Ok(None);
@@ -724,7 +734,6 @@ pub(super) fn earlier_move(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Option<Instruction>, Failure> {
-    let modifiers = super::move_zone::entry_modifiers(cx, movement.entry.as_deref());
     earlier_cards(cx, &movement.what, |cx, yours| {
         let ast::EffectMoveZone {
             // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
@@ -752,28 +761,6 @@ pub(super) fn earlier_move(
         if !hand && to.zone != ast::Zone::Battlefield {
             return Err(step("move-zone", "milled_destination"));
         }
-        // CR 122.6, 508.4: the counters the chosen card enters with, and
-        // whether it enters attacking.
-        let (entered, attacks, face) = modifiers?;
-        // CR 712.11: a text says "transformed" of its own card.
-        if face != kir::EntryFace::Front {
-            return Err(step("move-zone", "entry_modifier"));
-        }
-        match destination(cx, movement)? {
-            Destination::Battlefield {
-                face,
-                controller,
-                tapped,
-                ..
-            } => Ok(Destination::Battlefield {
-                face,
-                controller,
-                tapped,
-                counters: entered,
-                attacking: attacks,
-            }),
-            to if entered.is_empty() && attacks.is_none() => Ok(to),
-            _ => Err(step("move-zone", "entry_modifier")),
-        }
+        destination(cx, movement)
     })
 }

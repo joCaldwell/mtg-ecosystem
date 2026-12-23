@@ -97,6 +97,7 @@ impl Walk<'_, '_> {
                     } => Some(of.clone()),
                     _ => None,
                 },
+                creature: matches!(from, SetExpr::Matching { filter, .. } if filter.only_creatures()),
             });
         }
         let binding_attachment = attachment.is_some();

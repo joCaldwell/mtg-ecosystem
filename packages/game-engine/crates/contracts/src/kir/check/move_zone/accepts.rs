@@ -24,7 +24,6 @@ enum Place {
     Shuffled,
     Battlefield,
     /// CR 611.2e: with changes to what enters.
-    Changed,
     SearchSplit,
 }
 
@@ -47,13 +46,7 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         (
             &[Spell],
             &[Stack],
-            &[&[
-                P::ExileUntil,
-                P::Hand,
-                P::Graveyard,
-                P::Battlefield,
-                P::Changed,
-            ]],
+            &[&[P::ExileUntil, P::Hand, P::Graveyard, P::Battlefield]],
         ),
         (
             &[Spell],
@@ -68,7 +61,7 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         (
             &[Source],
             &[Graveyard, Hand],
-            &[EXILES, &[P::Graveyard, P::BottomRandom, P::Changed]],
+            &[EXILES, &[P::Graveyard, P::BottomRandom]],
         ),
         (
             &[Source],
@@ -81,7 +74,6 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
                     P::BottomRandom,
                     P::Shuffled,
                     P::Battlefield,
-                    P::Changed,
                 ],
             ],
         ),
@@ -99,7 +91,7 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
                 ],
             ],
         ),
-        (&[Source], &[Stack], &[&[P::Battlefield, P::Changed]]),
+        (&[Source], &[Stack], &[&[P::Battlefield]]),
         (
             &[Host],
             &[Battlefield],
@@ -108,7 +100,7 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         (
             &[AuraCard],
             &[Graveyard],
-            &[EXILES, LIBRARY, &[P::Graveyard, P::Changed]],
+            &[EXILES, LIBRARY, &[P::Graveyard]],
         ),
         (&[Became], &[Public], &[&[P::ExileUntil, P::BottomRandom]]),
         (
@@ -133,77 +125,47 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
             &[&[P::ExileUntil, P::Graveyard, P::Nth, P::BottomRandom]],
         ),
         (&[Targets], &[Battlefield], &[&[P::Graveyard]]),
-        (
-            &[Targets],
-            &[Graveyard],
-            &[&[P::Graveyard, P::Changed]],
-        ),
+        (&[Targets], &[Graveyard], &[&[P::Graveyard]]),
         (
             &[Taken, Earlier],
             &[Battlefield, Public],
-            &[&[P::ExileUntil, P::Changed]],
+            &[&[P::ExileUntil]],
         ),
         (
             &[Taken],
             &[Unproven],
-            &[&[P::ExileUntil, P::Graveyard, P::Changed], LIBRARY],
+            &[&[P::ExileUntil, P::Graveyard], LIBRARY],
         ),
         (&[Earlier], &[Battlefield], &[&[P::BottomRandom]]),
         (
             &[Member],
             &[Public],
-            &[EXILES, LIBRARY, &[P::Hand, P::Graveyard, P::Changed]],
+            &[EXILES, LIBRARY, &[P::Hand, P::Graveyard]],
         ),
-        (
-            &[Pick],
-            &[Public],
-            &[&[P::ExileUntil, P::Graveyard, P::Changed]],
-        ),
+        (&[Pick], &[Public], &[&[P::ExileUntil, P::Graveyard]]),
         (
             &[Pick],
             &[Unproven],
-            &[&[P::ExileUntil, P::Graveyard, P::Changed], LIBRARY],
+            &[&[P::ExileUntil, P::Graveyard], LIBRARY],
         ),
         (
             &[Pick],
             &[Hand],
-            &[&[
-                P::ExileUntil,
-                P::Hand,
-                P::Graveyard,
-                P::BottomRandom,
-                P::Changed,
-            ]],
+            &[&[P::ExileUntil, P::Hand, P::Graveyard, P::BottomRandom]],
         ),
-        (
-            &[Shown],
-            &[Hidden, Hand],
-            &[&[P::ExileUntil, P::Changed]],
-        ),
-        (
-            &[Filter],
-            &[Battlefield],
-            &[&[P::ExileUntil, P::Graveyard]],
-        ),
-        (
-            &[Filter],
-            &[Graveyard],
-            &[&[P::ExileUntil, P::Graveyard, P::Changed]],
-        ),
+        (&[Shown], &[Hidden, Hand], &[&[P::ExileUntil]]),
+        (&[Filter], &[Battlefield], &[&[P::ExileUntil, P::Graveyard]]),
+        (&[Filter], &[Graveyard], &[&[P::ExileUntil, P::Graveyard]]),
         (
             &[Filter],
             &[Hand],
             &[&[P::ExileUntil, P::Hand, P::Graveyard]],
         ),
-        (&[Filter], &[Hand], &[&[P::Battlefield, P::Changed]]),
+        (&[Filter], &[Hand], &[&[P::Battlefield]]),
         (
             &[Filter],
             &[Hidden, Exile, Stack, Unproven],
-            &[
-                EXILES,
-                LIBRARY,
-                &[P::Hand, P::Graveyard, P::Battlefield, P::Changed],
-            ],
+            &[EXILES, LIBRARY, &[P::Hand, P::Graveyard, P::Battlefield]],
         ),
     ]
 };
@@ -219,7 +181,9 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
         (Named::Filter, At::Graveyard | At::Hand, P::Exile | P::Shuffled) => {
             from.whose == Whose::Unsaid
         }
-        (Named::Targets, At::Graveyard, P::Battlefield) => !from.creature,
+        (Named::Targets, At::Graveyard, P::Battlefield) => {
+            !from.creature && from.whose != Whose::You
+        }
         _ => false,
     };
     // CR 701.24c: nothing names every owner of several earlier cards.
@@ -258,7 +222,6 @@ impl Walk<'_, '_> {
                 LibraryPlace::Shuffled { .. } => Place::Shuffled,
             },
             Destination::Battlefield { .. } => Place::Battlefield,
-            Destination::BattlefieldWithEffects { .. } => Place::Changed,
             Destination::OneTappedRestOwnerHand => Place::SearchSplit,
         }
     }
@@ -334,8 +297,12 @@ impl Walk<'_, '_> {
             names(&|player| matches!(player, PlayerExpr::OwnerOf { object: of } if of == object))
         };
         let covered = match what {
-            SetExpr::One { object } => owns(object) || from.whose == Whose::You
-                && from.at == At::Graveyard && names(&PlayerExpr::is_you),
+            SetExpr::One { object } => {
+                owns(object)
+                    || from.whose == Whose::You
+                        && from.at == At::Graveyard
+                        && names(&PlayerExpr::is_you)
+            }
             SetExpr::Targets { slots } => {
                 from.whose == Whose::You && from.at == At::Graveyard && names(&PlayerExpr::is_you)
                     || slots.iter().all(|slot| owns(&Ref::Target { slot: *slot }))
@@ -412,8 +379,28 @@ impl Walk<'_, '_> {
                 _ => unaudited("face-down exile"),
             };
         }
-        if let Destination::Battlefield { attacking, .. } = to {
+        if let Destination::Battlefield {
+            attacking,
+            attached,
+            changes,
+            face,
+            ..
+        } = to
+        {
             self.audit_attack_entry(attacking.as_ref())?;
+            if let Some(host) = attached {
+                self.named_host(host)?;
+                if !face.is_front() {
+                    return unaudited("attached entry face");
+                }
+            }
+            // CR 611.2e: a stated power and toughness needs a creature card.
+            // What a permanent became is the card the text describes.
+            if !changes.is_empty()
+                && !from.is_some_and(|from| from.creature || from.named == Named::Became)
+            {
+                return unaudited("entry characteristics on this move");
+            }
         }
         // CR 701.40a: a member with no listing must belong to the
         // manifesting player's audited prefix.
@@ -441,9 +428,8 @@ impl Walk<'_, '_> {
                 _ => unaudited("face-down entry"),
             };
         }
-        // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
-        // or a dies trigger's returned card. CR 702.62a: a spell exiles
-        // itself with counters on it. So do cards a player chose.
+        // CR 122.6, 614.1c: counters ride any entry. CR 702.62a: a spell
+        // exiles itself with counters on it, as a printed target is exiled.
         let counters = to.entry_counters();
         if counters.is_empty() {
             return Ok(());
@@ -453,8 +439,7 @@ impl Walk<'_, '_> {
         if !from.is_some_and(|from| match from.named {
             Named::Target | Named::Targets | Named::Became => true,
             Named::Spell => exiled,
-            Named::Pick => entered && from.at != At::Unproven,
-            _ => false,
+            _ => entered && from.at != At::Unproven,
         }) {
             return unaudited("entry counters on this move");
         }
@@ -466,6 +451,18 @@ impl Walk<'_, '_> {
             Self::fixed_at_least(&entry.amount, 1, "entry counter amount")?;
         }
         Ok(())
+    }
+
+    /// CR 301.5e, 303.4i: the host an entry names is one permanent, possibly
+    /// gone when the cards enter.
+    fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
+        let host = self.origin(host)?;
+        let one = host.one && (host.at == At::Battlefield || named_alive(host.named));
+        match host.refusal {
+            Some(refusal) => Err(refusal),
+            None if one => Ok(()),
+            None => unaudited("entry host"),
+        }
     }
 
     /// What the rules allow of the pair, whether or not anything executes it.
@@ -559,7 +556,7 @@ impl Walk<'_, '_> {
             Place::Top | Place::Bottom | Place::Nth | Place::BottomRandom => {
                 from.at != At::StackOrBattlefield && from.at != At::Unproven
             }
-            Place::Battlefield | Place::Changed => {
+            Place::Battlefield => {
                 self.enters_under(to, from)
                     && (from.named != Named::Filter || from.at != At::Battlefield)
             }
@@ -572,8 +569,7 @@ impl Walk<'_, '_> {
     /// words name, from somewhere they can enter from.
     fn enters_under(&self, to: &Destination, from: &Origin<'_>) -> bool {
         let controller = match to {
-            Destination::Battlefield { controller, .. }
-            | Destination::BattlefieldWithEffects { controller, .. } => controller,
+            Destination::Battlefield { controller, .. } => controller,
             _ => return false,
         };
         let you = controller.is_you();
@@ -597,17 +593,7 @@ impl Walk<'_, '_> {
             // CR 110.2a, 603.7c: under the owner of that same object;
             // `owner_return` audited its set.
             Named::Member => owner,
-            // CR 611.2e: the printed creature restriction is checked at both
-            // target boundaries. The changes apply only to its successor.
-            Named::Target => {
-                you && from.at == At::Graveyard
-                    && match to {
-                        Destination::BattlefieldWithEffects { changes, .. } => {
-                            !changes.is_empty() && from.creature
-                        }
-                        _ => true,
-                    }
-            }
+            Named::Target => you && from.at == At::Graveyard,
             // CR 110.2a, 400.7e, 603.7c: the card a death left.
             Named::Taken
                 if you

@@ -145,6 +145,8 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
                     counters,
                     attacking: None,
                     face: kir::EntryFace::Front,
+                    attached: None,
+                    changes: _,
                 } if counters.is_empty() && controller == group => *controller = acting.clone(),
                 kir::Destination::OwnerHand | kir::Destination::OwnerGraveyard => {}
                 _ => return false,

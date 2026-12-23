@@ -181,12 +181,7 @@ impl Walk<'_, '_> {
     /// leaves one library a card smaller.
     /// Any other uncapped repeat rejects as `repeat:unbounded`.
     fn repeat_terminates(nodes: &[Node], again: &Cond) -> Result<(), KirError> {
-        let library = |to: &Destination| {
-            matches!(
-                to,
-                Destination::Library { .. }
-            )
-        };
+        let library = |to: &Destination| matches!(to, Destination::Library { .. });
         let takes_top = matches!(
             nodes.first().and_then(Node::verb),
             Some(Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. })
@@ -324,6 +319,7 @@ impl Walk<'_, '_> {
                 hand: false,
                 taker: None,
                 owner: None,
+                creature: false,
             });
         }
         let result = self.nested_with(body, true, false);

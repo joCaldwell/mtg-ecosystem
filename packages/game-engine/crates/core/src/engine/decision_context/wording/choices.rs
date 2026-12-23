@@ -10,7 +10,8 @@ use crate::engine::{
     Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, LibraryPlace, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, LibraryPlace, Node, PlayerExpr, Pred, Ref, SetExpr,
+    Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -78,7 +79,7 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         OwnerGraveyard => "Put into the graveyard",
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
-        Battlefield { .. } | BattlefieldWithEffects { .. } => "Put into play",
+        Battlefield { .. } => "Put into play",
         ExileLinkedToSource { face_down: true } => "Exile face down",
         Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
     }
@@ -269,15 +270,18 @@ pub(super) fn pick_route<'a, S: Space>(
             counters,
             attacking,
             face,
+            attached: None,
+            changes,
             ..
         } => {
-            counters.is_empty()
+            changes.is_empty()
+                && counters.is_empty()
                 && attacking.is_none()
                 && face.is_front()
                 && chooser.is_none_or(|p| p == controller)
         }
+        Battlefield { .. } => false,
         Library { at, .. } => !matches!(at, LibraryPlace::Nth { .. }),
-        BattlefieldWithEffects { .. } => false,
     };
     whole.then_some(PickRoute::To(to))
 }

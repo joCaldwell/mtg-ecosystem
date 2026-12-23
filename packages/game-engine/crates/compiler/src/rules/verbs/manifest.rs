@@ -25,6 +25,8 @@ fn face_down(controller: PlayerExpr, ward: bool) -> Destination {
             listing: None,
             ward,
         }),
+        attached: None,
+        changes: vec![],
     }
 }
 

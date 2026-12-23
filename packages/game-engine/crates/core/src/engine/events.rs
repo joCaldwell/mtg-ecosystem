@@ -731,6 +731,8 @@ pub(super) struct EntryOverride<'a> {
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
     pub(super) face: faces::EnteringFace,
+    /// CR 611.2e: the changes of the move being performed apply to it.
+    pub(super) changed: bool,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
     /// CR 702.103b: it enters as a bestowed Aura.
@@ -804,9 +806,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        /// Source block of a checked CR 611.2e Move on the current task,
-        /// which moves every entrant of this batch.
-        entry_effect: Option<u32>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -816,13 +815,6 @@ impl<'a> BatchAuthority<'a> {
                 resolving_spell: Some((source, stack)),
                 ..
             } if source == entrant => Some(stack),
-            _ => None,
-        }
-    }
-
-    fn entry_effect(self) -> Option<u32> {
-        match self {
-            Self::BattlefieldEntry { entry_effect, .. } => entry_effect,
             _ => None,
         }
     }

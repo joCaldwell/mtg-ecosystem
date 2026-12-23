@@ -69,6 +69,7 @@ impl Walk<'_, '_> {
                 hand: false,
                 taker: Some(player.clone()),
                 owner: Some(owner.clone()),
+                creature: false,
             });
         }
         // CR 705.1, 706.1: one flip or roll performs its body once.

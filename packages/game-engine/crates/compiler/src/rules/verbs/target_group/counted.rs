@@ -280,9 +280,7 @@ pub(super) fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instructi
         }),
         Verb::Move {
             to:
-                to @ (Destination::Exile { .. }
-                | Destination::OwnerHand
-                | Destination::Library { .. }),
+                to @ (Destination::Exile { .. } | Destination::OwnerHand | Destination::Library { .. }),
             ..
         } => Some(Verb::Move {
             what: what(),

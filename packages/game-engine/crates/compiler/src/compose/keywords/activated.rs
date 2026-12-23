@@ -282,6 +282,8 @@ pub(in crate::compose) fn ninjutsu(
                         side: None,
                     },
                 }),
+                attached: None,
+                changes: vec![],
             },
         },
         block,
