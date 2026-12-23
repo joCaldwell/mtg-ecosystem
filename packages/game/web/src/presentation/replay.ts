@@ -33,7 +33,8 @@ export class Recording {
       this.trimmed = true;
       this.weight -= cost(removed);
       this.checkpoints.delete(removed.cursor);
-      if (removed.observation.decision) this.choices.delete(removed.observation.decision.token);
+      const token = removed.observation.decision?.token;
+      if (token !== undefined && token !== this.steps[0]!.observation.decision?.token) this.choices.delete(token);
     }
   }
 

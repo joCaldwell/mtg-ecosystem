@@ -337,6 +337,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   const display = {
+    stops, onStopsChange: (next) => { setStops(next); saveStops(account, next); },
     manaWarning, onManaWarningChange: (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
     moveSound, onMoveSoundChange: (on: boolean) => { setMoveSound(on); saveMoveSound(account, on); },
     effectsAuto, onEffectsAutoChange: (on: boolean) => { setEffectsAuto(on); saveEffectsPanel(account, on); },
@@ -356,7 +357,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     const exit = { label: 'Back to recap', go: openRecap };
     return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
       <ReplayTable {...display} model={historical} view={observation.view} forecast={observation.combat_forecast}
-        log={panel} printed={printed} stops={stops} onStopsChange={setStops}
+        log={panel} printed={printed}
         recording={recording} index={position} seek={seek} exit={openRecap} />
     </div></GameSurface></TableMinWidth>;
   }
@@ -368,7 +369,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { recording?.mark(intent.context.token); void session.submitIntent(intent); }}
-        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
