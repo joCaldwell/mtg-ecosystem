@@ -201,7 +201,8 @@ fn installed_rule_kinds(
                     .collect(),
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. },
-                } => {
+                }
+                | SetExpr::Past { .. } => {
                     let task = task.ok_or("missing acted objects")?;
                     match txn.evaluated_objects(task, affects)? {
                         mtg_contracts::kir::Resolved::Present(objects) => objects,

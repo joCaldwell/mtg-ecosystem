@@ -542,11 +542,9 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     S::Target { target },
                                 ) => {
                                     e.target_handles.len() == 4
-                                        && NamedStep::find(program, e.origin.cursor, *id)
-                                            .and_then(NamedStep::producer)
-                                            .is_some_and(|(_, step)| {
-                                                created_by_step(txn, e, &step, *target)
-                                            })
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                        && acted_on_by_step(txn, e, program, *id, &[*target])
+                                        && !restricted_twice(txn, e)
                                 }
                                 // CR 608.2c-d, 611.2c: one member of a choice's
                                 // pool; the instruction restricts each once.
