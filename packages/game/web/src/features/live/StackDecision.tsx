@@ -101,7 +101,10 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).entries.map((pile) => [`order:${pile[0]}`, pile]) : []);
   const stageCard = (id: string): PlayCard => {
     const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
-    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike } } : card;
+    if (!pile || pile.length < 2) return card;
+    // No one trigger's number stands for the pile.
+    const option = ordering!.options.find((o) => o.index === pile[0])!, text = option.detail || unnumbered(option);
+    return { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike, text }, onStack: { ...card.onStack!, lines: [text] } };
   };
   // Every candidate a stack object, or a replacement's source on the table;
   // open until a single pick is made.
