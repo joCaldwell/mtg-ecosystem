@@ -3,6 +3,8 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 /** The bottom bar's one motion (play-table.md, decision bar): short, eased, no bounce. */
 export const FLOW_MS = 200;
 export const FLOW_EASE = 'cubic-bezier(.2, 0, 0, 1)';
+/** A waiting status whose words get longer: they change often, and are cut until it has grown. */
+const WAIT_MS = 80;
 /** How far a control that comes or goes slides while it fades. */
 const SLIDE = 6;
 /** The controls that move on their own: the frame's children, or a zone's. */
@@ -127,7 +129,8 @@ function flow(box: HTMLElement, frame: HTMLElement, was: Before) {
     // Centred even past the box's edges, as the frame may be wider mid-motion.
     box.dataset['flowing'] = '';
     const size = box.animate([{ width: `${was.box.width - dw}px`, height: `${was.box.height - dh}px` },
-      { width: `${now.width - dw}px`, height: `${now.height - dh}px` }], options);
+      { width: `${now.width - dw}px`, height: `${now.height - dh}px` }],
+    box.hasAttribute('data-busy') && now.width > was.box.width ? { ...options, duration: WAIT_MS } : options);
     sizing.set(box, size);
     size.finished.then(() => { if (sizing.get(box) === size) release(box, frame); }, () => {});
   }

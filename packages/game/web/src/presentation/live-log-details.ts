@@ -19,6 +19,8 @@ export interface OpenResolution extends Resolving {
   readonly before: View;
   /** The lines logged since, flat until it ends. */
   readonly keys: readonly string[];
+  /** Those logged since that it did not cause, such as cards turned by a night it made (CR 702.145c): they read after it. */
+  readonly apart: readonly string[];
   /** No event for it yet, and none missed. */
   readonly silent: boolean;
 }
@@ -54,7 +56,7 @@ export function fileLines(entries: readonly LogEntry[], open: OpenResolution | n
     const key: Under | null = ending(p) ? `r:${p.departs!}` : p.pushes !== undefined ? `c:${p.pushes}` : declares(p) ? causes[p.at!]! : null;
     if (key && !heads.has(key)) { heads.set(key, p); heading.set(p, key); }
   }
-  const kids = new Map<Under, Placed[]>(), rows: (Placed | Under)[] = [], paused: LogEntry[] = [];
+  const kids = new Map<Under, Placed[]>(), rows: (Placed | Under)[] = [], paused: LogEntry[] = [], apart = new Map<Span, Placed[]>();
   for (const p of placed) {
     const key = p.flat || declares(p) ? null : p.at === undefined ? sole : causes[Math.ceil(p.at)] ?? null;
     const combat = key?.startsWith('d');
@@ -64,6 +66,10 @@ export function fileLines(entries: readonly LogEntry[], open: OpenResolution | n
       continue;
     }
     if (pausing && key === `r:${pausing.open.handle}`) paused.push(p.entry);
+    // What came while it resolved but not from it waits for its line.
+    const around = key || p.flat || p.at === undefined || heading.has(p) ? undefined : spans.find((s) => p.at! > s.from && (s.to === null || p.at! < s.to));
+    if (around) apart.set(around, [...apart.get(around) ?? [], p]);
+    if (around && heads.has(`r:${around.open.handle}`)) continue;
     rows.push(p);
   }
   const line = (p: Placed): LogEntry => {
@@ -71,20 +77,25 @@ export function fileLines(entries: readonly LogEntry[], open: OpenResolution | n
     if (span) return resolved(p.entry, [...entries.filter((e) => span.open.keys.includes(e.key)), ...caused].flatMap(flat), span, step);
     return caused.length ? paid(p.entry, caused, view) : p.entry;
   };
-  const moved = new Set(spans.flatMap((s) => (s.to !== null && heads.has(`r:${s.open.handle}`) ? s.open.keys : [])));
+  const moved = new Set(spans.flatMap((s) => (s.to !== null && heads.has(`r:${s.open.handle}`) ? [...s.open.keys, ...s.open.apart] : [])));
   const added: LogEntry[] = [];
   let run: LogEntry[] = [];
   const flush = () => { added.push(...run.reduce(alike, [])); run = []; };
   for (const row of rows) {
     if (typeof row === 'string') { flush(); added.push(combatDamage(row, kids.get(row)!.map(line), step)); continue; }
     if (row.entry === paused[0]) flush();
-    if (ending(row)) { flush(); added.push(line(row)); } else run.push(line(row));
+    const span = ending(row);
+    if (!span) { run.push(line(row)); continue; }
+    flush();
+    added.push(line(row), ...entries.filter((e) => span.open.apart.includes(e.key)));
+    run.push(...(apart.get(span) ?? []).map(line));
   }
   flush();
   const shown = new Set(added.map((e) => e.key));
   return {
     entries: !added.length && !moved.size ? entries : [...(moved.size ? entries.filter((e) => !moved.has(e.key)) : entries), ...added],
     open: pausing && { ...pausing.open, keys: [...pausing.open.keys, ...paused.flatMap((e) => (shown.has(e.key) ? [e.key] : []))],
+      apart: [...pausing.open.apart, ...(apart.get(pausing) ?? []).flatMap(({ entry }) => (shown.has(entry.key) ? [entry.key] : []))],
       silent: pausing.open.silent && quiet(events.slice(pausing.from + 1)), latest: latest(events, causes, pausing.open) },
   };
 }
@@ -103,7 +114,7 @@ function resolutions(open: OpenResolution | null, { events, before, view }: LogS
   const spans: Span[] = [];
   let from = -1, at = open;
   const begin = (handle: string, i: number, silent: boolean) => {
-    from = i; at = { handle, row: [...before.stack, ...view.stack].find((r) => r.handle === handle) ?? null, before, keys: [], silent, latest: false };
+    from = i; at = { handle, row: [...before.stack, ...view.stack].find((r) => r.handle === handle) ?? null, before, keys: [], apart: [], silent, latest: false };
   };
   for (const [i, e] of events.entries()) {
     if (e.kind === 'resolving') begin(e.handle, i, true);
@@ -181,7 +192,9 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     if (alone) return { ...line, details: aimed.length ? trimmed : trimmed.filter((e) => e.key !== `${line.key}.t`), digest: [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
   }
   const change = aimed.length === targets.length ? changes(made, aimed, view) : '';
-  return { ...line, details: trimmed, digest: digest.length ? digest : change ? [...aims, `: ${change}`] : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
+  // Its own line already says that it became day or night.
+  const rest = trimmed.filter((e) => e.did?.what !== 'day_night' || !e.did.phrase!.every((p) => digest.includes(p)));
+  return { ...line, ...(rest.length ? { details: rest } : {}), digest: digest.length ? digest : change ? [...aims, `: ${change}`] : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
 /** The effects this stack object made, as core lists them once it resolved. */
 function madeBy(before: View, view: View, row: StackRow): VisibleEffect[] {
