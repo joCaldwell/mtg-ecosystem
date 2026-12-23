@@ -236,12 +236,12 @@ fn create_effect_event(
     // this batch reads its bound (`end_durations`). One "during a
     // player's next turn" waits for that turn to begin.
     if let Until::AsLongAs { .. } | Until::DuringNextTurn = effect.duration.until {
-        txn.rules_mut().pending_effects.push(*effect.clone());
+        txn.rules_mut().pending_effects.push(effect.clone());
     } else {
-        txn.rules_mut().effects.push(*effect.clone());
+        txn.rules_mut().effects.push(effect.clone());
     }
     Ok(EventFacts {
-        effect: Some(effect.clone()),
+        effect: Some(Box::new(effect.clone())),
         ..Default::default()
     })
 }

@@ -556,11 +556,14 @@ pub fn run_cancellable(
     Ok(report)
 }
 
+/// Proposals with their specs, the sampling attempts made, and why sampling stopped short.
+type SampledWorlds = (Vec<WorldProposal>, Vec<WorldSpec>, u64, Option<String>);
+
 fn sample_distinct_worlds(
     capture: &SearchCapture,
     seed: &[u8; 32],
     control: &Control,
-) -> Result<(Vec<WorldProposal>, Vec<WorldSpec>, u64, Option<String>), String> {
+) -> Result<SampledWorlds, String> {
     let mut proposals = vec![];
     let mut world_specs = vec![];
     let mut assignments = BTreeSet::new();
