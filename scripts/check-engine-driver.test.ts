@@ -12,7 +12,8 @@ const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test"
 
 test("plans: one feature shape, cache admission under the lock, harness suites in gate, slow and tooling", () => {
   assert.equal(parseCheckArguments([]).mode, "check");
-  assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false });
+  assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false, verbose: false });
+  assert.equal(parseCheckArguments(["--gate", "--verbose"]).verbose, true);
   assert.throws(() => parseCheckArguments(["--gat"]), /Unknown/);
   assert.throws(() => parseCheckArguments(["--gate", "--check"]), /exactly one/);
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
@@ -121,6 +122,11 @@ test("tooling CLI dispatches every phase without a lock, propagates failure and 
     const phases = engineCheckPlans.tooling.phases;
     const result = run(["--tooling"]);
     assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^check:engine:tooling: ok \(\d+ phases, [0-9.]+s\)\n$/);
+    assert.equal(result.stderr, "");
+    const verboseResult = run(["--tooling", "--verbose"]);
+    assert.equal(verboseResult.status, 0, verboseResult.stderr);
+    assert.match(verboseResult.stderr, /Engine check mode: tooling/);
     assert.deepEqual(result.calls, phases.map(({ command, args }) => ({ command, args })));
     assert.equal(result.records.some(record => record.kind === "lock"), false);
     assert.equal(fs.existsSync(home), false, "no native lock directory should be created");

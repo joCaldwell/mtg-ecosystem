@@ -223,3 +223,37 @@ test("server-release capture cache key ignores non-capture paths and tracks capt
     assert.notEqual(binaryPaths(compiler, mutated.join("\n")).captureKey, orig.captureKey, target);
   }
 });
+
+test("quiet_output summarizes pass, caps repeated errors and warnings with a log path, and shows full failures in CI", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-quiet-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = `
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import quiet_output as q
+root = Path(sys.argv[2])
+# 1. Success with 5 warnings caps at 3 distinct + log path.
+warns = "\\n".join(f"warning: unused variable w{i}\\n --> src/lib.rs:{i}:9\\n  |\\n{i} | let w{i} = 1;" for i in range(5))
+ok = q.summarize_cargo("check", [], "   Compiling foo v0.1.0\\n" + warns + "\\n    Finished dev in 0.5s\\n", 0, 0.5, env={}, root=root)
+assert ok.startswith("cargo check: ok (0.5s, 5 warnings)\\n"), ok
+assert "full log: generated/command-logs/" in ok and "+2 more warnings" in ok, ok
+# 2. Failure with 8 repeated E0308 + 1 distinct E0425 caps repeats, keeps distinct, writes log.
+errs = "\\n\\n".join([f"error[E0308]: mismatched types\\n --> src/a.rs:{i}:5\\n  |\\n{i} | bad" for i in range(8)] + ["error[E0425]: cannot find value x\\n --> src/b.rs:1:1\\n  |\\n1 | x"])
+fail = q.summarize_cargo("check", [], errs + "\\nerror: could not compile\\n", 101, 1.2, env={}, root=root)
+assert fail.count("error[E0308]") == 3, fail  # 2 full blocks + 1 in summary count
+assert "error[E0425]" in fail and "+6 more errors" in fail and "exit 101" in fail, fail
+log_rel = fail.split("full log: ")[1].strip()
+assert (root / log_rel).read_text().count("error[E0308]") == 8
+# 3. Unparsed failure (linker/crash) falls back to tail and never hides output.
+crash = q.summarize_cargo("build", [], "   Compiling a\\nld: undefined symbol foo\\n", 1, 0.3, env={}, root=root)
+assert "ld: undefined symbol foo" in crash and "exit 1" in crash, crash
+# 4. CI prints full failure inline.
+ci = q.summarize_cargo("check", [], errs, 101, 1.2, env={"CI": "true"}, root=root)
+assert ci.count("error[E0308]") == 8 and "FAILED (exit 101" in ci, ci
+print("OK")
+`;
+  const res = spawnSync("python3", ["-B", "-c", script, path.join(root, "scripts"), dir], { encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  assert.equal(res.stdout.trim(), "OK");
+});

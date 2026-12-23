@@ -133,7 +133,8 @@ def main():
     errors, count, words, checked, evidence = inspect_docs(ROOT)
     errors += inspect_kinds(ROOT, list_docs(ROOT))
     if errors:
-        print("\n".join(errors), file=sys.stderr)
+        import quiet_output
+        print(quiet_output.format_error_list("check-docs", errors, root=ROOT), file=sys.stderr)
         return 1
     print(f"Markdown: {count}/{MAX_FILES} files, {words:,}/{MAX_WORDS:,} words, "
           f"at most {MAX_FILE_WORDS:,} words/file; {checked} local links checked "

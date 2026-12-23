@@ -33,7 +33,7 @@ if (!typecheckOnly) {
   steps.push(
     run('boundaries:web', process.execPath, ['scripts/check-boundaries.ts']),
     run('boundaries:ui', process.execPath, ['../game-ui/scripts/check-boundaries.mjs']),
-    run('test', process.execPath, ['--test', 'tests/*.test.ts', 'test/*.test.ts']),
+    run('test', process.execPath, ['--test', '--test-reporter=../../scripts/quiet-test-reporter.mjs', 'tests/*.test.ts', 'test/*.test.ts']),
     run('vite:build', process.execPath, ['scripts/build-web.mjs', '--skip-fixtures']),
   );
 }

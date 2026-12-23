@@ -375,8 +375,8 @@ def main() -> int:
                 )
 
     if errors:
-        for err in errors:
-            print(err, file=sys.stderr)
+        import quiet_output
+        print(quiet_output.format_error_list("check-test-helpers", errors, root=ROOT), file=sys.stderr)
         return 1
 
     totals = ", ".join(

@@ -41,6 +41,9 @@ import {
   digest,
   engineCheckPlans,
   expectedTestTargets,
+  formatPhaseFailure,
+  isCiEnv,
+  isVerboseEnv,
   measuredCommand,
   onCancelSignal,
   ordinaryHarnesses,
@@ -539,10 +542,14 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
   const args = [...(separator < 0 ? testPhase.args : testPhase.args.slice(0, separator)), "--no-run", "--message-format=json-render-diagnostics"];
   const binaries: BuiltArtifact[] = [];
   const unparsed: string[] = [];
+  const quiet = !options.verbose && !isVerboseEnv(options.env);
+  let stderrOutput = "";
+  const buildEnv = quiet ? { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" } : options.env;
   const result = await spawnManaged("cargo", args, {
     cwd: options.cwd,
-    env: options.env,
-    stdio: ["inherit", "pipe", "inherit"],
+    env: buildEnv,
+    stdio: ["inherit", "pipe", quiet ? "pipe" : "inherit"],
+    onStderr: quiet ? chunk => { stderrOutput += chunk; } : undefined,
     onStdoutLine: line => {
       if (!line.startsWith("{")) return;
       let msg: any;
@@ -565,6 +572,9 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
   });
   const wallSeconds = (performance.now() - started) / 1000;
   let code = result.code ?? 1;
+  if (quiet && code !== 0 && !result.cancelled && stderrOutput) {
+    process.stderr.write(formatPhaseFailure("workspace-tests-build", stderrOutput, code, result.signal, options));
+  }
   if (code === 0 && unparsed.length) {
     console.error(`workspace-tests-build: unrecognized Cargo package ids: ${unparsed.join(", ")}`);
     code = 1;
@@ -613,7 +623,13 @@ async function runOneTestBinary(
   const passed = parsePassedCount(stdout);
   // A crash (stack overflow, abort) is a failure to explain; a cancelled gate is not.
   if (code !== 0 && !res.cancelled) {
-    process.stderr.write(`--- FAILED harness ${targetId(bin)} (${res.signal ?? `exit ${code}`}) ---\n${output}\n`);
+    const quiet = !options.verbose && !isVerboseEnv(options.env) && !isCiEnv(options.env);
+    if (quiet && !res.signal) {
+      process.stderr.write(`--- FAILED harness ${targetId(bin)} (exit ${code}) ---\n`);
+      process.stderr.write(formatPhaseFailure(`test-${bin.name}`, output, code, res.signal, options));
+    } else {
+      process.stderr.write(`--- FAILED harness ${targetId(bin)} (${res.signal ?? `exit ${code}`}) ---\n${output}\n`);
+    }
   }
   options.record({
     kind: "command",
@@ -757,7 +773,9 @@ export async function runFastGate(
     const preRustKey = rustGateCacheKey(options.cwd, env);
     if (preRustKey && env.MTG_ENGINE_GATE_NO_CACHE !== "1" && readRustGateCache(cacheDir, preRustKey)) {
       options.record({ kind: "rust-gate-cache", hit: true, key: preRustKey });
-      console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
+      if (options.verbose || isVerboseEnv(env)) {
+        console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
+      }
       const cachedDiffArgs = reviewDiff.args.map(arg => arg === "--built" ? "--cached" : arg);
       const [nonCargoResult, diffRes] = await Promise.all([
         runNonCargoLane(),

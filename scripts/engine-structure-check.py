@@ -397,9 +397,10 @@ def main():
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + mana_advice_errors(args.root) + rulestxn_wrapper_errors(args.root) + doctest_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
-    for error in errors:
-        print(error, file=sys.stderr)
-    if not errors:
+    if errors:
+        import quiet_output
+        print(quiet_output.format_error_list('engine-structure-check', errors, root=args.root), file=sys.stderr)
+    else:
         print('Engine structure: dependency boundaries, testkit confinement, test-only modules, RulesTxn wrappers, doctest placement and staged artifacts passed')
     return bool(errors)
 

@@ -32,7 +32,7 @@ sh scripts/engine-env.sh npm run check:engine:tooling
 
 ### Inner loop and one gate
 
-Iterate on the touched selector with `check:engine` or `engine:dev`, then run one gate at final HEAD (`MTG_ENGINE_GATE_NO_CACHE=1` bypasses guard caches; pass explicit Python filenames when running scripts):
+Iterate on the touched selector with `check:engine` or `engine:dev`, then run one gate at final HEAD (`MTG_ENGINE_GATE_NO_CACHE=1` bypasses guard caches; pass explicit Python filenames when running scripts). Repo commands are quiet by default (one summary on pass; capped errors plus a log path on failure); pass `--verbose` or `MTG_VERBOSE=1` for full output (`CI=1` prints full failures inline):
 
 - `sh scripts/engine-env.sh npm run check:engine` — guards, format, workspace `cargo check`, production server/sim check.
 - `sh scripts/engine-env.sh npm run check:engine:gate` — overlapped gate. Guards and format always run; tests, Clippy `-D warnings`, doctests and `review-diff` run only when the diff from the `origin/main` merge base touches a Rust input (`RUST_AREA` in `scripts/check-engine-fast-gate.ts`), and parser, client-typecheck (SDK schema, scripts or sources: SDK build, client fixtures, `packages/game` typecheck) and self-test phases only when their area changed. No merge base runs everything.

@@ -1,16 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cachePrune, digest, engineCheckPlans, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import { cachePrune, digest, engineCheckPlans, isVerboseEnv, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
 import { changedPaths, runFastCheck, runFastGate } from "./check-engine-fast-gate.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const { mode, planOnly, help } = parseCheckArguments(process.argv.slice(2));
+const { mode, planOnly, help, verbose: verboseFlag } = parseCheckArguments(process.argv.slice(2));
+const verbose = verboseFlag || isVerboseEnv(process.env);
 const plan = engineCheckPlans[mode];
 const { phases, needsCargo } = plan;
 if (help) {
-  console.log("Usage: npm run check:engine -- [--check|--gate|--slow|--tooling] [--plan]");
-  console.log("Default: --check. --plan prints commands and omissions without executing them.");
+  console.log("Usage: npm run check:engine -- [--check|--gate|--slow|--tooling] [--plan] [--verbose]");
+  console.log("Default: --check (quiet summary; pass --verbose or MTG_VERBOSE=1 for full output). --plan prints commands and omissions without executing them.");
   for (const [name, value] of Object.entries(engineCheckPlans)) console.log(`${name}: ${value.coverage}\n  Omits: ${value.omitted}`);
   process.exit(0);
 }
@@ -18,7 +19,8 @@ if (planOnly) {
   console.log(JSON.stringify({ mode, ...plan, phases }, null, 2));
   process.exit(0);
 }
-console.error(`Engine check mode: ${mode}\n${plan.coverage}\nOmitted: ${plan.omitted}`);
+const started = performance.now();
+if (verbose) console.error(`Engine check mode: ${mode}\n${plan.coverage}\nOmitted: ${plan.omitted}`);
 const version = needsCargo ? pinnedRust(root) : null;
 const report = process.env.MTG_ENGINE_TIMING_FILE
   ? path.resolve(process.env.MTG_ENGINE_TIMING_FILE)
@@ -28,9 +30,9 @@ const reportFd = fs.openSync(report, "wx");
 const record = (value: unknown) => fs.writeSync(reportFd, `${JSON.stringify(value)}\n`);
 // Per-worktree target; Cargo profiles choose incrementality unless explicitly set.
 const env: NodeJS.ProcessEnv = needsCargo ? nativeEnvironment(root) : { ...process.env };
-const options = { cwd: root, record, env };
+const options = { cwd: root, record, env, verbose };
 const lock = needsCargo ? nativeLock(root, env) : null;
-console.error(`Engine timing evidence: ${report}`);
+if (verbose) console.error(`Engine timing evidence: ${report}`);
 try {
   const run = async (lockFd?: number) => {
     const source = sourceIdentity(root);
@@ -43,6 +45,11 @@ try {
           : await runCheckPhases(phases, { ...options, lockFd });
       record({ kind: "phases-complete", mode, code: result.code, completed: result.completed, failed: result.failed });
       process.exitCode = result.code;
+      if (!verbose) {
+        const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+        if (result.code === 0) console.log(`check:engine:${mode}: ok (${result.completed.length} phases, ${elapsed}s)`);
+        else console.error(`check:engine:${mode}: FAILED in ${result.failed ?? "unknown"} (exit ${result.code}, ${elapsed}s)`);
+      }
       // Pass or fail, prune under the held lock; it never changes the exit status.
       if (lockFd !== undefined) {
         await measuredCommand(cachePrune.label, cachePrune.command, [...cachePrune.args], { ...options, lockFd, env: { ...env, MTG_ENGINE_LOCK_FD: "3" } }).catch(() => undefined);

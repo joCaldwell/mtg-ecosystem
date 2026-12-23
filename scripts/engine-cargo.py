@@ -25,6 +25,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -83,6 +84,8 @@ def acquire_slot(locks_dir, slots):
         os.replace(tmp_ticket, ticket)
         published = True
         waited = False
+        wait_started = time.monotonic()
+        verbose_wait = str(os.environ.get('MTG_VERBOSE', '')).strip().lower() in ('1', 'true', 'yes', 'on')
         while True:
             alive_ahead = 0
             try:
@@ -108,7 +111,7 @@ def acquire_slot(locks_dir, slots):
                     except BlockingIOError:
                         os.close(fd)
 
-            if not waited:
+            if not waited and (verbose_wait or time.monotonic() - wait_started >= 5.0):
                 print(f'engine: all {slots} build slots are busy; waiting (MTG_ENGINE_BUILD_SLOTS)', file=sys.stderr, flush=True)
                 waited = True
             time.sleep(0.1 if alive_ahead == 0 else 0.25)
@@ -187,6 +190,35 @@ def open_jobserver_lease(env):
     return lock_fd, fifo_path, base, js
 
 
+def cargo_subcommand(args):
+    for arg in args:
+        if arg == '--':
+            break
+        if arg.startswith(('-', '+')):
+            continue
+        return arg
+    return 'cargo'
+
+
+def passthrough_output(args, env, quiet_mod):
+    if quiet_mod.is_verbose(env) or env.get('MTG_ENGINE_RAW_CARGO') == '1':
+        return True
+    after_sep = False
+    for arg in args:
+        if arg == '--':
+            after_sep = True
+            continue
+        if not after_sep:
+            if arg in ('-v', '-vv', '-vvv', '--verbose', '-h', '--help', '-V', '--version'):
+                return True
+            if arg == '--message-format' or arg.startswith('--message-format='):
+                return True
+        else:
+            if arg in ('--nocapture', '--show-output', '--list') or arg.startswith('--format'):
+                return True
+    return False
+
+
 def main():
     real = os.environ.get('MTG_ENGINE_REAL_CARGO')
     if not real:
@@ -199,6 +231,8 @@ def main():
     slot_fd = None
     lease = None
     child = None
+    quiet_mod = load_module('quiet_output', 'quiet_output.py') if (ROOT / 'scripts/quiet_output.py').is_file() else None
+    raw_mode = quiet_mod is None or passthrough_output(args, env, quiet_mod)
 
     def forward(signum, _frame):
         if child is not None and child.poll() is None:
@@ -225,15 +259,43 @@ def main():
             env['CARGO_MAKEFLAGS'] = f'-j --jobserver-auth=fifo:{fifo_path}'
             env['MTG_ENGINE_JOBSERVER_LEASE'] = str(fifo_path)
 
-        child = subprocess.Popen([real, *args], env=env)
-        while True:
-            try:
-                rc = child.wait()
-                break
-            except KeyboardInterrupt:
-                if child.poll() is None:
-                    child.send_signal(signal.SIGINT)
-        return (128 - rc) if rc < 0 else rc
+        started = time.monotonic()
+        if raw_mode:
+            child = subprocess.Popen([real, *args], env=env)
+            while True:
+                try:
+                    rc = child.wait()
+                    break
+                except KeyboardInterrupt:
+                    if child.poll() is None:
+                        child.send_signal(signal.SIGINT)
+            return (128 - rc) if rc < 0 else rc
+
+        with tempfile.TemporaryFile(mode='w+b') as capture:
+            child = subprocess.Popen([real, *args], env=env, stdout=capture, stderr=subprocess.STDOUT)
+            while True:
+                try:
+                    rc = child.wait()
+                    break
+                except KeyboardInterrupt:
+                    if child.poll() is None:
+                        child.send_signal(signal.SIGINT)
+            exit_code = (128 - rc) if rc < 0 else rc
+            capture.seek(0)
+            raw_output = capture.read().decode('utf-8', errors='replace')
+        summary = quiet_mod.summarize_cargo(
+            cargo_subcommand(args),
+            args,
+            raw_output,
+            exit_code,
+            time.monotonic() - started,
+            env=env,
+            root=ROOT,
+        )
+        stream = sys.stdout if exit_code == 0 else sys.stderr
+        stream.write(summary)
+        stream.flush()
+        return exit_code
     finally:
         if lease is not None:
             lock_fd, _, base, js = lease

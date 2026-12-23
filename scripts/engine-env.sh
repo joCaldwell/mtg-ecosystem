@@ -80,6 +80,10 @@ case "$PATH" in
         fi
         ;;
 esac
+if [ -z "${npm_config_loglevel:-}" ] && [ "${MTG_VERBOSE:-}" != 1 ] && [ "${MTG_VERBOSE:-}" != true ]; then
+    npm_config_loglevel=warn
+    export npm_config_loglevel
+fi
 if [ "$#" -eq 0 ]; then
     echo 'Usage: sh scripts/engine-env.sh COMMAND [ARG ...]' >&2
     exit 2

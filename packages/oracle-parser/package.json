@@ -8,6 +8,6 @@
   "scripts": {
     "check": "npm run build && npm test",
     "build": "tsc --noEmit",
-    "test": "node --test 'test/**/*.test.ts'"
+    "test": "node --test --test-reporter=../../scripts/quiet-test-reporter.mjs 'test/**/*.test.ts'"
   }
 }

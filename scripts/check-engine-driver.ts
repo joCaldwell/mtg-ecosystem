@@ -10,6 +10,63 @@ import { fileURLToPath } from "node:url";
 const wrapper = fileURLToPath(new URL("check-engine-command.py", import.meta.url));
 export const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 
+const truthyEnv = (value: string | undefined) => /^(1|true|yes|on)$/i.test(String(value ?? "").trim());
+export const isVerboseEnv = (env: NodeJS.ProcessEnv | undefined = process.env) => truthyEnv(env?.MTG_VERBOSE);
+export const isCiEnv = (env: NodeJS.ProcessEnv | undefined = process.env) => truthyEnv(env?.CI);
+
+const COMMAND_LOG_KEEP = 50;
+const PROGRESS_LINE = /^\s*(?:Compiling|Checking|Finished|Fresh|Dirty|Updating|Locking|Downloading|Documenting|Blocking)\b/;
+const quietHelper = fileURLToPath(new URL("quiet_output.py", import.meta.url));
+
+export function writeCommandLog(name: string, content: string, root: string): string {
+  const dir = path.join(root, "generated", "command-logs");
+  fs.mkdirSync(dir, { recursive: true });
+  const safe = name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^-|-$/g, "") || "cmd";
+  const ts = new Date().toISOString().replace(/[:.]/g, "-");
+  const file = path.join(dir, `${safe}-${ts}-${process.pid}.log`);
+  fs.writeFileSync(file, content, "utf8");
+  try {
+    const entries = fs.readdirSync(dir)
+      .filter(entry => entry.endsWith(".log"))
+      .map(entry => {
+        const p = path.join(dir, entry);
+        try { return { p, m: fs.statSync(p).mtimeMs }; } catch { return null; }
+      })
+      .filter((e): e is { p: string; m: number } => e !== null)
+      .sort((a, b) => b.m - a.m);
+    for (const stale of entries.slice(COMMAND_LOG_KEEP)) fs.rmSync(stale.p, { force: true });
+  } catch { /* best-effort prune */ }
+  return path.relative(root, file) || file;
+}
+
+/** Format a failed phase's captured output: full in CI/verbose, capped + log path locally. */
+export function formatPhaseFailure(
+  label: string,
+  rawOutput: string,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+  options: { cwd: string; env?: NodeJS.ProcessEnv; verbose?: boolean },
+): string {
+  const status = signal ?? `exit ${code ?? 1}`;
+  if (options.verbose || isVerboseEnv(options.env) || isCiEnv(options.env)) {
+    const body = rawOutput.trimEnd();
+    return `${body ? `${body}\n` : ""}--- FAILED phase ${label} (${status}) ---\n`;
+  }
+  // Reuse the shared Python summarizer for rustc/clippy/libtest/fallback output when available.
+  if (fs.existsSync(quietHelper)) {
+    const res = spawnSync("python3", ["-B", quietHelper, "summarize-phase", label, String(code ?? 1), options.cwd], {
+      cwd: options.cwd, env: options.env ?? process.env, input: rawOutput, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    });
+    if (res.status === 0 && res.stdout) return res.stdout;
+  }
+  const lines = stripVTControlCharacters(rawOutput).split("\n");
+  const logPath = writeCommandLog(`check-${label}`, rawOutput, options.cwd);
+  const nonEmpty = lines.filter(ln => ln.trim().length > 0);
+  const interesting = nonEmpty.filter(ln => !PROGRESS_LINE.test(ln));
+  const tail = (interesting.length ? interesting : nonEmpty).slice(-30);
+  return `${tail.length ? `${tail.join("\n")}\n` : ""}--- FAILED phase ${label} (${status}) — full log: ${logPath} ---\n`;
+}
+
 // This is a worktree inventory identity, not a claim that a binary contains all
 // these files. Native executable build/source introspection remains required.
 export function sourceIdentity(root: string) {
@@ -157,15 +214,22 @@ class CargoTestSelection {
 
 // Dedicated groups allow interruption to reach Cargo, test binaries and their
 // descendants. No detached execution survives a normally handled cancellation.
-async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection }) {
+async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection; capture?: boolean }) {
+  const pipeOut = Boolean(options.selection || options.capture);
+  const pipeErr = Boolean(options.capture);
   const processChild = spawn(command, args, {
     cwd: options.cwd, env: options.env ?? process.env, detached: true,
-    stdio: ["inherit", options.selection ? "pipe" : "inherit", "inherit", ...(options.lockFd === undefined ? [] : [options.lockFd])],
+    stdio: ["inherit", pipeOut ? "pipe" : "inherit", pipeErr ? "pipe" : "inherit", ...(options.lockFd === undefined ? [] : [options.lockFd])],
   });
   const selection = options.selection;
-  if (processChild.stdout && selection) {
-    processChild.stdout.pipe(process.stdout, { end: false });
-    createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
+  let captured = "";
+  if (processChild.stdout) {
+    if (!options.capture && selection) processChild.stdout.pipe(process.stdout, { end: false });
+    if (options.capture) processChild.stdout.on("data", chunk => { captured += String(chunk); });
+    if (selection) createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
+  }
+  if (processChild.stderr && options.capture) {
+    processChild.stderr.on("data", chunk => { captured += String(chunk); });
   }
   let cancelledSignal: NodeJS.Signals | undefined;
   let escalation: NodeJS.Timeout | undefined;
@@ -181,9 +245,9 @@ async function child(command: string, args: string[], options: { cwd: string; en
     escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
   });
   try {
-    return await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    return await new Promise<{ code: number | null; signal: NodeJS.Signals | null; output: string }>((resolve, reject) => {
       processChild.once("error", reject);
-      processChild.once("close", (code, signal) => resolve({ code: cancelledSignal ? 128 + os.constants.signals[cancelledSignal] : code, signal: cancelledSignal ?? signal }));
+      processChild.once("close", (code, signal) => resolve({ code: cancelledSignal ? 128 + os.constants.signals[cancelledSignal] : code, signal: cancelledSignal ?? signal, output: captured }));
     });
   } finally {
     clearTimeout(escalation);
@@ -200,6 +264,8 @@ export interface MeasurementOptions {
   lockFd?: number;
   /** Recorded as `driver_command_concurrency`; 1 means the driver ran nothing alongside. */
   concurrency?: number | string;
+  /** Stream full phase output instead of quiet summary + capped failure logs. */
+  verbose?: boolean;
 }
 
 export interface CheckPhase {
@@ -357,16 +423,18 @@ export function parseCheckArguments(args: string[]) {
   let selected = false;
   let planOnly = false;
   let help = false;
+  let verbose = false;
   for (const arg of args) {
     if (arg === "--plan") planOnly = true;
     else if (arg === "--help") help = true;
+    else if (arg === "--verbose" || arg === "-v") verbose = true;
     else if (arg.startsWith("--") && Object.hasOwn(engineCheckPlans, arg.slice(2))) {
       if (selected) throw new Error("Select exactly one engine check mode.");
       mode = arg.slice(2) as CheckMode;
       selected = true;
     } else throw new Error(`Unknown engine check argument: ${arg}`);
   }
-  return { mode, planOnly, help };
+  return { mode, planOnly, help, verbose };
 }
 
 export async function runCheckPhases(phases: readonly CheckPhase[], options: MeasurementOptions, execute = measuredCommand) {
@@ -397,20 +465,26 @@ export async function measuredCommand(label: string, command: string, args: stri
   const host = { load_average: os.loadavg(), free_memory_bytes: os.freemem(), logical_cpus: os.availableParallelism() };
   let result: Awaited<ReturnType<typeof child>> | undefined;
   let failure: unknown;
+  const quiet = !options.verbose && !isVerboseEnv(options.env);
   try {
     const selection = ["workspace-tests", "doc-tests"].includes(label) ? new CargoTestSelection() : undefined;
     const wrapperArgs = selection ? [wrapper, output, "--cargo-test-output"] : [wrapper, output];
-    result = await child(python.path, [...wrapperArgs, identity.path, ...args], { ...options, selection });
+    const childEnv = quiet ? { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" } : options.env;
+    result = await child(python.path, [...wrapperArgs, identity.path, ...args], { ...options, env: childEnv, selection, capture: quiet });
     const missing = selection?.missing(label) ?? [];
     if (result.code === 0 && missing.length) {
       console.error(`${label}: missing passing tests for ${missing.join(", ")}`);
       result.code = 1;
     }
-    return result;
+    if (quiet && result.code !== 0 && !result.signal && result.output) {
+      process.stderr.write(formatPhaseFailure(label, result.output, result.code, result.signal, options));
+    }
+    return { code: result.code, signal: result.signal };
   } catch (error) { failure = error; throw error; }
   finally {
     try {
-      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
+      const summary = result ? { code: result.code, signal: result.signal } : undefined;
+      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...summary, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   }
 }

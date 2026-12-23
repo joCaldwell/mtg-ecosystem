@@ -15,7 +15,7 @@
     "dev": "node ../multiverse/scripts/dev.mjs",
     "check": "node scripts/run-check.mjs",
     "build": "node scripts/run-check.mjs --typecheck",
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "node --test --test-reporter=../../scripts/quiet-test-reporter.mjs 'test/**/*.test.ts'",
     "images:seed": "node scripts/seed-images.ts",
     "refresh": "node src/cli.ts refresh",
     "search": "node src/cli.ts search",

@@ -41,6 +41,7 @@ import time
 sys.dont_write_bytecode = True
 import blocker_labels
 from inputs import current_archive
+import quiet_output
 from rework_sweep_guardrails import SINGLE_PRODUCER_ENUMS, binder_guardrails, guardrails
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -342,12 +343,15 @@ def sdk_changes(base, server, head_export=None, persist=True):
     return sorted(head - names), sorted(names - head)
 
 
-def build_server():
+def build_server(verbose=False):
     """Build only the `host` test target (which builds `mtg-server` with the exact
     workspace feature set of `check:engine:gate`) so review-diff shares 100% of
     the gate cache without compiling the other 14 test binaries."""
+    admit = ('MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
+             if verbose else
+             'out=$(MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check 2>&1) || { printf "%s\\n" "$out" >&2; exit 1; }; ')
     command = ('lock=$(python3 -B scripts/engine-cache.py lock); mkdir -p "$(dirname -- "$lock")"; '
-               'exec 9>>"$lock"; flock 9; MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
+               f'exec 9>>"$lock"; flock 9; {admit}'
                'cargo test --locked --workspace --features mtg-core/testkit --test host --no-run --quiet >&2')
     if subprocess.run(['sh', '-ec', command], cwd=ROOT).returncode:
         raise Failure('mtg-server build failed')
@@ -502,7 +506,10 @@ def main():
                        help='the gate reused a verified Rust cache pass (compare tracked schema snapshots without reading target/engine)')
     fresh.add_argument('--identical', action='store_true',
                        help='release build, then fail on any compiler output, pod or wire difference from base')
+    parser.add_argument('--verbose', action='store_true',
+                        help='print every accepted single-producer variant and empty diff section')
     args = parser.parse_args()
+    verbose = args.verbose or quiet_output.is_verbose()
     started = time.monotonic()
     try:
         base = merge_base()
@@ -511,15 +518,9 @@ def main():
         failures, compared = compare_guardrails(base_counts, head_counts, accepted)
         entry_failures, entry_lines = check_accepted(accepted, base_counts, head_counts)
         failures += entry_failures
-        lines = [f'review-diff: base {base} (merge base of HEAD and origin/main)']
-        lines += [f'Guardrails: {compared} rows; ' + (f'{len(failures)} FAILED' if failures else 'none above base')]
-        lines += [f'  FAIL {failure}' for failure in failures]
-        lines += [f'Accepted single-producer variants ({ACCEPTED.name}):', *entry_lines] if accepted else []
         # A count can hold while one variant gains a second producer and another loses one.
         fresh = sorted(set(head_counts[SINGLE]['sites']) - set(base_counts[SINGLE]['sites']) - set(accepted))
-        lines += listing('Single-producer KIR variants new at head', fresh)
         added, removed = kir_variant_changes(base_counts, head_counts)
-        lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
         head_export = None
         server = None
         if args.identical:
@@ -529,29 +530,60 @@ def main():
             head_export = worktree_tracked_export()
         else:
             if args.build:
-                build_server()
+                build_server(verbose=verbose)
             server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
             if not server.is_file():
                 raise Failure(f'{server} is missing; rerun with --build')
         sdk = sdk_changes(base, server, head_export=head_export, persist=not args.cached)
-        if isinstance(sdk, str):
-            lines.append(f'SDK names: {sdk}')
-        else:
-            lines += listing('SDK names added', sdk[0]) + listing('SDK names removed', sdk[1])
+        identical_lines, identical_failures = [], []
         if args.identical:
             # A refactor changes no KIR variant, SDK name, compiler output, pod or wire pin.
             failures += [f'KIR variant {name} added or removed' for name in added + removed]
             failures += ([sdk] if isinstance(sdk, str) else [f'SDK name {name} changed' for name in sdk[0] + sdk[1]])
             identical_lines, identical_failures = identical(base, built, server)
             shutil.rmtree(built)
-            lines += identical_lines + [f'  FAIL {failure}' for failure in identical_failures]
             failures += identical_failures
-            lines.append(f'Zero diff: {"FAILED" if failures else "identical"} ({time.monotonic() - started:.0f} s)')
+
+        if verbose:
+            lines = [f'review-diff: base {base} (merge base of HEAD and origin/main)',
+                     f'Guardrails: {compared} rows; ' + (f'{len(failures)} FAILED' if failures else 'none above base'),
+                     *[f'  FAIL {f}' for f in failures]]
+            if accepted:
+                lines += [f'Accepted single-producer variants ({ACCEPTED.name}):', *entry_lines]
+            lines += listing('Single-producer KIR variants new at head', fresh)
+            lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
+            lines += [f'SDK names: {sdk}'] if isinstance(sdk, str) else listing('SDK names added', sdk[0]) + listing('SDK names removed', sdk[1])
+            if args.identical:
+                lines += identical_lines + [f'Zero diff: {"FAILED" if failures else "identical"} ({time.monotonic() - started:.0f} s)']
+            print('\n'.join(lines))
+            return 1 if failures else 0
+
+        pending_entries = [ln for ln in entry_lines if ': pending,' in ln]
+        sdk_changed = isinstance(sdk, str) or bool(sdk[0] or sdk[1])
+        if not failures and not (fresh or added or removed or sdk_changed or pending_entries or args.identical):
+            print(f'review-diff: ok (base {base[:7]}, {compared} guardrails, {len(accepted)} accepted, no KIR/SDK changes)')
+            return 0
+        lines = [f'review-diff: {"FAILED" if failures else "ok"} (base {base[:7]}, {compared} guardrails, {len(accepted)} accepted)']
+        if failures:
+            lines.append(quiet_output.format_error_list('review-diff', [f'  FAIL {f}' for f in failures]))
+        if pending_entries:
+            lines += ['Accepted single-producer variants (pending):', *pending_entries]
+        for title, items in [('Single-producer KIR variants new at head', fresh), ('KIR variants added', added), ('KIR variants removed', removed)]:
+            if items:
+                lines += listing(title, items)
+        if isinstance(sdk, str):
+            lines.append(f'SDK names: {sdk}')
+        else:
+            for title, items in [('SDK names added', sdk[0]), ('SDK names removed', sdk[1])]:
+                if items:
+                    lines += listing(title, items)
+        if args.identical:
+            lines += identical_lines + [f'Zero diff: {"FAILED" if failures else "identical"} ({time.monotonic() - started:.0f} s)']
+        print('\n'.join(lines), file=sys.stderr if failures else sys.stdout)
+        return 1 if failures else 0
     except Failure as error:
         print(f'review-diff: FAILED: {error}', file=sys.stderr)
         return 1
-    print('\n'.join(lines))
-    return 1 if failures else 0
 
 
 if __name__ == '__main__':

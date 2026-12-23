@@ -12,7 +12,7 @@
     "prepare:fixtures": "node scripts/prepare-fixtures.mjs",
     "typecheck": "node scripts/run-check.mjs --typecheck",
     "check:boundaries": "node scripts/check-boundaries.ts && node ../game-ui/scripts/check-boundaries.mjs",
-    "test": "node ../game-server/sdk/scripts/build.mjs && node --test tests/*.test.ts test/*.test.ts",
+    "test": "node ../game-server/sdk/scripts/build.mjs && node --test --test-reporter=../../scripts/quiet-test-reporter.mjs tests/*.test.ts test/*.test.ts",
     "test:browser": "node ../game-server/sdk/scripts/build.mjs && playwright test",
     "test:journal:browser": "node ../game-server/sdk/scripts/build.mjs && node --test tests/command-journal.browser.ts",
     "check": "node scripts/run-check.mjs",

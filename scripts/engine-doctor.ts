@@ -109,19 +109,32 @@ export function inspectEngine(options: Options): Check[] {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const json = args.includes("--json");
+  const verbose = args.includes("--verbose") || /^(1|true|yes|on)$/i.test(String(process.env.MTG_VERBOSE ?? "").trim());
   const failure = (code: string, message: string, exitCode: number) => {
     if (json) console.log(JSON.stringify({ format_version: 1, healthy: false, checks: [], error: { code, message } }, null, 2));
     else console.error(message);
     process.exitCode = exitCode;
   };
-  if (args.some(arg => !["--preflight", "--json"].includes(arg))) {
-    failure("invalid_arguments", "Usage: node scripts/engine-doctor.ts [--preflight] [--json]", 2);
+  if (args.some(arg => !["--preflight", "--json", "--verbose"].includes(arg))) {
+    failure("invalid_arguments", "Usage: node scripts/engine-doctor.ts [--preflight] [--json] [--verbose]", 2);
   } else {
     try {
       const checks = inspectEngine({ root: fileURLToPath(new URL("../", import.meta.url)), preflight: args.includes("--preflight") });
-      if (json) console.log(JSON.stringify({ format_version: 1, checks, healthy: !checks.some(check => check.status === "fail") }, null, 2));
-      else for (const check of checks) console.log(`${check.status.toUpperCase()} ${check.name}: ${check.detail}${check.fix ? `\n  ${check.fix}` : ""}`);
-      process.exitCode = checks.some(check => check.status === "fail") ? 1 : 0;
+      const fails = checks.filter(check => check.status === "fail");
+      const warns = checks.filter(check => check.status === "warn");
+      if (json) console.log(JSON.stringify({ format_version: 1, checks, healthy: fails.length === 0 }, null, 2));
+      else if (verbose) {
+        for (const check of checks) console.log(`${check.status.toUpperCase()} ${check.name}: ${check.detail}${check.fix ? `\n  ${check.fix}` : ""}`);
+      } else if (fails.length === 0 && warns.length === 0) {
+        console.log(`engine-doctor: ok (${checks.length} checks)`);
+      } else {
+        for (const check of [...fails, ...warns]) console.error(`${check.status.toUpperCase()} ${check.name}: ${check.detail}${check.fix ? `\n  ${check.fix}` : ""}`);
+        const okCount = checks.length - fails.length - warns.length;
+        const summary = `engine-doctor: ${fails.length ? "FAILED" : "ok"} (${fails.length} failed, ${warns.length} warn, ${okCount} ok)`;
+        if (fails.length) console.error(summary);
+        else console.log(summary);
+      }
+      process.exitCode = fails.length ? 1 : 0;
     } catch {
       failure("configuration_unreadable", "Doctor could not read repository configuration. Check .node-version, rust-toolchain.toml and package-lock.json; child output and environment were withheld.", 1);
     }
