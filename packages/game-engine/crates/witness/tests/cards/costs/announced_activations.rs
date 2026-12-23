@@ -216,10 +216,8 @@ fn acts<const N: usize>(cards: &[&str], board: &str) -> [bool; N] {
     let prepared = g.prepared.clone();
     let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     [(); N].map(|()| {
-        let (d, answer) = (
-            g.req(),
-            bot.choose_with_game(&g.observe_seat(0), &g).unwrap(),
-        );
+        let d = g.req();
+        let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
         let pass = Candidate::Action {
             action: Action::Pass,
         };
