@@ -7,13 +7,13 @@ use super::{
     kept_for, no_mana_text, object_rows, possible_ability_loss,
 };
 use crate::query::production::{
-    BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, on_cast,
-    static_interference, tap_stable, triggers_on_mana_tap,
+    BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
+    on_cast, static_interference, tap_stable, triggers_on_mana_tap,
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
     Atom, EventChange, EventPattern, PlayerCounterKind, Pred, ProducedType, Ref, ReplacedEvent,
-    Replacement, Scope, StaticEffect, StaticRule, Verb, ZoneExpr,
+    Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
@@ -23,9 +23,9 @@ use mtg_contracts::{
 };
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
-    ManaOption, ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
-    PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TokenManaText, Viewer,
-    VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    ManaOption, ManaSource, ManaText, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
+    PermittedView, PlayerId, Reason, Shape, Staging, TapPick, Viewer, VisibleAbility,
+    VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -470,15 +470,14 @@ pub fn starves_taps(
 
 /// Whether a static of the permanent's own may start or stop changing it.
 fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
-    let changes = |effect: &StaticEffect| match effect {
-        StaticEffect::Continuous {
-            affects, condition, ..
-        } => *affects == Scope::Source && condition.is_some(),
-        _ => false,
-    };
-    !no_mana_text(object)
+    // CR 731.2a: a proof about a merged permanent's text, or its copy's,
+    // allows such a static.
+    let recipe = object.token.is_some() && object.copied_oracle_id.is_none();
+    let skips = object.face_down || object.merged.is_empty() && recipe && no_mana_text(object);
+    !skips
         && object_rows(catalog, object).is_none_or(|rows| {
-            (rows.possible()).any(|rows| rows.statics.iter().any(|row| changes(&row.effect)))
+            let mut statics = rows.possible().flat_map(|rows| rows.statics);
+            statics.any(|row| may_change_itself(&row.effect))
         })
 }
 
@@ -2108,10 +2107,10 @@ fn unsteady_sources<'a>(
     };
     board.haste_matters = offers.iter().any(|(_, object, _)| hasty(object));
     let mut haste_moves = false;
-    let mut power_moves = view.objects.iter().any(|object| {
-        let text = object.token.as_ref().and_then(|token| token.mana_text);
-        text == Some(TokenManaText::PowerOnly) && !object.phased_out
-    });
+    let mut power_moves = view
+        .objects
+        .iter()
+        .any(|object| object.mana_text == Some(ManaText::PowerOnly) && !object.phased_out);
     let mut judge = |rows: &AbilityRows<'_>, object: Option<&_>, holder, work: &mut Work| {
         let steady = BoardReads {
             haste_matters: false,

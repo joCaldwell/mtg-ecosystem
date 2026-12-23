@@ -1175,6 +1175,38 @@ fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
     &[]
 }
 
+/// CR 707.2, 707.3, 731.2a: whether a permanent's copiable values are those
+/// of a merged permanent, its own or, through any copies, another's.
+pub(in crate::engine) fn has_merged_values(
+    txn: &RulesTxn,
+    object: &Object,
+) -> Result<bool, String> {
+    let values = txn.copiable_values(CopiableView::Live(object.id))?;
+    if values.merged.is_some() {
+        return Ok(true);
+    }
+    // CR 708.2: like [`own_gained`], never past a face-down original.
+    let mut next = values.card;
+    while let Some(card) = next
+        && let Some(token) = txn.state.rules.tokens.get(&card)
+        && let tokens::TokenTemplate::TokenCopy {
+            original,
+            original_face_down: None,
+            original_copy,
+            ..
+        } = &token.spec
+    {
+        next = match original_copy {
+            None => Some(original.card),
+            Some(CopiedValues::Card { key, .. }) => Some(key.card),
+            Some(CopiedValues::FaceDown { .. }) => None,
+            Some(CopiedValues::Merged { .. }) => return Ok(true),
+        }
+        .filter(|original| *original < card);
+    }
+    Ok(false)
+}
+
 fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {
     txn.copiable_values(CopiableView::Live(object))?.key()
 }

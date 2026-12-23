@@ -12,7 +12,7 @@ use mtg_contracts::{
     ManaProduction, ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
     reads_colors_spent,
 };
-use mtg_view::TokenManaText;
+use mtg_view::ManaText;
 
 /// What the whole battlefield lets a payment change, read once per query.
 #[derive(Clone, Copy, Debug, Default)]
@@ -509,10 +509,16 @@ pub(crate) fn given_to_spells(effect: &StaticEffect) -> Option<&TriggeredAbility
     }
 }
 
-/// CR 111.3, 605.3b, 611.3a: what a token's recipe may change about the mana
-/// a payment makes; `None` when that may be more than power or toughness.
-/// Read from the text alone, for any board and any use of the token.
-pub(crate) fn token_mana_text(definition: &Definition) -> Option<TokenManaText> {
+/// Whether a static of a permanent's own may start or stop changing it.
+pub(crate) fn may_change_itself(effect: &StaticEffect) -> bool {
+    matches!(effect, StaticEffect::Continuous { affects: Scope::Source, condition, .. }
+        if condition.is_some())
+}
+
+/// CR 111.3, 605.3b, 611.3a: what a permanent's copiable text may change
+/// about the mana a payment makes. Read from the text alone, for any board
+/// and any use of the permanent. `merged`: the text of several cards.
+pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
     let statics = || (definition.static_abilities.iter()).map(|ability| &ability.effect);
     let own_casts = definition
         .triggered
@@ -529,8 +535,12 @@ pub(crate) fn token_mana_text(definition: &Definition) -> Option<TokenManaText> 
                 || matches!(effect, StaticEffect::Continuous { changes, .. }
                     if text_loss(changes).is_some())
         })
+        // CR 106.7: what it adds may follow the power another land reads.
+        || merged
+            && (definition.mana_abilities.iter())
+                .any(|a| matches!(a.production, ManaProduction::LandsCouldProduce { .. }))
     {
-        return None;
+        return ManaText::Unproved;
     }
     let interferes = |reads_pt| {
         let board = BoardReads {
@@ -544,11 +554,11 @@ pub(crate) fn token_mana_text(definition: &Definition) -> Option<TokenManaText> 
         })
     };
     if interferes(false) {
-        None
+        ManaText::Unproved
     } else if interferes(true) {
-        Some(TokenManaText::PowerOnly)
+        ManaText::PowerOnly
     } else {
-        Some(TokenManaText::Quiet)
+        ManaText::Quiet
     }
 }
 

@@ -924,6 +924,7 @@ fn sync_visible_object_in_place(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
@@ -947,6 +948,7 @@ fn sync_visible_object_in_place(
     target.phased_out = *phased_out;
     target.entered_this_turn = *entered_this_turn;
     target.mana_ability_used = *mana_ability_used;
+    target.mana_text = *mana_text;
     target.attached_player = *attached_player;
     target.loyalty_used_this_turn = *loyalty_used_this_turn;
     target.attack_ready = *attack_ready;
