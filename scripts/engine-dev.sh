@@ -107,25 +107,23 @@ if [ "$packages" -eq 0 ]; then
     need_sim=yes
 fi
 
-if [ "$has_features" = no ]; then
-    feats=
-    if [ "$has_exclude" = yes ]; then
-        [ "$need_core" = yes ] && feats="mtg-core/testkit"
-    else
-        if [ "$need_sim" = yes ]; then
-            feats="${feats:+$feats,}mtg-sim/testkit"
-        elif [ "$need_core" = yes ]; then
-            feats="${feats:+$feats,}mtg-core/testkit"
-        elif [ "$need_view" = yes ]; then
-            feats="${feats:+$feats,}mtg-view/test-intents"
-        fi
-        if [ "$need_compiler" = yes ]; then
-            feats="${feats:+$feats,}mtg-compiler/frozen-witness"
-        fi
+feats=
+if [ "$has_exclude" = yes ]; then
+    [ "$need_core" = yes ] && feats="mtg-core/testkit"
+else
+    if [ "$need_sim" = yes ]; then
+        feats="${feats:+$feats,}mtg-sim/testkit"
+    elif [ "$need_core" = yes ]; then
+        feats="${feats:+$feats,}mtg-core/testkit"
+    elif [ "$need_view" = yes ]; then
+        feats="${feats:+$feats,}mtg-view/test-intents"
     fi
-    if [ -n "$feats" ]; then
-        set -- --features "$feats" "$@"
+    if [ "$need_compiler" = yes ]; then
+        feats="${feats:+$feats,}mtg-compiler/frozen-witness"
     fi
+fi
+if [ -n "$feats" ]; then
+    set -- --features "$feats" "$@"
 fi
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)

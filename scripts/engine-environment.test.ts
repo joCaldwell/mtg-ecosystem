@@ -239,70 +239,62 @@ test("server-release capture cache key ignores non-capture paths and tracks capt
   }
 });
 
-test("cargo wrapper routes check/clippy to light slots and releases build slots before running tests", t => {
+test("cargo wrapper routes check/clippy to light slots and hands off test runs to bounded test slots", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "engine-cargo-slots-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const locks = path.join(dir, "locks");
   fs.mkdirSync(locks, { recursive: true });
-  const fakeTest = path.join(dir, "fake-test");
-  fs.writeFileSync(fakeTest, `#!/usr/bin/env python3
-import fcntl, os, sys
-fd = os.open(os.environ["TEST_SLOT_LOCK"], os.O_RDWR | os.O_CREAT, 0o644)
-try:
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    slot_free = True
-except BlockingIOError:
-    slot_free = False
-finally:
-    os.close(fd)
-assert slot_free, "heavy build slot was still held during test execution"
-assert os.environ.get("CARGO_PKG_NAME") == "demo-pkg"
-print(f"test result: ok. 2 passed; 0 failed; 0 ignored; finished in 0.01s")
-sys.exit(int(os.environ.get("FAKE_TEST_EXIT", "0")))
-`, { mode: 0o755 });
   const fakeCargo = path.join(dir, "fake-cargo");
   fs.writeFileSync(fakeCargo, `#!/usr/bin/env python3
-import json, os, sys
+import fcntl, json, os, sys, time
 args = sys.argv[1:]
 if args[0] in ("check", "clippy"):
     print("SLOT=" + os.environ.get("MTG_ENGINE_BUILD_SLOT", ""))
     sys.exit(0)
 if args[0] == "test":
-    assert "--no-run" in args and "--message-format=json-render-diagnostics" in args, args
-    print(json.dumps({
-        "reason": "compiler-artifact",
-        "package_id": "path+file:///tmp/demo#demo-pkg@0.1.0",
-        "manifest_path": os.environ["FAKE_MANIFEST"],
-        "target": {"name": "demo", "kind": ["test"], "src_path": os.environ["FAKE_SRC"]},
-        "profile": {"test": True},
-        "executable": os.environ["FAKE_TEST_EXE"],
-    }))
-    sys.exit(0)
+    assert "--message-format=json-render-diagnostics" in args, args
+    print(json.dumps({"reason": "compiler-artifact", "target": {"name": "demo"}}), flush=True)
+    print(json.dumps({"reason": "build-finished", "success": True}), flush=True)
+    def is_free(name):
+        fd = os.open(os.path.join(os.environ["MTG_ENGINE_BUILD_SLOT_DIR"], name), os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(fd)
+    expect_handoff = os.environ.get("EXPECT_HANDOFF", "1") == "1"
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        b0_free, t0_free = is_free("build-slot-0.lock"), is_free("test-slot-0.lock")
+        if expect_handoff and b0_free and not t0_free:
+            break
+        if not expect_handoff and not b0_free:
+            break
+        time.sleep(0.02)
+    assert is_free("build-slot-0.lock") == expect_handoff, f"unexpected build-slot-0 state (expect_handoff={expect_handoff})"
+    assert not is_free("test-slot-0.lock"), "test-slot-0 should be held"
+    print(json.dumps({"reason": "compiler-artifact", "from": "test"}))
+    print("test result: ok. 2 passed; 0 failed; 0 ignored; finished in 0.01s")
+    sys.exit(int(os.environ.get("FAKE_TEST_EXIT", "0")))
 sys.exit(2)
 `, { mode: 0o755 });
-  const manifest = path.join(dir, "Cargo.toml");
-  const src = path.join(dir, "tests/demo.rs");
-  fs.mkdirSync(path.dirname(src), { recursive: true });
-  fs.writeFileSync(manifest, "");
-  fs.writeFileSync(src, "");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     MTG_ENGINE_REAL_CARGO: fakeCargo,
     MTG_ENGINE_BUILD_SLOT_DIR: locks,
     MTG_ENGINE_BUILD_SLOTS: "2",
     MTG_ENGINE_CHECK_SLOTS: "2",
+    MTG_ENGINE_TEST_SLOTS: "2",
     MTG_ENGINE_CHECK_MIN_AVAIL_MIB: "1",
     MTG_ENGINE_JOBSERVER: "0",
     ENGINE_CACHE_SEED: "0",
     MTG_VERBOSE: "",
     MTG_ENGINE_RAW_CARGO: "",
-    TEST_SLOT_LOCK: path.join(locks, "build-slot-0.lock"),
-    FAKE_MANIFEST: manifest,
-    FAKE_SRC: src,
-    FAKE_TEST_EXE: fakeTest,
   };
   delete env.MTG_ENGINE_BUILD_SLOT;
-  // Hold both heavy build slots in a helper; `cargo check` must still run immediately on `check-0`.
+  // Hold both heavy build slots; `cargo check` must still run immediately on `check-0`.
   const holder = spawnSync("python3", ["-B", "-c", `
 import fcntl, os, subprocess, sys
 fds = []
@@ -316,13 +308,29 @@ for fd in fds: os.close(fd)
 assert r.returncode == 0 and "SLOT=check-0" in r.stdout, (r.returncode, r.stdout, r.stderr)
 `, locks, path.join(root, "scripts/engine-cargo.py")], { encoding: "utf8", env });
   assert.equal(holder.status, 0, holder.stderr);
-  // Split-phase `cargo test` compiles under heavy slot, releases it before running test exe, and summarizes in quiet mode.
+  // Explicit-target `cargo test` hands off build-slot -> test-slot on build-finished and summarizes in quiet mode.
   const quietRun = spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), "test", "-p", "demo-pkg", "--test", "demo"], { encoding: "utf8", env });
   assert.equal(quietRun.status, 0, quietRun.stderr);
   assert.match(quietRun.stdout, /cargo test: ok \(2 passed/);
-  // Failure exit code propagates as 101 (matching Cargo).
-  const failRun = spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), "test", "-p", "demo-pkg", "--test", "demo"], { encoding: "utf8", env: { ...env, FAKE_TEST_EXIT: "1", MTG_ENGINE_RAW_CARGO: "1" } });
-  assert.equal(failRun.status, 101);
+  // Raw mode strips Cargo JSON before build-finished, preserves JSON printed by tests after it, and returns Cargo's exit code.
+  const rawFail = spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), "test", "-p", "demo-pkg", "--test", "demo"], { encoding: "utf8", env: { ...env, FAKE_TEST_EXIT: "101", MTG_ENGINE_RAW_CARGO: "1" } });
+  assert.equal(rawFail.status, 101);
+  assert.doesNotMatch(rawFail.stdout, /"reason": "build-finished"/);
+  assert.match(rawFail.stdout, /"from": "test"/);
+  // When both test slots are busy, keeps the heavy build slot without waiting.
+  const testBusy = spawnSync("python3", ["-B", "-c", `
+import fcntl, os, subprocess, sys
+fds = []
+for i in (0, 1):
+    fd = os.open(os.path.join(sys.argv[1], f"test-slot-{i}.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fds.append(fd)
+env = dict(os.environ, EXPECT_HANDOFF="0", MTG_ENGINE_RAW_CARGO="1")
+r = subprocess.run(["python3", "-B", sys.argv[2], "test", "-p", "demo-pkg", "--test", "demo"], env=env, capture_output=True, text=True)
+for fd in fds: os.close(fd)
+assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+`, locks, path.join(root, "scripts/engine-cargo.py")], { encoding: "utf8", env });
+  assert.equal(testBusy.status, 0, testBusy.stderr);
 });
 
 test("engine-dev selects unified per-package features without invalid flags", t => {
@@ -340,13 +348,14 @@ test("engine-dev selects unified per-package features without invalid flags", t 
     MTG_ENGINE_JOBSERVER: "0",
     ENGINE_CACHE_SEED: "0",
     MTG_ENGINE_RAW_CARGO: "1",
-    MTG_ENGINE_SPLIT_TEST: "0",
   };
   const cases: [string[], string[]][] = [
     [["check", "-p", "mtg-de"], ["check", "--locked", "-p", "mtg-de"]],
     [["check", "-p", "mtg-view"], ["check", "--locked", "--features", "mtg-view/test-intents", "-p", "mtg-view"]],
     [["check", "-p", "mtg-compiler"], ["check", "--locked", "--features", "mtg-compiler/frozen-witness", "-p", "mtg-compiler"]],
     [["check", "-p", "mtg-sim"], ["check", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-sim"]],
+    [["test", "-p", "mtg-sim", "--lib", "--no-default-features"], ["test", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-sim", "--lib", "--no-default-features"]],
+    [["test", "-p", "mtg-core", "--lib", "--features", "extra"], ["test", "--locked", "--features", "mtg-core/testkit", "-p", "mtg-core", "--lib", "--features", "extra"]],
     [["check", "-p", "mtg-server"], ["check", "--locked", "--features", "mtg-sim/testkit", "-p", "mtg-server"]],
     [["test", "-p", "mtg-witness", "--test", "cards", "--", "names::"], ["test", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "--workspace", "--test", "cards", "--", "names::"]],
     [["test", "-p", "mtg-witness", "-p", "mtg-core-tests", "--test", "cards", "--test", "rules"], ["test", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "--workspace", "--test", "cards", "--test", "rules"]],
