@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium, firefox } from 'playwright-core';
 import { consentHtml, consentScript } from '../src/consent.ts';
-import { openBrowser, opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8871');
 const out = opt('out') ? resolve(opt('out')) : null;
@@ -14,7 +14,7 @@ const browsers = browserArg === 'both' ? [['chromium', chromium], ['firefox', fi
   : browserArg === 'firefox' ? [['firefox', firefox]] : [['chromium', chromium]];
 const results = [];
 for (const [name, engine] of browsers) {
-  const browser = await openBrowser({ browserType: engine, args: [] });
+  const browser = await engine.launch({ headless: true });
   try {
     const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     await context.addCookies([{ name: 'checks_user', value: '1', url: origin }]);

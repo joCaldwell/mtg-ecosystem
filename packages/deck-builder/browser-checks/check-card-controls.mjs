@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, openBrowser, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
+import { chromium } from "playwright-core";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8871");
 const out = opt("out");
@@ -40,7 +41,7 @@ for (const [key, name, commander, companion] of cases) {
   cards.push({ key, ...card });
 }
 
-const browser = await openBrowser({ args: BROWSER_ARGS });
+const browser = await chromium.launch({ args: BROWSER_ARGS });
 try {
   const vp = VIEWPORTS[1440];
   const context = await newContext(browser, {

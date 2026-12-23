@@ -4,8 +4,9 @@
 // battlefield, library look count prompt / staging / Escape / Cancel / Done, and
 // the stack's button.
 import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
 import { expandView } from "../src/playtest/lean.ts";
-import { openBrowser, originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
+import { originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
 
 const base = originArg("http://127.0.0.1:8830");
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
@@ -63,12 +64,12 @@ async function dragFromHand(page, id, x, y, key) {
   await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 - 20, { steps: 3 });
   await page.mouse.move(x, y, { steps: 10 });
   await page.mouse.move(x + 2, y, { steps: 2 });
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.waitForTimeout(80);
   await Promise.all([savedAction(page), page.mouse.up().then(() => key && page.keyboard.press(key))]);
   await page.locator(`[data-play-field] [data-play-id="${id}"]`).waitFor({ timeout: 5000 });
 }
 
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addCookies([{ name: "checks_user", value: "1", url: base }]);
@@ -202,11 +203,7 @@ try {
     await openTable();
     await page.getByRole("button", { name: "Log", exact: true }).click();
     await page.getByRole("complementary", { name: "Log", exact: true }).waitFor();
-    await page.evaluate(async () => {
-      const ending = () => document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline);
-      while (ending().some((a) => a.playState === "running")) await Promise.allSettled(ending().map((a) => a.finished));
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    });
+    await page.waitForTimeout(400);
     const tight = await fieldCards(page);
     assert.ok(tight.cards.length > 4 && tight.cards.every((c) => c.bottom <= tight.field.bottom + 1), "a land is cut off");
   }

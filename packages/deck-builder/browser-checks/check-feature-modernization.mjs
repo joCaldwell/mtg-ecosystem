@@ -1,9 +1,10 @@
 // Runs only against a disposable loopback browser-checks fixture.
 import assert from "node:assert/strict";
-import { openBrowser, originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
+import { chromium } from "playwright-core";
+import { originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8873");
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
 await context.addCookies([{ name: "checks_user", value: "1", url: origin }]);
 await stubExternal(context, origin);

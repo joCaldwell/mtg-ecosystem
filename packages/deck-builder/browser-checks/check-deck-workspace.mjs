@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, openBrowser, opt, originArg, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
+import { chromium } from "playwright-core";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8830");
 const out = opt("out");
@@ -28,7 +29,7 @@ async function openWorkspace(context) {
   return { page, watch };
 }
 
-const browser = await openBrowser({ args: BROWSER_ARGS });
+const browser = await chromium.launch({ args: BROWSER_ARGS });
 try {
   // ---- Desktop (1440): export scope, add-cards search invalidation, selection & sidebar ----
   {
@@ -178,8 +179,11 @@ try {
     assert.equal(await isSelected(row), false);
     await panel.getByRole("button", { name: /^Back/ }).click();
 
+    const rowBefore = await row.boundingBox();
+    assert(rowBefore);
     await row.click({ button: "right" });
     await actions.waitFor();
+    assert.deepEqual(await row.boundingBox(), rowBefore, "selecting a row does not shift coordinates");
     assert.equal(await isSelected(row), true);
     assert.equal(await row.getAttribute("aria-description"), "Selected for bulk actions");
     await another.click({ modifiers: ["Control"] });
@@ -227,9 +231,11 @@ try {
     await row.tap();
     const details = page.getByRole("dialog");
     await details.getByRole("heading", { name: commander.name, exact: true }).waitFor();
+    const beforeBox = await row.boundingBox();
     await details.getByRole("button", { name: "Select card", exact: true }).tap();
     await details.getByRole("button", { name: "Close", exact: true }).tap();
     await details.waitFor({ state: "hidden" });
+    assert.deepEqual(await row.boundingBox(), beforeBox);
     assert.equal(await row.getAttribute("data-selected"), "true");
     await another.tap();
     assert.equal(await details.count(), 0, "touch adds to an active selection directly");

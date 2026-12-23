@@ -7,8 +7,9 @@
 // CHECKS_SHOTS=<dir> saves screenshots at 1440×900 and 1280×800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { chromium } from 'playwright-core';
 import { expandView } from '../src/playtest/lean.ts';
-import { openBrowser, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2), OPPONENT_DECK = Number(process.env.CHECKS_OPPONENT_DECK ?? 3);
@@ -86,7 +87,7 @@ await play(INSTANT);
 await act({ type: 'mill', count: 2 });
 const normalLog = view.session.log.length;
 
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 try {
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
 await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
@@ -169,18 +170,20 @@ assert.ok(await feed.getByText('Drew a card', { exact: true }).count() > 0);
 const run = drawer.getByRole('group', { name: 'Opponent 1' });
 assert.ok(await run.count() > 0, 'an opponent run');
 assert.ok(!(await run.first().locator('li').allInnerTexts()).some((t) => t.startsWith('Opponent 1 ')), 'run lines drop the name');
-if (shots) {
-  await feed.evaluate((el) => { el.scrollTop = 0; });
-  await shoot('log-stress');
-  await feed.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.waitForTimeout(100);
-  await shoot('log-stress-newest');
-}
+await feed.evaluate((el) => { el.scrollTop = 0; });
+await shoot('log-stress');
+await feed.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+await page.waitForTimeout(100);
+await shoot('log-stress-newest');
 
-// Expanding: Enter on a folded row, then a click.
+// Expanding: Enter on a folded row, then a click. The heading stays put;
+// only what follows moves.
 await turn3.focus();
+const top3 = () => turn3.evaluate((b) => Math.round(b.getBoundingClientRect().top));
+const folded3 = await top3();
 await page.keyboard.press('Enter');
 assert.equal(await turn3.getAttribute('aria-expanded'), 'true');
+assert.equal(await top3(), folded3, 'opening a turn keeps its heading in place');
 const panel3 = page.locator(`[id="${await turn3.getAttribute('aria-controls')}"]`);
 assert.ok(await panel3.isVisible());
 assert.ok((await panel3.innerText()).includes('Drew 9 cards'), 'nine single draws read as one line');

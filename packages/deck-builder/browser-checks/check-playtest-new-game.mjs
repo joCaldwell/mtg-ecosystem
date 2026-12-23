@@ -6,13 +6,14 @@
 // a library search open in another tab; Settings then shows the rule locked. `--out DIR` saves a screenshot of each state at 1440x900 and 1280x800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { openBrowser, opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { chromium } from 'playwright-core';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const OUT = opt('out');
 if (OUT) mkdirSync(OUT, { recursive: true });
 const api = async (deck) => (await (await fetch(`${base}/api/decks/${deck}/playtest`, { headers: { Cookie: 'checks_user=1' } })).json()).playtest;
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 try {
 // Fixture deck with no game yet (seed.json: kinnan).
 for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900, 3]]) {
@@ -55,8 +56,7 @@ for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900,
   // Re-picking the active rule changes nothing.
   const before = (await api(deck)).session.version;
   await page.getByRole('menuitemradio', { name: 'Commander' }).click();
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  await page.waitForTimeout(80);
+  await page.waitForTimeout(300);
   assert.equal((await api(deck)).session.version, before);
   await rule.click();
   await page.getByRole('menuitemradio', { name: 'Practice' }).click();

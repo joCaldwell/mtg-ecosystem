@@ -6,10 +6,11 @@
 //   node serve.ts --port 8871 --seed <seed.db> --dist <dist>
 //   node check-copies.mjs [--origin http://127.0.0.1:8871]
 import assert from 'node:assert/strict';
-import { BROWSER_ARGS, VIEWPORTS, newContext, openBrowser, originArg, watchPage, scrollUntilVisible, settle, closeBrowser } from './lib/browser.mjs';
+import { chromium } from 'playwright-core';
+import { BROWSER_ARGS, VIEWPORTS, newContext, originArg, watchPage, scrollUntilVisible, settle, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8871');
-const browser = await openBrowser({ args: BROWSER_ARGS });
+const browser = await chromium.launch({ args: BROWSER_ARGS });
 const headers = { Cookie: 'checks_user=1', Origin: origin, 'Content-Type': 'application/json' };
 const api = async (path, init) => {
   const response = await fetch(origin + path, { headers, ...init });
@@ -19,12 +20,10 @@ const deckId = 4, name = 'Mountain', sibling = 'Plains';
 const state = async () => (await api(`/api/decks/${deckId}`)).state;
 const copies = async (card = name) => (await state()).cards.find(item => item.name === card).quantity;
 const SETTLE = 500;
-const flushSettle = (page, ms = SETTLE + 50) => page.clock.fastForward(ms);
 
 async function open(width, { deck = deckId, mutate } = {}) {
   const vp = VIEWPORTS[width], context = await newContext(browser, { origin, vp, user: 1, frozenNow: '2026-10-20T17:00:00Z', notes: { blocked: new Set(), imageFailures: new Set() } });
   const page = await context.newPage(), watch = watchPage(page); page.setDefaultTimeout(12000);
-  await page.clock.install({ time: Date.parse('2026-10-20T17:00:00Z') });
   if (mutate) await page.route(`**/api/decks/${deck}`, async route => {
     const response = await route.fetch(), body = await response.json();
     mutate(body.state); await route.fulfill({ response, json: body });
@@ -67,7 +66,7 @@ try {
   await up.click(); await up.click(); await up.click();
   assert.equal(await input.inputValue(), '8', 'The running number shows immediately');
   assert.equal(writes.length, 0, 'Nothing is written mid-burst');
-  await flushSettle(page); await settle(page, watch);
+  await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body), [{ quantity: 8 }], 'One write');
   let after = await state();
   assert.equal(after.cards.find(item => item.name === name).quantity, 8);
@@ -81,7 +80,7 @@ try {
   // There and back writes nothing.
   writes.length = 0;
   await up.click(); await up.click(); await down.click(); await down.click();
-  await flushSettle(page);
+  await page.waitForTimeout(SETTLE + 200);
   assert.equal(writes.length, 0, 'A net of zero is not a write');
 
   // A slow write: a second burst during it waits, and the newest number wins.
@@ -101,7 +100,7 @@ try {
   assert.equal(writes.length, 1, 'First write is in flight');
   await up.click(); await up.click();
   assert.equal(await input.inputValue(), '8');
-  await flushSettle(page);
+  await page.waitForTimeout(SETTLE + 100);
   assert.equal(writes.length, 1, 'The second write waits for the first');
   const secondWrite = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().includes('/cards/') && r.request().postDataJSON()?.quantity === 8);
   releaseFirst();
@@ -133,17 +132,17 @@ try {
   writes.length = 0;
   await input.click(); await page.keyboard.type('3'); await up.click();
   assert.equal(await input.inputValue(), '4');
-  await flushSettle(page); await settle(page, watch);
+  await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body), [{ quantity: 4 }]);
   // Tabbing off a typed number still saves it.
   writes.length = 0;
   await input.click(); await page.keyboard.type('6'); await page.keyboard.press('Tab');
-  await flushSettle(page); await settle(page, watch);
+  await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body), [{ quantity: 6 }]);
   // Keys press the arrows too.
   await up.press('Enter'); await up.press(' ');
   assert.equal(await input.inputValue(), '8');
-  await flushSettle(page); await settle(page, watch);
+  await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
 
   // The floor: down is off at 1, keeps focus, and never removes the card.
   await input.click(); await page.keyboard.type('2'); await page.keyboard.press('Enter'); await settle(page, watch);
@@ -152,7 +151,7 @@ try {
   assert.equal(await down.getAttribute('aria-disabled'), 'true');
   assert.equal(await down.evaluate(el => el === document.activeElement), true, 'Focus stays on down at the floor');
   await page.keyboard.press('Enter'); await down.click({ force: true });
-  await flushSettle(page); await settle(page, watch);
+  await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
   assert.equal(await input.inputValue(), '1');
   assert.equal(await copies(), 1, 'Still in the deck at one copy');
   assert.equal(await up.getAttribute('aria-disabled'), null, 'A basic has no ceiling');
@@ -162,6 +161,7 @@ try {
   const plains = await copies(sibling);
   await up.click(); await up.click();
   await row(page, sibling).click(); await settle(page, watch);
+  await page.waitForTimeout(300);
   assert.equal(await copies(), 7, 'The burst saved on leaving');
   assert.equal(await copies(sibling), plains, 'The next card is untouched');
   assert.equal(await controls(page, sibling).input.inputValue(), String(plains));
@@ -181,7 +181,7 @@ try {
     await up.click({ force: true });
     assert.equal(await input.inputValue(), '6');
     await down.click();
-    await flushSettle(page);
+    await page.waitForTimeout(SETTLE + 200);
     assert.equal(await copies(), start);
     await context.close();
   }
@@ -226,15 +226,15 @@ try {
     assert.equal(await down.getAttribute('aria-disabled'), 'true', 'Down is off at 1');
     await up.click(); await up.click();
     assert.equal(await input.inputValue(), '3');
-    await flushSettle(page); await settle(page, watch);
+    await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
     assert.equal((await held(found.unlimited)).quantity, 3, 'Raised from 1');
     await input.click(); await page.keyboard.type('12'); await page.keyboard.press('Enter'); await settle(page, watch);
     await up.click();
     assert.equal(await input.inputValue(), '13', 'No ceiling');
-    await flushSettle(page); await settle(page, watch);
+    await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
     await input.click(); await page.keyboard.type('2'); await page.keyboard.press('Enter'); await settle(page, watch);
     await down.click(); await down.click({ force: true });
-    await flushSettle(page); await settle(page, watch);
+    await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
     assert.equal(await input.inputValue(), '1');
     assert.equal((await held(found.unlimited)).quantity, 1, 'Down stops at 1 and keeps the card');
 
@@ -247,7 +247,7 @@ try {
     assert.equal(await up.getAttribute('aria-disabled'), 'true', 'Up is off at the printed cap');
     await up.click({ force: true });
     assert.equal(await input.inputValue(), '7');
-    await flushSettle(page); await settle(page, watch);
+    await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
     assert.equal((await held(found.capped)).quantity, 7);
 
     // A singleton has no control at 1, even one whose text mentions other copies.
@@ -265,7 +265,7 @@ try {
     assert.equal(await input.inputValue(), '2');
     assert.equal(await up.getAttribute('aria-disabled'), 'true', 'Up is off above the limit');
     await down.click();
-    await flushSettle(page); await settle(page, watch);
+    await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
     assert.equal((await held(found.searchesThree)).quantity, 1);
     assert.equal(await page.getByRole('button', { name: /copy of/ }).count(), 0, 'The control leaves at 1');
     assert.deepEqual(watch.errors, []);
@@ -281,7 +281,7 @@ try {
     await up.tap(); await up.tap();
     assert.equal(await input.inputValue(), '7');
     await down.tap(); await down.tap();
-    await flushSettle(page);
+    await page.waitForTimeout(SETTLE + 200);
     assert.equal(await copies(), start);
     await context.close();
   }

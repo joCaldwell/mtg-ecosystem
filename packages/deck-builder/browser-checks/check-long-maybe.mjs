@@ -6,8 +6,9 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { chromium } from "playwright-core";
 import { seedPaths } from "./lib/paths.mjs";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, openBrowser, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8855");
 const out = opt("out");
@@ -31,7 +32,7 @@ const main = before.cards.find((c) => !c.maybe && c.role === "card");
 assert.equal(notes.length, 20);
 assert(long && costless && main);
 
-const browser = await openBrowser({ args: BROWSER_ARGS });
+const browser = await chromium.launch({ args: BROWSER_ARGS });
 try {
   const vp = VIEWPORTS[1440];
   const context = await newContext(browser, {

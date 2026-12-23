@@ -1,13 +1,13 @@
 // Browser contracts for shared primitives against a disposable loopback fixture.
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright-core";
-import { openBrowser, originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
+import { originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8872");
 const browserIndex = process.argv.indexOf("--browser");
 const browserName = browserIndex < 0 ? "chromium" : process.argv[browserIndex + 1];
 assert.ok(["chromium", "firefox", "webkit"].includes(browserName));
-const browser = await openBrowser({ browserType: ({ chromium, firefox, webkit })[browserName], args: [] });
+const browser = await ({ chromium, firefox, webkit })[browserName].launch({ headless: true });
 const passed = [];
 async function check(name, run) { await run(); passed.push(name); console.log(`Passed: ${name}`); }
 async function absent(locator) { await locator.waitFor({ state: "hidden" }); }

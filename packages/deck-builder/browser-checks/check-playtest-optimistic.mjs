@@ -7,15 +7,16 @@
 // both show while the first answer is held, and the second is sent only after
 // that answer, against the version the first left.
 import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
 import { expandView } from '../src/playtest/lean.ts';
-import { openBrowser, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
 /** The limit for anything that must happen; only a slow machine reaches it. */
 const LIMIT = 15_000;
 /** The wait before asserting that something has not happened. */
-const QUIET = 150;
+const QUIET = 500;
 const api = async (method, path = '', body) => {
   const response = await fetch(`${base}/api/decks/${DECK}/playtest${path}`, {
     method, headers: { Cookie: 'checks_user=1', Origin: base, 'Content-Type': 'application/json' },
@@ -67,11 +68,11 @@ async function until(test, what) {
   const end = Date.now() + LIMIT;
   while (!test()) {
     if (Date.now() > end) assert.fail(`timed out: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);

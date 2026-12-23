@@ -1,11 +1,12 @@
 // Against a disposable fixture server only: read contact, tenant isolation,
 // and the absence of expensive data refetches on MCP reads.
 import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { openBrowser, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8879');
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 const client = new Client({ name: 'audit-reader', version: '1' });
 let credential;
 const api = async (path, method = 'GET', body, user = 3) => {

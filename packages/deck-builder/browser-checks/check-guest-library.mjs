@@ -1,9 +1,10 @@
 // A browser-only library and its playtests on serve.ts. Use the same origin and storage in both tabs.
 import assert from "node:assert/strict";
-import { closeBrowser, openBrowser, originArg, stubExternal } from "./lib/browser.mjs";
+import { chromium } from "playwright-core";
+import { closeBrowser, originArg, stubExternal } from "./lib/browser.mjs";
 
 const origin = originArg();
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch();
 try {
   const context = await browser.newContext({ baseURL: origin, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
   await stubExternal(context, origin);

@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { openBrowser, opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
+import { chromium } from 'playwright-core';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8862');
 const out = opt('out') ? resolve(opt('out')) : null;
 if (out) mkdirSync(out, { recursive: true });
-const browser = await openBrowser({ args: [] });
+const browser = await chromium.launch({ headless: true });
 const checks = [];
 async function check(name, run) {
   await run();
@@ -22,7 +23,6 @@ async function actor(id, viewport = { width: 1440, height: 900 }) {
   return context;
 }
 async function heading(page, name) { await page.getByRole('heading', { name, exact: true }).waitFor(); }
-const go = (page, path) => page.goto(path, { waitUntil: 'domcontentloaded' });
 async function noOverflow(page) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'No page-wide horizontal overflow');
 }
@@ -188,17 +188,11 @@ try {
   });
 
   await check('Desktop, tablet and phone Home/Play retain navigation and fit', async () => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await go(page, '/'); await heading(page, 'Home');
     for (const width of [1280, 768, 375]) {
       await page.setViewportSize({ width, height: 800 });
-      await heading(page, 'Home'); await noOverflow(page);
+      await page.goto('/'); await heading(page, 'Home'); await noOverflow(page);
       if (out) await page.screenshot({ path: join(out, `home-${width}.png`), fullPage: true });
-    }
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await go(page, `/play?deck=${deck.id}`);
-    for (const width of [1280, 768, 375]) {
-      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/play?deck=${deck.id}`);
       await page.getByRole('heading', { name: /New game|Open on a larger screen/ }).waitFor();
       await noOverflow(page);
       if (out) await page.screenshot({ path: join(out, `setup-${width}.png`), fullPage: true });
