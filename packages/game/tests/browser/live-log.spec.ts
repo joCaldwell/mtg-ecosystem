@@ -236,6 +236,16 @@ test('a round of bot spells shows them in a row, then lists them beside the open
   await expect(page.locator('[data-play-popup]')).toBeVisible();
   await pass.click();
   await expect(list).toHaveCount(0);
+  // A click on bare felt skips the round, what the bots have yet to cast too: that goes straight to the list.
+  const again = (card: string, handle: string) => act((next) => { next.decision = next.decision_context = null; next.view.stack = []; cast(next.view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
+  again('one-done', 'four');
+  await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(1);
+  await page.getByRole('group', { name: /battlefield$/i }).first().click({ position: { x: 4, y: 4 } });
+  await expect(page.locator('[data-cast-row]')).toHaveCount(0);
+  await page.evaluate(() => new MutationObserver(() => { if (document.querySelector('[data-cast-row]')) document.body.dataset.rowSeen = ''; }).observe(document.body, { childList: true, subtree: true }));
+  again('three-done', 'five');
+  await expect(list.getByRole('button')).toHaveCount(2);
+  await expect(page.locator('body')).not.toHaveAttribute('data-row-seen');
 });
 
 test('the totals of a log begun mid-game show their whole label', async ({ page }) => {
