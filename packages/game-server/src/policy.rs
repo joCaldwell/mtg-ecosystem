@@ -972,7 +972,7 @@ impl SeatPolicy for Threaded {
 pub enum SeatMode {
     #[default]
     Person,
-    /// The [`Scripted`] policy.
+    /// [`crate::practice::Practice`] in a hosted match.
     Bot,
     /// Does nothing: declines every offer it may, else answers with the
     /// [`fallback`]'s passes and required choices.

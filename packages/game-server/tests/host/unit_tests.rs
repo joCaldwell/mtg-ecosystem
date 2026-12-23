@@ -1252,6 +1252,36 @@ mod policy {
         assert_eq!(picks(json!("destroyed")), json!([2]));
         assert_eq!(picks(json!("kept")).as_array().unwrap().len(), 2);
     }
+    // CR 734.1: no target or an unpaid attack rewinds. `Scripted`, which activates, plays on.
+    #[test]
+    fn practice_hands_over_the_turn_after_a_rewound_action() {
+        use {mtg_server::practice::Practice, serde_json::json};
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        o["view"]["turn"]["step"] = "precombat_main".into();
+        o["view"]["turn"]["lands_played"] = 1.into();
+        o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "pass"}},
+            {"candidate": "action", "action": {"action": "activate_ability",
+            "object": o["view"]["objects"][0]["handle"], "ability": {"ability": "printed", "index": 0}}}]);
+        let mut shape = o["decision"]["shape"].clone();
+        let priority = json!([{"reason": "priority"}, shape, false]);
+        shape["slots"][0]["allowed"] = json!([]);
+        let targets = json!([{"reason": "targets", "specs": []}, shape, true]);
+        let attack = json!([{"reason": "attackers"}, {"shape": "declare", "act": "attack",
+            "rows": [], "pairs": [], "ends": [], "limits": []}, false]);
+        let bot = Automation::parse("bot,person,person,person@0").unwrap();
+        let mut seats = Practice::seats(bot, &super::fixture_catalog().into());
+        let mut play = |turn: u64, decision: &serde_json::Value| {
+            o["view"]["turn"]["number"] = turn.into();
+            let d = &mut o["decision"];
+            [d["reason"], d["shape"], d["cancel"]] = [0, 1, 2].map(|i| decision[i].clone());
+            let answer = seats.decide(0, &serde_json::from_value(o.clone()).unwrap(), 0);
+            serde_json::to_value(answer.unwrap()).unwrap()["picks"].to_string()
+        };
+        let cancelled = [&priority, &targets, &priority].map(|d| play(1, d));
+        assert_eq!(cancelled, ["[[0]]", "null", "[[1]]"]);
+        let returned = [&priority, &attack, &priority, &attack, &priority].map(|d| play(2, d));
+        assert_eq!(returned, ["[[0]]", "[]", "[[0]]", "[]", "[[1]]"]);
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]

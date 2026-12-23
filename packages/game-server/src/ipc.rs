@@ -562,7 +562,8 @@ fn serve(
         Worker::recover(directory, catalog, match_id, Instant::now())?
     };
     if automation.automated().contains(&true) {
-        worker.set_automation(crate::policy::Seats::scripted(automation));
+        let seats = crate::practice::Practice::seats(automation, &worker.catalog);
+        worker.set_automation(seats);
     }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();

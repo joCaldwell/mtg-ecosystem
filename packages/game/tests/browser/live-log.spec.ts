@@ -183,6 +183,19 @@ test('the totals of a log begun mid-game show their whole label', async ({ page 
   expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
+test('another seat\'s extra turn shows its whole label', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const { publish, last } = await host(page);
+  const next = structuredClone(last().observation);
+  Object.assign(next.view, { active: 2, turn_owner: 2, turn: { ...next.view.turn, extra: true } });
+  publish(next);
+  for (const words of ['Seat 3', "'s extra turn"]) {
+    const part = page.getByTitle("Seat 3's extra turn", { exact: true }).getByText(words, { exact: true });
+    await expect(part).toBeVisible();
+    expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
 test('the hand holds still from the start of an opponent\'s combat as attackers land', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const { publish, last } = await host(page);
