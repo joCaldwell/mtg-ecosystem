@@ -13,18 +13,18 @@ import { ColorIdentity } from "../../mtg/index.ts";
 import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
 import { AddBarResult } from "./AddBarResult.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
-import { useDeckUi } from "./DeckUi.tsx";
+import { useDeckUiActions } from "./DeckUi.tsx";
 import { useSharedDeckView } from "./DeckViewContext.ts";
 import { revealCardRow } from "./list/DeckListEditorEffects.ts";
 import styles from "./AddBar.module.css";
 
-const DEBOUNCE_MS = 150;
+const DEBOUNCE_MS = 75;
 const MIN_QUERY = 2;
 
 export function AddBar() {
   const state = useDeckState();
   const { deckId, run } = useDeck();
-  const ui = useDeckUi();
+  const ui = useDeckUiActions();
   const { marks, playable } = useSharedDeckView();
   const { toast } = useToast();
 

@@ -115,6 +115,9 @@ export interface DeckUi extends DeckUiState {
 }
 
 const DeckUiContext = /* @__PURE__ */ createContext<DeckUi | null>(null);
+const DeckUiActionsContext = /* @__PURE__ */ createContext<DeckUiActions | null>(null);
+
+export type DeckUiActions = Omit<DeckUi, keyof DeckUiState>;
 
 /** `groupBy` fixes a reader's first grouping and keeps their choice out of the owner's saved one. */
 export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: ReactNode; groupBy?: GroupBy }) {
@@ -185,11 +188,26 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
     };
   }, []);
 
-  return <DeckUiContext.Provider value={{ ...ui, ...actions, cardOrigin, reviewOrigin }}>{children}</DeckUiContext.Provider>;
+  const fullActions = useMemo(() => ({ ...actions, cardOrigin, reviewOrigin }), [actions]);
+  const value = useMemo(() => ({ ...ui, ...fullActions }), [ui, fullActions]);
+
+  return (
+    <DeckUiActionsContext.Provider value={fullActions}>
+      <DeckUiContext.Provider value={value}>{children}</DeckUiContext.Provider>
+    </DeckUiActionsContext.Provider>
+  );
 }
 
 export function useDeckUi(): DeckUi {
   const ui = useContext(DeckUiContext);
   if (!ui) throw new Error("useDeckUi outside DeckUiProvider");
   return ui;
+}
+
+/** Stable action dispatchers that do not re-render callers when selection,
+ *  open card, tab or filter state changes. */
+export function useDeckUiActions(): DeckUiActions {
+  const actions = useContext(DeckUiActionsContext);
+  if (!actions) throw new Error("useDeckUiActions outside DeckUiProvider");
+  return actions;
 }

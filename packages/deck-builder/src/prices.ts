@@ -23,6 +23,7 @@ import type { Actor } from "./actor.ts";
 import { requireUi } from "./actor.ts";
 import { ServiceError } from "./errors.ts";
 import { getSetting, setSetting, withTransaction } from "./db.ts";
+import { memoRead } from "./read-context.ts";
 
 export const PRICE_STORES_VERSION = "1";
 
@@ -72,9 +73,11 @@ function validPriceSource(value: PriceSource): boolean {
 
 export function getPriceSource(db: Database, actor: Actor | null): PriceSource {
   if (actor === null) return { currency: "USD", store: "lowest" };
-  const source = { currency: getSetting(db, actor, "price_currency") ?? "USD",
-    store: getSetting(db, actor, "price_store") ?? "lowest" } as PriceSource;
-  return validPriceSource(source) ? source : { currency: "USD", store: "lowest" };
+  return memoRead(db, `price_source:${actor.user_id}`, () => {
+    const source = { currency: getSetting(db, actor, "price_currency") ?? "USD",
+      store: getSetting(db, actor, "price_store") ?? "lowest" } as PriceSource;
+    return validPriceSource(source) ? source : { currency: "USD", store: "lowest" };
+  });
 }
 
 export function setPriceSource(db: Database, actor: Actor | null, value: PriceSource): void {
@@ -99,12 +102,28 @@ function resolver(db: Database, choice: PriceSource, currency?: Currency) {
   const unit = currency ?? choice.currency;
   const selected = choice.currency === unit ? choice.store : "lowest";
   const stores = (Object.keys(STORES) as Store[]).filter(s => STORES[s].currency === unit && (selected === "lowest" || selected === s));
+  const storeList = stores.map(s => `'${s}'`).join(",");
   const metadata: PriceMetadata = { currency: unit, store: stores[0], as_of: pricesAsOf(db), source: "Scryfall" };
-  const sql = (column: string) => `(SELECT cents FROM card_prices WHERE oracle_id = ${column} AND currency = '${unit}' AND store IN (${stores.map(s => `'${s}'`).join(",")}) ORDER BY cents, store LIMIT 1)`;
-  const stmt = db.prepare(`SELECT cents, store FROM card_prices WHERE oracle_id = ? AND currency = ? AND store IN (${stores.map(s => `'${s}'`).join(",")}) ORDER BY cents, store LIMIT 1`);
-  return { ...metadata, sql, resolve<T extends { oracle_id: string }>(rows: T[]): Array<T & ResolvedPrice> {
+  const sql = (column: string) => `(SELECT cents FROM card_prices WHERE oracle_id = ${column} AND currency = '${unit}' AND store IN (${storeList}) ORDER BY cents, store LIMIT 1)`;
+  return { ...metadata, stores, sql, resolve<T extends { oracle_id: string }>(rows: T[]): Array<T & ResolvedPrice> {
+    if (!rows.length) return [];
+    const uniqueIds = [...new Set(rows.map(r => r.oracle_id))];
+    const byId = new Map<string, { cents: number; store: Store }>();
+    for (let i = 0; i < uniqueIds.length; i += 400) {
+      const chunk = uniqueIds.slice(i, i + 400);
+      const placeholders = chunk.map(() => "?").join(",");
+      const found = db.prepare(
+        `SELECT oracle_id, cents, store FROM card_prices WHERE oracle_id IN (${placeholders}) AND currency = ? AND store IN (${storeList})`,
+      ).all(...chunk, unit) as Array<{ oracle_id: string; cents: number; store: Store }>;
+      for (const p of found) {
+        const prev = byId.get(p.oracle_id);
+        if (!prev || p.cents < prev.cents || (p.cents === prev.cents && p.store < prev.store)) {
+          byId.set(p.oracle_id, { cents: p.cents, store: p.store });
+        }
+      }
+    }
     return rows.map(row => {
-      const price = stmt.get(row.oracle_id, unit) as {cents: number; store: Store} | undefined;
+      const price = byId.get(row.oracle_id);
       return { ...row, ...metadata, cents: price?.cents ?? null, store: price?.store ?? metadata.store };
     });
   } };
@@ -210,10 +229,12 @@ export interface PriceStatus {
 }
 
 export function pricesAsOf(db: Database): string | null {
-  const row = db.prepare("SELECT value FROM meta WHERE key = 'prices_as_of'").get() as
-    | { value: string }
-    | undefined;
-  return row?.value ?? null;
+  return memoRead(db, "prices_as_of", () => {
+    const row = db.prepare("SELECT value FROM meta WHERE key = 'prices_as_of'").get() as
+      | { value: string }
+      | undefined;
+    return row?.value ?? null;
+  });
 }
 
 export function priceStatus(db: Database, store: Store = "tcgplayer"): PriceStatus {

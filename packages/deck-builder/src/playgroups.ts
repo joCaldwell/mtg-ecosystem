@@ -374,15 +374,34 @@ function hiddenPeople(db: Database, viewer: number, members: number[]): Set<numb
   return new Set(members.filter(m => m !== viewer && blockedEitherWay(db, viewer, m)));
 }
 
-function deckRef(db: Database, id: number): DeckRef & { card_count: number } {
-  const deck = db.prepare(`SELECT d.slug, d.name, COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
-    FROM decks d WHERE d.id = ?`).get(id) as { slug: string; name: string; card_count: number };
-  const cards = db.prepare(`SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-    WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`).all(id) as Parameters<typeof creditedArt>[0][];
-  return { ...deck, commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null) };
+function deckRefs(db: Database, ids: number[]): Map<number, DeckRef & { card_count: number }> {
+  const out = new Map<number, DeckRef & { card_count: number }>();
+  const unique = [...new Set(ids)];
+  if (!unique.length) return out;
+  const cmdByDeck = new Map<number, CardArt[]>();
+  for (let i = 0; i < unique.length; i += 400) {
+    const chunk = unique.slice(i, i + 400);
+    const marks = chunk.map(() => "?").join(",");
+    for (const c of db.prepare(
+      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
+    ).all(...chunk) as Array<Parameters<typeof creditedArt>[0] & { deck_id: number }>) {
+      const list = cmdByDeck.get(c.deck_id) ?? [];
+      const artItem = creditedArt(c);
+      if (artItem) list.push(artItem);
+      cmdByDeck.set(c.deck_id, list);
+    }
+    for (const d of db.prepare(
+      `SELECT d.id, d.slug, d.name, COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
+       FROM decks d WHERE d.id IN (${marks})`,
+    ).all(...chunk) as Array<{ id: number; slug: string; name: string; card_count: number }>) {
+      out.set(d.id, { slug: d.slug, name: d.name, card_count: d.card_count, commander_art: cmdByDeck.get(d.id) ?? [] });
+    }
+  }
+  return out;
 }
 
-function timeline(db: Database, viewer: number, group: GroupRow, shown: number[], who: Map<number, Person>) {
+function timeline(db: Database, viewer: number, group: GroupRow, shown: number[], who: Map<number, Person>, knownRefs: Map<number, DeckRef & { card_count: number }>) {
   const marks = shown.map(() => "?").join(",") || "NULL";
   const messages: Message[] = [];
   const posts = db.prepare(`SELECT p.id, p.user_id, p.body, p.created_at, u.standing,
@@ -402,7 +421,6 @@ function timeline(db: Database, viewer: number, group: GroupRow, shown: number[]
   const decks = db.prepare(`SELECT d.id, d.user_id, s.at FROM decks d JOIN users u ON u.id = d.user_id JOIN group_since s ON s.deck_id = d.id
       JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
     WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND s.at >= m.joined_at ORDER BY s.at DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown) as { id: number; user_id: number; at: string }[];
-  for (const d of decks) items.push({ kind: "shared", at: d.at, person: who.get(d.user_id)!, deck: deckRef(db, d.id) });
   // Changes since a deck reached the group and its owner joined, one line per deck per UTC day.
   const changes = db.prepare(`SELECT l.deck_id, d.user_id, date(l.ts) AS day, MAX(l.ts) AS at,
       json_group_array(json_object('action', lc.action, 'name', lc.card_name)) AS cards
@@ -410,12 +428,6 @@ function timeline(db: Database, viewer: number, group: GroupRow, shown: number[]
       JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
     WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND l.kind != 'reject' AND l.hidden = 0 AND l.ts > s.at AND l.ts > m.joined_at AND lc.action IN ('add','cut')
     GROUP BY l.deck_id, day ORDER BY at DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown) as { deck_id: number; user_id: number; at: string; cards: string }[];
-  for (const c of changes) {
-    const cards = JSON.parse(c.cards) as { action: "add" | "cut"; name: string }[];
-    const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
-    items.push({ kind: "changed", at: c.at, person: who.get(c.user_id)!, deck,
-      added: [...new Set(cards.filter(x => x.action === "add").map(x => x.name))], cut: [...new Set(cards.filter(x => x.action === "cut").map(x => x.name))] });
-  }
   // Comments members left on each other's group decks since joining, as the deck page shows them (§19.3).
   const comments = db.prepare(`SELECT c.deck_id, c.user_id, c.body, c.created_at FROM deck_comments c JOIN decks d ON d.id = c.deck_id
       JOIN users u ON u.id = d.user_id JOIN users a ON a.id = c.user_id JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = c.user_id
@@ -424,8 +436,23 @@ function timeline(db: Database, viewer: number, group: GroupRow, shown: number[]
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = c.user_id AND b.blocked_id = d.user_id) OR (b.user_id = d.user_id AND b.blocked_id = c.user_id))
       AND NOT EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'comment' AND t.ref = c.id AND t.hidden_at IS NOT NULL)
     ORDER BY c.id DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown, ...shown) as { deck_id: number; user_id: number; body: string; created_at: string }[];
+
+  const missingIds = [
+    ...decks.map(d => d.id),
+    ...changes.map(c => c.deck_id),
+    ...comments.map(c => c.deck_id),
+  ].filter(id => !knownRefs.has(id));
+  for (const [id, ref] of deckRefs(db, missingIds)) knownRefs.set(id, ref);
+
+  for (const d of decks) items.push({ kind: "shared", at: d.at, person: who.get(d.user_id)!, deck: knownRefs.get(d.id)! });
+  for (const c of changes) {
+    const cards = JSON.parse(c.cards) as { action: "add" | "cut"; name: string }[];
+    const { card_count: _n, ...deck } = knownRefs.get(c.deck_id)!;
+    items.push({ kind: "changed", at: c.at, person: who.get(c.user_id)!, deck,
+      added: [...new Set(cards.filter(x => x.action === "add").map(x => x.name))], cut: [...new Set(cards.filter(x => x.action === "cut").map(x => x.name))] });
+  }
   for (const c of comments) {
-    const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
+    const { card_count: _n, ...deck } = knownRefs.get(c.deck_id)!;
     items.push({ kind: "comment", at: c.created_at, person: who.get(c.user_id)!, deck, excerpt: c.body.length > 140 ? `${c.body.slice(0, 139)}…` : c.body });
   }
   return {
@@ -444,10 +471,11 @@ export function playgroupPage(db: Database, actor: Actor, groupId: number, onlin
   const hidden = hiddenPeople(db, actor.user_id, members);
   const who = people(db, members, hidden);
   const marks = members.map(() => "?").join(",");
-  const decks = (db.prepare(`SELECT d.id, d.user_id, d.color_identity FROM decks d JOIN users u ON u.id = d.user_id
+  const visibleDeckRows = (db.prepare(`SELECT d.id, d.user_id, d.color_identity FROM decks d JOIN users u ON u.id = d.user_id
     WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} ORDER BY COALESCE((SELECT MAX(ts) FROM log l WHERE l.deck_id = d.id), d.created_at) DESC`).all(...members) as { id: number; user_id: number; color_identity: string }[])
-    .filter(d => !hidden.has(d.user_id) && !isBlocked(db, d.user_id, actor.user_id))
-    .map(d => ({ ...deckRef(db, d.id), color_identity: d.color_identity, owner: who.get(d.user_id)!.handle }));
+    .filter(d => !hidden.has(d.user_id) && !isBlocked(db, d.user_id, actor.user_id));
+  const refs = deckRefs(db, visibleDeckRows.map(d => d.id));
+  const decks = visibleDeckRows.map(d => ({ ...refs.get(d.id)!, color_identity: d.color_identity, owner: who.get(d.user_id)!.handle }));
   const mine = db.prepare(`SELECT * FROM playgroup_links WHERE playgroup_id = ? AND created_by = ? AND ${live} ORDER BY id DESC LIMIT 1`).get(group.id, actor.user_id) as LinkRow | undefined;
   const joined = db.prepare("SELECT user_id, joined_at FROM playgroup_members WHERE playgroup_id = ?");
   const since = new Map((joined.all(group.id) as { user_id: number; joined_at: string }[]).map(r => [r.user_id, r.joined_at]));
@@ -461,7 +489,7 @@ export function playgroupPage(db: Database, actor: Actor, groupId: number, onlin
       my_link: mine ? linkView(mine) : null,
       active_links: (db.prepare(`SELECT COUNT(*) n FROM playgroup_links WHERE playgroup_id = ? AND ${live}`).get(group.id) as { n: number }).n,
       decks,
-      ...timeline(db, actor.user_id, group, members.filter(id => !hidden.has(id)), who),
+      ...timeline(db, actor.user_id, group, members.filter(id => !hidden.has(id)), who, refs),
     },
   };
 }

@@ -11,7 +11,7 @@ import { PHONE_QUERY } from "./breakpoints.ts";
 // Every screen is a route boundary. Visiting Home must not download the editor,
 // review workflow, or phone-only composition before the owner asks for them.
 const chunks = {
-  deck: () => import("../features/deck/index.ts"),
+  deck: () => import("../features/deck/DeckPage.tsx"),
   decks: () => import("../features/decks/index.ts"),
   browse: () => import("../features/browse/index.ts"),
   inbox: () => import("../features/inbox/index.ts"),
@@ -104,7 +104,7 @@ function screen(route: Route): ReactNode {
     case "playgroups":
       return <PlaygroupsPage />;
     case "playgroup":
-      return <PlaygroupsPage id={route.id} key={route.id} />;
+      return <PlaygroupsPage id={route.id} />;
     case "design":
       return <StyleguidePage />;
     case "shared":

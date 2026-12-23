@@ -10,7 +10,14 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 30;
+export const SCHEMA_VERSION = 31;
+
+// Step 31, from 30: query indexes for deck roster counts, pending inbox items,
+// and public deck discovery.
+const PERFORMANCE_INDEXES = `CREATE INDEX idx_proposals_deck_status ON proposals(deck_id, status);
+CREATE INDEX idx_proposal_items_proposal_status ON proposal_items(proposal_id, status);
+CREATE INDEX idx_document_edits_deck_status ON document_edits(deck_id, status);
+CREATE INDEX idx_decks_public_visibility ON decks(visibility, slug) WHERE visibility = 'public' AND slug IS NOT NULL;`;
 
 // Step 29, from 28: the board a game was launched from, kept only until its
 // server holds the match.
@@ -869,6 +876,7 @@ ${DISCOVERY}
 ${SAFETY}
 ${PLAYGROUPS}
 ${COMMENTS}
+${PERFORMANCE_INDEXES}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -989,6 +997,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         }
         if (from < 29) db.exec(GAME_BOARDS);
         if (from < 30) db.exec(`DROP TRIGGER game_launches_stop_handoff; ${STOP_HANDOFF} ${GAME_REPORTS}`);
+        if (from < 31) db.exec(PERFORMANCE_INDEXES);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -1017,7 +1026,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

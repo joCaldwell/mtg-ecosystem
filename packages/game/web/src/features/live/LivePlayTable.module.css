@@ -28,7 +28,29 @@ button.short[data-tone="quiet"] { color: var(--game-muted); }
 /* The one bar sits above the table, so it never covers a card. */
 .live { block-size: 100%; display: flex; flex-direction: column; min-inline-size: 0; }
 .live > :first-child { flex: none; }
-.field { flex: 1; min-block-size: 0; }
+.field { flex: 1; min-block-size: 0; position: relative; }
+.feedback { display: none; }
+/* The live shelf keeps one extra rem even between notices. The line shares
+   that space with the clear inset below the hand, outside its scrollport. */
+@media (min-width: 80.0625rem) and (min-height: 50rem) {
+  .field { padding-block-end: 1rem; background: var(--game-shelf); }
+  .feedback {
+    display: block;
+    position: absolute;
+    inset-block-end: 3px;
+    inset-inline: 0 10.125rem;
+    text-align: center;
+    color: var(--game-soft);
+    font: 500 var(--game-text-body)/24px var(--game-sans);
+    pointer-events: none;
+  }
+  .field:has([data-play-table][data-drawer]) .feedback { margin-inline-end: 19.25rem; }
+  .feedback > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feedback > span { animation: passFade 2.8s ease forwards; }
+}
+@keyframes passFade { 80% { opacity: 1; } 100% { opacity: 0; } }
 
 /* The band above the hand: one height whether it holds a one-line
    decision, a status or nothing, so the table's cards never move with it.
