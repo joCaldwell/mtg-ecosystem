@@ -8,7 +8,7 @@
 //! that capture and its event can be expressed in the ordinary delayed path.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{DelayedEvent, Node, PlayerExpr};
+use kir::{DelayedEvent, NamedTurn, Node, PlayerExpr};
 use mtg_contracts::BeginningStep;
 
 fn reject(field: &str) -> Failure {
@@ -29,7 +29,7 @@ pub(crate) fn delayed(
 ) -> Result<Instruction, Failure> {
     let reject = delayed_reject;
     let event = match effect.duration.as_deref() {
-        None => delayed_step(effect, context, false)?,
+        None => delayed_step(effect, context, false, enclosing.instructions.last())?,
         Some(ast::Duration::ThisTurn(_)) => {
             // CR 603.7b, d–e: "next" consumes the watch once even with
             // a duration. A repeating cast watch has no representation.
@@ -49,8 +49,7 @@ pub(crate) fn delayed(
                 }
                 DelayedEvent {
                     pattern: crate::rules::cast_trigger(cast, context)?,
-                    next_turn_only: false,
-                    this_turn: true,
+                    turn: Some(NamedTurn::This),
                 }
             } else {
                 if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
@@ -86,7 +85,7 @@ pub(crate) fn opening_hand(
         return Err(delayed_reject("duration"));
     }
     let context = Context::Triggered;
-    let event = delayed_step(effect, context, true)?;
+    let event = delayed_step(effect, context, true, None)?;
     delayed_on(
         effect,
         event,
@@ -123,12 +122,13 @@ fn delayed_on(
     enclosing_roles: crate::operands::EventRoles,
 ) -> Result<Instruction, Failure> {
     let reject = delayed_reject;
+    let this_turn = event.turn == Some(NamedTurn::This);
     let [sentence] = effect.effects.as_slice() else {
         return Err(reject("effects"));
     };
     let child = sole_step(sentence).ok_or_else(|| reject("effects"))?;
     let mut scope = Scope::default();
-    let capture_from = if event.this_turn {
+    let capture_from = if this_turn {
         scope.event = crate::operands::EventRoles::of(&event.pattern);
         scope.spell_source = context == Context::Spell;
         None
@@ -146,7 +146,7 @@ fn delayed_on(
                     && instruction.battlefield_exile_set(&enclosing.targets))
                 .then_some(index)
             });
-        if event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false)
+        if event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, None)
             || !crate::references::moved_result_owner(&movement.what)
         {
             return Err(reject("unproved_capture"));
@@ -168,7 +168,7 @@ fn delayed_on(
         },
         _ => None,
     };
-    if !event.this_turn
+    if !this_turn
         && let Some(role) = capture_operand
             .and_then(crate::references::object)
             .and_then(|entry| entry.event_object_role())
@@ -181,7 +181,7 @@ fn delayed_on(
     // CR 400.7e, 603.7c: "return it / that card" (to its owner's hand or
     // to the battlefield) after a death names the card the permanent
     // became, in the zone the trigger saw.
-    if !event.this_turn && died_card(child).is_some() {
+    if !this_turn && died_card(child).is_some() {
         if context != Context::Triggered
             || !enclosing_roles.supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
         {
@@ -193,9 +193,7 @@ fn delayed_on(
     // CR 603.7c: otherwise the body may name the creator's sole
     // announced target, which registration captures.
     let candidate = match enclosing.targets.as_slice() {
-        [target]
-            if !event.this_turn && capture_from.is_none() && capture_event_object.is_none() =>
-        {
+        [target] if !this_turn && capture_from.is_none() && capture_event_object.is_none() => {
             crate::references::slot_of_selection(&target.selection_id)
                 .map(|slot| (target.slot, slot))
         }
@@ -247,6 +245,7 @@ fn delayed_step(
     effect: &ast::EffectCreateDelayedTrigger,
     context: Context,
     opening_hand: bool,
+    previous: Option<&Instruction>,
 ) -> Result<DelayedEvent, Failure> {
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let reject = delayed_reject;
@@ -281,7 +280,7 @@ fn delayed_step(
             if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
                 return Err(reject("trigger"));
             }
-            Ok(DelayedEvent::step(step, active, false))
+            Ok(DelayedEvent::step(step, active, None))
         }
         Trigger::PhaseInTurn(phase)
             if trigger.first_unread_field(&["phase", "turn"]).is_none()
@@ -291,7 +290,22 @@ fn delayed_step(
             Ok(DelayedEvent::step(
                 BeginningStep::Upkeep,
                 PlayerExpr::EachPlayer,
-                true,
+                Some(NamedTurn::Next),
+            ))
+        }
+        // "That turn" is the turn the step before it added.
+        Trigger::PhaseInTurn(phase)
+            if trigger.first_unread_field(&["phase", "turn"]).is_none()
+                && phase.phase == TriggerAnyOfInPhasePhase::EndStep
+                && matches!(phase.turn.as_ref(), ast::TurnRef::That(_)) =>
+        {
+            if !previous.is_some_and(Instruction::adds_own_turn) {
+                return Err(reject("turn:that"));
+            }
+            Ok(DelayedEvent::step(
+                BeginningStep::End,
+                PlayerExpr::EachPlayer,
+                Some(NamedTurn::That),
             ))
         }
         Trigger::PhaseInTurn(phase) if matches!(phase.turn.as_ref(), ast::TurnRef::First(_)) => {
@@ -316,7 +330,7 @@ fn delayed_step(
                 Some(ast::PlayerRef::You(_)) => PlayerExpr::you(context),
                 Some(_) => return Err(reject("trigger")),
             };
-            Ok(DelayedEvent::step(step, active, false))
+            Ok(DelayedEvent::step(step, active, None))
         }
         _ => Err(reject("trigger")),
     }

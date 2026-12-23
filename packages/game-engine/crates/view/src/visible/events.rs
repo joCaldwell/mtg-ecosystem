@@ -177,7 +177,7 @@ pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
     /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,
-    /// `pile_chosen` and `turn_began` stand on their own: a `batch` says nothing
+    /// `pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing
     /// about them and they do not end it. Sent only before a result this seat
     /// sees, or when a continuous effect begins.
     Batch {
@@ -190,6 +190,15 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         number: u64,
         round: u64,
+        /// CR 500.7: an effect added this turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        extra: bool,
+    },
+    /// CR 614.10: `player` skipped this turn or step. It comes before the turn
+    /// or step the game went on to.
+    Skipped {
+        player: PlayerId,
+        what: mtg_contracts::kir::TurnPart,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.

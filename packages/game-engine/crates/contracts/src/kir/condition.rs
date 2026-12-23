@@ -15,7 +15,7 @@
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | the activation reader for the caster, with no source | what [`CondSite::Activation`] reads without a source |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total; the current phase |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
@@ -320,6 +320,15 @@ impl Checker<'_> {
                 };
                 require(whole && defender.filter_readable(), "declared_attackers")
             }
+            // Only an added phase is named as a beginning phase.
+            Cond::CurrentPhase { phase, .. } => require(
+                *phase != PhaseKind::Beginning
+                    && matches!(
+                        self.site,
+                        CondSite::Resolution { .. } | CondSite::Trigger { .. }
+                    ),
+                "current_phase",
+            ),
             Cond::Measured {
                 measure,
                 cmp,

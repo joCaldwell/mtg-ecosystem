@@ -195,7 +195,7 @@ pub(in crate::compose) fn dash(
             mtg_contracts::kir::DelayedEvent::step(
                 mtg_contracts::BeginningStep::End,
                 mtg_contracts::kir::PlayerExpr::EachPlayer,
-                false,
+                None,
             ),
             mtg_contracts::kir::Destination::OwnerHand,
         ),

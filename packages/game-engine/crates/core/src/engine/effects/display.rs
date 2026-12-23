@@ -5,9 +5,9 @@ use super::*;
 use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
-    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, Node,
-    PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, ReplacementUses,
-    Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb, ZoneExpr,
+    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
+    NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent,
+    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -904,18 +904,16 @@ fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: Player
         let mine = controller_of(active, controller);
         let whose: Option<String> = if anyone {
             Some(
-                if event.this_turn {
-                    "this turn\u{2019}s"
-                } else if event.next_turn_only {
-                    "the next turn\u{2019}s"
-                } else {
-                    "the next"
+                match event.turn {
+                    Some(NamedTurn::This) => "this turn\u{2019}s",
+                    Some(NamedTurn::Next) => "the next turn\u{2019}s",
+                    Some(NamedTurn::That) => "the extra turn\u{2019}s",
+                    None => "the next",
                 }
                 .into(),
             )
         } else if let Some(who) = mine
-            && !event.this_turn
-            && !event.next_turn_only
+            && event.turn.is_none()
         {
             Some(format!("{} next", possessive(viewer, who)))
         } else {

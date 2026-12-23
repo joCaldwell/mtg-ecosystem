@@ -288,7 +288,7 @@ pub(in crate::engine) fn validate_object_row(
                 || s.rules
                     .players
                     .get(object.controller.0 as usize)
-                    .is_none_or(|p| n > p.upkeeps)
+                    .is_none_or(|p| n > p.steps.upkeeps())
             {
                 return Err("invalid upkeep control history".into());
             }
@@ -459,41 +459,37 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible ability face".into());
         }
     }
-    // CR 702.30a: a player has at most one upkeep per turn (object checks ran in the fused scan).
-    if s.rules
-        .players
-        .iter()
-        .any(|p| p.upkeeps > s.rules.turn.number)
-    {
-        return Err("invalid upkeep control history".into());
-    }
-    // CR 500.1, 500.8: the turn's printed phases come in order from its
-    // beginning phase, the current phase holds the current step, and only
-    // combat and main phases are added.
+    // CR 500.1, 500.8: the turn has each printed phase once and in order,
+    // the current phase holds the current step, and no added phase is a
+    // precombat main or an ending phase. CR 614.10, 725.1d: only a combat phase
+    // that would have begun can be missing, unless an effect ended the turn.
     let schedule = &s.rules.turn.schedule;
-    let printed = schedule
-        .begun
-        .iter()
-        .filter(|entry| !entry.added)
-        .collect::<Vec<_>>();
-    let addable = |phase: &Phase| matches!(phase, Phase::Combat | Phase::PostcombatMain);
-    if printed.last().is_none_or(|last| {
-        PhaseSchedule::printed_through(last.phase.first_step())
-            .begun
-            .iter()
-            .ne(printed.iter().copied())
-    }) || schedule
-        .begun
-        .last()
-        .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+    let split = |phases: &[TurnPhase]| -> (Vec<TurnPhase>, Vec<TurnPhase>) {
+        phases.iter().partition(|entry| entry.added)
+    };
+    let (mut added, begun) = split(&schedule.begun);
+    let (more, to_come) = split(&schedule.to_come);
+    added.extend(more);
+    let mut printed = PhaseSchedule::printed_at(TurnStep::Cleanup).begun;
+    let in_order = printed.ends_with(&to_come) && {
+        printed.truncate(printed.len() - to_come.len());
+        let ended = s.rules.turn.ending || s.rules.turn.step == TurnStep::Cleanup;
+        printed.retain(|entry| begun.contains(entry) || !(ended || entry.phase == Phase::Combat));
+        printed == begun
+    };
+    if !in_order
+        || s.rules.turn.ending && !schedule.to_come.iter().all(|e| e.phase == Phase::Ending)
         || schedule
             .begun
+            .last()
+            .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+        || added
             .iter()
-            .any(|entry| entry.added && !addable(&entry.phase))
-        || !schedule.to_come.iter().all(addable)
+            .any(|entry| matches!(entry.phase, Phase::PrecombatMain | Phase::Ending))
     {
         return Err("turn phase schedule invariant".into());
     }
+    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {
@@ -511,7 +507,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     if s.rules.players.len() != 4
         || s.knowledge.visibility.len() != 4
         || s.rules.turn_owner.0 >= 4
-        || !(1..=s.rules.turn.number).contains(&s.rules.turn.round)
+        || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
         || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
         || s.rules.priority.0 >= 4

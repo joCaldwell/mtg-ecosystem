@@ -83,22 +83,53 @@ pub(super) fn untap_step_limit(
     ))
 }
 
-/// CR 614.10, 109.5: "Skip your draw step." Any other player, step, phase or
-/// turn is refused.
+/// CR 614.10, 109.5: "Skip your draw step", "Players skip their untap steps".
 pub(super) fn step_skip(x: &ast::StaticEffectSkipTime) -> Result<StaticAbility, Failure> {
-    if !matches!(&*x.who, ast::PlayerRef::You(_)) {
-        return Err(gap("skip-time:who"));
-    }
-    if !matches!(&*x.what, ast::SkippableTime::Step(what)
-        if what.step == ast::SkippableTimeStepStep::Draw)
-    {
-        return Err(gap("skip-time:what"));
-    }
+    let player = match &*x.who {
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
+        _ => return Err(gap("skip-time:who")),
+    };
+    let what = crate::rules::verbs::skip::part(&x.what)
+        .filter(|what| *what != kir::TurnPart::Turn)
+        .ok_or_else(|| gap("skip-time:what"))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::SkipStep {
-            player: PlayerExpr::static_controller(),
-            step: mtg_contracts::BeginningStep::Draw,
+        StaticRule::Skip { player, what },
+        None,
+    ))
+}
+
+/// CR 614.10: "If a player would begin an extra turn, that player skips that
+/// turn instead."
+pub(super) fn extra_turn_skip(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventBeginTime,
+) -> Result<StaticAbility, Failure> {
+    let ast::ReplacementEventBeginTime { who, what, extra } = event;
+    if !matches!(&**what, ast::SkippableTime::Turn(_)) || extra.is_none() {
+        return Err(gap("replacement:begin-time:what"));
+    }
+    if replacement.optional.is_some()
+        || replacement.condition.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || !matches!(
+            &*replacement.replace,
+            ast::ReplacementInstructionReplace::Skip(skip) if skip.after.is_none()
+        )
+    {
+        return Err(gap("replacement:begin-time:qualifier"));
+    }
+    let player = match &**who {
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
+        _ => return Err(gap("replacement:begin-time:who")),
+    };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::Skip {
+            player,
+            what: kir::TurnPart::ExtraTurn,
         },
         None,
     ))

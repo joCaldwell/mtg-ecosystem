@@ -757,6 +757,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
             StaticRule::SpellAbility(_) => s.spell_ability = true,
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
+            StaticRule::Skip { .. } => s.skips = true,
             StaticRule::ActivationCost { .. } => s.activation_costs = true,
             StaticRule::PlayPermission { .. } => s.play_permissions = true,
             StaticRule::Replacement { replacement } => {

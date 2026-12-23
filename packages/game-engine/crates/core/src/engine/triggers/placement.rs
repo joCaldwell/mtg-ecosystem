@@ -106,6 +106,15 @@ impl RulesTxn {
         remove_departed_pending_triggers(self)
     }
 
+    /// Triggers not yet on the stack that never will be.
+    #[inline]
+    pub(in crate::engine) fn drop_pending_triggers(
+        &mut self,
+        gone: impl Fn(&PendingTrigger) -> bool,
+    ) {
+        drop_pending_triggers(self, gone)
+    }
+
     #[inline]
     pub(crate) fn begin_trigger_placement(
         &mut self,
@@ -599,9 +608,13 @@ fn retire_frozen_cast(txn: &mut RulesTxn, cast: StackId) {
 
 fn remove_departed_pending_triggers(txn: &mut RulesTxn) {
     let live = txn.live_players();
+    txn.drop_pending_triggers(|trigger| !live.contains(&trigger.controller));
+}
+
+fn drop_pending_triggers(txn: &mut RulesTxn, gone: impl Fn(&PendingTrigger) -> bool) {
     let mut frozen_casts = Vec::new();
     txn.rules_mut().pending_triggers.retain(|trigger| {
-        if live.contains(&trigger.controller) {
+        if !gone(trigger) {
             return true;
         }
         frozen_casts.extend(RulesTxn::frozen_cast_id(&trigger.witness));

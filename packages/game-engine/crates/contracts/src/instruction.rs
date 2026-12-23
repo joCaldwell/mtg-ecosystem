@@ -45,6 +45,12 @@ impl Instruction {
             && (later.iter()).all(|i| i.source_block() == block && i.verb().is_some_and(lasting))
     }
 
+    /// CR 500.7, 603.7c: this adds one turn, the controller's, so "that
+    /// turn" in the next instruction can only mean it.
+    pub fn adds_own_turn(&self) -> bool {
+        matches!(self.verb(), Some(kir::Verb::AddTurns { player, count: 1 }) if player.is_you())
+    }
+
     /// CR 111.1, 707.2: the recipes at the token's recorded node.
     /// Copies also carry the chosen original, so they may be nested
     /// under an object choice such as populate (CR 701.36a).

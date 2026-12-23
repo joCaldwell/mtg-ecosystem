@@ -4065,6 +4065,25 @@
       ],
       "type": "object"
     },
+    "ComingTurn": {
+      "additionalProperties": false,
+      "description": "A turn that hasn't begun.",
+      "properties": {
+        "extra": {
+          "type": "boolean"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "player"
+      ],
+      "type": "object"
+    },
     "CommandBody": {
       "oneOf": [
         {
@@ -5145,6 +5164,11 @@
         {
           "const": "copied_values",
           "description": "It is not quite what it copies, or stops being a copy.",
+          "type": "string"
+        },
+        {
+          "const": "turn_order",
+          "description": "The turns after this one don't just go around the table.",
           "type": "string"
         },
         {
@@ -7643,7 +7667,7 @@
           "type": "array"
         },
         "turn": {
-          "$ref": "#/$defs/TurnState"
+          "$ref": "#/$defs/VisibleTurn"
         },
         "turn_owner": {
           "format": "uint8",
@@ -7692,7 +7716,7 @@
     },
     "PhaseSchedule": {
       "additionalProperties": false,
-      "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and the added phases still to come, the next first.",
+      "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and all those still to come, the next first. An added\nphase goes to the front of `to_come`; an empty one ends the turn.",
       "properties": {
         "begun": {
           "items": {
@@ -7702,7 +7726,7 @@
         },
         "to_come": {
           "items": {
-            "$ref": "#/$defs/Phase"
+            "$ref": "#/$defs/TurnPhase"
           },
           "type": "array"
         }
@@ -11164,6 +11188,41 @@
       ],
       "type": "object"
     },
+    "TurnPart": {
+      "description": "What a player can skip (CR 614.10).",
+      "oneOf": [
+        {
+          "const": "extra_turn",
+          "description": "CR 500.7: a turn an effect added.",
+          "type": "string"
+        },
+        {
+          "const": "turn",
+          "description": "Any turn, an added one too.",
+          "type": "string"
+        },
+        {
+          "const": "combat",
+          "description": "CR 506.",
+          "type": "string"
+        },
+        {
+          "const": "untap",
+          "description": "CR 502.",
+          "type": "string"
+        },
+        {
+          "const": "upkeep",
+          "description": "CR 503.",
+          "type": "string"
+        },
+        {
+          "const": "draw",
+          "description": "CR 504.",
+          "type": "string"
+        }
+      ]
+    },
     "TurnPhase": {
       "additionalProperties": false,
       "description": "CR 500.8: a phase of the current turn; `added` when an effect created it.",
@@ -11178,44 +11237,6 @@
       "required": [
         "phase",
         "added"
-      ],
-      "type": "object"
-    },
-    "TurnState": {
-      "additionalProperties": false,
-      "properties": {
-        "lands_played": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "number": {
-          "format": "uint64",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "round": {
-          "description": "The pass around the table this turn is in, from 1. A pass starts at the\nmatch's first player and keeps the original seating, players who left\nincluded. A table word, not a rules term: no rule may read it.",
-          "format": "uint64",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "schedule": {
-          "$ref": "#/$defs/PhaseSchedule"
-        },
-        "step": {
-          "$ref": "#/$defs/TurnStep"
-        }
-      },
-      "required": [
-        "number",
-        "round",
-        "step",
-        "lands_played",
-        "schedule"
       ],
       "type": "object"
     },
@@ -11615,7 +11636,7 @@
               "type": "array"
             },
             "turn": {
-              "$ref": "#/$defs/TurnState"
+              "$ref": "#/$defs/VisibleTurn"
             },
             "turn_owner": {
               "format": "uint8",
@@ -14288,7 +14309,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen` and `turn_began` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
+          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
           "properties": {
             "cause": {
               "$ref": "#/$defs/VisibleBatchCause"
@@ -14308,6 +14329,10 @@
           "additionalProperties": false,
           "description": "CR 500.1, 502.1: `player`'s turn `number` began, in `round` (the\nview's `turn.number` and `turn.round`). It comes before everything that happens in that turn. Like every\nevent it is absent from resume reads.",
           "properties": {
+            "extra": {
+              "description": "CR 500.7: an effect added this turn.",
+              "type": "boolean"
+            },
             "kind": {
               "const": "turn_began",
               "type": "string"
@@ -14336,6 +14361,31 @@
             "player",
             "number",
             "round"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.10: `player` skipped this turn or step. It comes before the turn\nor step the game went on to.",
+          "properties": {
+            "kind": {
+              "const": "skipped",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "what": {
+              "$ref": "#/$defs/TurnPart"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "what"
           ],
           "type": "object"
         },
@@ -15581,6 +15631,56 @@
       "required": [
         "handle",
         "ability"
+      ],
+      "type": "object"
+    },
+    "VisibleTurn": {
+      "additionalProperties": false,
+      "description": "The current turn, and what follows it, as every player sees them.",
+      "properties": {
+        "coming": {
+          "description": "The turns that come next, as things stand now: the extra turns waiting,\nthen one pass around the table. Empty when the turns after this one\njust go around the table from its owner.",
+          "items": {
+            "$ref": "#/$defs/ComingTurn"
+          },
+          "type": "array"
+        },
+        "extra": {
+          "description": "CR 500.7: an effect added this turn.",
+          "type": "boolean"
+        },
+        "lands_played": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "number": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "round": {
+          "description": "The pass around the table this turn is in, from 1. A pass starts at the\nmatch's first player and keeps the original seating, players who left\nincluded. An extra turn is in the round of the turn it follows.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schedule": {
+          "$ref": "#/$defs/PhaseSchedule"
+        },
+        "step": {
+          "$ref": "#/$defs/TurnStep"
+        }
+      },
+      "required": [
+        "number",
+        "round",
+        "step",
+        "lands_played",
+        "schedule"
       ],
       "type": "object"
     },
