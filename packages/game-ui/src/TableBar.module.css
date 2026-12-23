@@ -501,7 +501,10 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 [data-variant="settings"] .menuItem .keys { padding-inline-start: 16px; }
 [data-variant="settings"] .seg { background: rgb(255 255 255 / .06); }
 
-[data-variant="settings"] .menuGroup + .menuGroup { margin-block-start: 8px; }
+[data-variant="settings"] .menuGroup + .menuGroup {
+  margin-block-start: 7px;
+  border-block-start: 1px solid var(--game-line);
+}
 [data-variant="settings"] .menuItem[data-tall] { height: auto; padding-block: 5px; white-space: normal; }
 .disclosure { margin-inline-start: auto; width: 13px; color: var(--game-muted); }
 [aria-expanded="false"] > .disclosure { rotate: -90deg; }

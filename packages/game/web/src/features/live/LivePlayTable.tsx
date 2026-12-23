@@ -126,7 +126,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly advise?: Advise | undefined;
   /** The host's autopilot for this seat: pass stops and auto-pay. */
   readonly pilot?: Pilot | undefined;
-  /** The way out of the game, at the bar's start and in ⋯. */
+  /** The way out of the game, at the start of the bar. */
   readonly back?: LiveBack | undefined;
   /** Session details and actions for This game. */
   readonly menu?: readonly TableMenuItem[];

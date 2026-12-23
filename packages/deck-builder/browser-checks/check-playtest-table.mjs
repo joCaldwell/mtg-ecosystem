@@ -156,7 +156,8 @@ try {
     await prompt.getByRole("button", { name: "3", exact: true }).click();
     await look(3).waitFor();
     await page.keyboard.press("b");
-    await button("Game").click();
+    await button("Settings").click();
+    await page.getByRole("menuitem", { name: "Table actions" }).click();
     await page.getByRole("menuitem", { name: /^Draw several/ }).click();
     await prompt.getByRole("spinbutton").fill("2");
     await page.keyboard.press("Escape");
@@ -250,7 +251,7 @@ try {
     await openTable();
     const panel = page.getByRole("complementary", { name: "Play on with rules" }), start = panel.getByRole("button", { name: "Start game" });
     const openPanel = async () => {
-      await page.getByRole("button", { name: "Game", exact: true }).click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page.getByRole("menuitem", { name: "Play on with rules…" }).click();
     };
     const before = await api("GET");
