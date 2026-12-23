@@ -146,9 +146,11 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
       <b>{actor}</b>
       <span title={caption}>{caption}</span>
       {actor !== phase && <small>{phase}</small>}
-      {choice && playFromHere && decision && decision.player === view.viewer && (
-        <button type="button" className={styles.practice} disabled={playFromHereBusy} onClick={() => { setPlaying(false); playFromHere(step.cursor, decision.token); }}>
-          <span>{playFromHereBusy ? 'Starting…' : 'Play from here'}</span>
+      {playFromHereBusy ? (
+        <div role="status" className={styles.starting}>Starting practice…</div>
+      ) : choice && playFromHere && decision && decision.player === view.viewer && (
+        <button type="button" className={styles.practice} onClick={() => { setPlaying(false); playFromHere(step.cursor, decision.token); }}>
+          Play from here
         </button>
       )}
       <button type="button" className={styles.exit} aria-label="Back to recap" title="Back to recap" onClick={exit}>
