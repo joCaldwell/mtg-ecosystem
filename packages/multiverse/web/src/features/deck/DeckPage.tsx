@@ -7,12 +7,12 @@ import { useQuery } from "../../api/useQuery.ts";
 // deck through the two stores — and owns the keyboard shortcuts, since they
 // cut across regions.
 
-import { useCallback, useEffect, useMemo } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo } from "react";
 import { href, navigate } from "../../app/routes.ts";
 import { CardOpenProvider, useCardLookup } from "../../mtg/index.ts";
 import { Button, ButtonLink, EmptyState, ErrorPanel, Icon, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
 import { DeckBody } from "./DeckBody.tsx";
-import { DeckDialogs } from "./dialogs/DeckDialogs.tsx";
+const DeckDialogs = lazy(() => import("./dialogs/DeckDialogs.tsx").then(m => ({ default: m.DeckDialogs })));
 import { DeckHeader } from "./DeckHeader.tsx";
 import { DeckProvider, useDeck, useDeckState } from "./DeckStore.tsx";
 import { DeckToolbar } from "./DeckToolbar.tsx";
@@ -167,7 +167,7 @@ function DeckScreen() {
             />
           </div>
           <div className={styles.scrollTail} aria-hidden="true" />
-          <DeckDialogs />
+          {ui.dialog && <Suspense fallback={null}><DeckDialogs /></Suspense>}
         </div>
       </DeckViewProvider>
     </CardOpenProvider>

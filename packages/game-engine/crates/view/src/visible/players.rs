@@ -37,6 +37,9 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// for a seat no one played.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<PlayerLossReason>,
+    /// CR 104.3e: the card whose effect made this player lose, where one names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_to_oracle_id: Option<String>,
     pub life: Quantity,
     /// Unrestricted mana only; restricted units are in `restricted_mana`.
     pub mana: BTreeMap<Color, Quantity>,
@@ -82,6 +85,7 @@ impl<O> VisiblePlayer<O> {
             player: self.player,
             status: self.status,
             lost: self.lost,
+            lost_to_oracle_id: self.lost_to_oracle_id.clone(),
             life: self.life.clone(),
             mana: self.mana.clone(),
             restricted_mana: self.restricted_mana.clone(),
@@ -104,6 +108,7 @@ impl<O> VisiblePlayer<O> {
             player: self.player,
             status: self.status,
             lost: self.lost,
+            lost_to_oracle_id: self.lost_to_oracle_id,
             life: self.life,
             mana: self.mana,
             restricted_mana: self.restricted_mana,

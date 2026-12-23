@@ -383,20 +383,28 @@ const accountApi = {
   },
   /** The active memories a deck's card rows mark (contract §7): the deck's own
    *  and the global ones, every page. The list endpoint caps a response at 100
-   *  and has no "this deck or global" filter, so this asks for each scope and
-   *  follows has_more. */
+   *  and has no "this deck or global" filter, so this asks for each scope in
+   *  parallel and follows has_more. */
   deckMemories: async (deckId: number): Promise<Memory[]> => {
-    const byId = new Map<number, Memory>();
-    for (const scope of [{ deck: deckId }, { scope: "global" }]) {
+    const fetchScope = async (scope: { deck: number } | { scope: "global" }) => {
+      const rows: Memory[] = [];
       let before: { before_id: number; before_revised_at: string } | {} = {};
       for (let more = true; more; ) {
         const page = await accountApi.listMemories({ ...scope, ...before });
-        for (const m of page.memories) byId.set(m.id, m);
+        rows.push(...page.memories);
         const last = page.memories.at(-1);
         more = page.has_more && !!last;
         if (last) before = { before_id: last.id, before_revised_at: last.revised_at };
       }
-    }
+      return rows;
+    };
+    const [deckRows, globalRows] = await Promise.all([
+      fetchScope({ deck: deckId }),
+      fetchScope({ scope: "global" }),
+    ]);
+    const byId = new Map<number, Memory>();
+    for (const m of deckRows) byId.set(m.id, m);
+    for (const m of globalRows) byId.set(m.id, m);
     return [...byId.values()];
   },
   addMemory: (input: { text: string; scope: "global" | "deck"; deck_id?: number | null }) =>

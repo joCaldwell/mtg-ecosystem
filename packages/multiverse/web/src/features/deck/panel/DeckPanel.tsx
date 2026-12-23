@@ -1,19 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../../../app/Preferences.tsx";
+import { Loading } from "../../../ui/index.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
 import { PANEL_VIEWS, panelViewLabel } from "../panelViews.ts";
 import { BriefPanel } from "./BriefPanel.tsx";
-import { ChangeReview } from "./ChangeReview.tsx";
 import { CardPanel } from "./CardPanel.tsx";
-import { ChecksPanel } from "./ChecksPanel.tsx";
-import { HistoryPanel } from "./HistoryPanel.tsx";
-import { MemoriesPanel } from "./MemoriesPanel.tsx";
 import { PanelBack } from "./PanelBack.tsx";
-import { PowerPanel } from "./PowerPanel.tsx";
-import { StatsPanel } from "./StatsPanel.tsx";
-import { TokenPanel } from "./TokenPanel.tsx";
 import styles from "./DeckPanel.module.css";
+
+const ChangeReview = lazy(() => import("./ChangeReview.tsx").then(m => ({ default: m.ChangeReview })));
+const ChecksPanel = lazy(() => import("./ChecksPanel.tsx").then(m => ({ default: m.ChecksPanel })));
+const HistoryPanel = lazy(() => import("./HistoryPanel.tsx").then(m => ({ default: m.HistoryPanel })));
+const MemoriesPanel = lazy(() => import("./MemoriesPanel.tsx").then(m => ({ default: m.MemoriesPanel })));
+const PowerPanel = lazy(() => import("./PowerPanel.tsx").then(m => ({ default: m.PowerPanel })));
+const StatsPanel = lazy(() => import("./StatsPanel.tsx").then(m => ({ default: m.StatsPanel })));
+const TokenPanel = lazy(() => import("./TokenPanel.tsx").then(m => ({ default: m.TokenPanel })));
 
 function visibleOrigin(origin: HTMLElement | null, panel: HTMLElement | null) {
   const sheet = panel?.closest("dialog[open]");
@@ -105,12 +107,13 @@ export function DeckPanel() {
     </div>}
     <div ref={body} className={styles.body} role="region" aria-label={panelViewLabel(ui.tab)} tabIndex={0} hidden={!showTabs} inert={!showTabs} data-panel-body={showTabs || undefined} onScroll={event => { if (showTabs) deckScroll.current = event.currentTarget.scrollTop; }}>
       {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel /></div>}
-      {ui.tab === "brief" ? null
-        : ui.tab === "power" ? <PowerPanel />
-        : ui.tab === "stats" ? <StatsPanel />
-        : ui.tab === "checks" ? <ChecksPanel checks={state.checks} />
-        : ui.tab === "memories" ? <MemoriesPanel />
-        : <HistoryPanel />}
+      {ui.tab !== "brief" && <Suspense fallback={<Loading />}>
+        {ui.tab === "power" ? <PowerPanel />
+          : ui.tab === "stats" ? <StatsPanel />
+          : ui.tab === "checks" ? <ChecksPanel checks={state.checks} />
+          : ui.tab === "memories" ? <MemoriesPanel />
+          : <HistoryPanel />}
+      </Suspense>}
     </div>
     {showReview && <div className={styles.reviewHeader}>
       <PanelBack backRef={back} fromReview />
@@ -119,10 +122,10 @@ export function DeckPanel() {
     {(reviewVisited || ui.reviewing) && <div ref={reviewBody} className={styles.body} role="region" aria-label="Review changes" tabIndex={0}
       hidden={!showReview} inert={!showReview} data-panel-body={showReview || undefined} data-reviewing
       onScroll={event => { if (showReview) reviewScroll.current = event.currentTarget.scrollTop; }}>
-      <ChangeReview heading="h2" embedded />
+      <Suspense fallback={<Loading />}><ChangeReview heading="h2" embedded /></Suspense>
     </div>}
     {ui.openCard && (ui.openCard.token
-      ? <TokenPanel key={ui.openCard.oracleId} token={ui.openCard} backRef={back} bodyRef={cardBody} />
+      ? <Suspense fallback={<Loading />}><TokenPanel key={ui.openCard.oracleId} token={ui.openCard} backRef={back} bodyRef={cardBody} /></Suspense>
       : <CardPanel key={ui.openCard.oracleId} card={ui.openCard} backRef={back} bodyRef={cardBody} />)}
   </aside>;
 }

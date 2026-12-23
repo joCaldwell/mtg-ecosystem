@@ -845,6 +845,7 @@ fn sync_visible_player_in_place(
         player,
         status,
         lost,
+        lost_to_oracle_id,
         life,
         mana,
         restricted_mana,
@@ -863,6 +864,9 @@ fn sync_visible_player_in_place(
     target.hand_count = *hand_count;
     target.library_count = *library_count;
     target.cant_lose_life = *cant_lose_life;
+    if old.lost_to_oracle_id != *lost_to_oracle_id {
+        target.lost_to_oracle_id.clone_from(lost_to_oracle_id);
+    }
     if old.temptations != *temptations {
         target.temptations.clone_from(temptations);
     }
@@ -920,6 +924,7 @@ fn sync_visible_object_in_place(
         protection_qualities,
         keyword_changes,
         printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities,
         statics,
         gained_abilities,
@@ -950,6 +955,7 @@ fn sync_visible_object_in_place(
     target.exile_permission = *exile_permission;
     target.phased_out = *phased_out;
     target.printed_abilities_lost = *printed_abilities_lost;
+    target.basic_land_types_set = *basic_land_types_set;
     target.entered_this_turn = *entered_this_turn;
     target.mana_ability_used = *mana_ability_used;
     target.mana_text = *mana_text;

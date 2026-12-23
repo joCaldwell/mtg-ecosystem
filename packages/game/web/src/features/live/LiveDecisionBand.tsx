@@ -39,7 +39,7 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
 
 /** Builds the decision band above the hand (`PaymentStrip`, `TableDecisionBar`,
  * status notes) and wires the table's Space shortcut. */
-export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
+export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
@@ -115,5 +115,6 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       stack /> : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
-  return model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;
+  const band = model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;
+  return { band, deciding: !!strip || (bar.primary.kind === 'status' && !!bar.primary.move) };
 }

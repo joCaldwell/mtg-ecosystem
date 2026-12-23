@@ -22,14 +22,48 @@ import fcntl
 import importlib.util
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
+ANSI_RE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+NOISE_RE = re.compile(r'^(?:\s*(?:Compiling|Checking|Fresh|Dirty|Updating|Locking|Downloading|Documenting|Blocking|Finished|Running|Doc-tests)\s+|test .+ \.\.\. (?:ok|ignored)\s*$|running \d+ tests?\s*$|test result: ok\. \d+ passed; 0 failed;)')
+
+
+def quiet_subcommand(args, env):
+    if str(env.get('MTG_VERBOSE', '')).strip().lower() in ('1', 'true', 'yes', 'on') or env.get('MTG_ENGINE_RAW_CARGO') == '1': return None
+    subcmd, after = None, False
+    for arg in args:
+        if arg == '--': after = True
+        elif not after and (arg in ('-v', '-vv', '-vvv', '--verbose', '-h', '--help', '-V', '--version', '--list', '--message-format') or arg.startswith('--message-format=')): return None
+        elif after and (arg in ('--nocapture', '--show-output', '--list') or arg.startswith('--format')): return None
+        elif not after and subcmd is None and not arg.startswith(('-', '+')): subcmd = arg
+    return subcmd if subcmd in ('build', 'b', 'check', 'c', 'test', 't', 'clippy', 'doc', 'd') else None
+
+def summarize_cargo(subcmd, raw, code, elapsed):
+    def save_log():
+        log_dir = Path(tempfile.gettempdir()) / 'mtg-command-logs'
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / f'{time.strftime("%Y%m%d-%H%M%S")}-cargo-{subcmd}-{os.getpid()}.log'
+        path.write_text(raw, encoding='utf-8', errors='replace')
+        for stale in sorted(log_dir.glob('*.log'), reverse=True)[50:]: stale.unlink(missing_ok=True)
+        return str(path)
+    clean = ANSI_RE.sub('', raw).replace('\r\n', '\n').replace('\r', '\n')
+    if code == 0:
+        tests = [(int(m[1]), int(m[2])) for m in re.finditer(r'^test result: ok\. (\d+) passed; \d+ failed; (\d+) ignored;', clean, re.M)]
+        parts = [f'{sum(p for p, _ in tests)} passed' + (f', {sum(i for _, i in tests)} ignored' if sum(i for _, i in tests) else '')] if tests else []
+        parts.append(f'{elapsed:.1f}s')
+        warnings = sum(1 for ln in clean.splitlines() if re.match(r'^warning(?:\[[^\]]+\])?:', ln) and 'generated ' not in ln)
+        if warnings: parts.append(f'{warnings} warnings — full log: {save_log()}')
+        return f'cargo {subcmd}: ok ({", ".join(parts)})\n'
+    body = re.sub(r'\n{3,}', '\n\n', '\n'.join(ln for ln in clean.splitlines() if not NOISE_RE.match(ln))).strip() or '\n'.join(clean.splitlines()[-30:]).strip()
+    return (f'{body}\n' if body else '') + f'cargo {subcmd}: FAILED (exit {code}, {elapsed:.1f}s) — full log: {save_log()}\n'
 
 
 def load_module(name, filename):
@@ -199,6 +233,7 @@ def main():
     slot_fd = None
     lease = None
     child = None
+    capture = None
 
     def forward(signum, _frame):
         if child is not None and child.poll() is None:
@@ -225,16 +260,27 @@ def main():
             env['CARGO_MAKEFLAGS'] = f'-j --jobserver-auth=fifo:{fifo_path}'
             env['MTG_ENGINE_JOBSERVER_LEASE'] = str(fifo_path)
 
-        child = subprocess.Popen([real, *args], env=env)
+        subcmd = quiet_subcommand(args, env)
+        started = time.monotonic()
+        heartbeat = float(env.get('MTG_HEARTBEAT_SECS', '15') or '15') if subcmd else 0
+        capture = tempfile.TemporaryFile(mode='w+b') if subcmd else None
+        child = subprocess.Popen([real, *args], env=env, stdout=capture, stderr=subprocess.STDOUT if capture else None)
         while True:
             try:
-                rc = child.wait()
+                rc = child.wait(timeout=heartbeat if heartbeat > 0 else None)
                 break
+            except subprocess.TimeoutExpired:
+                print(f'cargo {subcmd}: running ({int(time.monotonic() - started)}s)...', file=sys.stderr, flush=True)
             except KeyboardInterrupt:
                 if child.poll() is None:
                     child.send_signal(signal.SIGINT)
-        return (128 - rc) if rc < 0 else rc
+        code = (128 - rc) if rc < 0 else rc
+        if capture is not None:
+            capture.seek(0)
+            print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
+        return code
     finally:
+        if capture is not None: capture.close()
         if lease is not None:
             lock_fd, _, base, js = lease
             try:

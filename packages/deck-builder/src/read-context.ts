@@ -1,5 +1,6 @@
 // Request-local reuse only. SQLite's change counter invalidates the snapshot
 // after any intervening write, including organization and nested commands.
+// The counter ignores ROLLBACK TO: don't read on after catching a rolled-back savepoint.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Database } from "./sqlite.ts";
 const reads = new AsyncLocalStorage<Map<Database, { generation: number; values: Map<string, unknown> }>>();

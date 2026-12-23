@@ -102,8 +102,11 @@ fn an_effect_waits_for_the_end_step_of_the_extra_turn_it_names() {
     let mut g = setup(&CARDS, "0H Final Fortune; 0B Mountain*2; libs Mountain*9");
     exec(&mut g, "play 0 check; to End; chk stack=0; restore");
     assert_eq!(turns(&mut g, 1), "0+");
-    exec(&mut g, "to End; chk stack=1; chk live 0=y; settle");
+    exec(&mut g, "to End; chk stack=1; chk live 0=y; settle; restore");
     check(&g, "live 0=n; live 1=y");
+    let card = |seat| (g.observe_seat(seat).view.players.swap_remove(0)).lost_to_oracle_id;
+    let fortune = Some("8d0adc5c-3fdd-4e22-b783-5651f8e57b65".to_owned());
+    assert!((0..4).all(|seat| card(seat) == fortune));
     assert_eq!(turns(&mut g, 2), "1 2");
 }
 
