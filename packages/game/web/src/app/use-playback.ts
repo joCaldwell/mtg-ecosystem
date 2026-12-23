@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSkipBeats } from '../features/live/use-stack-beats.ts';
 import type { BeatSpeed } from '../presentation/live-beats.ts';
-import { advance, live, next, rowOf } from '../presentation/live-playback.ts';
+import { advance, live, next, rowOf, skip } from '../presentation/live-playback.ts';
 import type { TrailStep } from '../session/read-state.ts';
 
 /** The bar's own controls, menus and dialogs keep their clicks. */
 const CONTROLS = 'header :is(button, a, input), [role="menu"], [role="dialog"], dialog, [popover], aside';
+
+/** The table's bare felt: no card, control or notice. */
+const bareFelt = ({ target }: Event) => !!(target as Element).closest?.('[data-play-felt], [data-play-field]')
+  && !(target as Element).closest('button, a, input, [data-play-slot], [data-play-id]')
+  // A press that closes a menu or a zone viewer does only that.
+  && !document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing]), [data-play-overlay]');
 
 /** The viewer's open question: none, one the host answers itself, one it has
  * not judged yet, or one the viewer answers. */
@@ -13,8 +19,9 @@ export type Question = 'none' | 'host' | 'unjudged' | 'viewer';
 
 /** Shows what the bots did once and in order (`live-playback.ts`). Polling,
  * journal settlement and the host's own answers continue on the current
- * observation. While a step shows, no question is open; Escape, or a click
- * once one waits, goes to now and does nothing else. */
+ * observation. While a step shows, no question is open; Escape, a click on
+ * bare felt, or any click once a question waits, skips to that question or the
+ * next attack on the viewer, over what the bots have yet to do too. */
 export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halted: boolean, question: Question, warm: (step: TrailStep) => Promise<void>) {
   const seen = trail.at(-1);
   const [state, setState] = useState(() => live(seen));
@@ -23,6 +30,7 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   let now = state;
   if (halted || speed === 'instant') { if (state.seen !== seen || state.moments.length) now = live(seen); }
   else if (seen !== state.seen) now = advance(state, trail, pacing());
+  if (now.skips && question === 'viewer') now = { ...now, skips: false };
   if (now !== state) setState(now);
   const head = now.moments[0], top = seen?.observation.view.stack.at(-1), topId = top?.handle ?? top?.spell;
   if (question === 'viewer' && !head && topId) opened.current.add(topId);
@@ -42,26 +50,30 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
     // What a stalled beat left queued is dropped with the step it came from.
     return late && after.path.length > 1 ? { ...after, path: after.path.slice(1) } : after;
   }), [key]);
-  const skip = useCallback(() => setState(s => live(s.seen)), []);
-  useSkipBeats(!!head, skip);
+  const onSkip = useCallback(() => setState(s => skip(s, latest.current())), []);
+  // Between two steps of the bots' the table shows nothing, and a skip still counts.
+  const view = seen?.observation.view, acting = !halted && speed !== 'instant' && (question === 'none' || question === 'host') && view?.turn_owner !== view?.viewer;
+  useSkipBeats(!!head || acting, onSkip);
   // A press belongs to what was on screen when it began, also if that ends before the release.
-  const waits = useRef(false), pressed = useRef(false);
+  const waits = useRef(false), plays = useRef(false), pressed = useRef<PointerEvent | null>(null);
   waits.current = !!head && (question === 'viewer' || question === 'unjudged');
+  plays.current = !!head || acting;
   useEffect(() => {
     const skips = (e: Event) => waits.current && !(e.target as Element).closest?.(CONTROLS);
-    const press = (e: PointerEvent) => { pressed.current = skips(e); };
+    const press = (e: PointerEvent) => { pressed.current = skips(e) || (e.button === 0 && plays.current && bareFelt(e)) ? e : null; };
     const click = (e: MouseEvent) => {
-      const took = pressed.current || skips(e);
-      pressed.current = false;
-      if (!took) return;
+      const at = pressed.current, took = at || skips(e);
+      pressed.current = null;
+      // A drag from the felt, such as a scroll or a box, is no click on it.
+      if (!took || (at && !waits.current && Math.hypot(e.clientX - at.clientX, e.clientY - at.clientY) > 6)) return;
       e.preventDefault();
       e.stopPropagation();
-      skip();
+      onSkip();
     };
     window.addEventListener('pointerdown', press, true);
     window.addEventListener('click', click, true);
     return () => { window.removeEventListener('pointerdown', press, true); window.removeEventListener('click', click, true); };
-  }, [skip]);
+  }, [onSkip]);
 
   // All pictures load together; only an attack's own are waited for, and
   // failed ones still get the normal text fallback.

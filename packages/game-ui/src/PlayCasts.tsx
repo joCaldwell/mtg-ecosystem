@@ -44,7 +44,7 @@ const px = (box: Lane) => ({ left: box.x, top: box.y, width: box.w, height: box.
 function Face({ card }: { card: PlayCard }) {
   const { textFace, onFail } = useTextFace(card.face.image);
   if (card.faceDown) return card.sleeved ? <TableSleeve /> : <span className={styles.back}>{card.face.name}</span>;
-  return <PlayFaceView face={card.face} textOnly={textFace(card.face)} priority="high" onFail={onFail} />;
+  return <PlayFaceView face={card.face} textOnly={textFace(card.face)} priority="high" textFirst onFail={onFail} />;
 }
 
 /** The row and the list over the table's layout. */
