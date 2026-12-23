@@ -473,7 +473,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move { what, to }));
     }
-    let what = printed_set(cx, what, TargetRequirement::Permanent)?;
+    let what = printed_set(cx, what, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }
 

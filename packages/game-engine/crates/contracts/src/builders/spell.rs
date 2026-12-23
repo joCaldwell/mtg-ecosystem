@@ -32,7 +32,8 @@ impl SpellProgram {
         kir::target_slots(node).iter().all(|&slot| {
             self.targets.get(slot as usize).is_some_and(|target| {
                 target.permanent().is_some()
-                    || target.graveyard().is_some() && (!shuffle || target.is_own_graveyard())
+                    || target.route() == Some(TargetRoute::Object)
+                        && (!shuffle || target.is_own_graveyard())
                     // CR 115.4, 120.3: only damage acts on players and
                     // permanents alike.
                     || target.route() == Some(TargetRoute::Entity)

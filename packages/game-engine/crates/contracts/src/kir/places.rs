@@ -106,13 +106,7 @@ impl TargetKind {
     }
     /// CR 115.4: a creature or planeswalker, whatever else it must be.
     pub fn damageable(&self) -> bool {
-        let kind = |kind: &CardKind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
-        self.place == Place::Battlefield
-            && self.is.0.iter().any(|atom| match atom {
-                Atom::Type { kind: one } => kind(one),
-                Atom::AnyType { kinds } => kinds.iter().all(kind),
-                _ => false,
-            })
+        self.place == Place::Battlefield && self.is.damageable()
     }
 }
 

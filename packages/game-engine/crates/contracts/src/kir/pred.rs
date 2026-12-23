@@ -707,6 +707,23 @@ impl Pred {
             .any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Vehicle"))
     }
 
+    /// CR 120.3: everything this names can be dealt damage. One conjunct
+    /// proves it for the whole; a disjunction needs every alternative to
+    /// prove it (CR 120.1a, 120.3h: battles are not admitted). CR 506.3:
+    /// only creatures attack and block.
+    pub fn damageable(&self) -> bool {
+        let kind = |kind: &CardKind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
+        self.0.iter().any(|atom| match atom {
+            Atom::Type { kind: one } => kind(one),
+            Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(kind),
+            Atom::Attacking { .. } | Atom::Blocking => true,
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Pred::damageable)
+            }
+            _ => false,
+        })
+    }
+
     /// CR 109.2, 308.2: a modifier may name a creature type alone
     /// ("other Goblins") in each alternative of its scope.
     pub(super) fn creature_filter(&self, allow_subtypes: bool) -> bool {

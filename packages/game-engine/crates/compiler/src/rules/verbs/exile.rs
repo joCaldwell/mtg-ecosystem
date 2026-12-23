@@ -365,7 +365,7 @@ fn exile_object(
             to: Destination::exile(),
         }));
     }
-    let what = zoned_target(cx, what, TargetRequirement::Permanent)?;
+    let what = zoned_target(cx, what, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::exile(),

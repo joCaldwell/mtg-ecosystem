@@ -65,9 +65,9 @@ impl VerbDesc for Damage {
 impl Walk<'_, '_> {
     fn audit_fight(&self, first: &Ref, second: &Ref) -> Result<(), KirError> {
         let fighter = |fighter: &Ref| match fighter {
-            Ref::Target { slot, .. } => self.creature_target(*slot),
             Ref::Source => Ok(self.env.context != Context::Spell),
             // CR 701.14b: whether it is a creature is checked as it fights.
+            Ref::Target { slot, .. } => self.permanent_target(*slot),
             Ref::AttachedTo | Ref::EventObject { .. } => Ok(true),
             earlier => Ok(self.earlier_permanent(earlier)),
         };
@@ -270,7 +270,7 @@ impl Walk<'_, '_> {
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
-                } if damageable_set(filter) => {
+                } if filter.damageable() => {
                     self.audited_relative_filter(self.comparison_terms(filter, false)?.as_ref())
                 }
                 SetExpr::Pool {
@@ -320,21 +320,6 @@ impl Walk<'_, '_> {
             _ => unaudited("damage recipient"),
         }
     }
-}
-
-/// CR 120.3: a board set whose every member can be dealt damage. A
-/// conjunct proves it for the whole filter; a disjunction needs every
-/// alternative to prove it (CR 120.1a, 120.3h: battles are not admitted).
-fn damageable_set(filter: &Pred) -> bool {
-    let damageable = |kind: &CardKind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
-    filter.0.iter().any(|atom| match atom {
-        Atom::Type { kind } => damageable(kind),
-        Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(damageable),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(damageable_set)
-        }
-        _ => false,
-    })
 }
 
 /// CR 120.2b: directed noncombat damage; an announced X names its surface

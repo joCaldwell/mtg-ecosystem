@@ -299,7 +299,9 @@ pub(super) fn recipients(
     if let [ast::AmountCounterCountOn::ObjectRef(what)] = to {
         let slot = match &**what {
             ast::ObjectRef::Target(target) => {
-                let requirement = if target.filter.or_player == Some(true) {
+                let requirement = if target.filter.or_player == Some(true)
+                    || target.filter.or_opponent == Some(true)
+                {
                     TargetRequirement::DamageRecipient
                 } else {
                     TargetRequirement::Permanent

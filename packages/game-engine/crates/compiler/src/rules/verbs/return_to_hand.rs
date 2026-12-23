@@ -137,12 +137,11 @@ pub(super) fn lower(
             }));
         }
         let slot = match what {
+            // CR 108.3, 400.3: a permanent you own.
             ast::ObjectRef::Target(target)
-                if target
-                    .filter
-                    .zone
-                    .as_deref()
-                    .is_some_and(crate::operands::battlefield) =>
+                if printed_target_zone(what).is_none()
+                    && (target.filter.zone.is_some()
+                        || target.filter.own == Some(ast::ObjectFilterOwn::You)) =>
             {
                 printed_target(cx, what, TargetRequirement::Permanent)?
             }
@@ -218,7 +217,7 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    let what = zoned_target(cx, what, TargetRequirement::SpellOrPermanent)?;
+    let what = zoned_target(cx, what, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::OwnerHand,

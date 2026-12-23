@@ -376,7 +376,7 @@ pub(super) fn fight(
         // CR 608.2c, 701.14b: a creature named earlier; whether it still is
         // one is checked as it fights.
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, a)?,
-        _ => match super::filters::attached_host(cx, a, TargetRequirement::Creature)? {
+        _ => match super::filters::attached_host(cx, a, TargetRequirement::Permanent)? {
             Some(host) => host,
             None => fighter(cx, a)?,
         },
@@ -385,15 +385,14 @@ pub(super) fn fight(
     Ok(cx.act(Verb::Fight { first, second }))
 }
 
+/// CR 701.14b: a fighter that is not a creature on the battlefield at
+/// resolution deals and is dealt no damage; the runtime checks both.
 fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
     match object {
-        // CR 701.14a: an announced fighter must be a creature.
         ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
-            slot: printed_target(cx, object, TargetRequirement::Creature)?,
+            slot: printed_target(cx, object, TargetRequirement::Permanent)?,
             member: None,
         }),
-        // CR 701.14b: a fighter that is not a creature on the battlefield at
-        // resolution deals and is dealt no damage; the runtime checks both.
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
             if crate::references::names_source(object) && cx.context != Context::Spell =>
         {

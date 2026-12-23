@@ -38,10 +38,7 @@ impl Walk<'_, '_> {
         let target = self.target(slot)?;
         // CR 400.3: a spell and a permanent go to one zone only by this move.
         if target.route() == Some(TargetRoute::StackOrBattlefield)
-            && (*to != Destination::OwnerHand
-                || self.env.targets.len() != 1
-                || !target.number.is_one()
-                || !target.distinct_from.is_empty())
+            && (*to != Destination::OwnerHand || !target.number.is_one())
         {
             return unaudited("cross-zone move requires one required owner-hand target");
         }
@@ -66,9 +63,7 @@ impl Walk<'_, '_> {
                 Place::Stack {
                     holds: StackPlace::SPELLS,
                 },
-            ) if kind.is.is_empty()
-                && matches!(self.env.context, Context::Spell | Context::Triggered) =>
-            {
+            ) if matches!(self.env.context, Context::Spell | Context::Triggered) => {
                 Ok(Tiers::EXECUTES)
             }
             // CR 610.3a-b: an until-leaves exile stays trigger-only.

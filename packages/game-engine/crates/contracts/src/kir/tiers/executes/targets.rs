@@ -225,16 +225,6 @@ pub(super) fn validate_program_targets(
     event: Option<&kir::EventPattern>,
     linked_type: bool,
 ) -> Result<(), String> {
-    if p.targets
-        .iter()
-        .any(|target| target.route() == Some(TargetRoute::StackOrBattlefield))
-        && (modal && context == Some(Context::Spell)
-            || p.targets.len() != 1
-            || !p.targets[0].number.is_one()
-            || !p.targets[0].distinct_from.is_empty())
-    {
-        return cell("target", "cross_zone_requires_one_required_slot");
-    }
     if !modal && p.targets.iter().any(|target| target.mode.is_some()) {
         return cell("target", "mode_outside_modal_selection");
     }

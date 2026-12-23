@@ -5,7 +5,7 @@ use crate::kir::{
     Atom, Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, Past,
     PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
-use crate::{FunctioningZone, TargetSpec};
+use crate::{FunctioningZone, TargetRoute, TargetSpec};
 
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
@@ -304,14 +304,13 @@ impl Walk<'_, '_> {
                 to,
             ) => self.audit_target_move(*slot, to),
             // CR 608.2f, 603.2c: the group's legal members move as one
-            // event, from the battlefield or from graveyards.
-            (SetExpr::Targets { slots }, Destination::Exile { .. } | Destination::OwnerHand) => {
-                let graveyard = |slot: &u32| {
-                    (self.target(*slot)).is_ok_and(|target| target.graveyard().is_some())
-                };
-                if !slots.iter().all(graveyard) {
-                    self.battlefield_target_set(slots)?;
-                }
+            // event, from the battlefield and from graveyards.
+            (SetExpr::Targets { slots }, Destination::Exile { .. } | Destination::OwnerHand)
+                if slots.iter().all(|slot| {
+                    (self.target(*slot))
+                        .is_ok_and(|target| target.route() == Some(TargetRoute::Object))
+                }) =>
+            {
                 Ok(Tiers::EXECUTES)
             }
             // CR 610.3, 608.2f: the group's battlefield targets are exiled as

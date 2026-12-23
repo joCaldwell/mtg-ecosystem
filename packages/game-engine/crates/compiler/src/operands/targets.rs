@@ -178,12 +178,9 @@ pub(crate) fn target_number(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
     Permanent,
-    /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
-    /// that reaches the stack as well as the battlefield. The context names
-    /// `you` for a "spell you control" arm (CR 109.5).
-    SpellOrPermanent,
-    /// A rule needs a creature. The caller cites that rule.
-    Creature,
+    /// A permanent, a spell or a card in a graveyard (CR 109.2-b): a verb
+    /// that reaches them all, and one of them beside another.
+    Object,
     /// The compiler currently admits only a creature in this operand.
     AdmittedCreature,
     /// A creature or planeswalker, including "target player or planeswalker".
@@ -193,8 +190,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::SpellOrPermanent => None,
-            Self::Creature => Some("requires_creature"),
+            Self::Permanent | Self::Object => None,
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
         }
@@ -228,6 +224,16 @@ impl TargetReads<'_> {
             announced,
             number: TargetNumber::default(),
             measured: vec![],
+        }
+    }
+
+    /// The reads of one part of a description. A measured comparison is
+    /// found by its position in the whole.
+    pub(super) fn part(&self) -> Self {
+        Self {
+            controller: self.controller,
+            owner: self.owner,
+            ..Self::new(self.context, self.announced)
         }
     }
 }
@@ -271,12 +277,6 @@ pub(crate) fn bind_printed_target(
 ) -> Result<u32, Failure> {
     let (printed, selection) = target_occurrence(what)?;
     let together = target_together(what, reads.announced)?;
-    if let TargetRequirement::SpellOrPermanent = requirement
-        && together.is_none()
-        && let Some(things) = spell_or_permanent_target(printed, reads)?
-    {
-        return bind_target_group(program, slots, selection, things, &reads.number);
-    }
     let damage = requirement == TargetRequirement::DamageRecipient;
     // CR 120.1a, 120.3h: a battle is a damage recipient of its own kind.
     // Battle cards are not admitted, so a printed battle alternative is
@@ -286,18 +286,25 @@ pub(crate) fn bind_printed_target(
     }
     let (mut printed, distinct_from) = other_target_filter(what, slots, printed)?;
     // CR 115.1, 120.3: "target player or planeswalker" may name either.
-    let player = damage && printed.or_player == Some(true);
-    if player {
+    let mut player = None;
+    if damage && printed.or_player == Some(true) {
         printed.to_mut().or_player = None;
+        player = Some(PlayerExpr::EachPlayer);
+    } else if damage && printed.or_opponent == Some(true) {
+        printed.to_mut().or_opponent = None;
+        player = Some(PlayerExpr::opponents(reads.context));
     }
-    let kind = TargetKind::permanent(lower_target_filter(&printed, reads)?);
-    if !(kind.is.only_creatures() || damage && kind.damageable())
+    let mut things = if requirement == TargetRequirement::Object {
+        target_kinds(&printed, reads)?
+    } else {
+        vec![TargetKind::permanent(lower_target_filter(&printed, reads)?)]
+    };
+    if !(things.iter()).all(|kind| kind.is.only_creatures() || damage && kind.damageable())
         && let Some(detail) = requirement.noncreature_rejection()
     {
         return Err(operand("target", detail));
     }
-    let mut things = vec![kind];
-    things.extend(player.then(|| TargetKind::player(PlayerExpr::EachPlayer)));
+    things.extend(player.map(TargetKind::player));
     let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
     program.targets[slot as usize].together = together;
     distinguish(program, slot, distinct_from);
@@ -315,83 +322,127 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
             .any(names_battle)
 }
 
-/// CR 109.2–b: a spell, read through the stack target's spell filter
-/// (CR 115.1, 608.2b), or a bare spell arm beside a permanent arm. A
-/// permanent predicate must belong to the permanent arm; a shared qualifier
-/// cannot silently narrow only that arm.
-fn spell_or_permanent_target(
+/// Where one part of a description looks for its things.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Battlefield,
+    Stack,
+    Graveyard,
+}
+
+impl Found {
+    fn by(printed: &ast::ObjectFilter) -> Self {
+        use ast::ObjectFilterCls::Spell;
+        match printed.zone.as_deref() {
+            Some(zone) if zone.zone == ast::Zone::Graveyard => Self::Graveyard,
+            None if printed.cls == Some(Spell) => Self::Stack,
+            _ => Self::Battlefield,
+        }
+    }
+}
+
+/// CR 109.2–b, 601.2c: one kind for each place a description names: "spell
+/// or permanent", "creature or creature card in a graveyard". What it says
+/// of all of them holds for each.
+fn target_kinds(
     printed: &ast::ObjectFilter,
     reads: &TargetReads<'_>,
-) -> Result<Option<Vec<TargetKind>>, Failure> {
-    use ast::ObjectFilterCls::Spell;
-
-    if printed.cls == Some(Spell) && printed.single_target.is_none() {
-        let is = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?;
-        return Ok(Some(vec![TargetKind::stack(StackPlace::SPELLS, is)]));
+) -> Result<Vec<TargetKind>, Failure> {
+    let Some((arms, mut shared)) = found_apart(printed) else {
+        return Ok(vec![target_kind(printed, reads)?]);
+    };
+    let excluded = excluded_object(printed)?.map(|object| Atom::IsNot { object });
+    shared.other = None;
+    let mut found: Vec<(Found, TargetKind, Vec<Pred>)> = vec![];
+    for arm in arms {
+        let kind = target_kind(arm, &reads.part())?;
+        let by = Found::by(arm);
+        match found.iter_mut().find(|(place, ..)| *place == by) {
+            Some((_, first, _)) if first.place != kind.place => {
+                return Err(operand("target_filter", "any_of:places"));
+            }
+            Some((.., alternatives)) => alternatives.push(kind.is),
+            None => {
+                let is = kind.is.clone();
+                found.push((by, kind, vec![is]));
+            }
+        }
     }
-    let Some(permanent) = cross_zone_arms(printed)? else {
-        return Ok(None);
-    };
-    let is = lower_target_filter(
-        permanent,
-        &TargetReads {
-            controller: reads.controller,
-            ..TargetReads::new(reads.context, false)
-        },
-    )?;
-    Ok(Some(vec![
-        TargetKind::stack(StackPlace::SPELLS, Pred::default()),
-        TargetKind::permanent(is),
-    ]))
-}
-
-fn cross_zone_qualifier() -> Failure {
-    operand("target_filter", "cross_zone:shared_qualifier")
-}
-
-pub(super) fn cross_zone_arms(
-    printed: &ast::ObjectFilter,
-) -> Result<Option<&ast::ObjectFilter>, Failure> {
-    use ast::ObjectFilterCls::{Permanent, Spell};
-
-    let mixed = |branches: &[ast::ObjectFilter]| {
-        branches.iter().any(|f| f.cls == Some(Spell))
-            && branches.iter().any(|f| f.cls == Some(Permanent))
-    };
-    let Some(branches) = printed
-        .any_of
-        .as_deref()
-        .filter(|branches| mixed(branches))
-        .or_else(|| {
-            printed
-                .all_of
-                .iter()
-                .flatten()
-                .filter_map(|group| group.any_of.as_deref())
-                .find(|branches| mixed(branches))
+    // The stack first, then the battlefield.
+    found.sort_by_key(|(place, ..)| *place != Found::Stack);
+    let several = found.len() > 1;
+    (found.into_iter())
+        .map(|(by, mut kind, alternatives)| {
+            if alternatives.len() > 1 {
+                kind.is = Pred(vec![one_of(alternatives)]);
+            }
+            if several && !present_fields(&shared).is_empty() {
+                kind.is.0.extend(shared_terms(&shared, by, reads)?.0);
+            }
+            kind.is.0.extend(excluded.clone());
+            Ok(kind)
         })
-    else {
-        return Ok(None);
-    };
-    let outer = present_fields(printed);
-    if !(outer == ["any_of"]
-        || (outer == ["all_of"]
-            && matches!(printed.all_of.as_deref(), Some([group]) if present_fields(group) == ["any_of"])))
-    {
-        return Err(cross_zone_qualifier());
+        .collect()
+}
+
+/// The alternatives of a description that are not all in one place, and what
+/// it says of each of them.
+fn found_apart(printed: &ast::ObjectFilter) -> Option<(&[ast::ObjectFilter], ast::ObjectFilter)> {
+    fn apart(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
+        let arms = filter.any_of.as_deref()?;
+        let first = Found::by(arms.first()?);
+        arms.iter()
+            .any(|arm| Found::by(arm) != first)
+            .then_some(arms)
     }
-    let [first, second] = branches else {
-        return Err(cross_zone_qualifier());
-    };
-    let (spell, permanent) = if first.cls == Some(Spell) {
-        (first, second)
-    } else {
-        (second, first)
-    };
-    if present_fields(spell) != ["cls"] || permanent.cls != Some(Permanent) {
-        return Err(cross_zone_qualifier());
+    if let Some(arms) = apart(printed) {
+        let mut shared = printed.clone();
+        shared.any_of = None;
+        return Some((arms, shared));
     }
-    Ok(Some(permanent))
+    let groups = printed.all_of.as_deref()?;
+    let (at, arms) = (groups.iter().enumerate()).find_map(|(at, group)| {
+        let arms = apart(group)?;
+        (only_field(group) == Some("any_of")).then_some((at, arms))
+    })?;
+    let mut shared = printed.clone();
+    let rest = shared.all_of.get_or_insert_default();
+    rest.remove(at);
+    if rest.is_empty() {
+        shared.all_of = None;
+    }
+    Some((arms, shared))
+}
+
+/// What a description says of its things in every place, read of those in one.
+fn shared_terms(
+    shared: &ast::ObjectFilter,
+    by: Found,
+    reads: &TargetReads<'_>,
+) -> Result<Pred, Failure> {
+    match by {
+        Found::Battlefield => described(shared, reads),
+        Found::Stack => lower_stack_spell_filter(shared, &PlayerExpr::you(reads.context)),
+        Found::Graveyard => lower_linked_card_filter(shared),
+    }
+}
+
+/// CR 109.2–b: what a description of things in one place names.
+fn target_kind(
+    printed: &ast::ObjectFilter,
+    reads: &TargetReads<'_>,
+) -> Result<TargetKind, Failure> {
+    Ok(match Found::by(printed) {
+        Found::Battlefield => TargetKind::permanent(lower_target_filter(printed, reads)?),
+        Found::Stack => {
+            if printed.single_target.is_some() {
+                return Err(operand("target_filter", "single_target"));
+            }
+            let is = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?;
+            TargetKind::stack(StackPlace::SPELLS, is)
+        }
+        Found::Graveyard => graveyard_kind(printed, printed.clone(), false, reads)?,
+    })
 }
 
 /// CR 115.3: "other target" can name a distinct occurrence already introduced
@@ -544,14 +595,34 @@ pub(crate) fn bind_graveyard_target(
     own_only: bool,
     reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let (filter, selection) = target_occurrence(what)?;
+    let (printed, distinct_from) = other_target_filter(what, slots, filter)?;
+    let things = vec![graveyard_kind(
+        filter,
+        printed.into_owned(),
+        own_only,
+        reads,
+    )?];
+    let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
+    let target = &mut program.targets[slot as usize];
+    target.together = target_together(what, reads.announced)?;
+    distinguish(program, slot, distinct_from);
+    Ok(slot)
+}
+
+/// CR 404.1, 601.2c: a card in a graveyard, as `filter` prints it. `printed`
+/// is its copy, without an "other" that names an earlier target.
+fn graveyard_kind(
+    filter: &ast::ObjectFilter,
+    mut printed: ast::ObjectFilter,
+    own_only: bool,
+    reads: &TargetReads<'_>,
+) -> Result<TargetKind, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let invalid_filter = || operand("target", "own_graveyard_filter");
     let zone = target_zone(filter)
         .filter(|z| z.zone == ast::Zone::Graveyard && z.position.is_none() && z.depth.is_none())
         .ok_or_else(invalid_filter)?;
-    let (printed, distinct_from) = other_target_filter(what, slots, filter)?;
-    let mut printed = printed.into_owned();
     // Alternatives that each print "card" and the one zone share both.
     if printed.zone.take().is_none() {
         for alternative in printed.any_of.iter_mut().flatten() {
@@ -572,7 +643,8 @@ pub(crate) fn bind_graveyard_target(
         Some(Owner::AnOpponent) if !own_only => ZoneExpr::Graveyard {
             of: PlayerExpr::opponents(reads.context),
         },
-        Some(Owner::Any | Owner::AnySingle | Owner::ThatPlayer | Owner::PlayerRef(_))
+        // CR 404.1: "cards from graveyards" names no owner.
+        None | Some(Owner::Any | Owner::AnySingle | Owner::ThatPlayer | Owner::PlayerRef(_))
             if !own_only =>
         {
             ZoneExpr::Graveyards
@@ -629,16 +701,8 @@ pub(crate) fn bind_graveyard_target(
     }
     let mut predicate = lower_linked_card_filter(&printed)?;
     // "Instant or sorcery card": one term for the types.
-    if let [Atom::AnyOf { alternatives }] = predicate.0.as_slice() {
-        let kinds = (alternatives.iter())
-            .map(|one| match one.0.as_slice() {
-                [Atom::Type { kind }] => Some(*kind),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(kinds) = kinds {
-            predicate = Pred(vec![Atom::AnyType { kinds }]);
-        }
+    if let [Atom::AnyOf { alternatives }] = predicate.0.as_mut_slice() {
+        predicate = Pred(vec![one_of(std::mem::take(alternatives))]);
     }
     predicate
         .0
@@ -654,10 +718,5 @@ pub(crate) fn bind_graveyard_target(
         predicate.0.push(Atom::permanent_card());
     }
     predicate.0.extend(named);
-    let things = vec![TargetKind::card(from, predicate)];
-    let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
-    let target = &mut program.targets[slot as usize];
-    target.together = target_together(what, reads.announced)?;
-    distinguish(program, slot, distinct_from);
-    Ok(slot)
+    Ok(TargetKind::card(from, predicate))
 }
