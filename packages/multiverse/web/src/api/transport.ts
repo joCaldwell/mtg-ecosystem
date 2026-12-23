@@ -1,10 +1,5 @@
 import { guestMode } from "./guest-mode.ts";
 
-/** Identifies this browser tab so SSE echoes from its own mutations can be distinguished. */
-export const CLIENT_ID = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-  ? crypto.randomUUID()
-  : `tab-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-
 let dispatch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 /** The lazy live-game route installs its scheduler into the shared transport. */
@@ -53,7 +48,6 @@ export async function request<T>(method: string, path: string, body?: unknown, s
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (key) headers["Idempotency-Key"] = key;
-  if (!["GET", "HEAD"].includes(method)) headers["X-Client-Id"] = CLIENT_ID;
   const send = async (): Promise<T> => {
     const res = await dispatch(path, {
       method,

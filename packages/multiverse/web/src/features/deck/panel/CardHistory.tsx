@@ -15,9 +15,7 @@ import styles from "./CardHistory.module.css";
 export function CardHistory({ oracleId }: { oracleId: string }) {
   const { deckId } = useDeck();
   const { deck } = useDeckState();
-  // deck.revision already tracks membership changes from this tab; ignoreSelf
-  // avoids a duplicate history fetch when our own mutation emits a deck SSE.
-  const history = useQuery(() => api.cardHistory(deckId, oracleId), [deckId, oracleId, deck.revision], { resources: ["memories", "deck"], deckId, ignoreSelf: true });
+  const history = useQuery(() => api.cardHistory(deckId, oracleId), [deckId, oracleId, deck.revision], { resources: ["deck"], deckId });
   const memories = history.data?.memories ?? [];
   const decisions = history.data?.decisions ?? [];
   const ownership = history.data?.ownership ?? [];

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api, ApiError, errorWords, type FeedItem, type Playgroup } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
@@ -19,16 +19,8 @@ const ReportDialog = lazy(() => import("../safety/SafetyMenu.tsx").then(m => ({ 
 
 type Open = "invite" | "edit" | "leave" | { remove: string } | { report: ReportTarget } | null;
 
-export function PlaygroupPanel({ id, initial }: { id: number; initial?: Playgroup }) {
-  // Reuse the landing payload returned by GET /api/playgroups?with_group=...
-  // on the first render; live SSE updates and reload() fetch fresh state.
-  const initialRef = useRef<Playgroup | undefined>(initial);
+export function PlaygroupPanel({ id }: { id: number }) {
   const query = useQuery(async () => {
-    if (initialRef.current && initialRef.current.id === id) {
-      const first = initialRef.current;
-      initialRef.current = undefined;
-      return { playgroup: first };
-    }
     try { return await api.playgroup(id); }
     catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
@@ -36,7 +28,7 @@ export function PlaygroupPanel({ id, initial }: { id: number; initial?: Playgrou
       return { playgroup: null };
     }
   }, [id], { resources: ["playgroups"] });
-  const group = query.data?.playgroup ?? (initial?.id === id ? initial : undefined);
+  const group = query.data?.playgroup;
   if (group === null) return <EmptyState heading="h1" icon="people" title="You're not in this playgroup"
     action={<ButtonLink href={href({ page: "playgroups" })}>Your playgroups</ButtonLink>} />;
   if (query.error && !group) return <ErrorPanel heading="h1" title="Couldn't load this playgroup" onRetry={query.reload}>{query.error}</ErrorPanel>;

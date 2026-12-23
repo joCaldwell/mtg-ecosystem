@@ -231,10 +231,7 @@ const accountApi = {
   relations: (about: { slug: string } | { handle: string }) => request<Relations>("GET",`/api/relations?${new URLSearchParams(about)}`),
   report: (input: ({ kind: "deck"; slug: string } | { kind: "profile"; handle: string } | { kind: "post" | "playgroup" | "comment"; id: number }) & { reason: ReportReason; note: string }) => request<{ reported: true }>("POST","/api/reports",input),
   // Playgroups (contract §18.8): the browser only, never an agent.
-  playgroups: (withGroup?: number | true) => request<Playgroups & { initial?: Playgroup }>(
-    "GET",
-    withGroup ? `/api/playgroups?with_group=${withGroup === true ? 1 : withGroup}` : "/api/playgroups",
-  ),
+  playgroups: () => request<Playgroups>("GET","/api/playgroups"),
   createPlaygroup: (name: string, banner_oracle_id: string | null) => request<{ id: number }>("POST","/api/playgroups",{ name, banner_oracle_id }),
   playgroup: (id: number) => request<{ playgroup: Playgroup }>("GET",`/api/playgroups/${id}`),
   updatePlaygroup: (id: number, patch: { name?: string; banner_oracle_id?: string | null; links_off?: boolean }) => request("PATCH",`/api/playgroups/${id}`,patch),

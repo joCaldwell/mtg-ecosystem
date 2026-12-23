@@ -1,7 +1,8 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useFolders } from "../../app/Folders.tsx";
 import { useInbox } from "../../app/Inbox.tsx";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
+import { useLive } from "../../api/live.tsx";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
 import { waitingDeckChanges } from "../../domain/changeReview.ts";
@@ -66,13 +67,25 @@ function MyDecks({ decks, onNew, onImport }: {
   onImport: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const { folderOf } = useFolders();
+  const { decks: roster, folderOf } = useFolders();
   const { deckWaiting } = useInbox();
   const selected = decks.find(deck => deck.id === selectedId) ?? decks[0];
   const deckId = selected.id;
   // Server-backed DeckSummary already carries cost and power_mapping; only
   // older browser-saved guest decks without summary cost fall back to getDeck.
   const hasSummaryStats = selected.cost !== undefined;
+  // Refresh the roster when a deck-only event (e.g. assess_deck_power) updates
+  // the showcase deck without also invalidating the broader "decks" resource.
+  const deckLive = useLive({ resources: ["deck"], deckId });
+  const decksLive = useLive("decks");
+  const prevLive = useRef({ deckLive, decksLive, deckId });
+  useEffect(() => {
+    const prev = prevLive.current;
+    prevLive.current = { deckLive, decksLive, deckId };
+    if (hasSummaryStats && prev.deckId === deckId && deckLive !== prev.deckLive && decksLive === prev.decksLive) {
+      roster.reload();
+    }
+  }, [hasSummaryStats, deckId, deckLive, decksLive, roster.reload]);
   const { data } = useQuery(
     () => hasSummaryStats ? Promise.resolve(null) : api.getDeck(deckId),
     [deckId, hasSummaryStats],

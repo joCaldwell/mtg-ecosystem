@@ -195,11 +195,6 @@ function acceptedEncodings(req: IncomingMessage): Array<"br" | "gzip"> {
   if (gzip > 0) return ["gzip"];
   return [];
 }
-const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
-function requestOrigin(req: IncomingMessage): string | undefined {
-  const raw = req.headers["x-client-id"];
-  return typeof raw === "string" && CLIENT_ID.test(raw) ? raw : undefined;
-}
 function compressed(req: IncomingMessage, body: string, preferBrotli: boolean): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
   const accepted = acceptedEncodings(req);
@@ -282,14 +277,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const tell = (ids: Array<number | null>) => { for (const id of ids) if (id !== null) notify(id, { kind: "playgroups", resources: ["playgroups", "inbox"] }); };
   // A guessed invite code costs the guesser's budget, like signup invite codes.
   const guessed = (code: unknown, req: IncomingMessage) => { if (mode === "hosted" && !linkExists(db, code)) rateLimit("claim", clientIp(req)); };
-  route("GET", /^\/api\/playgroups$/, (actor, _p, _b, url) => {
-    const list = myPlaygroups(db, actor);
-    const raw = url.searchParams.get("with_group");
-    if (raw === null || !list.playgroups.length) return list;
-    const prefer = Number(raw);
-    const landing = list.playgroups.find(g => g.id === prefer)?.id ?? list.playgroups[0].id;
-    return { ...list, initial: playgroupPage(db, actor, landing, userId => listeners.has(userId)).playgroup };
-  });
+  route("GET", /^\/api\/playgroups$/, actor => myPlaygroups(db, actor));
   route("POST", /^\/api\/playgroups$/, (actor, _p, body) => createPlaygroup(db, actor, body));
   route("GET", /^\/api\/playgroups\/(\d+)$/, (actor, [id]) => playgroupPage(db, actor, num(id), userId => listeners.has(userId)));
   route("PATCH", /^\/api\/playgroups\/(\d+)$/, (actor, [id], body) => (tell(updatePlaygroup(db, actor, num(id), body).members), { ok: true }));
@@ -1075,17 +1063,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
         const preferenceOnly = url.pathname === "/api/preferences/sleeves" || url.pathname === "/api/preferences/table" || url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
-        // Organization-only card patches (slots, tags, maybe_note) do not alter
-        // roster counts, inbox or preferences.
-        const orgOnlyCardPatch = req.method === "PATCH" && /^\/api\/decks\/\d+\/cards\/[0-9a-z-]+$/.test(url.pathname)
-          && body.quantity === undefined && body.role === undefined && body.maybe === undefined;
-        const origin = requestOrigin(req);
         if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !quiet.has(url.pathname)) notify(actor!.user_id, {
           kind: url.pathname.split("/")[2] ?? "change",
-          resources: preferenceOnly ? ["preferences"] : orgOnlyCardPatch ? ["deck", "activity"] : outcome?.command.resources ?? commandResources(operation),
+          resources: preferenceOnly ? ["preferences"] : outcome?.command.resources ?? commandResources(operation),
           global_resources: outcome?.command.global_resources,
           ...(outcome?.command.deck_ids.length ? { deck_ids: outcome.command.deck_ids } : target ? { deck_id: Number(target) } : {}),
-          ...(origin ? { origin } : {}),
         });
         // Even a public profile or shared deck can include extra material
         // for a signed-in owner or moderator. Browse is always public.

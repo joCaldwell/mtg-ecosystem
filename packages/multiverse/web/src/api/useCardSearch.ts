@@ -1,10 +1,5 @@
 import { useEffect, useState } from "react";
 import { api, errorWords, type CardData } from "./client.ts";
-import { useLive } from "./live.tsx";
-
-const CACHE_LIMIT = 40;
-const searchCache = new Map<string, CardData[]>();
-let cachedLive = -1;
 
 export interface CardSearchOptions {
   deckId?: number;
@@ -33,31 +28,16 @@ export interface CardSearch {
 export function useCardSearch(query: string, {
   deckId, filterIdentity = true, tokens = false, minLength = 1, debounceMs = 150, scope = "",
 }: CardSearchOptions = {}): CardSearch {
-  const live = useLive("cards");
-  if (live !== cachedLive) {
-    searchCache.clear();
-    cachedLive = live;
-  }
   const q = query.trim();
   const searching = q.length >= minLength;
-  const key = JSON.stringify([deckId ?? null, q, filterIdentity, tokens, scope, live]);
-  const hit = searching ? searchCache.get(key) ?? null : null;
+  const key = JSON.stringify([deckId ?? null, q, filterIdentity, tokens, scope]);
   const [response, setResponse] = useState<{ key: string; results: CardData[] | null; error: string | null } | null>(null);
   useEffect(() => {
-    if (!searching || hit) return;
+    if (!searching) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api.search(q, deckId, filterIdentity, controller.signal, tokens).then(
-        (results) => {
-          if (controller.signal.aborted) return;
-          searchCache.delete(key);
-          searchCache.set(key, results);
-          if (searchCache.size > CACHE_LIMIT) {
-            const oldest = searchCache.keys().next().value;
-            if (oldest !== undefined) searchCache.delete(oldest);
-          }
-          setResponse({ key, results, error: null });
-        },
+        (results) => { if (!controller.signal.aborted) setResponse({ key, results, error: null }); },
         (e: unknown) => {
           if (!controller.signal.aborted) setResponse({ key, results: null, error: errorWords(e) });
         },
@@ -67,8 +47,7 @@ export function useCardSearch(query: string, {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, searching, debounceMs, hit]); // eslint-disable-line react-hooks/exhaustive-deps -- the key holds the query and options
-  if (hit) return { results: hit, error: null, loading: false };
+  }, [key, searching, debounceMs]); // eslint-disable-line react-hooks/exhaustive-deps -- the key holds the query and options
   const current = searching && response?.key === key;
   return { results: current ? response.results : null, error: current ? response.error : null, loading: searching && !current };
 }

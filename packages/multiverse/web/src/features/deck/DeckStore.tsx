@@ -58,39 +58,33 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
   const { toast } = useToast();
   const lifetime = useRef(0);
   const writes = useRef(0);
-  const inFlight = useRef(0);
   useEffect(() => {
     lifetime.current += 1;
     return () => { lifetime.current += 1; if (deckId < 0) closeGuestDeck(deckId); };
   }, [deckId]);
-  // Mutations in this tab already receive and apply the authoritative fresh
-  // server composite; only another tab, an agent, or a reconnect refetches.
-  const live = useLive({ resources: ["deck"], deckId, ignoreSelf: true });
+  const live = useLive({ resources: ["deck"], deckId });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(n => n + 1), []);
 
   // A local command invalidates older reads, even when only proposal/log data
   // changed (those do not all increment the membership/edit versions).
-  const apply = useCallback((payload: Envelope, concurrent = false) => {
+  const apply = useCallback((payload: Envelope) => {
     if (!payload.state || payload.state.deck.id !== deckId) return;
     writes.current += 1;
     dispatch({ t: "apply", payload });
-    // Only reconcile with a follow-up GET when another command overlapped this one.
-    if (deckId > 0 && concurrent) retry();
+    // Reconcile equal-version metadata from concurrent commands with a fresh
+    // full server composite. Never merge or fabricate command receipt fields.
+    if (deckId > 0) retry();
   }, [deckId, retry]);
   const shown = useRef(false);
   shown.current = data.state !== null;
   const run = useCallback(async <T extends Envelope>(fn: () => Promise<T>, stopped?: (words: string) => string): Promise<T | null> => {
     const generation = lifetime.current;
-    const overlapped = inFlight.current > 0;
-    inFlight.current += 1;
     try {
       const result = await fn();
-      inFlight.current = Math.max(0, inFlight.current - 1);
-      if (lifetime.current === generation) apply(result, overlapped || inFlight.current > 0);
+      if (lifetime.current === generation) apply(result);
       return result;
     } catch (e: unknown) {
-      inFlight.current = Math.max(0, inFlight.current - 1);
       if (lifetime.current === generation && !pendingSave(deckId))
         toast(stopped ? stopped(errorWords(e)) : `That change didn't save. ${errorWords(e)}`,
           { tone: "error", ...(stopped ? {} : { action: { label: "Try again", onAction: () => void run(fn) } }) });
