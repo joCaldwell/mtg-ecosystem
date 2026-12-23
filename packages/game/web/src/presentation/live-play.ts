@@ -79,7 +79,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const skips = (player: number) => {
     // Whole turns lead: a narrow seat folds the last tags.
     const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)
-      .sort((a, b) => skipRank(a) - skipRank(b)).map(skipWords);
+      .sort((a, b) => skipRank(a) - skipRank(b)).map((skip) => `Skips ${skipWords(skip)}`);
     return words.length ? { skips: words } : {};
   };
   const seats: PlaySeat[] = ordered.map((player, i) => {
@@ -181,13 +181,13 @@ const SKIPPED: Record<Skip['what'], string> = { turn: 'turn', extra_turn: 'extra
 
 const skipRank = ({ what }: Skip) => (what === 'turn' ? 0 : what === 'extra_turn' ? 1 : 2);
 
-/** A skip still waiting for its player (CR 614.10): "Skips next 2 turns", or
- * "Skips combat next turn" where only that turn's are skipped. */
-function skipWords({ what, times, during }: Skip): string {
-  const part = SKIPPED[what];
-  if (times.kind === 'all') return `Skips ${part} next turn`;
+/** What a player is to skip (CR 614.10), after "skips" or "must skip": "next
+ * 2 turns", or "combat next turn" where only that turn's are skipped. */
+export function skipWords({ what, times, during }: Omit<Skip, 'player'>): string {
+  const part = SKIPPED[what], within = during === 'this_turn' ? ' this turn' : ' next turn';
+  if (times.kind === 'all') return `${part}${within}`;
   const counted = times.count === 1 ? part : `${times.count} ${part}s`;
-  return during === 'next_turn' ? `Skips first ${counted} next turn` : `Skips next ${counted}`;
+  return during === 'next_turn' ? `first ${counted}${within}` : `next ${counted}${during === 'this_turn' ? within : ''}`;
 }
 
 /** Core supplies each graveyard bottom to top; validate against visible objects. */

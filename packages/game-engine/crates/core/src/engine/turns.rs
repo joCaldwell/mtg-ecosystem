@@ -3,7 +3,7 @@ use mtg_contracts::kir::PhaseKind;
 use std::num::NonZeroU32;
 pub mod order;
 pub(in crate::engine) mod transition;
-pub use order::{ExtraTurn, ExtraTurnId, NewSkip, TurnAdvance, TurnOrder, TurnState};
+pub use order::{ExtraTurn, ExtraTurnId, NewSkip, SkippedPart, TurnAdvance, TurnOrder, TurnState};
 
 impl RulesTxn {
     #[inline]
@@ -150,6 +150,13 @@ impl RulesTxn {
     }
 }
 
+/// Tell every seat what a resolving effect gave `player`.
+fn tell(txn: &mut RulesTxn, player: PlayerId, change: VisibleScheduleChange) {
+    if let Some(events) = &mut txn.table_events {
+        events.push(publish::table_events::Beat::Schedule(player, change));
+    }
+}
+
 /// CR 500.8: the phases come directly after the current phase, before any
 /// added to it earlier.
 fn add_phases(txn: &mut RulesTxn, phases: &[PhaseKind]) {
@@ -164,6 +171,9 @@ fn add_phases(txn: &mut RulesTxn, phases: &[PhaseKind]) {
     });
     let to_come = &mut txn.rules_mut().turn.schedule.to_come;
     to_come.splice(0..0, added);
+    let phases = phases.to_vec();
+    let owner = txn.state.rules.turn_owner;
+    tell(txn, owner, VisibleScheduleChange::ExtraPhases { phases });
 }
 
 /// CR 500.7: each player in APNAP order gets the turns one at a time, and the
@@ -174,6 +184,7 @@ fn add_turns(txn: &mut RulesTxn, players: &[PlayerId], count: u32) -> Result<(),
             for _ in 0..count {
                 txn.rules_mut().turn_order.add(player)?;
             }
+            tell(txn, player, VisibleScheduleChange::ExtraTurns { count });
         }
     }
     Ok(())
@@ -183,6 +194,13 @@ fn add_turns(txn: &mut RulesTxn, players: &[PlayerId], count: u32) -> Result<(),
 fn add_skips(txn: &mut RulesTxn, players: &[PlayerId], skip: NewSkip) -> Result<(), String> {
     for player in players {
         txn.rules_mut().turn_order.skip(*player, skip)?;
+        let (what, times, during) = skip;
+        let change = VisibleScheduleChange::Skip {
+            what,
+            times,
+            during,
+        };
+        tell(txn, *player, change);
     }
     Ok(())
 }
