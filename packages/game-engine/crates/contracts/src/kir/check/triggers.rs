@@ -28,122 +28,98 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     Ok(())
 }
 
-impl Walk<'_, '_> {
-    /// CR 603.7: check registration in the creator's scope and supply
-    /// the turn watch's event to the triggered body.
-    fn delayed_event(&mut self, event: &DelayedEvent) -> Result<Option<EventPattern>, KirError> {
-        if let Some(slot) = event.watched_target() {
-            // CR 601.2c, 603.7c: the enclosing program supplies the
-            // announced permanent; the event tests its identity only.
-            self.reference(&Ref::Target { slot })?;
-            if !self.scan
-                && !matches!(
-                    self.domain(slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                )
-            {
-                return unaudited("delayed watch needs a permanent target");
-            }
-            return Ok(Some(event.pattern.clone()));
-        }
-        if event.turn == Some(NamedTurn::This) {
-            let mut pattern = event.pattern.clone();
-            let EventPattern::Cast {
-                caster,
-                targets_source: false,
-                target,
-                ..
-            } = &mut pattern
-            else {
-                return unaudited("delayed trigger duration");
-            };
-            if !target.is_empty() || (!self.scan && *caster != PlayerExpr::you(self.env.context)) {
-                return unaudited("delayed cast trigger");
-            }
-            // CR 603.7d–e: "you" is the creator's controller at
-            // registration and the delayed ability's controller thereafter.
-            self.player(caster)?;
-            *caster = PlayerExpr::you(Context::Triggered);
-            if pattern.casts_source() {
-                return unaudited("delayed cast source");
-            }
-            check_event(&pattern, false, false)?;
-            return Ok(Some(pattern));
-        }
-        let EventPattern::StepBegins { step, active } = &event.pattern else {
-            return unaudited("delayed trigger pattern");
-        };
-        let controller = *active == PlayerExpr::you(self.env.context);
+/// CR 603.7: the event of a created ability. It is no permanent's, so it has
+/// no chapter, limit or state (CR 603.8), and functions from the command zone.
+fn created_condition<'a>(
+    ability: &'a TriggeredAbility,
+    taken: &[u32],
+) -> Result<&'a EventPattern, KirError> {
+    let TriggerCondition::Event {
+        pattern,
+        intervening_if: None,
+        match_if: None,
+        once_each_turn: false,
+        action_once_each_turn: false,
+        turn: None,
+    } = &ability.condition
+    else {
+        return unaudited("created trigger condition");
+    };
+    if ability.chapter.is_some()
+        || ability.functioning_zone != FunctioningZone::Command
+        || ability.modal.is_some()
+    {
+        return unaudited("created trigger shell");
+    }
+    crate::kir::events::check_created_event(pattern, taken)?;
+    Ok(pattern)
+}
+
+/// CR 603.7b: whether a trigger on `event` can wait as `waits` says.
+fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
+    if waits.times != WaitTimes::Next {
+        return unaudited("delayed trigger repeats");
+    }
+    if let EventPattern::StepBegins { step, active } = event {
         let everyone = *active == PlayerExpr::EachPlayer;
         let admitted = match step {
             // CR 505.1: the precombat main phase begins each turn once.
             BeginningStep::Upkeep | BeginningStep::End | BeginningStep::PrecombatMain => {
-                everyone || controller
+                everyone || *active == PlayerExpr::you(Context::Triggered)
             }
             BeginningStep::EndOfCombat => everyone,
             _ => false,
         };
         // A named turn has one such step, whoever's turn it is.
-        if !admitted || event.turn.is_some() && !everyone {
+        if !admitted || waits.until.is_some() || waits.turn.is_some() && !everyone {
             return unaudited("delayed trigger step or player");
         }
-        self.player(active)?;
-        Ok(None)
+        return Ok(());
     }
+    if !matches!(event, EventPattern::Cast { .. } | EventPattern::Dies { .. }) {
+        return unaudited("delayed trigger pattern");
+    }
+    if waits.turn.is_some() || waits.until != Some(Until::EndOfTurn) {
+        return unaudited("delayed trigger duration");
+    }
+    Ok(())
+}
 
+impl Walk<'_, '_> {
     pub(super) fn delayed_node(
         &mut self,
-        event: &DelayedEvent,
+        ability: &TriggeredAbility,
+        waits: &Waits,
         take: &[Take],
-        program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            self.scan_takes(take)?;
-            if event.watched_target().is_some() {
-                self.delayed_event(event)?;
-            } else if self.event_subject.is_some() {
-                self.delayed_event(event)?;
-                self.program(program)?;
-            }
-            return Ok(());
+            // Its text reads its own event, never the creator's.
+            return self.scan_takes(take);
         }
         if in_control {
             return unaudited("nested delayed trigger");
         }
-        if !program.targets.is_empty() {
+        let taken = self.taken_entries(take, None)?;
+        let single: Vec<_> = taken.iter().filter_map(TakenEntry::single).collect();
+        let event = created_condition(ability, &single)?;
+        waiting(event, waits)?;
+        if !ability.program.targets.is_empty() {
             return unaudited("delayed trigger targets");
         }
-        // CR 603.7c: a death watch takes the target it watches.
-        if let Some(slot) = event.watched_target()
-            && !matches!(take, [take] if take.from == TakeFrom::Target { slot })
-        {
-            return unaudited("delayed watch must take its watched target");
-        }
-        let condition = self.delayed_event(event)?;
-        let children = resolution_trigger_instructions(program)?;
-        if matches!(event.pattern, EventPattern::Cast { .. })
-            && (!take.is_empty()
-                || !matches!(
-                    children.as_slice(),
-                    [Node::Do(Verb::CopyStackObject {
-                        what: Ref::EventStackObject,
-                        ..
-                    })]
-                ))
+        let children = resolution_trigger_instructions(&ability.program)?;
+        if matches!(event, EventPattern::Cast { .. })
+            && !matches!(
+                children.as_slice(),
+                [Node::Do(Verb::CopyStackObject {
+                    what: Ref::EventStackObject,
+                    ..
+                })]
+            )
         {
             return unaudited("delayed cast copy body");
         }
-        if !take.is_empty()
-            && event.turn == Some(NamedTurn::This)
-            && event.watched_target().is_none()
-        {
-            return unaudited("delayed watch with a prior result");
-        }
-        let taken = self.taken_entries(take, None)?;
-        let event = condition.as_ref().unwrap_or(&event.pattern);
-        self.resolution_trigger_children(program, &children, taken, Some(event))?;
+        self.resolution_trigger_children(&ability.program, &children, taken, Some(event))?;
         self.resolution_trigger();
         Ok(())
     }

@@ -1,16 +1,16 @@
 //! Damage, prevention, and life-gain trigger-branch invariants.
-use super::{branch_frozen, branch_identity};
+use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::triggers::{grouping, holds};
 use crate::engine::{
     ActualDamage, CardKind, DamageKind, DamageRecipient, DamageTransactionId, ObjectBefore,
-    ObjectId, PlayerId, Quantity, RulesTxn, Zone,
+    PlayerId, Quantity, RulesTxn, Zone,
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::EventPattern;
 
 pub(super) fn validate_damage_dealt(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -153,7 +153,7 @@ pub(super) fn validate_damage_prevented(
 
 pub(super) fn validate_permanent_damaged(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,

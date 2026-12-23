@@ -680,4 +680,20 @@ impl TriggeredAbility {
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {
         modal_programs(&self.program, self.modal.as_ref())
     }
+
+    pub(crate) fn programs_mut(&mut self) -> impl Iterator<Item = &mut SpellProgram> {
+        let modes = (self.modal.iter_mut()).flat_map(|modal| modal.selections.values_mut());
+        std::iter::once(&mut self.program).chain(modes)
+    }
+
+    /// CR 603.7: an ability a resolution creates, which sits on no card.
+    pub fn created(pattern: kir::EventPattern, program: SpellProgram) -> Self {
+        Self {
+            chapter: None,
+            functioning_zone: FunctioningZone::Command,
+            condition: TriggerCondition::on(pattern),
+            program,
+            modal: None,
+        }
+    }
 }

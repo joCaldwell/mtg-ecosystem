@@ -455,20 +455,20 @@ impl TriggeredAbility {
             block,
         );
         let delayed = kir::Node::Delayed {
-            event: kir::DelayedEvent::step(
-                BeginningStep::EndOfCombat,
-                kir::PlayerExpr::EachPlayer,
-                None,
-            ),
+            ability: Box::new(Self::created(
+                kir::EventPattern::StepBegins {
+                    step: BeginningStep::EndOfCombat,
+                    active: kir::PlayerExpr::EachPlayer,
+                },
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
+            )),
+            waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
                 from: kir::TakeFrom::Event {
                     role: kir::EventObjectRole::Attacked,
                 },
             }],
-            program: Box::new(
-                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
-            ),
         };
         Self {
             chapter: None,
@@ -569,7 +569,7 @@ impl ActivatedAbility {
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let delayed = kir::Node::delayed_permanent_move(
             block,
-            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None),
+            crate::BeginningStep::End,
             kir::TakeFrom::Past {
                 of: kir::Past::Kept { id: 0 },
             },

@@ -59,9 +59,10 @@ impl Edges {
 
 /// The one list of a node's children, in written order. Every recursive
 /// node walk goes through it, so a new variant names its children here
-/// only. `$iter` is `iter` or `iter_mut`.
+/// only. `$iter` is `iter` or `iter_mut`, and `$programs` the same for the
+/// programs of an ability.
 macro_rules! node_children {
-    ($node:expr, $edges:expr, $iter:ident, $visit:expr) => {{
+    ($node:expr, $edges:expr, $iter:ident, $programs:ident, $visit:expr) => {{
         let mut visit = $visit;
         match $node {
             Node::Do(_) => {}
@@ -98,7 +99,17 @@ macro_rules! node_children {
             | Node::Perform { body: node, .. }
             | Node::Inspect { body: node, .. }
             | Node::Repeat { body: node, .. } => visit(node)?,
-            Node::Delayed { program, .. } | Node::Reflexive { program, .. } => {
+            Node::Delayed { ability, .. } => {
+                if $edges.triggers {
+                    for program in ability.$programs() {
+                        for crate::Instruction::Kernel { node, .. } in program.instructions.$iter()
+                        {
+                            visit(node)?;
+                        }
+                    }
+                }
+            }
+            Node::Reflexive { program, .. } => {
                 if $edges.triggers {
                     for crate::Instruction::Kernel { node, .. } in program.instructions.$iter() {
                         visit(node)?;
@@ -173,7 +184,7 @@ impl Node {
         visit: &mut impl FnMut(&'a Self) -> Result<(), E>,
     ) -> Result<(), E> {
         visit(self)?;
-        node_children!(self, edges, iter, |child: &'a Self| child
+        node_children!(self, edges, iter, programs, |child: &'a Self| child
             .try_walk(edges, visit))
     }
 
@@ -184,7 +195,9 @@ impl Node {
         edges: Edges,
         visit: &mut impl FnMut(&mut Self) -> Result<(), E>,
     ) -> Result<(), E> {
-        node_children!(self, edges, iter_mut, |child: &mut Self| visit(child))
+        node_children!(self, edges, iter_mut, programs_mut, |child: &mut Self| {
+            visit(child)
+        })
     }
 
     /// The kernel's one node address: child `index` of this node. A `Seq`

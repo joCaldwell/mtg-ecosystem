@@ -17,6 +17,7 @@
 //! rather than ordered (none of which rules state retains). Replay
 //! authenticates those, as it authenticates every committed fact an
 //! ungrouped witness names.
+use super::invariants::Referents;
 use super::*;
 use kir::EventGroupBy;
 
@@ -145,7 +146,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn valid_grouped_match(
         &self,
-        source: Option<ObjectId>,
+        source: Referents<'_>,
         controller: PlayerView,
         definition: &TriggeredAbility,
         event: &EventPattern,
@@ -260,7 +261,7 @@ fn grouped_match(
 }
 fn valid_grouped_match(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     definition: &TriggeredAbility,
     event: &EventPattern,

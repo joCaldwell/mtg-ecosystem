@@ -27,6 +27,7 @@ mod check_damage;
 mod check_zones;
 
 pub(super) use check::any_atom;
+pub(super) use check::check_created_event;
 pub use check::{check_additional_trigger_cause, check_event};
 
 /// CR 602.2b, 702.122b: the ability whose cost a tap paid.

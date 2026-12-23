@@ -394,7 +394,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         // The draft's handles are captured with its binding, on publication.
         let roles = event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
         txn.validate_trigger_witness(
-            draft.source.object,
+            Some(draft.source.object),
             draft.key,
             draft.ability,
             draft.controller.into(),

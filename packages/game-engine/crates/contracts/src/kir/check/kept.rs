@@ -52,6 +52,14 @@ impl TakenEntry {
     }
 }
 
+impl TakenEntry {
+    /// The entry's name, when it holds at most one object.
+    pub(super) fn single(&self) -> Option<u32> {
+        let supply = self.objects.as_ref()?.supply.as_ref()?;
+        supply.one.then_some(self.id)
+    }
+}
+
 /// What one named step saves.
 struct KeptStep {
     id: u32,

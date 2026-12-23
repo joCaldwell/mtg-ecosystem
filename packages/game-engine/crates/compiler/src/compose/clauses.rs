@@ -50,10 +50,12 @@ fn followups<'a>(
     for program in definition.face_programs() {
         for Instruction::Kernel { node, .. } in &program.instructions {
             node.each_node(&mut |node| {
-                if let kir::Node::Delayed { program, .. } | kir::Node::Reflexive { program, .. } =
-                    node
-                    && let Some(first) = program.instructions.first()
-                {
+                let program = match node {
+                    kir::Node::Delayed { ability, .. } => &ability.program,
+                    kir::Node::Reflexive { program, .. } => &**program,
+                    _ => return,
+                };
+                if let Some(first) = program.instructions.first() {
                     let nodes = found.entry(first.source_block()).or_default();
                     // Both programs of a spell with a program for a paid
                     // cost can hold the one printed trigger.
@@ -85,10 +87,10 @@ fn followups<'a>(
 /// CR 207.2, 603.7: the one sentence of a block's sole reminder naming the
 /// step a keyword's delayed trigger waits for.
 fn keyword_followup<'a>(node: &kir::Node, reminders: &'a [String]) -> Option<&'a str> {
-    let kir::Node::Delayed { event, .. } = node else {
+    let kir::Node::Delayed { ability, .. } = node else {
         return None;
     };
-    let kir::EventPattern::StepBegins { step, .. } = &event.pattern else {
+    let Some(kir::EventPattern::StepBegins { step, .. }) = ability.condition.event() else {
         return None;
     };
     let name = match *step {

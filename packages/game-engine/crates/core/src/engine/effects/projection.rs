@@ -421,7 +421,7 @@ fn project_effect<
 ) -> Result<VisibleEffect<H, O>, String> {
     let handle = H::from(txn.effect_handle_id(viewer, key)?);
     if let EffectKey::Delayed { creator, cursor } = *key {
-        let (controller, source, event, _turn, members) =
+        let (controller, source, event, waits, members) =
             txn.delayed_trigger_row(ResolutionTriggerKey { creator, cursor })?;
         let visible_members: Vec<(ObjectId, O)> = members
             .into_iter()
@@ -451,7 +451,7 @@ fn project_effect<
             source_handle,
             oracle_id,
             text,
-            event,
+            (event, waits),
             &visible_members,
         ));
     }

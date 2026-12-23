@@ -1,16 +1,17 @@
 //! Triggered abilities owned by a resolving invocation.
 //!
-//! Step watchers consume committed step-beginning occurrences.
-//! Turn watches observe a captured permanent dying or the next matching cast.
-//! Reflexive watchers fire on the invocation's actual payment or on what the
-//! step just before did. A permanent
+//! A waiting row (CR 603.7) holds an ordinary triggered ability with no card:
+//! `triggers::witness` matches its event with every other ability's, and its
+//! pending trigger and stack entry carry the evidence. Reflexive rows fire on
+//! the invocation's actual payment or on what the step just before did, and
+//! keep that evidence themselves. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution. An opening-hand reveal
 //! registers its printed step watcher before the first turn (CR 103.6b).
 //!
 //! Modules:
 //! - `invariants`: restore and provenance validation for resolution triggers.
-//! - `lifecycle`: registration, collection, firing, and retirement.
+//! - `lifecycle`: registration, firing, and retirement.
 //! - `taken`: objects and facts a trigger takes from its creator at creation.
 //!
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
@@ -20,8 +21,8 @@ use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take,
-    TokenPart, TokenSpec,
+    self, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take, TokenPart, TokenSpec,
+    Until, WaitTimes, Waits,
 };
 
 mod invariants;
@@ -31,11 +32,10 @@ mod taken;
 pub(super) use invariants::valid_capture_incarnation;
 use invariants::{validate_resolution_trigger_invocation, validate_resolution_triggers};
 use lifecycle::{
-    collect_delayed_triggers, collect_reflexive_payment, collect_reflexive_performed,
-    create_delayed_trigger, fire_resolution_trigger, opening_hand_revealed,
-    register_resolution_trigger, register_spell_departure, resolution_trigger_history_charge,
-    resolution_triggers_in_flight, retire_resolution_triggers, reveal_opening_hand_card,
-    start_named_turn_watches,
+    collect_reflexive_payment, collect_reflexive_performed, create_delayed_trigger,
+    fire_resolution_trigger, opening_hand_revealed, register_resolution_trigger,
+    register_spell_departure, resolution_trigger_history_charge, resolution_triggers_in_flight,
+    retire_resolution_triggers, reveal_opening_hand_card, start_named_turn_watches,
 };
 
 /// CR 603.7a: one trigger a resolution created: its creating invocation and
@@ -194,6 +194,11 @@ pub struct ResolutionTrigger {
     /// node names them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     taken: Vec<Taken>,
+    /// CR 603.7b: the "next time" a waiting trigger waited for has come.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    used: bool,
+    /// CR 603.12: what a reflexive trigger fired on, as it was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     firing: Option<Firing>,
     retired: bool,
 }
@@ -225,12 +230,6 @@ impl ResolutionTrigger {
     /// CR 603.7c: what the trigger took from its creator.
     pub(super) fn taken(&self) -> &[Taken] {
         &self.taken
-    }
-    /// CR 603.7c, 700.4: the taken target whose death `event` waits for.
-    fn watched(&self, event: &DelayedEvent, take: &[Take]) -> Option<ObjectId> {
-        let slot = event.watched_target()?;
-        let at = (take.iter()).position(|take| take.from == kir::TakeFrom::Target { slot })?;
-        self.taken.get(at)?.members().next()
     }
     fn card_source(&self) -> Result<ObjectId, String> {
         self.source()
@@ -379,6 +378,19 @@ impl ResolutionTrigger {
         }
     }
 
+    /// CR 113.7a, 712.15: the values of its source as last known, if it has
+    /// one: those that made the row while the source still has them.
+    fn fact_key(&self, txn: &RulesTxn) -> Result<Option<copiable_identity::ValuesKey>, String> {
+        match self.facts() {
+            Some(facts) if txn.fact_has_values(facts, Some(self.source_key()?))? => {
+                Ok(self.source_key)
+            }
+            Some(facts) => txn.fact_key(facts),
+            // An emblem's trigger has no source to key.
+            None => Ok(None),
+        }
+    }
+
     /// The kept values key of the source, which only The Ring lacks.
     fn source_key(&self) -> Result<copiable_identity::ValuesKey, String> {
         self.source_key
@@ -386,11 +398,44 @@ impl ResolutionTrigger {
     }
 
     /// CR 603.7b–c: a watch for a step of one turn ends with that turn, or
-    /// when that turn is skipped (CR 614.10).
-    fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
-        self.turn < turn
-            && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. })
-                if event.turn.is_some_and(|named| self.turn_is_over(named, &txn.state.rules)))
+    /// when that turn is skipped (CR 614.10); any other with its duration.
+    fn expired(&self, waits: &Waits, rules: &RulesState) -> bool {
+        self.turn < rules.turn.number
+            && (waits.until == Some(Until::EndOfTurn)
+                || waits
+                    .turn
+                    .is_some_and(|named| self.turn_is_over(named, rules)))
+    }
+
+    /// Whether the row can never fire again: its one event came, its
+    /// duration ended or its controller left (CR 800.4a).
+    fn is_over(&self, txn: &RulesTxn) -> bool {
+        self.is_used()
+            || !txn.is_live(self.controller)
+            || matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { waits, .. })
+                if self.expired(waits, &txn.state.rules))
+    }
+
+    fn is_used(&self) -> bool {
+        self.used || self.firing.is_some()
+    }
+
+    /// CR 603.7a-b: whether this waiting row sees `event` at all: one after
+    /// its creation, while it waits, in the turn it names.
+    fn observes(
+        &self,
+        waits: &Waits,
+        event: &TriggerOccurrenceId,
+        witness: &TriggerEventWitness,
+    ) -> bool {
+        (match event {
+            TriggerOccurrenceId::Batch(id) => id.batch >= self.first_batch,
+            // Collected as they happen, when the row exists or doesn't.
+            _ => true,
+        }) && waits.turn.is_none_or(|named| {
+            matches!(witness, TriggerEventWitness::StepBegan { turn, .. }
+                if self.turn_is_named(named, turn))
+        })
     }
 
     /// Whether the turn this watch names is neither the current one nor
@@ -415,69 +460,17 @@ impl ResolutionTrigger {
         }
     }
 
-    fn observes_step(
-        &self,
-        event: &DelayedEvent,
-        occurrence: &OccurrenceId,
-        witness: &TriggerEventWitness,
-    ) -> bool {
-        let TriggerEventWitness::StepBegan { turn, .. } = witness else {
-            return false;
-        };
-        occurrence.batch >= self.first_batch
-            && (event.turn).is_none_or(|named| self.turn_is_named(named, turn))
-            && triggers::step_pattern_holds(&event.pattern, witness, self.controller.into())
-    }
-
-    /// CR 603.7b–c, 603.10a, 700.4: the looked-back subject is the
-    /// registered incarnation. Its characteristics may have changed.
-    fn observes_death(
-        &self,
-        (event, take): (&DelayedEvent, &[Take]),
-        occurrence: &OccurrenceId,
-        witness: &TriggerEventWitness,
-        turn: u64,
-    ) -> bool {
-        let (
-            Some(slot),
-            EventPattern::Dies { object },
-            Some(watched),
-            TriggerEventWitness::ZoneChange { member, change, .. },
-        ) = (
-            event.watched_target(),
-            &event.pattern,
-            self.watched(event, take),
-            witness,
-        )
-        else {
-            return false;
-        };
-        let identity =
-            |reference: &kir::Ref| (*reference == kir::Ref::Target { slot }).then_some(watched);
-        self.turn == turn
-            && occurrence.batch >= self.first_batch
-            && *occurrence == member.occurrence
-            && witness.dies()
-            && triggers::holds::<triggers::Frozen<'_>>(
-                object,
-                None,
-                self.controller.into(),
-                change.previous,
-                &identity,
-            )
-    }
-
     /// How many of the steps this watch waits for have begun; `None` when it
     /// waits for no step, or for one of a turn that isn't the current one.
     fn begun_now(&self, txn: &RulesTxn) -> Result<Option<u64>, String> {
-        let Node::Delayed { event, .. } = txn.resolution_trigger_node(self)? else {
+        let Node::Delayed { ability, waits, .. } = txn.resolution_trigger_node(self)? else {
             return Ok(None);
         };
-        let EventPattern::StepBegins { step, active } = &event.pattern else {
+        let Some(EventPattern::StepBegins { step, active }) = ability.condition.event() else {
             return Ok(None);
         };
         let rules = &txn.state.rules;
-        if (event.turn).is_some_and(|named| !self.turn_is_named(named, &rules.turn)) {
+        if (waits.turn).is_some_and(|named| !self.turn_is_named(named, &rules.turn)) {
             return Ok(None);
         }
         let begun = |player: &state::Player| player.steps.of(*step);
@@ -488,14 +481,14 @@ impl ResolutionTrigger {
         }))
     }
 
-    /// The event a live row fired on.
+    /// The event a live reflexive row fired on.
     pub(super) fn live_witness(&self) -> Option<&TriggerEventWitness> {
         let firing = self.firing.as_ref().filter(|_| !self.retired)?;
         Some(&firing.witness)
     }
 
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
-        if self.source() == Some(facts.object) && self.firing.is_none() && !self.retired {
+        if self.source() == Some(facts.object) && !self.is_used() && !self.retired {
             self.origin = Origin::Card(Box::new(facts.clone()));
         }
     }
@@ -503,16 +496,15 @@ impl ResolutionTrigger {
 
 impl RulesTxn {
     /// CR 603.7: the delayed triggers resolutions created that still wait,
-    /// in row order: not retired or firing, a live controller, and not past
-    /// a "this turn" watch. Reflexive rows never wait.
+    /// in row order. Reflexive rows never wait.
     #[inline]
     pub(crate) fn pending_delayed_triggers(&self) -> Vec<ResolutionTriggerKey> {
         pending_delayed_triggers(self)
     }
 
     /// CR 603.7d-e: a waiting delayed trigger's controller, its card source
-    /// (none for an emblem's), its event, the turn that created it and the
-    /// captured objects it will still act on (CR 603.7c).
+    /// (none for an emblem's), its event, how long it waits and the captured
+    /// objects it will still act on (CR 603.7c).
     #[inline]
     pub(crate) fn delayed_trigger_row(
         &self,
@@ -650,14 +642,36 @@ impl RulesTxn {
         collect_reflexive_performed(self, event, movement)
     }
 
+    /// CR 603.7: the ability a waiting row's trigger is; `None` for the row
+    /// of a reflexive trigger (CR 603.12).
     #[inline]
-    pub(super) fn collect_delayed_triggers(
-        &mut self,
-        before: &RulesTxn,
-        event: &TriggerOccurrenceId,
-        witness: &TriggerEventWitness,
-    ) -> Result<(), String> {
-        collect_delayed_triggers(self, before, event, witness)
+    pub(super) fn waiting_trigger(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Result<Option<&TriggeredAbility>, String> {
+        waiting_trigger(self, key)
+    }
+
+    /// CR 603.7: the waiting rows that see `event`, in row order.
+    #[inline]
+    pub(super) fn waiting_rows<'a>(
+        &'a self,
+        event: &'a TriggerOccurrenceId,
+        witness: &'a TriggerEventWitness,
+    ) -> impl Iterator<Item = Result<WaitingRow<'a>, String>> + 'a {
+        waiting_rows(self, event, witness)
+    }
+
+    pub(super) fn waiting_row_used(&self, key: ResolutionTriggerKey) -> bool {
+        self.resolution_trigger_row(key)
+            .is_none_or(ResolutionTrigger::is_used)
+    }
+
+    /// CR 603.7b: the event a "next time" row waited for came, whether or not
+    /// the row triggered.
+    #[inline]
+    pub(super) fn use_waiting_row(&mut self, key: ResolutionTriggerKey) -> Result<(), String> {
+        use_waiting_row(self, key)
     }
 
     #[inline]
@@ -682,14 +696,86 @@ impl RulesTxn {
     }
 }
 
+/// A row that waits for its event: a holder of one triggered ability.
+pub(super) struct WaitingRow<'a> {
+    pub(super) key: ResolutionTriggerKey,
+    pub(super) row: &'a ResolutionTrigger,
+    pub(super) definition: &'a TriggeredAbility,
+    /// Whether its event uses it up (CR 603.7b).
+    pub(super) once: bool,
+}
+
+impl WaitingRow<'_> {
+    pub(super) fn ability(&self) -> EffectiveTriggerAbility {
+        EffectiveTriggerAbility::Followup {
+            creator: self.key.creator,
+            cursor: self.key.cursor,
+        }
+    }
+
+    pub(super) fn controller(&self) -> PlayerId {
+        self.row.controller
+    }
+
+    /// CR 113.7a, 603.7d-e: its source as last known, and the values of it
+    /// that made the row.
+    pub(super) fn source_values(
+        &self,
+        txn: &RulesTxn,
+    ) -> Result<(Option<&ObjectBefore>, Option<copiable_identity::ValuesKey>), String> {
+        Ok((self.row.facts(), self.row.fact_key(txn)?))
+    }
+}
+
+fn waiting_trigger(
+    txn: &RulesTxn,
+    key: ResolutionTriggerKey,
+) -> Result<Option<&TriggeredAbility>, String> {
+    let row = row_of(&txn.state.rules.resolution_triggers, key)
+        .ok_or("missing resolution trigger creator")?;
+    Ok(match txn.resolution_trigger_node(row)? {
+        Node::Delayed { ability, .. } => Some(ability),
+        _ => None,
+    })
+}
+
+fn waiting_rows<'a>(
+    txn: &'a RulesTxn,
+    event: &'a TriggerOccurrenceId,
+    witness: &'a TriggerEventWitness,
+) -> impl Iterator<Item = Result<WaitingRow<'a>, String>> + 'a {
+    let rows = keyed_rows(&txn.state.rules.resolution_triggers);
+    let rows = rows.filter(|(_, row)| !row.retired && !row.is_used());
+    rows.filter_map(move |(key, row)| {
+        let node = match txn.resolution_trigger_node(row) {
+            Ok(node) => node,
+            Err(reason) => return Some(Err(reason)),
+        };
+        let Node::Delayed { ability, waits, .. } = node else {
+            return None;
+        };
+        (row.observes(waits, event, witness) && !row.is_over(txn)).then(|| {
+            Ok(WaitingRow {
+                key,
+                row,
+                definition: ability,
+                once: waits.times == WaitTimes::Next,
+            })
+        })
+    })
+}
+
+fn use_waiting_row(txn: &mut RulesTxn, key: ResolutionTriggerKey) -> Result<(), String> {
+    let row = row_mut(&mut txn.rules_mut().resolution_triggers, key);
+    row.ok_or("missing resolution trigger")?.used = true;
+    Ok(())
+}
+
 fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
-    let turn = txn.state.rules.turn.number;
     keyed_rows(&txn.state.rules.resolution_triggers)
         .filter(|(_, row)| {
             !row.retired
-                && row.firing.is_none()
-                && txn.is_live(row.controller)
-                && !row.watch_expired(txn, turn)
+                && !row.is_over(txn)
                 && matches!(txn.resolution_trigger_node(row), Ok(Node::Delayed { .. }))
         })
         .map(|(key, _)| key)
@@ -698,8 +784,8 @@ fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
 pub(crate) type DelayedTriggerRow<'a> = (
     PlayerId,
     Option<ObjectId>,
-    &'a DelayedEvent,
-    u64,
+    &'a EventPattern,
+    &'a Waits,
     Vec<ObjectId>,
 );
 
@@ -708,15 +794,22 @@ fn delayed_trigger_row(
     key: ResolutionTriggerKey,
 ) -> Result<DelayedTriggerRow<'_>, String> {
     let row = row_of(&txn.state.rules.resolution_triggers, key).ok_or("missing delayed trigger")?;
-    let Node::Delayed { event, take, .. } = txn.resolution_trigger_node(row)? else {
+    let Node::Delayed { ability, waits, .. } = txn.resolution_trigger_node(row)? else {
         return Err("expected a delayed trigger".into());
     };
-    // A death-watched permanent (CR 400.7) is acted on as its next object,
-    // which does not exist while the trigger waits; it shows none.
-    let watched = row.watched(event, take);
-    let members = row.taken.iter().flat_map(|taken| taken.live(txn));
-    let members = members.filter(|id| Some(*id) != watched).collect();
-    Ok((row.controller, row.source(), event, row.turn, members))
+    let event = (ability.condition.event()).ok_or("delayed trigger without an event")?;
+    // A permanent it waits to see leave (CR 400.7) is acted on as its next
+    // object, which does not exist while the trigger waits; it shows none.
+    let watched = |taken: &Taken| {
+        let object = kir::Ref::kept(taken.id(), kir::StepRole::Objects);
+        event.looks_back()
+            && (event.object()).is_some_and(|pred| pred.0.contains(&kir::Atom::Is { object }))
+    };
+    let members = (row.taken.iter())
+        .filter(|taken| !watched(taken))
+        .flat_map(|taken| taken.live(txn))
+        .collect();
+    Ok((row.controller, row.source(), event, waits, members))
 }
 
 #[inline]
@@ -802,7 +895,8 @@ fn resolution_trigger_program(
         .resolution_trigger_row(key)
         .ok_or("missing resolution trigger creator")?;
     match txn.resolution_trigger_node(row)? {
-        Node::Delayed { program, .. } | Node::Reflexive { program, .. } => Ok(program),
+        Node::Delayed { ability, .. } => Ok(&ability.program),
+        Node::Reflexive { program, .. } => Ok(program),
         _ => Err("invalid resolution trigger creator node".into()),
     }
 }
@@ -830,7 +924,7 @@ fn resolution_trigger_created_token(
         return Ok(false);
     };
     for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
-        if row.source() != Some(source) || row.firing.is_none() {
+        if row.source() != Some(source) || !row.is_used() {
             continue;
         }
         let program = txn.resolution_trigger_program(key)?;
@@ -889,7 +983,7 @@ pub(super) fn created_members_match(
 
 impl RulesTxn {
     #[inline]
-    fn resolution_triggers_in_flight(&self) -> BTreeSet<ResolutionTriggerKey> {
+    fn resolution_triggers_in_flight(&self) -> BTreeMap<ResolutionTriggerKey, BTreeSet<TriggerId>> {
         resolution_triggers_in_flight(self)
     }
 

@@ -3,7 +3,7 @@
 //! - `walk`: tree walking, child addressing, and continuation provenance for `Cond` and `Node`.
 //! - `helpers`: helper methods and pattern queries on control nodes and choice types.
 use super::*;
-use crate::{ColorHybridSymbol, CostTerm, SpellProgram};
+use crate::{ColorHybridSymbol, CostTerm, SpellProgram, TriggeredAbility};
 
 mod helpers;
 mod walk;
@@ -499,14 +499,15 @@ pub enum Node {
         x: Option<PaidX>,
         node: Box<Node>,
     },
-    /// CR 603.7: perform `node` when the delayed event next occurs.
+    /// CR 603.7: create a triggered ability that waits for its event. It sits
+    /// on no card, so it functions from the command zone.
     Delayed {
-        event: DelayedEvent,
-        /// CR 603.7c: what `program` starts with. A death watch takes the
-        /// target it watches.
+        ability: Box<TriggeredAbility>,
+        waits: Waits,
+        /// CR 603.7c: what `ability` starts with. Its event may test an
+        /// object taken here.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         take: Vec<Take>,
-        program: Box<SpellProgram>,
     },
     /// CR 603.12: create a separate trigger upon performing an action.
     Reflexive {

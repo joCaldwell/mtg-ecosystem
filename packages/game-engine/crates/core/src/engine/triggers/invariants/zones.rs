@@ -1,5 +1,5 @@
 //! Zone-change, entry, discard, mill, land-play, and sacrifice branch invariants.
-use super::{branch_frozen, branch_identity};
+use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::history_query;
 use crate::engine::triggers::{TriggerEventWitness, cast_zone_holds, holds, identity_holds};
 use crate::engine::{
@@ -58,7 +58,7 @@ pub(super) fn valid_entry_subject(
 
 pub(super) fn validate_permanent_left_game(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     pattern: &EventPattern,
     object: ObjectId,
     owner: PlayerId,
@@ -75,7 +75,7 @@ pub(super) fn validate_permanent_left_game(
 
 pub(super) fn validate_discarded(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -115,7 +115,7 @@ pub(super) fn validate_discarded(
 // pattern reads characteristics (CR 701.17c).
 pub(super) fn validate_milled(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -151,7 +151,7 @@ pub(super) fn validate_milled(
 // other than the battlefield onto it.
 pub(super) fn validate_land_played(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -198,7 +198,7 @@ pub(super) fn validate_land_played(
 
 pub(super) fn validate_sacrificed(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -227,7 +227,7 @@ pub(super) fn validate_sacrificed(
 
 pub(super) fn validate_token_entered(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     binds_object: bool,
@@ -251,7 +251,7 @@ pub(super) fn validate_token_entered(
 
 pub(super) fn validate_entered(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     binds_object: bool,
@@ -267,14 +267,14 @@ pub(super) fn validate_entered(
         && matches!(pattern, EventPattern::Enters { object: pred, from, created }
             if witness.entry_from_holds(*from, *created, controller)
                 && (pred.reads_characteristics() || binds_object)
-                && (Some(entrant.object) != source || entrant.controller == controller)
+                && source.controlled(entrant, controller)
                 && holds(pred, Some(&branch_frozen(txn, entrant)), players, entrant.object,
                     &branch_identity(source, entrant.object))))
 }
 
 pub(super) fn validate_zone_change(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     binds_object: bool,
     pattern: &EventPattern,

@@ -3,7 +3,8 @@
 use super::*;
 use crate::{
     BeginningStep, ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost,
-    PermanentFilter, SpellProgram, SpellResolution, SpellTiming,
+    PermanentFilter, SpellProgram, SpellResolution, SpellTiming, TriggerCondition,
+    TriggeredAbility,
 };
 
 mod amount;
@@ -594,10 +595,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => self.payment(node, payer, payment, body, in_control),
             Node::Delayed {
-                event,
+                ability,
+                waits,
                 take,
-                program,
-            } => self.delayed_node(event, take, program, in_control),
+            } => self.delayed_node(ability, waits, take, in_control),
             Node::Reflexive {
                 when,
                 take,

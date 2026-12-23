@@ -212,13 +212,15 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     let blank = || Box::new(SpellProgram::instructions(SpellTiming::Instant));
     let del = Node::Delayed {
-        event: DelayedEvent::step(
-            mtg_contracts::BeginningStep::End,
-            PlayerExpr::EachPlayer,
-            None,
-        ),
+        ability: Box::new(mtg_contracts::TriggeredAbility::created(
+            EventPattern::StepBegins {
+                step: mtg_contracts::BeginningStep::End,
+                active: PlayerExpr::EachPlayer,
+            },
+            *blank(),
+        )),
+        waits: Waits::next(),
         take: vec![],
-        program: blank(),
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen::Paid,

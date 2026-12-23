@@ -1,4 +1,4 @@
-//! Registration, collection, firing, and retirement of resolution-created triggers.
+//! Registration, firing, and retirement of resolution-created triggers.
 use super::{
     CreatorProgram, Firing, Origin, ResolutionTrigger, ResolutionTriggerKey, insert_row,
     keyed_rows, row_mut, taken,
@@ -7,10 +7,10 @@ use crate::engine::kir::Taken;
 use crate::engine::{
     CommittedBatch, EffectiveTriggerAbility, MoveOutcome, ObjectBefore, ObjectId, OccurrenceId,
     PaidResolutionCost, PlayerId, Resolving, RulesTxn, StackId, StackKind, TriggerEventWitness,
-    TriggerOccurrenceId, Zone, copiable_identity, publish, stored_history, triggers,
+    TriggerId, TriggerOccurrenceId, Zone, copiable_identity, publish, stored_history, triggers,
 };
-use mtg_contracts::kir::{DelayedEvent, NamedTurn, Node, Take};
-use std::collections::BTreeSet;
+use mtg_contracts::kir::{NamedTurn, Node, Take};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn register_resolution_trigger(
     txn: &mut RulesTxn,
@@ -52,13 +52,14 @@ pub(super) fn register_resolution_trigger(
         begun: None,
         names: None,
         taken,
+        used: false,
         firing: None,
         retired: false,
     };
     // The instruction just before added that turn
     // (`tiers::executes::programs::validate_resolution_followups`).
-    if matches!(txn.resolution_trigger_node(&row)?, Node::Delayed { event, .. }
-        if event.turn == Some(NamedTurn::That))
+    if matches!(txn.resolution_trigger_node(&row)?, Node::Delayed { waits, .. }
+        if waits.turn == Some(NamedTurn::That))
     {
         row.names = txn.state.rules.turn_order.last_added();
     }
@@ -98,6 +99,7 @@ pub(super) fn register_spell_departure(
         names: None,
         taken: vec![Taken::became(0, &movement, controller)],
         origin: Origin::Card(Box::new(source_facts)),
+        used: false,
         firing: None,
         retired: false,
     };
@@ -141,6 +143,7 @@ pub(super) fn reveal_opening_hand_card(
         names: None,
         origin: Origin::Card(Box::new(source_facts)),
         taken: vec![],
+        used: false,
         firing: None,
         retired: false,
     };
@@ -252,90 +255,6 @@ pub(super) fn collect_reflexive_performed(
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
 }
 
-pub(super) fn collect_delayed_triggers(
-    txn: &mut RulesTxn,
-    before: &RulesTxn,
-    event: &TriggerOccurrenceId,
-    witness: &TriggerEventWitness,
-) -> Result<(), String> {
-    if !matches!(
-        witness,
-        TriggerEventWitness::StepBegan { .. } | TriggerEventWitness::SpellCast { .. }
-    ) && !witness.dies()
-    {
-        return Ok(());
-    }
-    let observes =
-        |row: &ResolutionTrigger, watch: &DelayedEvent, take: &[Take]| match (event, witness) {
-            (TriggerOccurrenceId::Batch(id), _) => {
-                row.observes_step(watch, id, witness)
-                    || row.observes_death((watch, take), id, witness, txn.state.rules.turn.number)
-            }
-            // CR 603.7a–b: cast collection runs synchronously at payment.
-            // A response cast before the creator resolves sees no such watch.
-            (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
-                id.cast == cast.stack_id
-                    && row.turn == txn.state.rules.turn.number
-                    && triggers::cast_spell_holds(
-                        txn,
-                        &watch.pattern,
-                        cast,
-                        row.controller.into(),
-                        true,
-                        &|_| None,
-                    )
-            }
-            _ => false,
-        };
-    let mut ready = Vec::new();
-    let unreserved = txn.remaining_stack_slots();
-    let mut overflow = false;
-    for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
-        if row.retired || row.firing.is_some() || !txn.is_live(row.controller) {
-            continue;
-        }
-        if let Node::Delayed {
-            event: pattern,
-            take,
-            ..
-        } = txn.resolution_trigger_node(row)?
-            && observes(row, pattern, take)
-        {
-            if ready.len() == unreserved {
-                overflow = true;
-                break;
-            }
-            ready.push(key);
-        }
-    }
-    if overflow {
-        return txn.preflight_trigger_emission(ready.len() + 1);
-    }
-    if ready.is_empty() {
-        return Ok(());
-    }
-    txn.preflight_trigger_emission(ready.len())?;
-    let frozen;
-    let witness = if let TriggerEventWitness::SpellCast { cast } = witness {
-        // CR 707.10: the spell may leave the stack before the copy resolves.
-        let entry = txn.top()?;
-        if entry.id != cast.stack_id {
-            return Err("delayed cast announcement stack identity invariant".into());
-        }
-        let mut cast = cast.clone();
-        cast.announcement = Some(txn.freeze_spell_announcement(entry)?);
-        frozen = TriggerEventWitness::SpellCast { cast };
-        &frozen
-    } else {
-        witness
-    };
-    let binding = triggers::EventBinding::from_witness(witness, None, before, txn, &[])?;
-    for key in ready {
-        txn.fire_resolution_trigger(key, event.clone(), witness.clone(), binding.clone())?;
-    }
-    Ok(())
-}
-
 pub(super) fn fire_resolution_trigger(
     txn: &mut RulesTxn,
     key: ResolutionTriggerKey,
@@ -350,12 +269,7 @@ pub(super) fn fire_resolution_trigger(
         return Err("resolution trigger already fired".into());
     }
     let (controller, source_facts) = (row.controller, row.facts().cloned());
-    let source_key = match &source_facts {
-        Some(facts) if txn.fact_has_values(facts, Some(row.source_key()?))? => row.source_key,
-        Some(facts) => txn.fact_key(facts)?,
-        // An emblem's trigger has no source to key.
-        None => None,
-    };
+    let source_key = row.fact_key(txn)?;
     let id = txn.enqueue_trigger(
         (
             EffectiveTriggerAbility::Followup {
@@ -382,24 +296,35 @@ pub(super) fn fire_resolution_trigger(
     Ok(())
 }
 
-pub(super) fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<ResolutionTriggerKey> {
-    let creator = EffectiveTriggerAbility::followup;
+/// The triggers of each row that haven't left the stack. A copy shares its
+/// original's (CR 707.10).
+pub(super) fn resolution_triggers_in_flight(
+    txn: &RulesTxn,
+) -> BTreeMap<ResolutionTriggerKey, BTreeSet<TriggerId>> {
+    let mut in_flight = BTreeMap::<_, BTreeSet<_>>::new();
     let rules = &txn.state.rules;
-    rules
-        .pending_triggers
-        .iter()
-        .filter_map(|trigger| creator(trigger.ability))
+    let triggers = (rules.pending_triggers.iter())
+        .map(|trigger| (trigger.ability, trigger.id))
         .chain(
             rules
                 .stack
                 .iter()
                 .chain(rules.detached.values())
                 .filter_map(|entry| match entry.kind {
-                    StackKind::Triggered { ability, .. } => creator(ability),
+                    StackKind::Triggered {
+                        ability,
+                        trigger_id,
+                        ..
+                    } => Some((ability, trigger_id)),
                     _ => None,
                 }),
-        )
-        .collect()
+        );
+    for (ability, id) in triggers {
+        if let Some(key) = ability.followup() {
+            in_flight.entry(key).or_default().insert(id);
+        }
+    }
+    in_flight
 }
 
 pub(super) fn retire_resolution_triggers(txn: &mut RulesTxn) {
@@ -409,12 +334,7 @@ pub(super) fn retire_resolution_triggers(txn: &mut RulesTxn) {
     let in_flight = txn.resolution_triggers_in_flight();
     let retired: Vec<_> = keyed_rows(&txn.state.rules.resolution_triggers)
         .filter_map(|(id, row)| {
-            (!row.retired
-                && (row.firing.is_some()
-                    || !txn.is_live(row.controller)
-                    || row.watch_expired(txn, txn.state.rules.turn.number))
-                && !in_flight.contains(&id))
-            .then_some(id)
+            (!row.retired && !in_flight.contains_key(&id) && row.is_over(txn)).then_some(id)
         })
         .collect();
     if !retired.is_empty() {

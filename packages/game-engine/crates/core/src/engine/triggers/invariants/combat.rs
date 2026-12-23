@@ -1,10 +1,10 @@
 //! Combat declaration, attack, and blocking trigger-branch invariants.
-use super::{branch_frozen, branch_identity};
+use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::triggers::{
     AttackDestination, DeclaredAttacker, TriggerEventWitness, attack_declaration_holds,
     attack_defender_holds, holds,
 };
-use crate::engine::{CardKind, ObjectBefore, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::engine::{CardKind, ObjectBefore, PlayerId, RulesTxn, Zone};
 use crate::query::PlayerView;
 use mtg_contracts::kir::{self, EventPattern};
 use std::collections::BTreeSet;
@@ -37,7 +37,7 @@ fn valid_attack_destination(
 
 pub(super) fn validate_attack_declared(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -78,7 +78,7 @@ pub(super) fn validate_attack_declared(
 
 pub(super) fn validate_creature_attacked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -90,7 +90,7 @@ pub(super) fn validate_creature_attacked(
     let controller = players.you;
     // CR 603.3a: the controller of the attacking source at the
     // event controls its own attack trigger.
-    if Some(attacker.object) == source && attacker.controller != controller {
+    if !source.controlled(attacker, controller) {
         return Err("snapshot invalid self-attack trigger controller".into());
     }
     txn.validate_fact_identity(attacker)?;
@@ -151,7 +151,7 @@ pub(super) fn validate_creature_attacked(
 
 pub(super) fn validate_attacker_unblocked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
     attacker: &ObjectBefore,
@@ -176,7 +176,7 @@ pub(super) fn validate_attacker_unblocked(
             .original_seating
             .contains(&attacker.default_controller)
         && defender != attacker.controller
-        && (Some(attacker.object) != source || attacker.controller == controller)
+        && source.controlled(attacker, controller)
         && txn
             .state
             .rules
@@ -189,7 +189,7 @@ pub(super) fn validate_attacker_unblocked(
 
 pub(super) fn validate_blocking_pair(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -256,7 +256,7 @@ pub(super) fn validate_blocking_pair(
 
 pub(super) fn validate_blocked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -284,7 +284,7 @@ pub(super) fn validate_blocked(
 
 pub(super) fn validate_became_blocked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,

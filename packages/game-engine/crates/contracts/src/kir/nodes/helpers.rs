@@ -402,9 +402,8 @@ impl Node {
     /// The final action may create one independent resolution trigger.
     pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
         match self {
-            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
-                Some((self, program))
-            }
+            Self::Delayed { ability, .. } => Some((self, &ability.program)),
+            Self::Reflexive { program, .. } => Some((self, program)),
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
             Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
                 trigger.resolution_followup()

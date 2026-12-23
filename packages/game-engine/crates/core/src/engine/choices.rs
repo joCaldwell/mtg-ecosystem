@@ -284,32 +284,20 @@ fn trigger_condition(
     ability: EffectiveTriggerAbility,
     key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
-    match ability {
-        EffectiveTriggerAbility::Gained { .. }
-        | EffectiveTriggerAbility::FaceDown { .. }
-        | EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Emblem { .. } => {
-            intervening(&*txn.effective_trigger(key, ability)?)
-        }
-        EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
+    if !txn.has_definition(ability)? {
+        return Ok(None);
     }
+    intervening(&*txn.effective_trigger(key, ability)?)
 }
 fn trigger_match_condition(
     txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
     key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
-    match ability {
-        EffectiveTriggerAbility::Gained { .. }
-        | EffectiveTriggerAbility::FaceDown { .. }
-        | EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Emblem { .. } => {
-            match_condition(&*txn.effective_trigger(key, ability)?)
-        }
-        EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
+    if !txn.has_definition(ability)? {
+        return Ok(None);
     }
+    match_condition(&*txn.effective_trigger(key, ability)?)
 }
 fn check_trigger_condition(
     txn: &RulesTxn,

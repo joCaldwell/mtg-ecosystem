@@ -41,13 +41,7 @@ fn death_firing(g: &Game, source: u32, subject: ObjectId) {
 
 fn assert_forged_watch_rejected(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) {
     let mut f: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let row = &mut f["state"]["resolution_triggers"]
-        .as_object_mut()
-        .unwrap()
-        .values_mut()
-        .next()
-        .unwrap()[0];
-    edit(row);
+    edit(&mut f["state"]);
     f["state_sha256"] = digest(&f["state"]).unwrap().into();
     assert!(Game::restore(g.prepared.as_ref().clone(), &f.to_string()).is_err());
 }
@@ -63,8 +57,9 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     announce(&mut g, 0, 0, bears);
     drive(&mut g, &[], triggered);
     death_firing(&g, 0, bears);
-    assert_forged_watch_rejected(&g, |r| {
-        r["firing"]["witness"]["change"]["successor"] = serde_json::to_value(bears).unwrap()
+    assert_forged_watch_rejected(&g, |state| {
+        let change = state["stack"][0]["kind"]["witness"]["change"].as_object_mut();
+        *change.unwrap().get_mut("successor").unwrap() = serde_json::to_value(bears).unwrap()
     });
     g = restore_snapshot(&g, &g.snapshot().unwrap());
     exec(&mut g, "settle");
@@ -161,8 +156,10 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     let (bears, grim) = (g.obj(3), g.obj(4));
     announce(&mut g, 0, 0, bears);
     exec(&mut g, "settle");
-    assert_forged_watch_rejected(&g, |r| {
-        r["taken"][0]["result"]["objects"][0]["prior"] = serde_json::to_value(grim).unwrap()
+    assert_forged_watch_rejected(&g, |state| {
+        let rows = state["resolution_triggers"].as_object_mut().unwrap();
+        let row = &mut rows.values_mut().next().unwrap()[0];
+        row["taken"][0]["result"]["objects"][0]["prior"] = serde_json::to_value(grim).unwrap()
     });
     announce(&mut g, 0, 1, bears);
     exec(&mut g, "settle");

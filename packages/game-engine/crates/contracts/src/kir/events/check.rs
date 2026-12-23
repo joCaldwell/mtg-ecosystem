@@ -1,8 +1,8 @@
 //! Event pattern admission (`check_event`, `check_additional_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
-    Atom, Context, ControllerRole, KirError, PlayerExpr, Pred, Ref, SharedCharacteristic, ZoneExpr,
-    counter_test_valid,
+    Atom, Context, ControllerRole, KirError, Past, PlayerExpr, Pred, Ref, SharedCharacteristic,
+    StepRole, ZoneExpr, counter_test_valid,
 };
 
 use super::check_actions;
@@ -32,8 +32,8 @@ pub(super) fn event_players(player: &PlayerExpr) -> bool {
 /// types, supertypes, subtypes, colors, keywords, fixed power, toughness,
 /// mana value and counter comparisons, tapped status, tokens, control by an event
 /// player expression, a graveyard card's or created token's owner, and
-/// identity with the source or its host.
-fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
+/// identity with the source, its host or an object a created trigger took.
+fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads<'_>) -> Result<(), KirError> {
     let ok = match atom {
         Atom::FaceUp | Atom::FaceDown => reads.permanent,
         Atom::ClassLevel { .. } => false,
@@ -67,6 +67,15 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
+        // CR 603.7c: by identity, whatever the object is by then.
+        Atom::Is {
+            object:
+                Ref::Past {
+                    of: Past::Kept { id },
+                    role: StepRole::Objects,
+                    side: None,
+                },
+        } => reads.taken.contains(id),
         Atom::Is { object } | Atom::IsNot { object } => {
             matches!(object, Ref::Source | Ref::AttachedTo)
         }
@@ -129,7 +138,7 @@ fn type_comparison_set(set: &SetExpr) -> bool {
 
 /// What an event's object predicate may read beyond its own facts.
 #[derive(Clone, Copy, Default)]
-pub(super) struct ObjectReads {
+pub(super) struct ObjectReads<'a> {
     pub(super) permanent: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
@@ -139,9 +148,23 @@ pub(super) struct ObjectReads {
     pub(super) graveyard_owner: bool,
     /// CR 111.2: a created token's owner is the player who created it.
     pub(super) token_owner: bool,
+    /// CR 603.7c: the entries of one object each a created trigger took.
+    pub(super) taken: &'a [u32],
 }
 
-pub(super) fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
+/// What an event may read of the ability it belongs to.
+#[derive(Clone, Copy, Default)]
+pub(super) struct EventSource<'a> {
+    pub(super) attachment: bool,
+    pub(super) linked_type: bool,
+    pub(super) taken: &'a [u32],
+}
+
+pub(super) fn event_pred(
+    pred: &Pred,
+    depth: usize,
+    reads: ObjectReads<'_>,
+) -> Result<(), KirError> {
     if pred.0.len() > 16 {
         return Err(KirError::Unaudited("event object predicate bound".into()));
     }
@@ -155,7 +178,7 @@ pub(super) fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Resul
 pub(super) fn check_event_object(
     object: &Pred,
     attachment: bool,
-    reads: ObjectReads,
+    reads: ObjectReads<'_>,
 ) -> Result<(), KirError> {
     event_pred(object, 0, reads)?;
     if !attachment && mentions(object, Ref::AttachedTo) {
@@ -188,7 +211,51 @@ pub fn check_event(
     attachment: bool,
     linked_type: bool,
 ) -> Result<(), KirError> {
-    check_event_branches(pattern, (attachment, linked_type), 0, None)?;
+    let source = EventSource {
+        attachment,
+        linked_type,
+        taken: &[],
+    };
+    check_event_of(pattern, source)
+}
+
+/// CR 603.7, 603.7c: admit the event of a created trigger, which may test
+/// the one object of each entry in `taken`.
+pub(in crate::kir) fn check_created_event(
+    pattern: &EventPattern,
+    taken: &[u32],
+) -> Result<(), KirError> {
+    // CR 106.6, 603.11, 605.1b: these belong to a mana unit, to a static of
+    // the source and to mana abilities. A targeting event has no observer
+    // that is no permanent yet.
+    let bound = pattern.alternatives().any(|event| {
+        matches!(
+            event,
+            EventPattern::ManaSpent { .. }
+                | EventPattern::LinkedStaticApplied { .. }
+                | EventPattern::BecomesTarget { .. }
+                | EventPattern::Cast {
+                    targets_source: true,
+                    ..
+                }
+        ) || event.taps_for_mana()
+            || event.casts_source()
+    });
+    if bound {
+        return Err(KirError::Unaudited(format!(
+            "created trigger event {}",
+            pattern.reporting_key()
+        )));
+    }
+    let source = EventSource {
+        taken,
+        ..EventSource::default()
+    };
+    check_event_of(pattern, source)
+}
+
+fn check_event_of(pattern: &EventPattern, source: EventSource<'_>) -> Result<(), KirError> {
+    check_event_branches(pattern, source, 0, None)?;
     // CR 603.2c, 700.1: a group and a sibling must never claim the same
     // actual member. Entry and damage have distinct event kinds. Graveyard
     // movement can overlap other zone events, so keep it standalone.
@@ -263,7 +330,7 @@ pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirErr
 
 fn check_event_branches(
     pattern: &EventPattern,
-    source @ (attachment, linked_type): (bool, bool),
+    source: EventSource<'_>,
     depth: usize,
     group: Option<EventGroupBy>,
 ) -> Result<(), KirError> {
@@ -342,11 +409,11 @@ fn check_event_branches(
         | EventPattern::StepBegins { .. }
         | EventPattern::DayNightChanged { .. } => {}
     }
-    check_event_players(pattern, attachment)?;
+    check_event_players(pattern, source.attachment)?;
     check_combat::check_event(pattern)?;
     check_zones::check_cast_target(pattern)?;
-    check_damage::check_permanent_recipient(pattern, attachment)?;
-    check_primary_object(pattern, attachment, linked_type)
+    check_damage::check_permanent_recipient(pattern, source)?;
+    check_primary_object(pattern, source)
 }
 
 fn check_event_players(pattern: &EventPattern, attachment: bool) -> Result<(), KirError> {
@@ -409,8 +476,11 @@ fn check_event_players(pattern: &EventPattern, attachment: bool) -> Result<(), K
 
 fn check_primary_object(
     pattern: &EventPattern,
-    attachment: bool,
-    linked_type: bool,
+    EventSource {
+        attachment,
+        linked_type,
+        taken,
+    }: EventSource<'_>,
 ) -> Result<(), KirError> {
     // CR 106.6, 608.2h: a mana-spent trigger can compare the spell's
     // creature types to a set captured when the mana was spent.
@@ -488,6 +558,7 @@ fn check_primary_object(
                         }
                 ),
                 token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
+                taken,
             },
         )?;
         check_zones::check_cast_identity(pattern, object)?;

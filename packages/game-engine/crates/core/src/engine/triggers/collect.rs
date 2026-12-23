@@ -329,7 +329,6 @@ fn collect_triggers(
         let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
         for witness in witnesses {
             txn.collect_designation_trigger(&occurrence.id, &witness)?;
-            txn.collect_delayed_triggers(before, &batch, &witness)?;
             if witness.enters()
                 || matches!(
                     witness,

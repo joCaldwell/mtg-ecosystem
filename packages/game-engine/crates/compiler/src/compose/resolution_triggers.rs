@@ -7,8 +7,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
-use kir::{DelayedEvent, NamedTurn, Node, PlayerExpr};
-use mtg_contracts::BeginningStep;
+use kir::{EventPattern, NamedTurn, Node, PlayerExpr, Until, Waits};
+use mtg_contracts::{BeginningStep, TriggeredAbility};
 use std::rc::Rc;
 
 fn reject(field: &str) -> Failure {
@@ -26,12 +26,12 @@ pub(crate) fn delayed(
 ) -> Result<Instruction, Failure> {
     let reject = delayed_reject;
     let context = cx.context;
-    let event = match effect.duration.as_deref() {
-        None => delayed_step(effect, context, false, cx.program.instructions.last())?,
+    let (event, waits) = match effect.duration.as_deref() {
+        None => delayed_step(effect, false, cx.program.instructions.last())?,
         Some(ast::Duration::ThisTurn(_)) => {
             // CR 603.7b, d–e: "next" consumes the watch once even with
             // a duration. A repeating cast watch has no representation.
-            if let ast::Trigger::Cast(cast) = effect.trigger.as_ref() {
+            let event = if let ast::Trigger::Cast(cast) = effect.trigger.as_ref() {
                 if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
                     || effect.next_only.is_none()
                 {
@@ -45,28 +45,35 @@ pub(crate) fn delayed(
                 {
                     return Err(reject("trigger"));
                 }
-                DelayedEvent {
-                    pattern: crate::rules::cast_trigger(cast, context)?,
-                    turn: Some(NamedTurn::This),
-                }
+                crate::rules::cast_trigger(cast, Context::Triggered)?
             } else {
                 if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
                     || effect.next_only.is_some()
                 {
                     return Err(reject("occurrence"));
                 }
-                DelayedEvent::target_dies_this_turn(
-                    watched_target.ok_or_else(|| reject("duration"))?,
-                )
-            }
+                if watched_target.is_none() {
+                    return Err(reject("duration"));
+                }
+                // The watched target is the first entry the trigger takes.
+                EventPattern::Dies {
+                    object: kir::Pred(vec![kir::Atom::Is {
+                        object: kir::Ref::kept(0, kir::StepRole::Objects),
+                    }]),
+                }
+            };
+            (event, Waits::next().until(Until::EndOfTurn))
         }
         Some(_) => return Err(reject("duration")),
     };
-    let creator = (event.turn != Some(NamedTurn::This)).then(|| Rc::new(Creator::of(cx)));
+    let creator = (waits.until.is_none()).then(|| Rc::new(Creator::of(cx)));
     let at = (context, cx.source_block);
-    let (program, taken) = delayed_body(effect, &event, at, creator)?;
+    let watched = watched_target
+        .filter(|_| matches!(event, EventPattern::Dies { .. }))
+        .map(Source::Target);
+    let (program, taken) = delayed_body(effect, &event, at, watched, creator)?;
     let take = takes(cx, taken);
-    Ok(delayed_node(event, take, program, cx.source_block))
+    Ok(delayed_node(event, waits, take, program, cx.source_block))
 }
 
 /// The entries a created trigger reads, as its creator names them.
@@ -96,32 +103,29 @@ pub(crate) fn opening_hand(
     if effect.duration.is_some() {
         return Err(delayed_reject("duration"));
     }
-    let context = Context::Triggered;
-    let event = delayed_step(effect, context, true, None)?;
-    let (program, _) = delayed_body(effect, &event, (context, source_block), None)?;
-    Ok(delayed_node(event, vec![], program, source_block))
+    let (event, waits) = delayed_step(effect, true, None)?;
+    let at = (Context::Triggered, source_block);
+    let (program, _) = delayed_body(effect, &event, at, None, None)?;
+    Ok(delayed_node(event, waits, vec![], program, source_block))
 }
 
 /// A delayed trigger's own text and the entries it takes of `creator`.
 fn delayed_body(
     effect: &ast::EffectCreateDelayedTrigger,
-    event: &DelayedEvent,
+    event: &EventPattern,
     (context, source_block): (Context, u32),
+    watched: Option<Source>,
     creator: Option<Rc<Creator>>,
 ) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
     if effect.effects.is_empty() {
         return Err(delayed_reject("effects"));
     }
     direct_sentences(&effect.effects)?;
-    let mut scope = Scope {
+    let scope = Scope {
         spell_source: context == Context::Spell,
+        event: crate::operands::EventRoles::of(event),
         ..Scope::default()
     };
-    if event.turn == Some(NamedTurn::This) {
-        scope.event = crate::operands::EventRoles::of(&event.pattern);
-    }
-    // A death watch takes the target it watches, which its text never reads.
-    let watched = event.watched_target().map(Source::Target);
     created_body(&effect.effects, source_block, scope, watched, creator)
 }
 
@@ -166,16 +170,17 @@ fn created_body(
 }
 
 fn delayed_node(
-    event: DelayedEvent,
+    event: EventPattern,
+    waits: Waits,
     take: Vec<kir::Take>,
     program: SpellProgram,
     source_block: u32,
 ) -> Instruction {
     Instruction::Kernel {
         node: Node::Delayed {
-            event,
+            ability: Box::new(TriggeredAbility::created(event, program)),
+            waits,
             take,
-            program: Box::new(program),
         },
         source_block,
     }
@@ -192,12 +197,16 @@ fn delayed_reject(field: &str) -> Failure {
 /// name the game's first turn (CR 103.6b); no other creator can.
 fn delayed_step(
     effect: &ast::EffectCreateDelayedTrigger,
-    context: Context,
     opening_hand: bool,
     previous: Option<&Instruction>,
-) -> Result<DelayedEvent, Failure> {
+) -> Result<(EventPattern, Waits), Failure> {
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let reject = delayed_reject;
+    let step = |step, active, turn| {
+        let event = EventPattern::StepBegins { step, active };
+        let waits = Waits::next();
+        (event, Waits { turn, ..waits })
+    };
     let trigger = effect.trigger.as_ref();
     if matches!(trigger, Trigger::Leaves(_)) {
         return Err(reject("departure_capture"));
@@ -214,7 +223,7 @@ fn delayed_step(
     }
     match trigger {
         Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            let step = match phase.phase {
+            let begins = match phase.phase {
                 PhaseName::EndStep => BeginningStep::End,
                 PhaseName::Upkeep => BeginningStep::Upkeep,
                 PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
@@ -222,21 +231,23 @@ fn delayed_step(
             };
             let active = match phase.whose.as_ref() {
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => PlayerExpr::you(context),
+                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => {
+                    PlayerExpr::you(Context::Triggered)
+                }
                 _ => return Err(reject("trigger")),
             };
             // The admitted end-of-combat wording has no player filter.
-            if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
+            if begins == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
                 return Err(reject("trigger"));
             }
-            Ok(DelayedEvent::step(step, active, None))
+            Ok(step(begins, active, None))
         }
         Trigger::PhaseInTurn(phase)
             if trigger.first_unread_field(&["phase", "turn"]).is_none()
                 && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
                 && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
         {
-            Ok(DelayedEvent::step(
+            Ok(step(
                 BeginningStep::Upkeep,
                 PlayerExpr::EachPlayer,
                 Some(NamedTurn::Next),
@@ -251,7 +262,7 @@ fn delayed_step(
             if !previous.is_some_and(Instruction::adds_own_turn) {
                 return Err(reject("turn:that"));
             }
-            Ok(DelayedEvent::step(
+            Ok(step(
                 BeginningStep::End,
                 PlayerExpr::EachPlayer,
                 Some(NamedTurn::That),
@@ -267,7 +278,7 @@ fn delayed_step(
             if trigger.first_unread_field(&["phase", "turn"]).is_some() {
                 return Err(reject("trigger"));
             }
-            let step = match phase.phase {
+            let begins = match phase.phase {
                 TriggerAnyOfInPhasePhase::Upkeep => BeginningStep::Upkeep,
                 TriggerAnyOfInPhasePhase::PrecombatMain => BeginningStep::PrecombatMain,
                 _ => return Err(reject("trigger")),
@@ -276,10 +287,10 @@ fn delayed_step(
             // revealer's, the next such step of their turn.
             let active = match first.whose.as_deref() {
                 None => PlayerExpr::EachPlayer,
-                Some(ast::PlayerRef::You(_)) => PlayerExpr::you(context),
+                Some(ast::PlayerRef::You(_)) => PlayerExpr::you(Context::Triggered),
                 Some(_) => return Err(reject("trigger")),
             };
-            Ok(DelayedEvent::step(step, active, None))
+            Ok(step(begins, active, None))
         }
         _ => Err(reject("trigger")),
     }

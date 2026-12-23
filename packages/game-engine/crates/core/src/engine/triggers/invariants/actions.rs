@@ -1,5 +1,5 @@
 //! Spell, ability, counter, mana, tap, status, turn, and keyword-action trigger-branch invariants.
-use super::{branch_frozen, branch_identity};
+use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::history_query;
 use crate::engine::triggers::{
     ActivationOccurrence, CastOccurrence, CopyOccurrence, CreatureTypeSet, Frozen,
@@ -102,7 +102,7 @@ pub(super) fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<
 
 pub(super) fn validate_counter_changed(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
     member: &EventId,
@@ -143,7 +143,7 @@ pub(super) fn validate_counter_changed(
 
 pub(super) fn validate_became_target(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
     target: &ObjectBefore,
@@ -155,7 +155,7 @@ pub(super) fn validate_became_target(
     let controller = players.you;
     Ok(controller_at_match == controller
         && txn.valid_target_match(
-            source.ok_or("missing target observer")?,
+            source.this.ok_or("missing target observer")?,
             controller,
             pattern,
             Frozen {
@@ -169,7 +169,7 @@ pub(super) fn validate_became_target(
 
 pub(super) fn validate_ability_activated(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -199,7 +199,7 @@ pub(super) fn validate_card_drawn(
 }
 
 pub(super) fn validate_static_applied(
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -209,7 +209,7 @@ pub(super) fn validate_static_applied(
 ) -> bool {
     let controller = players.you;
     controller_at_match == controller
-        && source == Some(object)
+        && source.this == Some(object)
         && matches!(pattern, EventPattern::LinkedStaticApplied { ability: linked } if *linked == ability)
         && death_controller.is_none()
 }
@@ -233,7 +233,7 @@ pub(super) fn validate_coin_flip(
 
 pub(super) fn validate_keyword_action(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -260,7 +260,7 @@ pub(super) fn validate_keyword_action(
 
 pub(super) fn validate_spell_cast(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     definition: &TriggeredAbility,
@@ -295,7 +295,7 @@ pub(super) fn validate_spell_cast(
             _ => {
                 cast.comparison_types.is_empty()
                     && matches!(pattern, EventPattern::Cast { targets_source, target, .. }
-                        if (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
+                        if (!*targets_source || source.this.is_some_and(|id| cast.targets.contains(&id)))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
                                     && holds(target, Some(&branch_frozen(txn, f)), players, f.object,
@@ -309,7 +309,7 @@ pub(super) fn validate_spell_cast(
 
 pub(super) fn validate_spell_copied(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -353,7 +353,7 @@ pub(super) fn validate_day_night_changed(
 
 pub(super) fn validate_mana_produced(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
     member: &EventId,
@@ -378,7 +378,7 @@ pub(super) fn validate_mana_produced(
                     produced,
                 } if player_in(who, Some(evidence.activator), players)
                     && produced_type_holds(*produced, production)
-                    && mana_producer_holds(txn, source, pred, branch_frozen(txn, facts), players,
+                    && mana_producer_holds(txn, source.this, pred, branch_frozen(txn, facts), players,
                         &branch_identity(source, facts.object)))
         })
         && !production.buckets.is_empty()
@@ -390,7 +390,7 @@ pub(super) fn validate_mana_produced(
 
 pub(super) fn validate_tapped(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -402,7 +402,7 @@ pub(super) fn validate_tapped(
     txn.validate_fact_identity(object)?;
     Ok(object.zone == Zone::Battlefield
         && object.tapped != untapped
-        && (Some(object.object) != source || object.controller == controller)
+        && source.controlled(object, controller)
         && txn
             .state
             .rules
@@ -420,7 +420,7 @@ pub(super) fn validate_tapped(
 
 pub(super) fn validate_became_status(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -430,11 +430,10 @@ pub(super) fn validate_became_status(
     let controller = players.you;
     txn.validate_fact_identity(object)?;
     Ok(object.zone == Zone::Battlefield
-        && if Some(object.object) == source {
-            object.controller == controller
-        } else {
-            status.watched_by_others()
-        }
+        && source.controlled(object, controller)
+        && (source.taken.is_some()
+            || source.this == Some(object.object)
+            || status.watched_by_others())
         && (status != kir::ObjectStatus::FaceUp || object.face_down.is_none())
         && txn
             .state

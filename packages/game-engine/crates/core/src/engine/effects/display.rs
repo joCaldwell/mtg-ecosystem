@@ -4,11 +4,10 @@
 use super::*;
 use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
-    CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
-    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
-    NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent,
-    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb,
-    ZoneExpr,
+    CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, Destination,
+    EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, NamedTurn, Node,
+    PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, ReplacementUses,
+    Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -922,13 +921,17 @@ pub(in crate::engine) fn format_condition(
     }
 }
 
-fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: PlayerId) -> String {
-    if let EventPattern::StepBegins { step, active } = &event.pattern {
+fn delayed_event_text(
+    (event, waits): (&EventPattern, &Waits),
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> String {
+    if let EventPattern::StepBegins { step, active } = event {
         let anyone = matches!(active, PlayerExpr::EachPlayer);
         let mine = controller_of(active, controller);
         let whose: Option<String> = if anyone {
             Some(
-                match event.turn {
+                match waits.turn {
                     Some(NamedTurn::This) => "this turn\u{2019}s",
                     Some(NamedTurn::Next) => "the next turn\u{2019}s",
                     Some(NamedTurn::That) => "the extra turn\u{2019}s",
@@ -937,7 +940,7 @@ fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: Player
                 .into(),
             )
         } else if let Some(who) = mine
-            && event.turn.is_none()
+            && waits.turn.is_none()
         {
             Some(format!("{} next", possessive(viewer, who)))
         } else {
@@ -955,7 +958,7 @@ fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: Player
             return format!("At the beginning of {whose} {step_str}");
         }
     }
-    let tag = serde_json::to_value(&event.pattern)
+    let tag = serde_json::to_value(event)
         .ok()
         .and_then(|v| v.get("event").and_then(|e| e.as_str()).map(str::to_owned))
         .unwrap_or_default();
@@ -1386,7 +1389,7 @@ pub(in crate::engine) fn build_delayed_effect<H, O>(
     source_handle: Option<O>,
     oracle_id: Option<String>,
     text: Option<String>,
-    event: &DelayedEvent,
+    event: (&EventPattern, &Waits),
     members: &[(ObjectId, O)],
 ) -> VisibleEffect<H, O>
 where

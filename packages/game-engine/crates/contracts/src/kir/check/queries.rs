@@ -315,7 +315,14 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         | Node::Perform { body, .. }
         | Node::Inspect { body, .. }
         | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
-        Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
+        Node::Delayed { ability, .. } if enter_triggers => {
+            for Instruction::Kernel { node, .. } in
+                (ability.programs()).flat_map(|program| &program.instructions)
+            {
+                visit_verbs_in(node, enter_triggers, visit);
+            }
+        }
+        Node::Reflexive { program, .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);
             }

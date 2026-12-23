@@ -239,7 +239,7 @@ pub(super) fn validate_trigger_occurrence<'a>(
     {
         return Err("snapshot additional trigger outside a permanent's event".into());
     }
-    if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
+    if ability.followup().is_some() && !txn.has_definition(ability)? {
         return Ok(());
     }
     if let TriggerEventWitness::ManaProduced { member, .. } = witness

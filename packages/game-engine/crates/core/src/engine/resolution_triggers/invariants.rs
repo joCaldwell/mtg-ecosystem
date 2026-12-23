@@ -3,12 +3,11 @@ use super::{
     CreatorProgram, Firing, Origin, ResolutionTrigger, ResolutionTriggerKey, creator_program,
     keyed_rows, taken,
 };
-use crate::engine::history_query::{HistoryFact, HistoryId};
 use crate::engine::{
     ObjectId, PlayerId, RulesTxn, StackId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
-    Zone, triggers,
+    Zone,
 };
-use mtg_contracts::kir::{DelayedEvent, EventPattern, NamedTurn, Node, Take};
+use mtg_contracts::kir::{NamedTurn, Node, WaitTimes};
 use std::collections::BTreeSet;
 
 pub(super) fn validate_resolution_trigger_invocation(
@@ -23,13 +22,15 @@ pub(super) fn validate_resolution_trigger_invocation(
     let row = txn
         .resolution_trigger_row(key)
         .ok_or("missing resolution trigger origin")?;
-    if row.retired
-        || row.source() != source
-        || row.controller != controller
-        || !row.firing.as_ref().is_some_and(|f| {
-            f.trigger == id && &f.occurrence == occurrence && &f.witness == witness
-        })
-    {
+    let fired = match (txn.resolution_trigger_node(row)?, &row.firing) {
+        // The evidence is proved as any other trigger's is.
+        (Node::Delayed { waits, .. }, None) => {
+            row.observes(waits, occurrence, witness) && (waits.times == WaitTimes::Each || row.used)
+        }
+        (_, Some(f)) => f.trigger == id && &f.occurrence == occurrence && &f.witness == witness,
+        (_, None) => false,
+    };
+    if row.retired || row.source() != source || row.controller != controller || !fired {
         return Err("resolution trigger firing provenance invariant".into());
     }
     Ok(())
@@ -46,101 +47,6 @@ pub(in crate::engine) fn valid_capture_incarnation(txn: &RulesTxn, object: Objec
             .objects
             .get(&object.card)
             .is_none_or(|current| object.incarnation <= current.id.incarnation)
-}
-
-/// CR 603.7a–b, 707.10: replay proves the first matching cast after
-/// registration. Its announcement receipt lasts only while in flight.
-fn validate_cast_watch(
-    txn: &RulesTxn,
-    row: &ResolutionTrigger,
-    event: &DelayedEvent,
-) -> Result<(), String> {
-    let Some(firing) = &row.firing else {
-        return Ok(());
-    };
-    let (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) =
-        (&firing.occurrence, &firing.witness)
-    else {
-        return Err("invalid delayed cast occurrence".into());
-    };
-    let rules = &txn.state.rules;
-    if id.cast != cast.stack_id
-        || id.cast.0 >= rules.next_stack_id
-        || cast.caster != row.controller
-        || cast.spell.controller != row.controller
-        || cast.spell.zone != Zone::Stack
-        || !valid_capture_incarnation(txn, cast.spell.object)
-        || !cast.comparison_types.is_empty()
-        || !cast.target_facts.is_empty()
-        || cast.announcement.is_none()
-    {
-        return Err("delayed cast witness invariant".into());
-    }
-    // The ledger keeps the current and preceding turns. Retired rows
-    // outlive both the announcement digest and eventually the ledger.
-    if row.turn >= rules.turn.number.saturating_sub(1)
-        && !rules.history.records.iter().any(|r| {
-            r.id == HistoryId::Cast(id.cast) && r.turn == row.turn && r.player == row.controller
-        })
-    {
-        return Err("delayed cast turn invariant".into());
-    }
-    if !row.retired
-        && (!txn.valid_cast_facts(cast)?
-            || !txn.validate_frozen_announcement(cast, true)?
-            || !triggers::cast_spell_holds(
-                txn,
-                &event.pattern,
-                cast,
-                row.controller.into(),
-                true,
-                &|_| None,
-            ))
-    {
-        return Err("delayed cast evidence invariant".into());
-    }
-    Ok(())
-}
-
-fn validate_death_watch(
-    txn: &RulesTxn,
-    row: &ResolutionTrigger,
-    (event, take): (&DelayedEvent, &[Take]),
-) -> Result<(), String> {
-    let watched = (row.watched(event, take)).ok_or("delayed watch is missing its target")?;
-    let rules = &txn.state.rules;
-    let card = rules
-        .cards
-        .get(&watched.card)
-        .ok_or("delayed watch target has no card identity")?;
-    if let Some(firing) = &row.firing {
-        let (
-            TriggerOccurrenceId::Batch(occurrence),
-            TriggerEventWitness::ZoneChange { member, change, .. },
-        ) = (&firing.occurrence, &firing.witness)
-        else {
-            return Err("invalid delayed death occurrence".into());
-        };
-        // CR 400.7, 603.7c: the old and new identities belong to the same
-        // committed departure. Accepted-input replay also proves the lookback facts.
-        if occurrence.batch >= rules.next_batch_id
-            || !row.observes_death((event, take), occurrence, &firing.witness, row.turn)
-            || change.successor.card != watched.card
-            || watched.incarnation.checked_add(1) != Some(change.successor.incarnation)
-            || change.destination != (Zone::Graveyard { owner: card.owner })
-            || (row.turn >= rules.turn.number.saturating_sub(1)
-                && !rules.history.records.iter().any(|record| {
-                    record.turn == row.turn
-                        && matches!(&record.id, HistoryId::Actual(id) if id == member)
-                        && matches!(&record.fact, HistoryFact::Moved { from, to, appearance, .. }
-                            if *from == Some(change.from) && *to == Some(change.destination)
-                                && appearance.object == Some(watched))
-                }))
-        {
-            return Err("delayed death occurrence evidence invariant".into());
-        }
-    }
-    Ok(())
 }
 
 fn validate_row_origin(
@@ -207,46 +113,6 @@ fn validate_row_origin(
             return Err("wrong emblem creator key".into());
         }
         txn.validate_emblem_registration(invocation, grant, index, row.controller)?;
-    }
-    Ok(())
-}
-
-fn validate_step_watch(
-    txn: &RulesTxn,
-    row: &ResolutionTrigger,
-    event: &DelayedEvent,
-    seated: impl Fn(PlayerId) -> bool,
-) -> Result<(), String> {
-    let rules = &txn.state.rules;
-    if row.names.is_some() != (event.turn == Some(NamedTurn::That))
-        || row.names.is_some_and(|id| id.0 >= rules.turn_order.next_id)
-    {
-        return Err("delayed trigger names no added turn".into());
-    }
-    if let Some(firing) = &row.firing {
-        let (
-            TriggerOccurrenceId::Batch(event_id),
-            TriggerEventWitness::StepBegan {
-                turn,
-                owner,
-                active,
-            },
-        ) = (&firing.occurrence, &firing.witness)
-        else {
-            return Err("invalid delayed trigger occurrence".into());
-        };
-        // Replay proves the occurrence was actually committed.
-        // Check that this witness fits the registration and the
-        // turn progress recorded in the restored state.
-        if !seated(*owner)
-            || active.is_some_and(|p| p != *owner)
-            || (turn.number == rules.turn.number && *owner != rules.turn_owner)
-            || turn.number > rules.turn.number
-            || event_id.batch >= rules.next_batch_id
-            || !row.observes_step(event, event_id, &firing.witness)
-        {
-            return Err("delayed trigger step evidence invariant".into());
-        }
     }
     Ok(())
 }
@@ -386,7 +252,8 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
     }
     for (key, row) in keyed_rows(&rules.resolution_triggers) {
         let creator = key.creator;
-        let expired = row.watch_expired(txn, rules.turn.number);
+        let node = txn.resolution_trigger_node(row)?;
+        let fired = in_flight.get(&key).map_or(0, BTreeSet::len);
         if creator.0 >= rules.next_stack_id
             || row.first_batch > rules.next_batch_id
             || row.turn == 0
@@ -396,12 +263,15 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
                 // CR 603.7b: it triggers as soon as a step it waits for begins.
                 && match (row.begun, row.begun_now(txn)?) {
                     (None, None) => false,
-                    (Some(then), Some(now)) => (then < now) != row.firing.is_some(),
-                    (Some(_), None) => row.firing.is_none(),
+                    (Some(then), Some(now)) => (then < now) != row.used,
+                    (Some(_), None) => !row.used,
                     (None, Some(_)) => true,
                 })
-            || (row.firing.is_none() && row.retired != (expired || !txn.is_live(row.controller)))
-            || in_flight.contains(&key) != (row.firing.is_some() && !row.retired)
+            || row.retired != (fired == 0 && row.is_over(txn))
+            // Only an ability that waits for each event triggers again.
+            || (fired > 1
+                && !matches!(node, Node::Delayed { waits, .. } if waits.times == WaitTimes::Each))
+            || (row.used && !matches!(node, Node::Delayed { waits, .. } if waits.times == WaitTimes::Next))
         {
             return Err("resolution trigger time or retirement invariant".into());
         }
@@ -421,17 +291,15 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
         {
             return Err("duplicate or invalid resolution trigger firing".into());
         }
-        let node = txn.resolution_trigger_node(row)?;
         taken::validate_taken(txn, creator, row, node)?;
         match node {
-            Node::Delayed { event, .. } if matches!(event.pattern, EventPattern::Cast { .. }) => {
-                validate_cast_watch(txn, row, event)?;
-            }
-            Node::Delayed { event, take, .. } if event.watched_target().is_some() => {
-                validate_death_watch(txn, row, (event, take))?;
-            }
-            Node::Delayed { event, .. } => {
-                validate_step_watch(txn, row, event, seated)?;
+            Node::Delayed { waits, .. } => {
+                if row.firing.is_some()
+                    || row.names.is_some() != (waits.turn == Some(NamedTurn::That))
+                    || row.names.is_some_and(|id| id.0 >= rules.turn_order.next_id)
+                {
+                    return Err("delayed trigger names no added turn".into());
+                }
             }
             Node::Reflexive {
                 when: mtg_contracts::kir::ReflexiveWhen::Paid,

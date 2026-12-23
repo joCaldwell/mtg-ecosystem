@@ -8,6 +8,7 @@
 //! - `state`: pending-trigger, stack-entry, and placement-frame validation.
 //! - `zones`: zone-change, entry, discard, mill, land-play, and sacrifice trigger branches.
 use super::*;
+use crate::engine::kir::Taken;
 
 mod actions;
 mod combat;
@@ -34,13 +35,46 @@ fn branch_frozen<'a>(txn: &'a RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
 /// an observer can move to another creature before its ability resolves,
 /// so a host is any object other than the source itself.
 fn branch_identity(
-    source: Option<ObjectId>,
+    referents: Referents<'_>,
     subject: ObjectId,
 ) -> impl Fn(&Ref) -> Option<ObjectId> {
     move |r: &Ref| match r {
-        Ref::Source => source,
-        Ref::AttachedTo => source.filter(|&id| id != subject).map(|_| subject),
-        _ => None,
+        Ref::AttachedTo => (referents.this)
+            .filter(|&id| id != subject)
+            .map(|_| subject),
+        r => referents.object(r),
+    }
+}
+
+/// What the event of an ability can name.
+#[derive(Clone, Copy)]
+pub(super) struct Referents<'a> {
+    pub(super) this: Option<ObjectId>,
+    /// CR 603.7c: what a created trigger took; none for any other ability.
+    pub(super) taken: Option<&'a [Taken]>,
+}
+
+impl Referents<'_> {
+    /// CR 603.3a, 603.7d-e: whether `controller` can control the ability as
+    /// `object` was then: a source's own controller, unless a resolution
+    /// created the ability.
+    fn controlled(self, object: &ObjectBefore, controller: PlayerId) -> bool {
+        self.taken.is_some() || self.this != Some(object.object) || object.controller == controller
+    }
+
+    pub(super) fn object(self, reference: &Ref) -> Option<ObjectId> {
+        match *reference {
+            Ref::Source => self.this,
+            Ref::Past {
+                of: kir::Past::Kept { id },
+                role: kir::StepRole::Objects,
+                side: None,
+            } => {
+                let entry = self.taken?.iter().find(|taken| taken.id() == id)?;
+                entry.members().next()
+            }
+            _ => None,
+        }
     }
 }
 
@@ -61,9 +95,13 @@ impl TriggerInstance<'_> {
                 let Some(pattern) = definition.condition.event() else {
                     return Err("snapshot emblem state trigger".into());
                 };
+                let referents = Referents {
+                    this: None,
+                    taken: None,
+                };
                 validate_trigger_pattern(
                     txn,
-                    None,
+                    referents,
                     self.controller.into(),
                     None,
                     definition,
@@ -71,7 +109,21 @@ impl TriggerInstance<'_> {
                     (self.witness, &self.binding.handle_roles()),
                 )?;
             }
-            EffectiveTriggerAbility::Followup { .. } if self.source.is_none() => {}
+            EffectiveTriggerAbility::Followup { .. } if self.source.is_none() => {
+                if txn.has_definition(self.ability)? {
+                    let evidence = (self.witness, &self.binding.handle_roles(), None);
+                    let controller = self.controller.into();
+                    validate_trigger_witness(
+                        txn,
+                        None,
+                        None,
+                        self.ability,
+                        controller,
+                        None,
+                        evidence,
+                    )?;
+                }
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -130,7 +182,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn validate_trigger_witness(
         &self,
-        source: ObjectId,
+        source: Option<ObjectId>,
         key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
         controller: PlayerView,
@@ -155,7 +207,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn validate_trigger_branch(
         &self,
-        source: Option<ObjectId>,
+        source: Referents<'_>,
         controller: PlayerView,
         death_controller: Option<PlayerId>,
         arg3: (
@@ -234,6 +286,32 @@ impl RulesTxn {
         ability: EffectiveTriggerAbility,
     ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
         effective_trigger(self, key, ability)
+    }
+
+    /// Whether `ability` is a [`TriggeredAbility`] ([`Self::effective_trigger`]).
+    /// A rule's own trigger is not, nor is "when you do" (CR 603.12), whose
+    /// event is what its creator did.
+    pub(in crate::engine) fn has_definition(
+        &self,
+        ability: EffectiveTriggerAbility,
+    ) -> Result<bool, String> {
+        Ok(match ability {
+            EffectiveTriggerAbility::Rule { .. } => false,
+            EffectiveTriggerAbility::Followup { creator, cursor } => self
+                .waiting_trigger(ResolutionTriggerKey { creator, cursor })?
+                .is_some(),
+            EffectiveTriggerAbility::Gained { .. }
+            | EffectiveTriggerAbility::FaceDown { .. }
+            | EffectiveTriggerAbility::Intrinsic { .. }
+            | EffectiveTriggerAbility::Granted { .. }
+            | EffectiveTriggerAbility::Emblem { .. } => true,
+        })
+    }
+
+    /// CR 603.7c: what the created trigger `ability` took.
+    fn trigger_taken(&self, ability: EffectiveTriggerAbility) -> Option<&[Taken]> {
+        let row = self.resolution_trigger_row(ability.followup()?)?;
+        Some(row.taken())
     }
 
     #[inline]
@@ -477,7 +555,7 @@ fn validate_trigger_grantor(
 
 fn validate_trigger_witness(
     txn: &RulesTxn,
-    source: ObjectId,
+    source: Option<ObjectId>,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     players: PlayerView,
@@ -500,11 +578,11 @@ fn validate_trigger_witness(
     {
         match evidence.0 {
             TriggerEventWitness::ZoneChange { member, change, .. }
-                if change.successor == source =>
+                if Some(change.successor) == source =>
             {
                 txn.state.rules.history.entry_x(member, change)?;
             }
-            TriggerEventWitness::TokenEntered { object } if *object == source => {}
+            TriggerEventWitness::TokenEntered { object } if Some(*object) == source => {}
             _ => return Err("snapshot entry X trigger without its entry".into()),
         }
     }
@@ -527,9 +605,13 @@ fn validate_trigger_witness(
         .and_then(|selection| selection.event_choice())
         .map(|chosen| event.with_source_choice(Some(&chosen)));
     let pattern = linked.as_ref().unwrap_or(event);
+    let referents = Referents {
+        this: source,
+        taken: txn.trigger_taken(ability),
+    };
     validate_trigger_pattern(
         txn,
-        Some(source),
+        referents,
         players,
         death_controller,
         &definition,
@@ -540,7 +622,7 @@ fn validate_trigger_witness(
 
 fn validate_trigger_pattern(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     definition: &TriggeredAbility,
@@ -572,7 +654,7 @@ fn validate_trigger_pattern(
 
 fn validate_trigger_branch(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     (definition, pattern, (witness, handle_roles)): (
@@ -1188,9 +1270,11 @@ fn effective_trigger(
         EffectiveTriggerAbility::Emblem { emblem, index } => txn
             .emblem_trigger(emblem, index)
             .map(std::borrow::Cow::Borrowed),
-        EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
-            Err("trigger has no intrinsic definition".into())
-        }
+        EffectiveTriggerAbility::Followup { creator, cursor } => txn
+            .waiting_trigger(ResolutionTriggerKey { creator, cursor })?
+            .map(std::borrow::Cow::Borrowed)
+            .ok_or_else(|| "a \"when you do\" trigger has no event definition".into()),
+        EffectiveTriggerAbility::Rule { .. } => Err("trigger has no intrinsic definition".into()),
     }
 }
 

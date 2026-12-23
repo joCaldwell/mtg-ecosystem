@@ -3456,8 +3456,8 @@ $.state.players[].steps[]: number
 $.state.previous_turn_owner: number
 $.state.priority: number
 $.state.resolution_triggers {}
-$.state.resolution_triggers{}[] {begun,controller,creator_program,cursor,firing,first_batch,origin,retired,source_key,taken,turn}
-$.state.resolution_triggers{}[] {controller,creator_program,cursor,firing,first_batch,origin,retired,source_key,taken,turn}
+$.state.resolution_triggers{}[] {begun,controller,creator_program,cursor,first_batch,origin,retired,source_key,taken,turn}
+$.state.resolution_triggers{}[] {controller,creator_program,cursor,first_batch,origin,retired,source_key,taken,turn}
 $.state.resolution_triggers{}[].begun: number
 $.state.resolution_triggers{}[].controller: number
 $.state.resolution_triggers{}[].creator_program {alternate,kind,mode}
@@ -3469,7 +3469,6 @@ $.state.resolution_triggers{}[].creator_program.index: number
 $.state.resolution_triggers{}[].creator_program.kind: string
 $.state.resolution_triggers{}[].creator_program.mode: null
 $.state.resolution_triggers{}[].cursor: number
-$.state.resolution_triggers{}[].firing: null
 $.state.resolution_triggers{}[].first_batch: number
 $.state.resolution_triggers{}[].origin {Card}
 $.state.resolution_triggers{}[].origin.Card {attack_ready,attacked,characteristics,control_upkeeps,controller,default_controller,keyword_timestamp,marked_damage,object,owner,tapped,zone}

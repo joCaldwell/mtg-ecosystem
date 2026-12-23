@@ -64,7 +64,9 @@ fn check_trigger_entry(
             event,
             witness,
         )?;
-        if entry.death_controller.is_some() || !binding.handle_roles().is_empty() {
+        if !txn.has_definition(*ability)?
+            && (entry.death_controller.is_some() || !binding.handle_roles().is_empty())
+        {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -104,9 +106,9 @@ fn check_trigger_entry(
             .ok_or("snapshot missing triggered source facts")?,
         source_handles,
     )?;
-    if !matches!(*ability, EffectiveTriggerAbility::Followup { .. }) {
+    if txn.has_definition(*ability)? {
         txn.validate_trigger_witness(
-            entry.source_id()?,
+            entry.source,
             entry.source_key,
             *ability,
             PlayerView {
@@ -294,7 +296,9 @@ fn validate_pending_trigger<'a>(
             &trigger.event,
             &trigger.witness,
         )?;
-        if trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty() {
+        if !txn.has_definition(trigger.ability)?
+            && (trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty())
+        {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -322,9 +326,9 @@ fn validate_pending_trigger<'a>(
                 .ok_or("missing pending trigger source facts")?,
             &trigger.source_handles,
         )?;
-        if !matches!(trigger.ability, EffectiveTriggerAbility::Followup { .. }) {
+        if txn.has_definition(trigger.ability)? {
             txn.validate_trigger_witness(
-                trigger.source_id()?,
+                trigger.source,
                 trigger.source_key,
                 trigger.ability,
                 PlayerView {
