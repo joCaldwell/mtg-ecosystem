@@ -30,7 +30,7 @@ fn taps_pay_a_waterbend_cost() {
             "a borrowed creature leaves with its owner, and the taps are asked again",
             &[FLEXIBLE, CONTROL],
             "any; 0B Flexible Waterbender; 0H Control Magic; 0B Island*4; 1B Grizzly Bears; 0B Grizzly Bears; 0B Darksteel Relic",
-            "cast 1; t 6; pay 2..=5; settle; act 0; reserve 6,7,8; concede 1; req; recover; reserve 0,7,8; finish; settle",
+            "cast 1; t 6; pay 2..=5; settle; act 0; reserve 6,7,8; req; concede 1; req; recover; reserve 0,7,8; finish; settle",
             "pt 0=5/2; tap 0=y; tap 7=y; tap 8=y",
         ),
     ]);

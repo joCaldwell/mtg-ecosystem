@@ -301,12 +301,25 @@ pub fn freeze_spell_announcement(
 ) -> Result<SpellAnnouncement, String> {
     let program = txn.program_for(entry)?;
     let targets = freeze_target_tuple(entry, program)?;
-    let options = entry.declaration.options.as_ref();
+    let paid = txn.copied_payment(entry)?;
+    // An original that could announce none of its card's options has no list.
+    let options = match &entry.declaration.options {
+        Some(rows) => Some(rows.iter().map(ChosenOption::without_picks).collect()),
+        None if entry.kind.is_spell() => {
+            let named = optional_costs::nameable_options(txn.stack_definition(entry)?, &[]);
+            (!named.is_empty()).then(Vec::new)
+        }
+        None => None,
+    };
+    // What paid for an option isn't copied, nor what was read from it.
+    let bound =
+        (entry.declaration.bound.clone()).filter(|_| !entry.kind.is_spell() || !paid.is_empty());
     Ok(SpellAnnouncement {
         declaration: cast::Declaration {
             // CR 707.10: a copy refers to the object the original paid.
-            paid: txn.copied_payment(entry)?,
-            options: options.map(|rows| rows.iter().map(ChosenOption::without_picks).collect()),
+            paid,
+            options,
+            bound,
             hybrid: costs::copied_hybrid(txn, entry)?,
             ..entry.declaration.clone()
         },

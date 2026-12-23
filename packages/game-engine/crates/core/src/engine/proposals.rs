@@ -558,6 +558,8 @@ pub(super) fn legal_prices(
         legal.push(Some(name));
     }
     if prices == Prices::All || legal.is_empty() && prices == Prices::First {
+        // An extra that gives the spell its targets goes with any of these.
+        let unaimed = own.is_some() && legal.is_empty();
         for (key, option) in live_options(txn, cast, definition)? {
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
@@ -565,7 +567,7 @@ pub(super) fn legal_prices(
                     let values = option_values(txn, cast, definition, &option)?;
                     obstacle(program, &values)?.is_some()
                 }
-                None => own.is_some(),
+                None => unaimed,
             };
             if option.alternative()
                 && (timed || option.timing.is_some() || option.makes_aura())

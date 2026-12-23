@@ -611,6 +611,35 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
     let spend = txn.permission_spend(entry.permission());
     Ok(mtg_contracts::mana_spend::payable(&owed, spend))
 }
+/// CR 800.4a: a permanent reserved to tap for the mana can leave with its
+/// owner. The reservations are made again, and the mana is paid after them.
+pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let (Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::ChosenObjectCost { cast, .. }) =
+        &txn.state.rules.frame
+    else {
+        return Ok(());
+    };
+    let Some(taps) = &cast.tap_payment else {
+        return Ok(());
+    };
+    let eligible = txn.tap_payment_candidates(txn.top()?)?;
+    if (taps.iter()).all(|(object, _)| eligible.iter().any(|(id, _)| id == object)) {
+        return Ok(());
+    }
+    let cast = Casting {
+        tap_payment: None,
+        delve: None,
+        spending: None,
+        spending_restricted: vec![],
+        picks: vec![],
+        undo_mana: false,
+        ..cast.clone()
+    };
+    let rules = txn.rules_mut();
+    rules.pending = None;
+    rules.frame = Frame::Mana { cast };
+    Ok(())
+}
 /// CR 701.67a, 702.51a, 702.66a, 702.126a: the symbols left after delve and
 /// taps.
 fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {

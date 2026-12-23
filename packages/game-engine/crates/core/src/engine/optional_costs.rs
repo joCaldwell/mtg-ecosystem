@@ -97,15 +97,23 @@ pub(super) fn validate_cost_selections(
             return Err("duplicate optional cost selection".into());
         }
     }
-    if chosen_branches(declarations, selected) > 1 {
+    if count_chosen(declarations, selected, CastOption::branch) > 1 {
         return Err("more than one of a required choice of costs".into());
+    }
+    // CR 118.9a.
+    if count_chosen(declarations, selected, CastOption::alternative) > 1 {
+        return Err("more than one alternative cost".into());
     }
     Ok(())
 }
 
-fn chosen_branches(declarations: &[KeyedOption<'_>], selected: &[ChosenOption]) -> usize {
+fn count_chosen(
+    declarations: &[KeyedOption<'_>],
+    selected: &[ChosenOption],
+    is: impl Fn(&CastOption) -> bool,
+) -> usize {
     (declarations.iter())
-        .filter(|(key, option)| option.branch() && selected.iter().any(|row| row.option == *key))
+        .filter(|(key, option)| is(option) && selected.iter().any(|row| row.option == *key))
         .count()
 }
 
@@ -116,7 +124,7 @@ fn validate_announced_options(
     selected: &[ChosenOption],
 ) -> Result<(), String> {
     if declarations.iter().any(|(_, option)| option.branch())
-        && chosen_branches(declarations, selected) == 0
+        && count_chosen(declarations, selected, CastOption::branch) == 0
     {
         return Err("a required choice of costs is missing".into());
     }
@@ -227,8 +235,13 @@ fn offered_optional_costs<'a>(
         Some((key, program)) => program_obstacle(txn, entry, program)?.then_some(key),
         None => None,
     };
+    // CR 118.9a: nothing stands beside an alternative cost the spell needs.
+    let only = txn.required_option(entry)?.filter(|required| {
+        (declarations.iter()).any(|(key, cost)| key.is(*required) && cost.alternative())
+    });
     for (key, cost) in &declarations {
         if blocked.is_some_and(|blocked| key.is(blocked))
+            || cost.alternative() && only.is_some_and(|only| !key.is(only))
             || !key.opponent().is_none_or(|player| txn.is_live(player))
         {
             continue;
@@ -591,7 +604,7 @@ fn validate_additional_cost_entry(txn: &RulesTxn, entry: &StackInstance) -> Resu
         return if declarations.is_empty()
             || entry.payment.paid.is_none()
                 && !txn.is_spell_copy(entry)
-                && (matches!(&txn.state.rules.frame, Frame::AdditionalCosts {cast} if cast.stack_id == entry.id)
+                && (matches!(&txn.state.rules.frame, Frame::AdditionalCosts {cast} | Frame::ChooseModes {cast} if cast.stack_id == entry.id)
                     || matches!(
                         txn.state.rules.frame,
                         Frame::Fault { .. } | Frame::Finished { .. }

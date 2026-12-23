@@ -10,6 +10,7 @@ const SCATTER: &str = record!("13d600e6-86b4-4813-8f34-75f23717f433");
 const SQUALL: &str = record!("2dfad8c3-1973-4fc8-971d-f66cacd88070");
 const RETRIBUTION: &str = record!("83094dd2-b8e9-4753-a8a0-657b446def60");
 const OVERLORD: &str = record!("7e64b1dc-a238-4bff-98ff-2bea44340568");
+const SKEWER: &str = record!("c43b616e-ef87-4c12-810b-a1a3260168fa");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
 #[test]
@@ -42,6 +43,13 @@ fn an_additional_cost_changes_what_the_spell_does() {
             "any; 0H Into the Flood Maw; 0H Twincast; 0B Island*3; 1B Fist of Suns; 1B Grizzly Bears",
             "cast 0; chk offer_slot 0=0..1; add_cost 0; t 5; pay 2; cast 1; t s0; pay 3,4; pass 4; t 6; settle; recover",
             "zone 5=H1; zone 6=H1; tok 1=2",
+        ),
+        (
+            "a spell that could name none of its options is copied without any",
+            &[SKEWER, TWINCAST],
+            "any; 0H Skewer the Critics; 0H Twincast; 0B Mountain*3; 0B Island*2",
+            "cast 0; t p1; pay 2..=4; cast 1; t s0; pay 5,6; pass 4; req; recover; pick -; settle",
+            "life 1=34",
         ),
         (
             "the promised opponent leaves: the spell still does the rest",
@@ -90,6 +98,20 @@ fn an_alternative_cost_changes_what_the_spell_does() {
             "any; 0H Blustersquall; 0B Island*4; 0B Grizzly Bears; 1B Grizzly Bears*2",
             "cast 0; add_cost overload; req; chk cost=3+U; recover; pay 1..=4; settle",
             "tap 5=n; tap 6=y; tap 7=y",
+        ),
+        (
+            "one alternative cost of the two it could be cast for",
+            &[SQUALL, FIST],
+            "any; 0H Blustersquall; 0B Fist of Suns; 0B Island*4; 1B Grizzly Bears; 0B Plains; 0B Swamp; 0B Mountain; 0B Forest",
+            "cast 0; chk offer_count=2; chk offer_slot 0=0..1; add_cost overload; pay 2..=5; settle",
+            "tap 6=y",
+        ),
+        (
+            "no other one beside the only one that gives it a legal cast",
+            &[SQUALL, FIST],
+            "any; 0H Blustersquall; 0B Fist of Suns; 0B Island*4; 0B Plains; 0B Swamp; 0B Mountain; 0B Forest",
+            "cast 0; req; chk reason=0:Pay; chk cost=3+U; pay 2..=5; settle",
+            "zone 0=G0",
         ),
         (
             "only its cleave cost lets it destroy a creature that isn't attacking",

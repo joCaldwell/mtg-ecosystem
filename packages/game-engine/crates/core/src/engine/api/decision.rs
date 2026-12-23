@@ -161,6 +161,10 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             group(1, &|(_, option)| option.branch());
             // CR 702.174a: one opponent.
             group(0, &|(key, _)| key.opponent().is_some() && !needed(key));
+            // CR 118.9a: one alternative cost.
+            if declarations.iter().filter(|(_, c)| c.alternative()).count() > 1 {
+                group(0, &|(_, option)| option.alternative());
+            }
             if !groups.is_empty() || declarations.iter().any(|(_, c)| c.repeats()) {
                 // CR 702.33c: allow any number of selections of the
                 // repeatable cost. Other declarations stay single-use.
