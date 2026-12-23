@@ -459,8 +459,10 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             chosen_counter_removal,
             granted,
         };
-        for Instruction::Kernel { node, .. } in &p.instructions {
-            tiers = tiers.meet(check(node, &env)?.tiers);
+        let mut names = Names::default();
+        for (index, Instruction::Kernel { node, .. }) in p.instructions.iter().enumerate() {
+            let last = index + 1 == p.instructions.len();
+            tiers = tiers.meet(check_next(node, &env, &mut names, last)?.tiers);
         }
         Ok(())
     };

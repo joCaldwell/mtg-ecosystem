@@ -586,22 +586,6 @@ impl ZoneExpr {
     }
 }
 
-/// The public destination whose exact successor a later instruction names.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultZone {
-    Battlefield,
-    Exile,
-    /// CR 400.7h: the spell a casting effect put onto the stack.
-    Stack,
-    /// CR 701.17c, 400.7j: each card a mill moved, in the public zone its
-    /// own move reached (its owner's graveyard, or exile when a replacement
-    /// sent it there, CR 614.1a), while it is still that object there.
-    MillDestination,
-}
-
 /// A cost paid by tapping permanents whose payers an ability reads.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -629,9 +613,6 @@ pub enum SetExpr {
     /// CR 400.7, 603.2c, 608.2c: the matched members in this event role,
     /// restricted to their original incarnations still on the battlefield.
     EventMembers { role: EventObjectRole },
-    /// CR 400.7, 603.7c: the incarnations captured when this ability was
-    /// created, restricted to members still in the producer's expected zone.
-    Captured {},
     /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.
@@ -644,11 +625,16 @@ pub enum SetExpr {
     /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
     /// the spell, or of the spell that became this permanent.
     TappedFor { cost: TapCost },
-    /// CR 400.7j: live successors that reached this public destination,
-    /// and that match `filter` as the verb is performed (CR 608.2h).
-    LiveResult {
-        step: u32,
-        zone: ResultZone,
+    /// CR 608.2c, 608.2h: the objects of an earlier action that reached
+    /// `reached` (any public zone without it) and match `filter`. The slot
+    /// decides how they are read. A slot that acts on them takes each object
+    /// the action made, or the object itself if it moved nothing, only while
+    /// it is still that object there (CR 400.7j). A slot that counts or tests
+    /// them takes them as it happened (CR 608.2i): none need still be there.
+    Past {
+        of: Past,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reached: Option<ZoneExpr>,
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         filter: Pred,
     },
@@ -666,15 +652,6 @@ pub enum SetExpr {
     DamageSources {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         filter: Pred,
-    },
-    /// Characteristic reads of the actual publicly moved cards (CR 608.2h).
-    /// Only count and existence readers accept this set.
-    Result {
-        step: u32,
-        filter: Pred,
-        /// The destination recorded by the action, even if the object later left it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        destination: Option<ZoneExpr>,
     },
     /// CR 608.2c, 700.1: "A and B" for an action that acting on an object
     /// twice does not repeat, read as one set: each part evaluated as the
@@ -786,6 +763,21 @@ impl SetExpr {
     pub fn filter(&self) -> Option<&Pred> {
         match self {
             Self::Matching { filter, .. } => Some(filter),
+            _ => None,
+        }
+    }
+    /// The live objects of the saved entry `id`, wherever public they are.
+    pub fn kept(id: u32) -> Self {
+        Self::Past {
+            of: Past::Kept { id },
+            reached: None,
+            filter: Pred::default(),
+        }
+    }
+    /// The entry [`Self::kept`] reads, whatever zone or filter narrows it.
+    pub fn kept_id(&self) -> Option<u32> {
+        match self {
+            Self::Past { of, .. } => of.kept_id(),
             _ => None,
         }
     }

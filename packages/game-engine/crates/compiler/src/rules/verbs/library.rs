@@ -87,14 +87,17 @@ pub(super) fn search(
         up_to,
         group,
     } = found(&searched.r#for, cx.x.is_none())?;
-    if joined_x && (player.is_group() || !up_to || maximum.is_some()) {
+    if joined_x && (player.is_group() || !up_to || !matches!(maximum, Maximum::X)) {
         return Err(search_error("found_cards"));
     }
     // CR 107.3, 608.2h: "up to X ..., where X is ..." reads the sentence's
     // bound X (or the announced X) once, when the search begins.
     let maximum = match maximum {
-        Some(printed) => Amount::fixed(printed),
-        None => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        Maximum::Printed(printed) => Amount::fixed(printed),
+        // CR 608.2c: "up to that many", what an earlier step really did.
+        Maximum::Counted(that_many) if up_to => card_result::counted(cx, that_many)?,
+        Maximum::Counted(_) => return Err(search_error("found_cards")),
+        Maximum::X => cx.bound_x().unwrap_or_else(Amount::announced_x),
     };
     let fixed = maximum.as_fixed().and_then(|n| n.to_u32());
     // CR 701.23d: a search simply for a quantity must find that many.
@@ -523,7 +526,7 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
+fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found<'_>, Failure> {
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
         ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
@@ -548,8 +551,11 @@ fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
         return Err(search_error("for"));
     }
     let maximum = match &*found.count {
-        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => Some(n.value),
-        ast::Amount::X(_) if group.is_none() => None,
+        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => {
+            Maximum::Printed(n.value)
+        }
+        ast::Amount::X(_) if group.is_none() => Maximum::X,
+        that_many @ ast::Amount::ThatMuch(_) if group.is_none() => Maximum::Counted(that_many),
         other => return Err(operand("amount", variant(other))),
     };
     let up_to = match found.up_to {
@@ -571,7 +577,7 @@ fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
 
 /// CR 701.23a: two to eight slots of the searcher's own library, one card
 /// each, every slot with a printed quality.
-fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, Failure> {
+fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found<'_>, Failure> {
     let ast::ObjectRefCardExtractionGroup {
         members,
         combine: _,
@@ -604,16 +610,22 @@ fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, 
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Found {
         filter: kir::Pred::default(),
-        maximum: Some(slots.len() as i64),
+        maximum: Maximum::Printed(slots.len() as i64),
         up_to: false,
         group: Some(kir::SearchGroup::Separate { slots }),
     })
 }
 
-struct Found {
+/// The printed number of cards to find.
+enum Maximum<'a> {
+    Printed(i64),
+    X,
+    Counted(&'a ast::Amount),
+}
+
+struct Found<'a> {
     filter: kir::Pred,
-    /// The printed number of cards, or `None` for a printed X.
-    maximum: Option<i64>,
+    maximum: Maximum<'a>,
     up_to: bool,
     group: Option<kir::SearchGroup>,
 }

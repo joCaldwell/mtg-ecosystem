@@ -1,6 +1,7 @@
 use super::*;
+use crate::engine::kir::NamedStep;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, CombatSays, Fixed, Lasting, Lasts, PlayerExpr, ReplacedEvent,
+    ChoiceDomain, ColorsValue, CombatSays, Fixed, Lasting, Lasts, PlayerExpr, ReplacedEvent,
     ReplacementUses, Stat, SubtypesValue, ValueDomain,
 };
 
@@ -50,28 +51,15 @@ impl RulesTxn {
         valid_set_effect_targets(self, effect, targets)
     }
 
-    /// CR 608.2c, 611.2c: a later sequence member's effect over the set
-    /// the sequence's first member captured. That member's effect came
-    /// first from the same resolution and instruction, lasts as long and
-    /// holds every target: a member between them may have removed some
-    /// objects, never added one.
-    #[inline]
-    pub(super) fn captured_by_sibling(
-        &self,
-        effect: &ResolvedEffect,
-        targets: &[ObjectId],
-    ) -> bool {
-        captured_by_sibling(self, effect, targets)
-    }
-
     #[inline]
     pub(super) fn valid_continuous_capture(
         &self,
         effect: &ResolvedEffect,
+        program: &SpellProgram,
         what: &SetExpr,
         targets: &[ObjectId],
     ) -> bool {
-        valid_continuous_capture(self, effect, what, targets)
+        valid_continuous_capture(self, effect, program, what, targets)
     }
 }
 
@@ -158,13 +146,16 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         let programs = txn.origin_programs(&e.origin)?;
         let instructions = programs
             .iter()
-            .filter_map(|p| p.instructions.get(e.origin.cursor as usize));
+            .filter_map(|p| Some((*p, p.instructions.get(e.origin.cursor as usize)?)));
         let path = e.origin.path.as_slice();
         let mut bound = false;
-        for Instruction::Kernel {
-            node: root,
-            source_block,
-        } in instructions
+        for (
+            program,
+            Instruction::Kernel {
+                node: root,
+                source_block,
+            },
+        ) in instructions
         {
             // CR 611.2: the step that created the effect, at its recorded
             // address. A durable result outside the bound-pool and
@@ -256,6 +247,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             )
                             && txn.valid_continuous_capture(
                                 e,
+                                program,
                                 &SetExpr::One { object: *object },
                                 targets,
                             )
@@ -285,13 +277,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 saved,
                                 announced_x.as_ref(),
                             )
-                            && txn.valid_continuous_capture(e, what, targets)
+                            && txn.valid_continuous_capture(e, program, what, targets)
                             && match what {
-                                SetExpr::LiveResult {
-                                    step,
-                                    zone: kir::ResultZone::Battlefield,
+                                SetExpr::Past {
+                                    of: Past::Kept { id },
+                                    reached: Some(ZoneExpr::Battlefield),
                                     ..
-                                } => battlefield_capture(txn, e, root, *step, targets),
+                                } => battlefield_capture(txn, e, program, *id, targets),
                                 _ => true,
                             }
                             && (!changes
@@ -311,16 +303,11 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 } | SetExpr::Matching {
                                     zone: ZoneExpr::Battlefield,
                                     ..
-                                } | SetExpr::Pool {
-                                    pool: Ref::StepResult {
-                                        step: 0,
-                                        role: StepRole::Objects
-                                    }
-                                }
+                                } | SetExpr::Past { reached: None, .. }
                             )
                             && *until == e.duration.until
                             && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
-                            && txn.valid_continuous_capture(e, what, targets);
+                            && txn.valid_continuous_capture(e, program, what, targets);
                         let admitted = until.admits(&Lasts::Changes { what, changes });
                         admitted && (direct || pooled)
                     }
@@ -525,7 +512,12 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         once && *until == e.duration.until
                             && until.admits(&Lasts::Changes { what, changes })
                             && matches!(changes.as_slice(), [Change::Copy { .. }])
-                            && txn.valid_continuous_capture(e, what, std::slice::from_ref(target))
+                            && txn.valid_continuous_capture(
+                                e,
+                                program,
+                                what,
+                                std::slice::from_ref(target),
+                            )
                             && txn
                                 .current(*target)
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -587,14 +579,17 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 (
                                     S::Target {
                                         target:
-                                            SetExpr::Pool {
-                                                pool: Ref::StepResult { step, .. },
+                                            SetExpr::Past {
+                                                of: Past::Kept { id },
+                                                ..
                                             },
                                     },
                                     S::Target { target },
                                 ) => {
                                     e.target_handles.len() == 4
-                                        && created_by_sibling(txn, e, *step, *target)
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                        && acted_on_by_step(txn, e, program, *id, &[*target])
+                                        && !restricted_twice(txn, e)
                                 }
                                 // CR 608.2c-d, 611.2c: one member of a choice's
                                 // pool; the instruction restricts each once.
@@ -731,14 +726,14 @@ fn valid_bindings(
             // CR 609.7a: the source a player chose, or what an earlier
             // instruction affected.
             replacement::Bound::Objects { objects } if !departs => {
-                matches!(binding.of, Ref::BoundVar { .. } | Ref::StepResult { .. })
+                matches!(binding.of, Ref::BoundVar { .. } | Ref::Past { .. })
                     && !objects.is_empty()
                     && objects
                         .iter()
                         .all(|id| txn.state.rules.cards.contains_key(&id.card))
             }
             replacement::Bound::Objects { objects } => {
-                matches!(binding.of, Ref::StepResult { .. })
+                matches!(binding.of, Ref::Past { .. })
                     && !objects.is_empty()
                     && valid_set_effect_targets(txn, effect, objects)
                     && objects
@@ -755,7 +750,7 @@ fn valid_bindings(
             replacement::Bound::One {
                 entity: TargetEntity::Object { object },
             } => {
-                if matches!(binding.of, Ref::StepResult { .. } | Ref::Controller { .. })
+                if matches!(binding.of, Ref::Past { .. } | Ref::Controller { .. })
                     || binding.of == Ref::Source && *object != effect.origin.source
                 {
                     return false;
@@ -1105,22 +1100,23 @@ fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -
         })
 }
 
-/// CR 111.1, 611.2c: both effects name original incarnations created by
-/// the same instruction's earlier sibling, even after those tokens left.
-fn created_by_sibling(
+/// CR 111.1, 611.2c: the `step` before the effect's own created the
+/// original incarnation `target`, even after that token left.
+fn created_by_step(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
-    step: u32,
+    step: &NamedStep,
     target: ObjectId,
 ) -> bool {
     let origin = &effect.origin;
-    target.incarnation == 0 && txn.state.rules.tokens.get(&target.card)
-        .and_then(|token| token.origin.as_ref())
-        .is_some_and(|created| created.stack_id == origin.stack_id
-            && created.key == origin.source_key
-            && created.instruction == origin.cursor
-            && matches!((origin.path.split_last(), created.path.split_last()),
-                (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
+    target.incarnation == 0
+        && (txn.state.rules.tokens.get(&target.card))
+            .and_then(|token| token.origin.as_ref())
+            .is_some_and(|created| {
+                created.stack_id == origin.stack_id
+                    && created.key == origin.source_key
+                    && (created.instruction, &created.path) == (step.cursor, &step.path)
+            })
 }
 
 /// CR 107.3a, 608.2h: `rule` with the {X} it prices at fixed as `saved` has it.
@@ -1215,7 +1211,35 @@ fn restricted_twice(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
         })
 }
 
-fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
+/// CR 608.2c, 611.2c: an effect over the set the earlier step `id` acted on.
+/// Its tokens and its own effect outlast the resolution and are compared; an
+/// action that leaves neither (counters, a tap) is proved by its shape.
+fn acted_on_by_step(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    program: &SpellProgram,
+    id: u32,
+    targets: &[ObjectId],
+) -> bool {
+    match NamedStep::find(program, effect.origin.cursor, id).and_then(NamedStep::producer) {
+        Some((Verb::Continuous { .. }, step)) => captured_by_step(txn, effect, &step, targets),
+        Some((Verb::CreateTokens { .. }, step)) => {
+            (targets.iter()).all(|&target| created_by_step(txn, effect, &step, target))
+        }
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// CR 608.2c, 611.2c: the effect of the earlier `step` came first, lasts as
+/// long and holds every target: a step between them may have removed some
+/// objects, never added one.
+fn captured_by_step(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    step: &NamedStep,
+    targets: &[ObjectId],
+) -> bool {
     let rules = &txn.state.rules;
     // CR 800.4a: that effect ends before this one when it gave control to a
     // player who left, or when none of its permanents remains. Accepted-input
@@ -1234,48 +1258,32 @@ fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[Objec
         .any(|producer| {
             producer.id < effect.id
                 && producer.origin.stack_id == effect.origin.stack_id
-                && producer.origin.cursor == effect.origin.cursor
-                && producer.origin.source_block == effect.origin.source_block
+                && (producer.origin.cursor, &producer.origin.path) == (step.cursor, &step.path)
                 && producer.duration.until == effect.duration.until
                 && matches!(&producer.kind, ResolvedEffectKind::Continuous { targets: captured, .. }
                     if targets.iter().all(|target| captured.contains(target)))
         })
 }
 
-/// CR 400.7j, 611.2c: reconstruct the producing sibling, never today's
-/// set. A guarded action's child is part of its durable address.
+/// CR 400.7j, 611.2c: reconstruct what the producing step `id` put onto the
+/// battlefield, never today's set.
 fn battlefield_capture(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
-    root: &Node,
-    step: u32,
+    program: &SpellProgram,
+    id: u32,
     targets: &[ObjectId],
 ) -> bool {
     let origin = &effect.origin;
-    let mut path = origin.path.clone();
-    let nodes = loop {
-        let Some(reader) = path.pop() else {
-            return false;
-        };
-        match root.performed_once_at(&path) {
-            Some(Node::Seq(nodes)) if step < reader => break nodes,
-            Some(
-                Node::If { .. }
-                | Node::Optional { .. }
-                | Node::IfPays { .. }
-                | Node::UnlessPays { .. },
-            ) => {}
-            _ => return false,
-        }
-    };
-    let Some((producer, child)) = nodes.get(step as usize).and_then(kir::step_producer_verb) else {
+    let Some(step) = NamedStep::find(program, origin.cursor, id) else {
         return false;
     };
-    path.push(step);
-    path.extend(child);
-    let mass_return = kir::mass_return(producer);
-    if !(mass_return || kir::battlefield_producer(producer, &nodes[..step as usize]))
-        || root.performed_once_at(&path).is_none()
+    let supply = step.supply(program);
+    let Some((producer, NamedStep { cursor, path, .. })) = step.producer() else {
+        return false;
+    };
+    if !(program.instructions.get(cursor as usize))
+        .is_some_and(|Instruction::Kernel { node, .. }| node.performed_once_at(&path).is_some())
     {
         return false;
     }
@@ -1285,7 +1293,7 @@ fn battlefield_capture(
             &tokens::TokenOrigin {
                 stack_id: origin.stack_id,
                 key: origin.source_key,
-                instruction: origin.cursor,
+                instruction: cursor,
                 path,
             },
             origin.source,
@@ -1294,14 +1302,12 @@ fn battlefield_capture(
             targets,
         );
     }
-    // CR 400.7j, 608.2f: each card a mass return put onto the
-    // battlefield is one confirmed arrival of that one move.
-    if mass_return {
-        return targets
+    // CR 400.7j, 608.2f: each card the step put onto the battlefield is one
+    // confirmed arrival of that one move.
+    supply.is_some_and(|supply| supply.enters() && (!supply.one || targets.len() == 1))
+        && targets
             .iter()
-            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)));
-    }
-    confirmed_arrival(txn, effect, producer, targets)
+            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)))
 }
 
 /// CR 611.2e, 400.7: the change belongs only to the successor.
@@ -1359,13 +1365,14 @@ fn confirmed_arrival(
 fn valid_continuous_capture(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
+    program: &SpellProgram,
     what: &SetExpr,
     targets: &[ObjectId],
 ) -> bool {
     let exiled = matches!(
         what,
-        SetExpr::LiveResult {
-            zone: mtg_contracts::kir::ResultZone::Exile,
+        SetExpr::Past {
+            reached: Some(ZoneExpr::Exile),
             ..
         }
     );
@@ -1394,12 +1401,8 @@ fn valid_continuous_capture(
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             }
-            // CR 603.7c, 611.2c: the admitted delayed continuous effect
-            // captures one event object, and a play permission's rider the
-            // spell or land played. Replay proves its exact identity.
-            | SetExpr::Captured {}
-            | SetExpr::LiveResult {
-                zone: mtg_contracts::kir::ResultZone::Stack,
+            | SetExpr::Past {
+                reached: Some(ZoneExpr::Stack),
                 ..
             } => {
                 // CR 400.7a: a spell's change carried to its permanent.
@@ -1407,9 +1410,24 @@ fn valid_continuous_capture(
                     || matches!(targets, [spell, permanent]
                         if spell.card == permanent.card && spell.incarnation < permanent.incarnation)
             }
-            SetExpr::LiveResult { .. } if exiled => true,
-            SetExpr::LiveResult {
-                zone: kir::ResultZone::Battlefield,
+            // CR 603.7c, 611.2c: a delayed trigger's effect on the one object
+            // it took, no step of its own. Replay proves its exact identity.
+            SetExpr::Past {
+                of: Past::Kept { id },
+                reached: None,
+                ..
+            } if NamedStep::find(program, effect.origin.cursor, *id).is_none() => {
+                // CR 400.7a: what a play permission gives the spell follows it
+                // to the permanent it becomes.
+                targets.len() == 1
+                    || effect.origin.permission.is_some()
+                        && matches!(targets, [spell, permanent]
+                            if spell.card == permanent.card
+                                && spell.incarnation < permanent.incarnation)
+            }
+            SetExpr::Past { .. } if exiled => true,
+            SetExpr::Past {
+                reached: Some(ZoneExpr::Battlefield),
                 ..
             } => {
                 targets.windows(2).all(|pair| pair[0] < pair[1])
@@ -1445,18 +1463,13 @@ fn valid_continuous_capture(
                 zone: ZoneExpr::Battlefield,
                 ..
             } => targets.windows(2).all(|w| w[0].card < w[1].card),
-            SetExpr::Pool {
-                pool:
-                    Ref::StepResult {
-                        step,
-                        role: StepRole::Objects,
-                    },
+            SetExpr::Past {
+                of: Past::Kept { id },
+                reached: None,
+                ..
             } => {
                 targets.windows(2).all(|pair| pair[0] < pair[1])
-                    && ((*step == 0 && txn.captured_by_sibling(effect, targets))
-                        || targets
-                            .iter()
-                            .all(|&target| created_by_sibling(txn, effect, *step, target)))
+                    && acted_on_by_step(txn, effect, program, *id, targets)
             }
             _ => false,
         }

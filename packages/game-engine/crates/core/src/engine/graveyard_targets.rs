@@ -34,10 +34,11 @@ impl RulesTxn {
         &self,
         object: &Object,
         player: PlayerId,
+        source: Option<ObjectId>,
         spec: &mtg_contracts::TargetSpec,
         binding: removal::TargetBinding<'_>,
     ) -> bool {
-        graveyard_target_legal_for(self, object, player, spec, binding)
+        graveyard_target_legal_for(self, object, player, source, spec, binding)
     }
 
     #[inline]
@@ -80,6 +81,7 @@ fn graveyard_target_legal_for(
     txn: &RulesTxn,
     object: &Object,
     player: PlayerId,
+    source: Option<ObjectId>,
     spec: &mtg_contracts::TargetSpec,
     binding: removal::TargetBinding<'_>,
 ) -> bool {
@@ -106,6 +108,9 @@ fn graveyard_target_legal_for(
                             .is_some_and(|excluded| {
                                 !excluded.is_empty() && !excluded.contains(&object.id)
                             }),
+                        Atom::IsNot {
+                            object: Ref::Source,
+                        } => source != Some(object.id),
                         // CR 603.3d, 608.2b: the player the trigger bound.
                         Atom::OwnedBy {
                             player:

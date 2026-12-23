@@ -2,20 +2,24 @@
 //!
 //! Step watchers consume committed step-beginning occurrences.
 //! Turn watches observe a captured permanent dying or the next matching cast.
-//! Reflexive watchers fire on the invocation's actual payment or move. A permanent
+//! Reflexive watchers fire on the invocation's actual payment or on what the
+//! step just before did. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution. An opening-hand reveal
 //! registers its printed step watcher before the first turn (CR 103.6b).
 //!
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::kir::Taken;
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, TokenPart,
-    TokenSpec,
+    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take,
+    TokenPart, TokenSpec,
 };
+
+mod taken;
 
 /// CR 603.7a: one trigger a resolution created: its creating invocation and
 /// the creator instruction's cursor, which one resolution may reach several
@@ -128,43 +132,6 @@ enum CreatorProgram {
     OpeningHand,
 }
 
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum Capture {
-    /// CR 400.7: the battlefield incarnation one move of `target` produced.
-    Moved {
-        target: ObjectId,
-        actual: MoveOutcome,
-    },
-    /// CR 111.1, 603.7c, 607.3: every token one creation made, each as the
-    /// incarnation that entered, in creation order.
-    Created { created: Vec<ObjectId> },
-    /// CR 400.7j, 603.7c: a single announced permanent's actual exile.
-    Exiled { exiled: Vec<ObjectId> },
-    /// CR 603.7c: a legal announced target's incarnation at registration.
-    Watched { watched: ObjectId },
-    /// CR 603.7c, 731.3c: the original incarnations in the creator's event,
-    /// several only for what a merged permanent became.
-    EventObject { event_objects: Vec<ObjectId> },
-    /// CR 603.7c, 608.2h: a legal stack target's facts as its creator's frame
-    /// recorded them at registration; the body reads only its controller.
-    Departed { facts: Box<removal::TargetFacts> },
-}
-
-impl Capture {
-    fn members(&self) -> &[ObjectId] {
-        match self {
-            Self::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
-            Self::Created { created } => created.as_slice(),
-            Self::Exiled { exiled } => exiled.as_slice(),
-            Self::Watched { watched } => std::slice::from_ref(watched),
-            Self::EventObject { event_objects } => event_objects.as_slice(),
-            Self::Departed { .. } => &[],
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Firing {
@@ -206,7 +173,10 @@ pub struct ResolutionTrigger {
     /// CR 603.7c: the extra turn a `NamedTurn::That` watch waits for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     names: Option<ExtraTurnId>,
-    capture: Option<Capture>,
+    /// CR 603.7c: what the trigger took from its creator, in the order its
+    /// node names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    taken: Vec<Taken>,
     firing: Option<Firing>,
     retired: bool,
 }
@@ -220,8 +190,8 @@ pub(super) fn named_objects(
     let waiting = rows.filter(|(_, row)| !row.retired).map(|(_, row)| row);
     waiting.flat_map(|row| {
         let source = row.facts().map(|facts| (facts.object, Some(facts)));
-        let members = row.capture.iter().flat_map(Capture::members);
-        members.map(|id| (*id, None)).chain(source)
+        let members = row.taken.iter().flat_map(Taken::members);
+        members.map(|id| (id, None)).chain(source)
     })
 }
 
@@ -234,6 +204,16 @@ impl ResolutionTrigger {
     }
     pub(super) fn source(&self) -> Option<ObjectId> {
         self.facts().map(|facts| facts.object)
+    }
+    /// CR 603.7c: what the trigger took from its creator.
+    pub(super) fn taken(&self) -> &[Taken] {
+        &self.taken
+    }
+    /// CR 603.7c, 700.4: the taken target whose death `event` waits for.
+    fn watched(&self, event: &DelayedEvent, take: &[Take]) -> Option<ObjectId> {
+        let slot = event.watched_target()?;
+        let at = (take.iter()).position(|take| take.from == kir::TakeFrom::Target { slot })?;
+        self.taken.get(at)?.members().next()
     }
     fn card_source(&self) -> Result<ObjectId, String> {
         self.source()
@@ -436,7 +416,7 @@ impl ResolutionTrigger {
     /// registered incarnation. Its characteristics may have changed.
     fn observes_death(
         &self,
-        event: &DelayedEvent,
+        (event, take): (&DelayedEvent, &[Take]),
         occurrence: &OccurrenceId,
         witness: &TriggerEventWitness,
         turn: u64,
@@ -444,19 +424,19 @@ impl ResolutionTrigger {
         let (
             Some(slot),
             EventPattern::Dies { object },
-            Some(Capture::Watched { watched }),
+            Some(watched),
             TriggerEventWitness::ZoneChange { member, change, .. },
         ) = (
             event.watched_target(),
             &event.pattern,
-            &self.capture,
+            self.watched(event, take),
             witness,
         )
         else {
             return false;
         };
         let identity =
-            |reference: &kir::Ref| (*reference == kir::Ref::Target { slot }).then_some(*watched);
+            |reference: &kir::Ref| (*reference == kir::Ref::Target { slot }).then_some(watched);
         self.turn == turn
             && occurrence.batch >= self.first_batch
             && *occurrence == member.occurrence
@@ -540,15 +520,6 @@ impl RulesTxn {
         resolution_trigger_node(self, row)
     }
 
-    #[inline]
-    fn resolution_trigger_producer<'a>(
-        &'a self,
-        row: &'a ResolutionTrigger,
-        index: u32,
-    ) -> Result<(&'a Instruction, &'a [TargetSpec]), String> {
-        resolution_trigger_producer(self, row, index)
-    }
-
     /// CR 113.7a: the values whose program created this trigger.
     #[inline]
     pub(super) fn resolution_trigger_key(
@@ -584,26 +555,13 @@ impl RulesTxn {
         resolution_trigger_row(self, key)
     }
 
-    /// CR 603.7c, 608.2h: the controller a departed captured target had.
-    #[inline]
-    pub(super) fn captured_controller(&self, frame: &Resolving) -> Result<PlayerId, String> {
-        captured_controller(self, frame)
-    }
-
-    /// CR 603.7c, 608.2h: departed captures registered by `frame`'s
-    /// resolution match the facts it still holds.
-    #[inline]
-    pub(super) fn validate_departed_captures(&self, frame: &Resolving) -> Result<(), String> {
-        validate_departed_captures(self, frame)
-    }
-
     #[inline]
     fn register_resolution_trigger(
         &mut self,
         frame: &Resolving,
-        capture: Option<Capture>,
+        taken: Vec<Taken>,
     ) -> Result<ResolutionTriggerKey, String> {
-        register_resolution_trigger(self, frame, capture)
+        register_resolution_trigger(self, frame, taken)
     }
 
     /// CR 103.6b, 701.20a: `player` reveals `object` from their opening
@@ -647,20 +605,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn execute_delayed_trigger(
+    pub(super) fn create_delayed_trigger(
         &mut self,
-        frame: Resolving,
-        capture_from: Option<u32>,
-        capture_event_object: Option<EventObjectRole>,
-        capture_target: Option<u32>,
+        frame: &Resolving,
+        take: &[Take],
     ) -> Result<(), String> {
-        execute_delayed_trigger(
-            self,
-            frame,
-            capture_from,
-            capture_event_object,
-            capture_target,
-        )
+        create_delayed_trigger(self, frame, take)
     }
 
     #[inline]
@@ -713,19 +663,6 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         resolution_trigger_created_token(self, source, origin, recipe)
     }
-
-    #[inline]
-    pub(super) fn resolution_capture(&self, frame: &Resolving) -> Result<&[ObjectId], String> {
-        resolution_capture(self, frame)
-    }
-
-    #[inline]
-    pub(super) fn resolution_capture_members(
-        &self,
-        frame: &Resolving,
-    ) -> Result<Vec<ObjectId>, String> {
-        resolution_capture_members(self, frame)
-    }
 }
 
 fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
@@ -754,16 +691,14 @@ fn delayed_trigger_row(
     key: ResolutionTriggerKey,
 ) -> Result<DelayedTriggerRow<'_>, String> {
     let row = row_of(&txn.state.rules.resolution_triggers, key).ok_or("missing delayed trigger")?;
-    let Node::Delayed { event, .. } = txn.resolution_trigger_node(row)? else {
+    let Node::Delayed { event, take, .. } = txn.resolution_trigger_node(row)? else {
         return Err("expected a delayed trigger".into());
     };
     // A death-watched permanent (CR 400.7) is acted on as its next object,
     // which does not exist while the trigger waits; it shows none.
-    let members = match &row.capture {
-        Some(Capture::Watched { .. }) if event.watched_target().is_some() => vec![],
-        Some(capture) => capture_members(txn, capture),
-        None => vec![],
-    };
+    let watched = row.watched(event, take);
+    let members = row.taken.iter().flat_map(|taken| taken.live(txn));
+    let members = members.filter(|id| Some(*id) != watched).collect();
     Ok((row.controller, row.source(), event, row.turn, members))
 }
 
@@ -771,14 +706,6 @@ fn delayed_trigger_row(
 fn resolution_trigger_row(txn: &RulesTxn, key: ResolutionTriggerKey) -> Option<&ResolutionTrigger> {
     row_of(&txn.state.rules.resolution_triggers, key)
 }
-#[inline]
-fn captured_controller(txn: &RulesTxn, frame: &Resolving) -> Result<PlayerId, String> {
-    match capture_for(txn, frame)? {
-        Capture::Departed { facts } => Ok(facts.controller()),
-        _ => Err("captured controller without departed facts".into()),
-    }
-}
-
 fn resolution_trigger_root<'a>(
     txn: &'a RulesTxn,
     row: &'a ResolutionTrigger,
@@ -804,7 +731,6 @@ fn resolution_trigger_root<'a>(
         .ok_or("invalid resolution trigger creator cursor")?;
     Ok(node)
 }
-/// The creator program's instruction at `index`, whose result a capture holds.
 /// The definition holding the creator program: the grantor's face for a
 /// granted ability (CR 113.7a), otherwise the source's.
 fn creator_definition<'a>(
@@ -827,19 +753,6 @@ fn creator_program<'a>(
     row.creator_program
         .program(creator_definition(txn, row)?)
         .ok_or_else(|| "missing resolution trigger creator program".into())
-}
-fn resolution_trigger_producer<'a>(
-    txn: &'a RulesTxn,
-    row: &'a ResolutionTrigger,
-    index: u32,
-) -> Result<(&'a Instruction, &'a [TargetSpec]), String> {
-    let program = creator_program(txn, row)?;
-    program
-        .instructions
-        .get(index as usize)
-        .map(|instruction| (instruction, program.targets.as_slice()))
-        .filter(|_| index < row.cursor)
-        .ok_or_else(|| "missing resolution trigger capture producer".into())
 }
 fn resolution_trigger_node<'a>(
     txn: &'a RulesTxn,
@@ -879,7 +792,7 @@ fn resolution_trigger_program(
 fn register_resolution_trigger(
     txn: &mut RulesTxn,
     frame: &Resolving,
-    capture: Option<Capture>,
+    taken: Vec<Taken>,
 ) -> Result<ResolutionTriggerKey, String> {
     let key = ResolutionTriggerKey {
         creator: frame.stack_id,
@@ -915,7 +828,7 @@ fn register_resolution_trigger(
         turn: txn.state.rules.turn.number,
         begun: None,
         names: None,
-        capture,
+        taken,
         firing: None,
         retired: false,
     };
@@ -973,10 +886,7 @@ fn register_spell_departure(
         turn: txn.state.rules.turn.number,
         begun: None,
         names: None,
-        capture: Some(Capture::Moved {
-            target: source_facts.object,
-            actual: movement,
-        }),
+        taken: vec![Taken::became(0, &movement, controller)],
         origin: Origin::Card(Box::new(source_facts)),
         firing: None,
         retired: false,
@@ -1019,7 +929,7 @@ fn reveal_opening_hand_card(
         begun: None,
         names: None,
         origin: Origin::Card(Box::new(source_facts)),
-        capture: None,
+        taken: vec![],
         firing: None,
         retired: false,
     };
@@ -1052,269 +962,17 @@ fn start_named_turn_watches(txn: &mut RulesTxn) {
             .begun = Some(begun);
     }
 }
-/// CR 712.6a, 712.11a: a card shows its front outside the battlefield; it
-/// can enter with its back face up.
-fn same_card_successor(movement: &MoveOutcome) -> bool {
-    movement.successor.card == movement.previous.card
-        && (movement.successor.face.is_front() || movement.destination == Zone::Battlefield)
-        && movement.previous.incarnation.checked_add(1) == Some(movement.successor.incarnation)
-}
-
-/// CR 400.7j, 603.7c: only the initial move can provide the object.
-/// No object entered if that move was skipped or replaced.
-fn captured_entry(outcome: &InstructionOutcome) -> Result<Option<&MoveOutcome>, String> {
-    let outcome = match outcome {
-        InstructionOutcome::Kernel { outcomes } => {
-            let Some(first) = outcomes.first() else {
-                return Ok(None);
-            };
-            first
-        }
-        _ => outcome,
-    };
-    let mut moves = outcome.moves();
-    let Some(movement) = moves.next() else {
-        return Ok(None);
-    };
-    if moves.next().is_some() {
-        return Err("multiple moves for a single battlefield entry".into());
-    }
-    if movement.destination != Zone::Battlefield || movement.redirect.is_some() {
-        return Ok(None);
-    }
-    if !same_card_successor(movement) {
-        return Err("invalid battlefield-entry movement outcome".into());
-    }
-    Ok(Some(movement))
-}
-fn execute_delayed_trigger(
+fn create_delayed_trigger(
     txn: &mut RulesTxn,
-    frame: Resolving,
-    capture_from: Option<u32>,
-    capture_event_object: Option<EventObjectRole>,
-    capture_target: Option<u32>,
+    frame: &Resolving,
+    take: &[Take],
 ) -> Result<(), String> {
-    if let Some(slot) = capture_target {
-        // CR 608.2b, 603.7c: registration uses the legal announced
-        // identity even when a replacement prevented the preceding damage.
-        if let Some(&watched) = txn.legal_kernel_object_targets(&frame, &[slot])?.first()
-            && txn.is_battlefield_object(watched)
-        {
-            txn.register_resolution_trigger(&frame, Some(Capture::Watched { watched }))?;
-        } else if frame.legal_targets.get(slot as usize) == Some(&true)
-            && let Some(facts) = frame.target_facts.get(slot as usize).cloned().flatten()
-        {
-            // CR 603.7c, 608.2h: a stack target, read later only as the
-            // controller it last had. Accepted gap: a spell whose control
-            // changes after registration keeps the controller captured here.
-            let facts = Box::new(facts);
-            txn.register_resolution_trigger(&frame, Some(Capture::Departed { facts }))?;
-        }
-    } else if let Some(role) = capture_event_object {
-        let event_objects = txn
-            .entry(frame.stack_id)?
-            .kind
-            .event_binding()?
-            .captured_objects_at_match(role);
-        if event_objects.is_empty() {
-            return Err("missing delayed capture event object".into());
-        }
-        txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_objects }))?;
-    } else if let Some(producer) = capture_from {
-        let outcome = frame
-            .outcomes
-            .get(producer as usize)
-            .ok_or("missing delayed capture outcome")?;
-        let entry = txn.entry(frame.stack_id)?;
-        let program = txn.program_for(entry)?;
-        let instruction = program
-            .instructions
-            .get(producer as usize)
-            .ok_or("missing delayed capture instruction")?;
-        let capture = if let Some((path, recipe)) = instruction.controller_creation() {
-            // CR 111.1, 603.7c: capture every actual creation, even tokens
-            // already gone. Later steps in the group may install effects.
-            let outcomes = match outcome {
-                InstructionOutcome::Kernel { outcomes } => outcomes.as_slice(),
-                _ => std::slice::from_ref(outcome),
-            };
-            let mut created = Vec::new();
-            for outcome in outcomes {
-                if let InstructionOutcome::Effect {
-                    actual: Some(actual),
-                } = outcome
-                    && let Some(creation) = created_by(actual)
-                {
-                    if creation.controller != entry.controller {
-                        return Err("invalid delayed capture controller".into());
-                    }
-                    created.extend_from_slice(&creation.objects);
-                }
-            }
-            let origin = TokenOrigin {
-                stack_id: frame.stack_id,
-                key: entry.program_key()?,
-                instruction: producer,
-                path: path.to_vec(),
-            };
-            if !created_members_match(
-                txn,
-                &origin,
-                entry.source_id()?,
-                entry.controller,
-                recipe,
-                &created,
-            ) {
-                return Err("invalid delayed capture creation".into());
-            }
-            (path.is_empty() || !created.is_empty()).then_some(Capture::Created { created })
-        } else if instruction.battlefield_exile_set(&program.targets) {
-            // CR 400.7j, 603.7c, 608.2f: every actual battlefield-to-exile
-            // successor of the producer, none, one or many, matching its
-            // committed exile receipts.
-            let mut exiled = Vec::new();
-            exiled_members(outcome, &mut exiled);
-            let mut recorded = recorded_exile(
-                txn,
-                frame.stack_id,
-                producer,
-                entry.source_id()?,
-                instruction.source_block(),
-                txn.state.rules.turn.number,
-                txn.state.rules.next_batch_id,
-            )?;
-            let mut sorted = exiled.clone();
-            sorted.sort();
-            recorded.sort();
-            if sorted != recorded {
-                return Err("delayed capture differs from committed exile".into());
-            }
-            Some(Capture::Exiled { exiled })
-        } else {
-            captured_entry(outcome)?.map(|actual| Capture::Moved {
-                target: actual.previous,
-                actual: actual.clone(),
-            })
-        };
-        if capture.is_some() {
-            txn.register_resolution_trigger(&frame, capture)?;
-        }
-    } else {
-        txn.register_resolution_trigger(&frame, None)?;
-    }
-    txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-}
-
-/// CR 400.7j, 614.6: each successor a battlefield departure left in
-/// exile, wherever the outcome tree records it.
-fn exiled_members(outcome: &InstructionOutcome, out: &mut Vec<ObjectId>) {
-    let mut push = |movement: &MoveOutcome| {
-        if movement.from == Zone::Battlefield && movement.destination == Zone::Exile {
-            out.extend(movement.landed());
-        }
-    };
-    match outcome {
-        InstructionOutcome::Moved { movement } => push(movement),
-        InstructionOutcome::SetMoved { movements } => movements.iter().for_each(push),
-        InstructionOutcome::Kernel { outcomes } => {
-            for outcome in outcomes {
-                exiled_members(outcome, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// CR 400.7j, 603.7c: authenticate membership by the producer's committed
-/// departures, including an empty result, without depending on trace output.
-fn recorded_exile(
-    txn: &RulesTxn,
-    creator: StackId,
-    producer: u32,
-    source: ObjectId,
-    block: u32,
-    turn: u64,
-    before_batch: u64,
-) -> Result<Vec<ObjectId>, String> {
-    let mut found = Vec::new();
-    for record in txn.state.rules.history.records.iter().rev() {
-        if record.turn < turn {
-            break;
-        }
-        let HistoryFact::Moved {
-            exiling_instruction: Some(receipt),
-            ..
-        } = &record.fact
-        else {
-            continue;
-        };
-        if receipt.stack_id != creator || receipt.cursor != producer {
-            continue;
-        }
-        if receipt.source != source
-            || receipt.source_block != block
-            || record.turn != turn
-            || !matches!(&record.id, HistoryId::Actual(id) if id.occurrence.batch < before_batch)
-        {
-            return Err("invalid committed exile origin".into());
-        }
-        found.extend_from_slice(&receipt.successors);
-    }
-    Ok(found)
-}
-
-/// CR 400.7j, 603.7c: every captured member is a live exile incarnation,
-/// and the set is exactly the producer's committed exile receipts.
-fn validate_exile_capture(
-    txn: &RulesTxn,
-    creator: StackId,
-    row: &ResolutionTrigger,
-    index: u32,
-    source_block: u32,
-) -> Result<(), String> {
-    let Some(Capture::Exiled { exiled }) = &row.capture else {
-        return Err("resolution trigger lacks an exile capture".into());
-    };
-    for id in exiled {
-        if id.incarnation == 0
-            || !id.face.is_front()
-            || txn
-                .physical_definition(id.card)
-                .ok()
-                .and_then(|card| card.face(id.face))
-                .is_none()
-            || txn
-                .state
-                .rules
-                .objects
-                .get(&id.card)
-                .is_some_and(|current| {
-                    current.id.incarnation < id.incarnation
-                        || (current.id.incarnation == id.incarnation && current.zone != Zone::Exile)
-                })
-        {
-            return Err("resolution trigger exiled incarnation invariant".into());
-        }
-    }
-    // CR 603.7a-b: the next end step is in the creating turn or the next.
-    // A retired watch, or one whose end steps never began because an effect
-    // ended the turn, can outlive the ledger's two-turn horizon; the
-    // accepted-input replay still proves its original committed movement.
-    if row.turn >= txn.state.rules.turn.number.saturating_sub(1) {
-        let mut recorded = recorded_exile(
-            txn,
-            creator,
-            index,
-            row.card_source()?,
-            source_block,
-            row.turn,
-            row.first_batch,
-        )?;
-        let mut sorted = exiled.clone();
-        sorted.sort();
-        recorded.sort();
-        if sorted != recorded {
-            return Err("resolution trigger committed exile invariant".into());
+    let (entries, found) = taken::take_entries(txn, frame, take)?;
+    if found {
+        let key = txn.register_resolution_trigger(frame, entries)?;
+        if let Some(row) = txn.resolution_trigger_row(key) {
+            let trigger = txn.resolution_trigger_node(row)?;
+            taken::validate_taken(txn, key.creator, row, trigger)?;
         }
     }
     Ok(())
@@ -1336,7 +994,8 @@ fn collect_reflexive_payment(
     let paid = PaidResolutionCost::of(controller, occurrence)
         .filter(|paid| paid.pays(payment))
         .ok_or("reflexive trigger requires actual payment")?;
-    let key = txn.register_resolution_trigger(&frame, None)?;
+    let entries = taken::take_reflexive(txn, &frame)?;
+    let key = txn.register_resolution_trigger(&frame, entries)?;
     let witness = TriggerEventWitness::ResolutionPaid {
         player: controller,
         payment: paid,
@@ -1363,7 +1022,8 @@ fn collect_reflexive_performed(
     if !txn.is_live(txn.entry(frame.stack_id)?.controller) {
         return Ok(());
     }
-    let key = txn.register_resolution_trigger(&frame, None)?;
+    let entries = taken::take_reflexive(txn, &frame)?;
+    let key = txn.register_resolution_trigger(&frame, entries)?;
     // Day and night may have turned permanents since (CR 702.145c), so the
     // row names the batch after its event, not the next one.
     if let Some(row) = row_mut(&mut txn.rules_mut().resolution_triggers, key) {
@@ -1389,27 +1049,28 @@ fn collect_delayed_triggers(
     {
         return Ok(());
     }
-    let observes = |row: &ResolutionTrigger, watch: &DelayedEvent| match (event, witness) {
-        (TriggerOccurrenceId::Batch(id), _) => {
-            row.observes_step(watch, id, witness)
-                || row.observes_death(watch, id, witness, txn.state.rules.turn.number)
-        }
-        // CR 603.7a–b: cast collection runs synchronously at payment.
-        // A response cast before the creator resolves sees no such watch.
-        (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
-            id.cast == cast.stack_id
-                && row.turn == txn.state.rules.turn.number
-                && triggers::cast_spell_holds(
-                    txn,
-                    &watch.pattern,
-                    cast,
-                    row.controller.into(),
-                    true,
-                    &|_| None,
-                )
-        }
-        _ => false,
-    };
+    let observes =
+        |row: &ResolutionTrigger, watch: &DelayedEvent, take: &[Take]| match (event, witness) {
+            (TriggerOccurrenceId::Batch(id), _) => {
+                row.observes_step(watch, id, witness)
+                    || row.observes_death((watch, take), id, witness, txn.state.rules.turn.number)
+            }
+            // CR 603.7a–b: cast collection runs synchronously at payment.
+            // A response cast before the creator resolves sees no such watch.
+            (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+                id.cast == cast.stack_id
+                    && row.turn == txn.state.rules.turn.number
+                    && triggers::cast_spell_holds(
+                        txn,
+                        &watch.pattern,
+                        cast,
+                        row.controller.into(),
+                        true,
+                        &|_| None,
+                    )
+            }
+            _ => false,
+        };
     let mut ready = Vec::new();
     let unreserved = txn.remaining_stack_slots();
     let mut overflow = false;
@@ -1417,8 +1078,12 @@ fn collect_delayed_triggers(
         if row.retired || row.firing.is_some() || !txn.is_live(row.controller) {
             continue;
         }
-        if let Node::Delayed { event: pattern, .. } = txn.resolution_trigger_node(row)?
-            && observes(row, pattern)
+        if let Node::Delayed {
+            event: pattern,
+            take,
+            ..
+        } = txn.resolution_trigger_node(row)?
+            && observes(row, pattern, take)
         {
             if ready.len() == unreserved {
                 overflow = true;
@@ -1519,55 +1184,7 @@ fn resolution_trigger_created_token(
     }
     Ok(false)
 }
-/// CR 603.7c: membership survives the departure of any captured incarnation.
-fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [ObjectId], String> {
-    capture_for(txn, frame).map(Capture::members)
-}
-
-fn capture_for<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a Capture, String> {
-    let StackKind::Triggered { ability, .. } = txn.entry(frame.stack_id)?.kind else {
-        return Err("capture read outside a resolution-created ability".into());
-    };
-    ability
-        .followup()
-        .and_then(|key| txn.resolution_trigger_row(key))
-        .and_then(|row| row.capture.as_ref())
-        .ok_or_else(|| "missing resolution trigger capture".into())
-}
-
-fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
-    Ok(capture_members(txn, capture_for(txn, frame)?))
-}
-
-/// CR 400.7, 712.15, 702.26b, 603.7c: changing zones makes a new object;
-/// transforming keeps the incarnation. The captured objects still where the
-/// trigger expects them, as their current face, for resolving and for the
-/// waiting row alike.
-fn capture_members(txn: &RulesTxn, capture: &Capture) -> Vec<ObjectId> {
-    capture
-        .members()
-        .iter()
-        .filter_map(|member| {
-            let current = txn.state.rules.objects.get(&member.card)?;
-            let present = match capture {
-                Capture::Exiled { .. } => current.zone == Zone::Exile,
-                // CR 400.7, 702.88a: the card a rebound static exiled.
-                Capture::Moved { actual, .. } if actual.destination == Zone::Exile => {
-                    current.zone == Zone::Exile
-                }
-                // CR 400.7e, 603.7c: the captured successor card, still the
-                // graveyard incarnation the trigger saw.
-                Capture::EventObject { .. } if matches!(current.zone, Zone::Graveyard { .. }) => {
-                    true
-                }
-                _ => current.present_on_battlefield(),
-            };
-            (current.id.incarnation == member.incarnation && present).then_some(current.id)
-        })
-        .collect()
-}
-
-/// CR 111.1, 603.7c, 614.16: a member result and Capture::Created
+/// CR 111.1, 603.7c, 614.16: a member result and a taken entry
 /// both use the objects of the actual creation after replacements.
 pub(super) fn created_by(actual: &EventFacts) -> Option<&TokenCreation> {
     actual
@@ -1741,62 +1358,6 @@ pub(super) fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> boo
             .is_none_or(|current| object.incarnation <= current.id.incarnation)
 }
 
-fn validate_event_capture(
-    txn: &RulesTxn,
-    creator: StackId,
-    row: &ResolutionTrigger,
-    role: EventObjectRole,
-) -> Result<(), String> {
-    let Some(Capture::EventObject { event_objects }) = &row.capture else {
-        return Err("delayed trigger is missing its event object capture".into());
-    };
-    // The creator's binding is available on the stack or while detached.
-    // After its release, accepted-input replay proves the registration.
-    if matches!(&row.origin,Origin::Emblem(invocation) if invocation.event_binding()?.captured_objects_at_match(role) != *event_objects)
-        || event_objects.is_empty()
-        || event_objects.iter().any(|object| {
-            !txn.state.rules.cards.contains_key(&object.card)
-                || !valid_capture_incarnation(txn, *object)
-        })
-        || txn.entry(creator).is_ok_and(|entry| {
-            entry
-                .kind
-                .event_binding()
-                .ok()
-                .map(|binding| binding.captured_objects_at_match(role))
-                .as_ref()
-                != Some(event_objects)
-        })
-    {
-        return Err("delayed event object capture invariant".into());
-    }
-    Ok(())
-}
-
-/// CR 603.7c: a captured target is the bound target while the creator is
-/// on the stack.
-fn validate_target_capture(
-    txn: &RulesTxn,
-    creator: StackId,
-    row: &ResolutionTrigger,
-    slot: u32,
-) -> Result<(), String> {
-    let watched = match &row.capture {
-        Some(Capture::Watched { watched }) => *watched,
-        // Checked against the creator's frame while it resolves.
-        Some(Capture::Departed { .. }) => return Ok(()),
-        _ => return Err("delayed target capture is missing".into()),
-    };
-    if !valid_capture_incarnation(txn, watched)
-        || txn
-            .entry(creator)
-            .is_ok_and(|entry| txn.bound_object_target(entry, slot as usize) != Some(&watched))
-    {
-        return Err("delayed target capture invariant".into());
-    }
-    Ok(())
-}
-
 /// CR 603.7a–b, 707.10: replay proves the first matching cast after
 /// registration. Its announcement receipt lasts only while in flight.
 fn validate_cast_watch(
@@ -1804,9 +1365,6 @@ fn validate_cast_watch(
     row: &ResolutionTrigger,
     event: &DelayedEvent,
 ) -> Result<(), String> {
-    if row.capture.is_some() {
-        return Err("delayed cast cannot capture an object".into());
-    }
     let Some(firing) = &row.firing else {
         return Ok(());
     };
@@ -1856,26 +1414,15 @@ fn validate_cast_watch(
 
 fn validate_death_watch(
     txn: &RulesTxn,
-    creator: StackId,
     row: &ResolutionTrigger,
-    event: &DelayedEvent,
-    slot: u32,
+    (event, take): (&DelayedEvent, &[Take]),
 ) -> Result<(), String> {
-    let Some(Capture::Watched { watched }) = row.capture else {
-        return Err("delayed watch is missing its target capture".into());
-    };
+    let watched = (row.watched(event, take)).ok_or("delayed watch is missing its target")?;
     let rules = &txn.state.rules;
     let card = rules
         .cards
         .get(&watched.card)
         .ok_or("delayed watch target has no card identity")?;
-    if !valid_capture_incarnation(txn, watched)
-        || txn
-            .entry(creator)
-            .is_ok_and(|entry| txn.bound_object_target(entry, slot as usize) != Some(&watched))
-    {
-        return Err("delayed watch target capture invariant".into());
-    }
     if let Some(firing) = &row.firing {
         let (
             TriggerOccurrenceId::Batch(occurrence),
@@ -1887,7 +1434,7 @@ fn validate_death_watch(
         // CR 400.7, 603.7c: the old and new identities belong to the same
         // committed departure. Accepted-input replay also proves the lookback facts.
         if occurrence.batch >= rules.next_batch_id
-            || !row.observes_death(event, occurrence, &firing.witness, row.turn)
+            || !row.observes_death((event, take), occurrence, &firing.witness, row.turn)
             || change.successor.card != watched.card
             || watched.incarnation.checked_add(1) != Some(change.successor.incarnation)
             || change.destination != (Zone::Graveyard { owner: card.owner })
@@ -1901,34 +1448,6 @@ fn validate_death_watch(
                 }))
         {
             return Err("delayed death occurrence evidence invariant".into());
-        }
-    }
-    Ok(())
-}
-
-fn validate_departed_captures(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
-    let Some(rows) = txn.state.rules.resolution_triggers.get(&frame.stack_id) else {
-        return Ok(());
-    };
-    for row in rows {
-        let Some(Capture::Departed { facts }) = &row.capture else {
-            continue;
-        };
-        let Node::Delayed {
-            capture_target: Some(slot),
-            ..
-        } = txn.resolution_trigger_node(row)?
-        else {
-            return Err("departed capture without a captured target".into());
-        };
-        if frame.legal_targets.get(*slot as usize) != Some(&true)
-            || frame
-                .target_facts
-                .get(*slot as usize)
-                .and_then(Option::as_ref)
-                != Some(&**facts)
-        {
-            return Err("departed target capture invariant".into());
         }
     }
     Ok(())
@@ -1967,11 +1486,6 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("resolution trigger time or retirement invariant".into());
         }
-        let from_completion = matches!(
-            row.creator_program,
-            CreatorProgram::PermanentCompletion | CreatorProgram::SpellStatic
-        );
-
         if let Origin::Card(facts) = &row.origin {
             let source = facts.object;
             if row.emblem().is_some()
@@ -2014,7 +1528,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     })
                     || facts.owner != row.controller
                     || row.cursor != 0
-                    || row.capture.is_some()
+                    || !row.taken.is_empty()
                     || txn.entry(creator).is_ok())
             {
                 return Err("resolution trigger opening-hand invariant".into());
@@ -2046,129 +1560,16 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("duplicate or invalid resolution trigger firing".into());
         }
-        match txn.resolution_trigger_node(row)? {
+        let node = txn.resolution_trigger_node(row)?;
+        taken::validate_taken(txn, creator, row, node)?;
+        match node {
             Node::Delayed { event, .. } if matches!(event.pattern, EventPattern::Cast { .. }) => {
                 validate_cast_watch(txn, row, event)?;
             }
-            Node::Delayed {
-                event,
-                capture_from: None,
-                capture_event_object: None,
-                capture_target,
-                ..
-            } if let Some(slot) = event.watched_target() => {
-                if *capture_target != Some(slot) {
-                    return Err("delayed watch target capture invariant".into());
-                }
-                validate_death_watch(txn, creator, row, event, slot)?;
+            Node::Delayed { event, take, .. } if event.watched_target().is_some() => {
+                validate_death_watch(txn, row, (event, take))?;
             }
-            Node::Delayed {
-                capture_from: None,
-                capture_event_object: None,
-                capture_target: Some(slot),
-                ..
-            } => validate_target_capture(txn, creator, row, *slot)?,
-            Node::Delayed {
-                event,
-                capture_from,
-                capture_event_object,
-                ..
-            } => {
-                // CR 111.1, 603.7c: the instruction whose result was captured.
-                let producer = capture_from
-                    .map(|index| txn.resolution_trigger_producer(row, index))
-                    .transpose()?;
-                if let Some(role) = capture_event_object {
-                    validate_event_capture(txn, creator, row, *role)?;
-                } else if let Some((index, (instruction, targets))) = capture_from.zip(producer)
-                    && instruction.battlefield_exile_set(targets)
-                {
-                    validate_exile_capture(txn, creator, row, index, instruction.source_block())?;
-                } else if matches!(
-                    row.capture,
-                    Some(
-                        Capture::Exiled { .. }
-                            | Capture::Watched { .. }
-                            | Capture::EventObject { .. }
-                    )
-                ) {
-                    return Err("resolution trigger has no capture producer".into());
-                } else if let Some(Capture::Created { created }) = &row.capture {
-                    let source = row.card_source()?;
-                    // CR 603.7e: tokens carry the key of their creator's
-                    // source.
-                    let key = row.source_key()?;
-                    let holds = capture_from
-                        .zip(
-                            producer.and_then(|(instruction, _)| instruction.controller_creation()),
-                        )
-                        .is_some_and(|(instruction, (path, recipe))| {
-                            created_members_match(
-                                txn,
-                                &TokenOrigin {
-                                    stack_id: creator,
-                                    key,
-                                    instruction,
-                                    path: path.to_vec(),
-                                },
-                                source,
-                                row.controller,
-                                recipe,
-                                created,
-                            )
-                        });
-                    if !holds {
-                        return Err("resolution trigger created capture invariant".into());
-                    }
-                } else if let Some(Capture::Moved {
-                    target,
-                    actual: movement,
-                }) = &row.capture
-                {
-                    let capture_target = *target;
-                    let landed = if row.creator_program == CreatorProgram::SpellStatic {
-                        Zone::Exile
-                    } else {
-                        Zone::Battlefield
-                    };
-                    let bound = if from_completion {
-                        movement.from == Zone::Stack && capture_target == row.card_source()?
-                    } else {
-                        movement.redirect.is_none()
-                            && match producer {
-                                Some((i, _)) => Instruction::captures_battlefield_move(
-                                    std::slice::from_ref(i),
-                                    i.source_block(),
-                                ),
-                                None => false,
-                            }
-                    };
-                    if !bound
-                        || movement.previous != capture_target
-                        || movement.destination != landed
-                        || !same_card_successor(movement)
-                        || txn
-                            .physical_definition(capture_target.card)
-                            .ok()
-                            .is_none_or(|card| {
-                                card.face(capture_target.face).is_none()
-                                    || card.face(movement.successor.face).is_none()
-                            })
-                        || txn.current(movement.previous).is_ok()
-                        || rules
-                            .objects
-                            .get(&capture_target.card)
-                            .is_some_and(|object| {
-                                object.id.incarnation < movement.successor.incarnation
-                                    || (object.id.incarnation == movement.successor.incarnation
-                                        && object.zone != landed)
-                            })
-                    {
-                        return Err("resolution trigger captured incarnation invariant".into());
-                    }
-                } else if from_completion || capture_from.is_some() {
-                    return Err("resolution trigger lacks captured movement".into());
-                }
+            Node::Delayed { event, .. } => {
                 if row.names.is_some() != (event.turn == Some(NamedTurn::That))
                     || row.names.is_some_and(|id| id.0 >= rules.turn_order.next_id)
                 {
@@ -2208,8 +1609,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .resolution_trigger_root(row)?
                     .reflexive_payment()
                     .ok_or("reflexive trigger without its payment")?;
-                if row.capture.is_some()
-                    || !matches!(&row.firing,
+                if !matches!(&row.firing,
                         Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid }, .. })
                         if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
                             && *player == row.controller && paid.pays(payment))
@@ -2218,7 +1618,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 }
             }
             Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::Performed { step },
+                when: mtg_contracts::kir::ReflexiveWhen::Did { of },
                 ..
             } => {
                 let Some(Firing {
@@ -2230,29 +1630,20 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     return Err("reflexive trigger is missing performed evidence".into());
                 };
                 use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
-                let Node::Seq(nodes) = txn.resolution_trigger_root(row)? else {
-                    return Err("reflexive trigger without its sequence".into());
-                };
                 // CR 603.12: the producer is the step just before the
                 // trigger, so its last batch is the one just before the
                 // trigger's registration.
-                let adjacent = nodes.get(*step as usize + 1).is_some_and(|node| {
-                    matches!(node, Node::Reflexive {
-                        when: mtg_contracts::kir::ReflexiveWhen::Performed { step: read },
-                        ..
-                    } if read == step)
-                });
-                let verb = nodes
-                    .get(*step as usize)
-                    .filter(|_| adjacent)
+                let program = creator_program(txn, row)?;
+                let verb = (of.kept_id())
+                    .and_then(|id| super::kir::NamedStep::find(program, row.cursor, id))
                     .ok_or("reflexive trigger without its producer")
-                    .and_then(|node| {
-                        mtg_contracts::kir::performed_producer(node)
+                    .and_then(|step| {
+                        mtg_contracts::kir::performed_producer(step.node)
                             .map_err(|rejection| rejection.detail())
                     })?;
-                if row.capture.is_some()
-                    || event.batch.checked_add(1) != Some(row.first_batch)
-                    || movement.is_some() != matches!(verb, Verb::Move { .. })
+                let reached = mtg_contracts::kir::performed_movement(verb);
+                if event.batch.checked_add(1) != Some(row.first_batch)
+                    || movement.is_some() != reached.is_some()
                 {
                     return Err("reflexive trigger performed evidence invariant".into());
                 }
@@ -2263,13 +1654,13 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 };
                 let Verb::Move {
                     what: SetExpr::One { object },
-                    to,
+                    ..
                 } = verb
                 else {
                     return Err("reflexive movement without its producer".into());
                 };
-                let expected = RulesTxn::result_zone(
-                    kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+                let expected = super::kir::result_zone(
+                    &reached.ok_or("reflexive movement without a result zone")?,
                 )?;
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,

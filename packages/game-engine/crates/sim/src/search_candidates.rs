@@ -216,21 +216,18 @@ pub fn beneficial(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|instruction| match instruction {
+        .any(|instruction| match instruction.verb() {
             kernel!(GainLife {
                 player: target_player!(_),
                 ..
             }) => true,
-            instruction
-                if let Some((
-                    target_object!(_),
-                    mtg_contracts::kir::Change::PowerToughness {
-                        power: fixed!(power),
-                        toughness: fixed!(toughness),
-                    },
-                )) = instruction
-                    .verb()
-                    .and_then(mtg_contracts::kir::Verb::temporary_modification) =>
+            verb if let Some((
+                target_object!(_),
+                mtg_contracts::kir::Change::PowerToughness {
+                    power: fixed!(power),
+                    toughness: fixed!(toughness),
+                },
+            )) = verb.and_then(mtg_contracts::kir::Verb::temporary_modification) =>
             {
                 power > &Quantity::zero() || toughness > &Quantity::zero()
             }

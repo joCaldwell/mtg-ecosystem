@@ -47,7 +47,7 @@ enum SelectivePlayers<'a> {
 /// CR 120.2: the damage clauses of a damage instruction, each with its
 /// own amount.
 fn damage_hits(instruction: &I) -> &[kir::DamageHit] {
-    match instruction {
+    match instruction.verb() {
         kernel!(Damage { hits, .. }) => hits,
         _ => &[],
     }
@@ -187,7 +187,7 @@ fn announced_x(instruction: &I) -> bool {
         .iter()
         .any(|hit| matches!(hit.amount, announced_x!()))
         || matches!(
-            instruction,
+            instruction.verb(),
             kernel!(Draw {
                 player: kir::PlayerExpr::Is { .. },
                 amount: announced_x!()
@@ -223,7 +223,7 @@ fn entity_matches(visible: &VisibleEntityTarget, target: &PlayerTargetEntity) ->
 /// Those are the same kernel verb now, so the exclusion is stated here; pod
 /// decisions stay exactly what they were. Widen it as a policy change.
 fn scored_wipe(i: &I) -> Option<&SetExpr> {
-    match i {
+    match i.verb() {
         kernel!(Destroy {
             what: what @ SetExpr::Matching { zone, filter },
             regeneration_forbidden: false,
@@ -252,12 +252,12 @@ fn scored_wipe(i: &I) -> Option<&SetExpr> {
 }
 /// The slot of one announced target the instruction destroys or exiles.
 fn removal_target(i: &I) -> Option<u32> {
-    match i {
+    match i.verb() {
         kernel!(Move {
             what: target_object!(slot),
             to: kir::Destination::Exile { .. }
         }) => Some(*slot),
-        i => i.target_destroy().map(|(slot, ..)| slot),
+        _ => i.target_destroy().map(|(slot, ..)| slot),
     }
 }
 fn reactive_program(p: &SpellProgram) -> bool {
@@ -307,7 +307,7 @@ fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {
         })
         && !p.instructions.is_empty()
         && p.instructions.iter().all(|i| {
-            matches!(i, kernel!(Destroy { what: target_object!(target_slot), regeneration_forbidden: _ })
+            matches!(i.verb(), kernel!(Destroy { what: target_object!(target_slot), regeneration_forbidden: _ })
                 if p.targets.iter().any(|t| t.slot == *target_slot))
         })
 }
@@ -324,9 +324,7 @@ fn defensive_untap_spell(d: &Definition, p: &SpellProgram) -> bool {
         && !has_required_cost(d)
         && matches!(
             p.instructions.as_slice(),
-            [kernel!(Untap {
-                what: target_object!(0)
-            })]
+            [i] if matches!(i.verb(), kernel!(Untap { what: target_object!(0) }))
         )
         && p.targets.len() == 1
         && p.targets[0].domain == TargetDomain::BattlefieldPermanent
@@ -347,9 +345,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && p.resolution == SpellResolution::Instructions
         && matches!(
             p.instructions.as_slice(),
-            [kernel!(Untap {
-                what: target_object!(0)
-            })]
+            [i] if matches!(i.verb(), kernel!(Untap { what: target_object!(0) }))
         )
         && matches!(p.targets.as_slice(), [t] if t.slot == 0
             && !t.selection_id.is_empty() && t.chooser == Chooser::Controller
@@ -373,7 +369,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
 fn contains_untap(p: &SpellProgram) -> bool {
     p.instructions.iter().any(|i| {
         matches!(
-            i,
+            i.verb(),
             kernel!(Untap {
                 what: target_object!(_)
             })
@@ -388,9 +384,7 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
         && p.targets[0].domain == TargetDomain::BattlefieldPermanent
         && matches!(
             p.instructions.as_slice(),
-            [kernel!(Tap {
-                what: target_object!(0)
-            })]
+            [i] if matches!(i.verb(), kernel!(Tap { what: target_object!(0) }))
         )
         && d.activated.iter().any(|a| {
             &a.program == p
@@ -510,7 +504,7 @@ impl Strategy<'_> {
                 // An emblem's public label does not identify a card program.
                 VisibleTriggerAbility::Gained { .. }
                 | VisibleTriggerAbility::Emblem { .. }
-                | VisibleTriggerAbility::Followup {}
+                | VisibleTriggerAbility::Followup { .. }
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
         } else if let Some(a) = &s.ability {
@@ -655,7 +649,7 @@ impl Strategy<'_> {
         if d.becomes_aura() {
             return !self.harmful_attachment(d);
         }
-        p.instructions.iter().any(|i| match i {
+        p.instructions.iter().any(|i| match i.verb() {
             // CR 122.1a: a -1/-1 counter shrinks its recipient.
             kernel!(PutCounters { parts }) => parts.iter().any(|part| {
                 matches!(part.on, target_object!(target_slot) if target_slot == slot)
@@ -673,13 +667,13 @@ impl Strategy<'_> {
             }) => object.named().iter().any(
                 |(what, _)| matches!(what, kir::Ref::Target { slot: target } if *target == slot),
             ),
-            i if let Some((
+            verb if let Some((
                 target_object!(target_slot),
                 kir::Change::PowerToughness {
                     power: fixed!(power),
                     toughness: fixed!(toughness),
                 },
-            )) = i.verb().and_then(kir::Verb::temporary_modification) =>
+            )) = verb.and_then(kir::Verb::temporary_modification) =>
             {
                 *target_slot == slot && !power.is_negative() && !toughness.is_negative()
             }
@@ -750,7 +744,7 @@ impl Strategy<'_> {
     ) -> Option<ObjectHandle> {
         if p.instructions.iter().any(|i| {
             matches!(
-                i,
+                i.verb(),
                 kernel!(Untap {
                     what: target_object!(_)
                 })
@@ -1364,17 +1358,17 @@ impl Strategy<'_> {
         let mut lost = BTreeSet::new();
         let mut wins = false;
         for i in &p.instructions {
-            let (sets, damage): (Vec<SetExpr>, _) = match i {
-                i if scored_wipe(i).is_some() => {
+            let (sets, damage): (Vec<SetExpr>, _) = match i.verb() {
+                _ if scored_wipe(i).is_some() => {
                     (scored_wipe(i).into_iter().cloned().collect(), None)
                 }
-                i if set_shrink(i).is_some() => {
+                _ if set_shrink(i).is_some() => {
                     let (what, toughness) = set_shrink(i).unwrap();
                     let mut q = Quantity::zero();
                     q.subtract(toughness);
                     (vec![what.clone()], Some(q))
                 }
-                i if let Some(set_damage) = set_damage(i) => {
+                _ if let Some(set_damage) = set_damage(i) => {
                     let damage = self.wipe_amount(v, set_damage.amount, x)?;
                     let takes_damage =
                         |player| set_damage_hits_player(v, &set_damage, v.viewer, None, player);
@@ -1730,7 +1724,7 @@ impl Strategy<'_> {
                 .unwrap_or_else(|| {
                     let caps_draw = p.instructions.iter().any(|instruction| {
                         matches!(
-                            instruction,
+                            instruction.verb(),
                             kernel!(Draw {
                                 player: kir::PlayerExpr::Is { .. },
                                 amount: announced_x!()
@@ -1771,7 +1765,7 @@ impl Strategy<'_> {
     ) -> bool {
         if p.instructions.iter().any(|i| {
             matches!(
-                i,
+                i.verb(),
                 kernel!(Untap {
                     what: target_object!(_)
                 })
@@ -2463,7 +2457,7 @@ impl Strategy<'_> {
                 && (self.library_count(v) < 2
                     || !a.program.instructions.iter().any(|i| {
                         matches!(
-                            i,
+                            i.verb(),
                             kernel!(Draw {
                                 player: kir::PlayerExpr::Is { .. },
                                 amount: fixed!(_)

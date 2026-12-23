@@ -48,12 +48,13 @@ fn myriad(block: u32) -> TriggeredAbility {
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions = vec![
-        kernel(choose, block),
+        kernel(choose.keep(0), block),
         delayed_created(
             block,
             BeginningStep::EndOfCombat,
+            0,
             Verb::Move {
-                what: SetExpr::Captured {},
+                what: SetExpr::kept(0),
                 to: Destination::exile(),
             },
         ),
@@ -290,6 +291,7 @@ pub(super) fn lower_combat_trigger(
                 Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
                     count: Some(kir::Amount::fixed(i64::from(n))),
+                    up_to: false,
                     what: SetExpr::battlefield(Pred::default()),
                 }),
                 block,

@@ -169,7 +169,7 @@ impl Walk<'_, '_> {
                 };
                 if !self.scan
                     && !steps.iter().all(|step| {
-                        matches!(step, Node::Do(Verb::CreateTokens { .. }))
+                        matches!(step.verb(), Some(Verb::CreateTokens { .. }))
                             || super::super::optional_feasible(step)
                     })
                 {
@@ -343,7 +343,7 @@ impl Walk<'_, '_> {
                     return kind("color choice needs one to five colors");
                 }
                 if matches!(value, ValueDomain::CounterKind)
-                    && !matches!(body.as_ref(),Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
+                    && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
                 {
                     return unaudited("counter kind needs one transfer");
                 }
@@ -426,9 +426,7 @@ impl Walk<'_, '_> {
                     self.control_player(chooser, true)?;
                 }
                 // CR 608.2c: an earlier step's live result is read as the
-                // choice is offered (core `live_result`); a spell's own
-                // steps have no source permanent to act for. CR 701.17c: a
-                // mill's public cards need none, in a spell too.
+                // choice is offered (core `live_result`).
                 if let SetExpr::DamageSources { filter } = from {
                     // CR 609.7a: "a source of your choice".
                     self.pred(filter)?;
@@ -439,23 +437,9 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("damage source choice");
                     }
-                } else if let SetExpr::LiveResult { step, zone, .. } = from {
+                } else if let SetExpr::Past { .. } | SetExpr::LinkedExile { .. } = from {
                     self.set(from)?;
-                    // CR 701.17c: only the milling player picks among the
-                    // cards their mill moved.
-                    if !self.scan
-                        && *zone == ResultZone::MillDestination
-                        && self.steps[*step as usize]
-                            .as_ref()
-                            .and_then(|producer| producer.miller.as_ref())
-                            != Some(chooser)
-                    {
-                        return unaudited("mill result chooser");
-                    }
-                    if !self.scan
-                        && *zone != ResultZone::MillDestination
-                        && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
-                    {
+                    if !self.scan && !self.earlier_permanents(from) && !self.earlier_cards(from) {
                         return unaudited("live result choice");
                     }
                 } else if let SetExpr::Union { parts } = from {
@@ -531,6 +515,9 @@ impl Walk<'_, '_> {
                         RefKind::Pool
                     },
                 )?;
+                let shown = matches!(from, SetExpr::Revealed { var, .. }
+                    if self.shown_vars.contains(var));
+                self.pick(*var, maximum.as_fixed() == Some(&Quantity::from(1)), shown);
                 let permanents = matches!(
                     from,
                     SetExpr::Matching {
@@ -544,7 +531,7 @@ impl Walk<'_, '_> {
                     self.permanent_choices.push((*var, from.clone(), single));
                 }
                 // `audit_control_set` admits graveyard cards alone.
-                let graveyard = matches!(from, SetExpr::Targets { .. });
+                let graveyard = matches!(from, SetExpr::Targets { .. }) || self.earlier_cards(from);
                 if graveyard {
                     self.graveyard_pools.push(*var);
                 }
@@ -923,10 +910,8 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     ..
                 }
-                | SetExpr::LiveResult {
-                    zone: ResultZone::MillDestination,
-                    ..
-                }
+                | SetExpr::Past { .. }
+                | SetExpr::LinkedExile { .. }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
@@ -935,7 +920,8 @@ impl Walk<'_, '_> {
         if !matches!(
             from,
             SetExpr::Matching { .. }
-                | SetExpr::LiveResult { .. }
+                | SetExpr::Past { .. }
+                | SetExpr::LinkedExile { .. }
                 | SetExpr::Union { .. }
                 | SetExpr::DamageSources { .. }
                 | SetExpr::Targets { .. }
@@ -943,13 +929,8 @@ impl Walk<'_, '_> {
             return unaudited("choice needs a current public object set");
         }
         // CR 608.2d: choose one member, or as many as remain if none do.
-        if matches!(
-            from,
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
-                ..
-            } | SetExpr::DamageSources { .. }
-        ) && minimum == maximum
+        if matches!(from, SetExpr::DamageSources { .. })
+            && minimum == maximum
             && minimum.as_fixed() == Some(&Quantity::from(1))
         {
             return Ok(());

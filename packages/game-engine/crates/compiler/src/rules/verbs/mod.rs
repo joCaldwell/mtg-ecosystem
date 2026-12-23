@@ -52,6 +52,8 @@ pub(crate) mod look;
 mod manifest;
 mod mill;
 mod move_zone;
+mod named;
+pub(crate) use named::supply as step_supply;
 mod phasing;
 mod piles;
 mod play_card;
@@ -78,7 +80,7 @@ mod transform;
 mod vote;
 
 use amounts::{
-    board_for_each, contains_x, named_board_count, per_count, pilot_amount, pilot_amount_relative,
+    board_for_each, contains_x, named_board_count, pilot_amount, pilot_amount_relative,
     pilot_each_filter, pilot_x_binding, stable_rereads,
 };
 pub(crate) use choices::acted_operand;
@@ -125,11 +127,6 @@ pub(crate) struct StepCx<'a> {
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
-    pub result_from: Option<usize>,
-    pub captured_result: Option<u32>,
-    pub captured_event_object: Option<kir::EventObjectRole>,
-    /// CR 603.7c: the account slot of the creator's captured target.
-    pub captured_target: Option<i64>,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
     /// so its own move "from your graveyard" or "from your hand" lowers.
     pub own_zone_source: bool,
@@ -163,10 +160,6 @@ impl<'a> StepCx<'a> {
             source_block,
             x: None,
             x_consumed: false,
-            result_from: None,
-            captured_result: scope.captured_result,
-            captured_event_object: scope.captured_event_object,
-            captured_target: scope.captured_target,
             own_zone_source: scope.own_zone_source,
             vars,
             pick_player: None,
@@ -189,13 +182,18 @@ impl<'a> StepCx<'a> {
         Instruction::act(verb, self.source_block)
     }
 
-    /// `verb` right after `first`, whose results it reads as step 0.
-    pub(crate) fn after(&self, first: kir::Node, verb: Verb) -> Instruction {
-        Instruction::Kernel {
-            node: kir::Node::Seq(vec![first, kir::Node::Do(verb)]),
-            source_block: self.source_block,
-        }
+    /// The first name free in the program ([`crate::compose::names`]).
+    pub(crate) fn free_name(&self) -> u32 {
+        use crate::compose::names::nodes;
+        (self.vars.names).free(nodes(&self.program.instructions))
     }
+
+    /// The program instruction the name `id` was given to.
+    pub(crate) fn kept(&self, id: u32) -> Option<&Instruction> {
+        (self.program.instructions.iter())
+            .find(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+    }
+
     /// The bound X, marking it consumed. A caller uses it for every X of
     /// its step.
     pub(crate) fn bound_x(&mut self) -> Option<kir::Amount> {

@@ -151,9 +151,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
     };
     let unsupported_animation = a.programs().any(|program| {
         program.instructions.iter().any(|i| {
-            matches!(i, Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::Continuous(kir::Lasting { hold: kir::Fixed { what, .. }, changes })), ..
-        } if animates(changes) && !animates_vehicle(program, what))
+            matches!(i.verb(), crate::kernel!(Continuous(kir::Lasting { hold: kir::Fixed { what, .. }, changes })) if animates(changes) && !animates_vehicle(program, what))
         })
     });
     // The payment of a total-power cost is settled alone.
@@ -169,9 +167,8 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
                 || a.restriction.is_some()
                 || a.program.timing != SpellTiming::Instant
                 || !a.program.targets.is_empty()
-                || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::Continuous(kir::Lasting { hold: kir::Fixed { until: kir::Until::EndOfTurn, .. }, changes })), ..
-        }] if animates(changes) && !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. }))))
+                || !matches!(a.program.instructions.as_slice(), [i] if matches!(i.verb(), crate::kernel!(Continuous(kir::Lasting { hold: kir::Fixed { until: kir::Until::EndOfTurn, .. }, changes }))
+            if animates(changes) && !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. })))))
     {
         return cell("activated", "crew_shape");
     }

@@ -985,6 +985,13 @@ pub(super) fn pattern(
                 let active = match *phase.whose {
                     ast::TriggerVariant37Whose::PlayerRef(ref who) if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
                         player_match(who).ok_or_else(|| trigger_field(name, "whose"))?,
+                    // CR 303.4b: "the upkeep of enchanted creature's controller".
+                    ast::TriggerVariant37Whose::PlayerRef(ref who) if let Some(host) = host_of(who) => {
+                        attached_host(card, host)?;
+                        PlayerExpr::ControllerOf {
+                            object: kir::Ref::AttachedTo,
+                        }
+                    }
                     Whose(ast::TurnOwner::Your) => you(),
                     Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
                     Whose(ast::TurnOwner::EachOpponent) => {
@@ -1442,12 +1449,13 @@ pub(super) fn pattern(
             sacrifices(card, sacrificed, only(trigger, &["who", "what"]))
         }),
         T::Discards(discard) => tiers(None, Err(unbound()), &|| {
-            discard_event(
+            let event = discard_event(
                 false,
                 &discard.who,
                 discard.what.as_deref(),
-                trigger.first_unread_field(&["who", "what"]),
-            )
+                trigger.first_unread_field(&["who", "what", "grouping"]),
+            )?;
+            Ok(event.map(|event| group_if_needed(event, discard.grouping.is_some())))
         }),
         T::Cycle(cycle) => tiers(None, Err(unbound()), &|| {
             discard_event(
@@ -1776,6 +1784,17 @@ fn blocking_pair(
     Ok(Some((source, other)))
 }
 
+/// The host whose controller `who` is.
+pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> {
+    match who {
+        ast::PlayerRef::Controller(who) => match &*who.of {
+            ast::ObjectRef::Variant29(host) => Some(host),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The event actor or recipient (CR 109.5, 102.3, 303.4m).
 fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
@@ -2089,8 +2108,8 @@ pub(super) fn intervening(
     // source, including an event pronoun proved to name that source in every
     // alternative, or the permanent the event binds. Past tense can read the
     // accounted object's departure facts.
-    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
-        if previous {
+    let object = |_: &str, what: &ast::ObjectRef, read: condition::Read| {
+        if read == condition::Read::Was {
             return event_role(what)
                 .map(|role| kir::Ref::EventObject { role })
                 .ok_or_else(|| reject("is_filter:event_object"));
@@ -2117,7 +2136,7 @@ pub(super) fn intervening(
         if let ast::Condition::IsFilter(is) = clause
             && let Some(constraint) = condition::counter_comparison(is)
         {
-            let object = object(&format!("{path}/what"), &is.what, is.time.is_some())?;
+            let object = object(&format!("{path}/what"), &is.what, condition::Read::of(is))?;
             let (counter, cmp, value) =
                 crate::operands::lower_counter_comparison(constraint, "intervening_if")
                     .map_err(|_| reject("counter_comparison"))?;
@@ -2153,7 +2172,11 @@ pub(super) fn intervening(
                 _ => return Ok(None),
             };
             return Ok(Some(kir::Cond::Satisfies {
-                object: object(&format!("{path}/of/what"), &is.what, is.time.is_some())?,
+                object: object(
+                    &format!("{path}/of/what"),
+                    &is.what,
+                    condition::Read::of(is),
+                )?,
                 filter: kir::Pred(vec![atom]),
             }));
         }

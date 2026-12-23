@@ -71,6 +71,10 @@ pub struct Resolving {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub target_facts: Vec<Option<TargetFacts>>,
     pub outcomes: Vec<InstructionOutcome>,
+    /// CR 608.2c: what the named steps so far did, for the later words that
+    /// read them.
+    #[serde(default, skip_serializing_if = "kir::nothing_kept")]
+    pub(in crate::engine) kept: kir::KeptSteps,
 }
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

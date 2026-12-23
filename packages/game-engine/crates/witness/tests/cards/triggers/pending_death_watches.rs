@@ -162,7 +162,7 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     announce(&mut g, 0, 0, bears);
     exec(&mut g, "settle");
     assert_forged_watch_rejected(&g, |r| {
-        r["capture"]["watched"] = serde_json::to_value(grim).unwrap()
+        r["taken"][0]["result"]["objects"][0]["prior"] = serde_json::to_value(grim).unwrap()
     });
     announce(&mut g, 0, 1, bears);
     exec(&mut g, "settle");

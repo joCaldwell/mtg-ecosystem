@@ -47,33 +47,25 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control) fn validate_step_results(
-        &self,
-        root: &Task,
-    ) -> Result<(), String> {
-        validate_step_results(self, root)
+    pub(in crate::engine::kir::control) fn validate_step_results(&self) -> Result<(), String> {
+        validate_step_results(self)
     }
 
+    /// The first batch of the instruction being performed, and the step
+    /// that is active in it; an error between instructions.
     #[inline]
-    pub(super) fn validate_saved_step_results(
-        &self,
-        root: &Task,
-        results: &StepResults,
-        first_batch: u64,
-        events: &mut BTreeSet<(u64, Vec<u32>)>,
-        active: Option<&Task>,
-    ) -> Result<(), String> {
-        validate_saved_step_results(self, root, results, first_batch, events, active)
+    pub(super) fn current_work(&self) -> Result<(u64, Option<&Task>), String> {
+        current_work(self)
     }
 
     #[inline]
     pub(super) fn validate_result(
         &self,
         result: &StepResult,
-        first_batch: u64,
+        batches: &std::ops::Range<u64>,
         verb: EvaluatedVerb,
     ) -> Result<(), String> {
-        validate_result(self, result, first_batch, verb)
+        validate_result(self, result, batches, verb)
     }
 }
 
@@ -230,7 +222,10 @@ fn validate_sequence(
                 != Some(total))
         || attempts != Quantity::from(result.events.len() as i64)
         || (last.is_none() != (attempts == Quantity::zero() && *at == 0))
-        || result.amount.as_ref() != Some(&Quantity::from(result.objects.len() as i64))
+        || result.amount.as_ref().is_none_or(|amount| {
+            *amount < Quantity::from(result.objects.len() as i64)
+                || *amount > cards_drawn(txn, result)
+        })
     {
         return Err("invalid draw sequence progress".into());
     }
@@ -266,12 +261,8 @@ fn validate_sequence(
             return Err("invalid draw sequence recipient".into());
         }
     }
-    let (completed, first_batch) = txn.step_collector()?;
-    let last_completed = completed
-        .0
-        .values()
-        .filter_map(|prior| prior.events.last().map(|event| event.batch))
-        .max();
+    let (first_batch, _) = txn.current_work()?;
+    let last_completed = txn.kernel_root()?.last_kept_batch();
     if result.events.iter().any(|event| !event.path.is_empty())
         || result
             .events
@@ -281,7 +272,8 @@ fn validate_sequence(
     {
         return Err("draw sequence events overlap completed work".into());
     }
-    txn.validate_result(result, first_batch, EvaluatedVerb::Draw)
+    let batches = first_batch..txn.state.rules.next_batch_id;
+    txn.validate_result(result, &batches, EvaluatedVerb::Draw)
 }
 
 fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
@@ -399,7 +391,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     if let Some((var, players)) = txn.player_action_scope(task)? {
         match (task.iterations.as_slice(), task.bindings.get(&var)) {
             ([], None) => {
-                let (root, _) = txn.resolving_node(txn.kernel_root()?)?;
+                let root = txn.resolving_node(txn.kernel_root()?)?.0.unnamed();
                 if let Node::Choose {
                     var,
                     domain: ChoiceDomain::Players { players, .. },
@@ -429,13 +421,10 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
                     && (matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
-                        || if let Some(step) = txn
-                            .node_at(task)?
-                            .0
-                            .verb()
-                            .and_then(Verb::member_result_step)
+                        || if let Some(step) =
+                            txn.node_at(task)?.0.verb().and_then(Verb::member_result)
                         {
-                            !txn.step_objects(task, step)?.is_empty()
+                            !txn.kept_objects(task, step)?.is_empty()
                         } else {
                             false
                         })
@@ -479,20 +468,14 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
             }
             Node::ForEach { var, over, .. } => {
-                if matches!(
-                    over,
-                    Domain::Objects {
-                        set: SetExpr::Captured {}
-                    }
-                ) {
-                    let members = txn.resolution_capture(txn.kernel_root()?)?;
-                    if task.iterations.as_slice() != [0]
-                        || !matches!(task.bindings.get(var), Some(Binding::Objects(bound))
-                            if matches!((bound.as_slice(), members), ([bound], [member])
-                                if bound.card == member.card && bound.incarnation == member.incarnation))
-                    {
-                        return Err("invalid captured object iteration binding".into());
-                    }
+                if let Domain::Objects { set } = over
+                    && let Some(id) = set.kept_id()
+                    && let Some(taken) = txn.taken_entry(txn.kernel_root()?, id)?
+                    && !matches!(task.bindings.get(var), Some(Binding::Objects(bound))
+                        if matches!(bound.as_slice(), [bound] if taken.members().any(|member|
+                            bound.card == member.card && bound.incarnation == member.incarnation)))
+                {
+                    return Err("invalid taken object iteration binding".into());
                 }
                 if matches!(
                     over,
@@ -786,20 +769,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
-    let Stage::Complete {
-        results,
-        decisions,
-        first_batch,
-        ..
-    } = &root.stage
-    else {
+fn current_work(txn: &RulesTxn) -> Result<(u64, Option<&Task>), String> {
+    let Some(Frame::Kernel { task: root }) = txn.state.rules.frames.get(1) else {
+        return Err("missing step collector".into());
+    };
+    let Stage::Complete { first_batch, .. } = root.stage else {
         return Err("invalid result collector".into());
     };
-    if *first_batch > txn.state.rules.next_batch_id {
-        return Err("invalid result batch boundary".into());
-    }
-    let mut events = BTreeSet::new();
     let active = match txn.replayed_frame()?.1 {
         Frame::Kernel { task } => Some(task.as_ref()),
         frame => match txn.specialist_resume(frame) {
@@ -810,165 +786,176 @@ fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
             None => None,
         },
     };
-    txn.validate_saved_step_results(root, results, *first_batch, &mut events, active)?;
-    if let Some(task) = active
-        && let Some((mut parent, current)) = txn.enclosing_seq(task)
-        && let (Node::Seq(nodes), _) = txn.node_at(&parent)?
-    {
-        parent.path.push(0);
-        for (step, node) in nodes.iter().take(current as usize).enumerate() {
-            if node.verb().and_then(kir::group_movement_player).is_some() {
-                *parent.path.last_mut().expect("sequence sibling") = step as u32;
-                if !results
-                    .0
-                    .contains_key(&(parent.path.clone(), parent.iterations.clone()))
-                {
-                    return Err("missing settled group movement result".into());
-                }
+    Ok((first_batch, active))
+}
+
+fn validate_step_results(txn: &RulesTxn) -> Result<(), String> {
+    let (first_batch, active) = txn.current_work()?;
+    if first_batch > txn.state.rules.next_batch_id {
+        return Err("invalid result batch boundary".into());
+    }
+    txn.validate_kept(txn.kernel_root()?)?;
+    let Some(active) = active else {
+        return Ok(());
+    };
+    // CR 608.2c: a group's named movement settles before any later member
+    // of its sequence begins, and saves its entry even when nothing moved.
+    let mut parent = active.clone();
+    while let Some(current) = parent.path.pop() {
+        let looped = matches!(
+            txn.node_at(&parent)?.0,
+            Node::ForEach { .. } | Node::Repeat { .. }
+        );
+        if looped {
+            parent.iterations.pop();
+        }
+        let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
+            continue;
+        };
+        for node in nodes.iter().take(current as usize) {
+            if let Some(id) = node.kept()
+                && node.verb().and_then(kir::group_movement_player).is_some()
+                && txn.kept_result(&parent, id)?.is_none()
+            {
+                return Err("missing settled group movement result".into());
             }
         }
     }
-    if let Some(task) = active
-        && let [0, current] = task.path.as_slice()
-        && let Some((_, players)) = txn.player_action_scope(task)?
+    if let [0, current] = active.path.as_slice()
+        && let Some((_, players)) = txn.player_action_scope(active)?
     {
-        let live = txn.control_players(task, players)?;
-        let mut producer = root.clone();
-        for step in 0..*current {
-            producer.path = vec![0, step];
-            if !matches!(txn.node_at(&producer)?.0, Node::Do(Verb::Discard { .. })) {
+        let live = txn.control_players(active, players)?;
+        let group = Task {
+            path: vec![0],
+            ..active.clone()
+        };
+        let (Node::Seq(nodes), _) = txn.node_at(&group)? else {
+            return Ok(());
+        };
+        for node in nodes.iter().take(*current as usize) {
+            let Some(id) = node
+                .kept()
+                .filter(|_| matches!(node.verb(), Some(Verb::Discard { .. })))
+            else {
                 continue;
-            }
+            };
             for (ordinal, player) in txn.apnap_seats().enumerate() {
+                let member = Task {
+                    iterations: vec![ordinal as u32],
+                    ..group.clone()
+                };
                 if txn.is_live(player)
                     && live.contains(&player)
-                    && !results
-                        .0
-                        .contains_key(&(producer.path.clone(), vec![ordinal as u32]))
+                    && txn.kept_result(&member, id)?.is_none()
                 {
                     return Err("missing member discard result".into());
                 }
             }
         }
     }
-    for (path, iterations) in decisions.0.keys() {
-        let mut address = root.clone();
-        address.path.clone_from(path);
-        address.iterations.clone_from(iterations);
-        if !kir::records_decision(txn.node_at(&address)?.0) {
-            return Err("decision does not name a decision step".into());
-        }
-        if let Some(active) = active
-            && txn.step_order(&address)? >= txn.step_order(active)?
+    Ok(())
+}
+
+/// `result` is what the step at `address` can do, and what history says it
+/// did in `batches`; `events` are the events of the entries before it.
+pub(super) fn validate_step_result(
+    txn: &RulesTxn,
+    address: &Task,
+    result: &StepResult,
+    batches: &std::ops::Range<u64>,
+    events: &mut BTreeSet<OccurrenceId>,
+) -> Result<(), String> {
+    let node = txn.node_at(address)?.0;
+    if node.projects_number() {
+        return validate_number(txn, address, node, result);
+    }
+    // CR 608.2d, 101.4: the members who said yes, once each, in APNAP order.
+    if node.projects_players() {
+        let mut seats = txn.apnap_seats();
+        if !result.events.is_empty()
+            || !result.objects.is_empty()
+            || result.amount.is_some()
+            || !result.players.iter().all(|p| seats.any(|seat| seat == *p))
         {
-            return Err("decision does not precede current work".into());
+            return Err("invalid accepted players".into());
         }
+        return Ok(());
+    }
+    let verb = node.verb().ok_or("result does not name a verb")?;
+    let signature =
+        kir::producer_signature(verb).ok_or("result does not name an evaluated step")?;
+    if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
+        return Err("step result has objects outside its projection".into());
+    }
+    if result.events.iter().any(|id| !events.insert(id.clone())) {
+        return Err("duplicate step event".into());
+    }
+    txn.validate_result(result, batches, signature.verb)?;
+    validate_battlefield_result(txn, address, verb, result)?;
+    let group = kir::group_movement_player(verb).or_else(|| match verb {
+        Verb::Draw { player, .. }
+            if *player == PlayerExpr::EachPlayer || player.is_opponents_of_you() =>
+        {
+            Some(player)
+        }
+        _ => None,
+    });
+    if let Some(group) = group {
+        validate_reported_players(txn, group, signature.verb, result)?;
+    }
+    if signature.verb == EvaluatedVerb::Discard
+        && let Some((_, domain)) = txn.player_action_scope(address)?
+    {
+        validate_member_discard(txn, address, domain, result)?;
     }
     Ok(())
 }
 
-fn validate_saved_step_results(
+fn validate_number(
     txn: &RulesTxn,
-    root: &Task,
-    results: &StepResults,
-    first_batch: u64,
-    events: &mut BTreeSet<(u64, Vec<u32>)>,
-    active: Option<&Task>,
+    address: &Task,
+    node: &Node,
+    result: &StepResult,
 ) -> Result<(), String> {
-    for ((path, iterations), result) in &results.0 {
-        let mut address = root.clone();
-        address.path.clone_from(path);
-        address.iterations.clone_from(iterations);
-        let node = txn.node_at(&address)?.0;
-        let order = txn.step_order(&address)?;
-        if let Some(active) = active
-            && order >= txn.step_order(active)?
-        {
-            return Err("step result does not precede current work".into());
+    if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty() {
+        return Err("numeric projection contains unrelated results".into());
+    }
+    let amount = result
+        .amount
+        .as_ref()
+        .and_then(Quantity::to_u32)
+        .ok_or("invalid numeric step result")?;
+    if node.called_choice() {
+        if amount > 1 {
+            return Err("invalid called result".into());
         }
-        if node.projects_number() {
-            if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty()
-            {
-                return Err("numeric projection contains unrelated results".into());
-            }
-            let amount = result
-                .amount
-                .as_ref()
-                .and_then(Quantity::to_u32)
-                .ok_or("invalid numeric step result")?;
-            if node.called_choice() {
-                if amount > 1 {
-                    return Err("invalid called result".into());
-                }
-            } else if let Some(player) = node.repeated_flipper() {
-                // The terminating pass is a loss or the flipper has left.
-                let mut choice = path.clone();
-                choice.extend([0, 0]);
-                let pass = |i| {
-                    results
-                        .0
-                        .get(&(choice.clone(), vec![i]))
-                        .and_then(|r| r.amount.as_ref())
-                };
-                if amount >= REPEAT_LIMIT
-                    || (0..amount).any(|i| pass(i) != Some(&Quantity::from(1)))
-                    || match pass(amount) {
-                        Some(v) => *v != Quantity::zero(),
-                        None => txn.chooser(&address, player)?.is_some(),
-                    }
-                    || pass(amount + 1).is_some()
-                {
-                    return Err("invalid successful repeat count".into());
-                }
-            }
-            continue;
+        return Ok(());
+    }
+    let Some(player) = node.repeated_flipper() else {
+        return Ok(());
+    };
+    // The terminating pass is a loss or the flipper has left.
+    let flip = (node.child(0).and_then(|body| body.written_child(0)))
+        .and_then(Node::kept)
+        .ok_or("a repeated flip has no name")?;
+    let pass = |i| {
+        let mut reader = address.clone();
+        reader.iterations.push(i);
+        let pass = txn.kept_result(&reader, flip)?;
+        Ok::<_, String>(pass.and_then(|pass| pass.amount.clone()))
+    };
+    let won = Quantity::from(1);
+    for i in 0..amount.min(REPEAT_LIMIT) {
+        if pass(i)?.as_ref() != Some(&won) {
+            return Err("invalid successful repeat count".into());
         }
-        // CR 608.2d, 101.4: the members who said yes, once each, in APNAP order.
-        if node.projects_players() {
-            let mut seats = txn.apnap_seats();
-            if !result.events.is_empty()
-                || !result.objects.is_empty()
-                || result.amount.is_some()
-                || !result.players.iter().all(|p| seats.any(|seat| seat == *p))
-            {
-                return Err("invalid accepted players".into());
-            }
-            continue;
-        }
-        let signature = node
-            .verb()
-            .and_then(kir::producer_signature)
-            .ok_or("result does not name an evaluated step")?;
-        if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
-            return Err("step result has objects outside its projection".into());
-        }
-        if result
-            .events
-            .iter()
-            .any(|id| !events.insert((id.batch, id.path.clone())))
-        {
-            return Err("duplicate step event".into());
-        }
-        txn.validate_result(result, first_batch, signature.verb)?;
-        if let Some(verb) = node.verb() {
-            validate_battlefield_result(txn, &address, verb, result)?;
-            let group = kir::group_movement_player(verb).or_else(|| match verb {
-                Verb::Draw { player, .. }
-                    if *player == PlayerExpr::EachPlayer || player.is_opponents_of_you() =>
-                {
-                    Some(player)
-                }
-                _ => None,
-            });
-            if let Some(group) = group {
-                validate_reported_players(txn, group, signature.verb, result)?;
-            }
-        }
-        if signature.verb == EvaluatedVerb::Discard
-            && let Some((_, domain)) = txn.player_action_scope(&address)?
-        {
-            validate_member_discard(txn, &address, domain, result)?;
-        }
+    }
+    let ended = match pass(amount)? {
+        Some(last) => last == Quantity::zero(),
+        None => txn.chooser(address, player)?.is_none(),
+    };
+    if amount >= REPEAT_LIMIT || !ended || pass(amount + 1)?.is_some() {
+        return Err("invalid successful repeat count".into());
     }
     Ok(())
 }
@@ -984,14 +971,16 @@ fn validate_battlefield_result(
     let rules = &txn.state.rules;
     let count = result.objects.len();
     match verb {
-        Verb::Search { search, .. } => {
+        Verb::Search { player, search } => {
+            let maximum = search.maximum.as_fixed().filter(|_| !player.is_group());
             if search.result_zone().is_none()
-                || count > 1
-                || result.players.len() != count
+                || maximum.is_some_and(|max| Quantity::from(count as i64) > *max)
+                || !(result.players.iter())
+                    .all(|p| result.objects.iter().any(|o| o.controller_before == *p))
                 || result.objects.iter().any(|o| {
                     o.public_card.is_some()
                         || o.last_known.is_some()
-                        || result.players != [o.controller_before]
+                        || !result.players.contains(&o.controller_before)
                         || rules.cards[&o.prior.card].owner != o.controller_before
                 })
             {
@@ -1002,14 +991,14 @@ fn validate_battlefield_result(
             what,
             to: Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. },
         } => match what {
-            SetExpr::LiveResult {
-                step,
-                zone: ResultZone::Exile,
+            SetExpr::Past {
+                of: Past::Kept { id },
+                reached: Some(ZoneExpr::Exile),
                 ..
             } => {
-                let earlier = txn.read_step_result(task, *step)?;
+                let earlier = txn.kept_result(task, *id)?;
                 for object in &result.objects {
-                    if !earlier.is_some_and(|prior| {
+                    if !earlier.as_ref().is_some_and(|prior| {
                         prior.objects.iter().any(|member| {
                             member.arrivals().any(|part| {
                                 part.destination == Zone::Exile && part.successor == object.prior
@@ -1037,18 +1026,10 @@ fn validate_battlefield_result(
                     return Err("multiple arrivals for one move".into());
                 }
             }
-            _ => return Ok(()),
+            _ => {}
         },
         Verb::Continuous(Lasting {
-            hold:
-                Fixed {
-                    what:
-                        SetExpr::LiveResult {
-                            zone: ResultZone::Battlefield,
-                            ..
-                        },
-                    until,
-                },
+            hold: Fixed { until, .. },
             ..
         }) => return validate_captured_result(txn, task, until, result),
         _ => return Ok(()),
@@ -1056,7 +1037,8 @@ fn validate_battlefield_result(
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
         return Err("invalid battlefield arrival count".into());
     }
-    let exiles = matches!(verb, Verb::Search { search, .. } if search.result_zone() == Some(ResultZone::Exile));
+    let exiles = matches!(verb, Verb::Search { search, .. }
+        if search.result_zone() == Some(ZoneExpr::Exile));
     for (event, object) in result.events.iter().zip(&result.objects) {
         let successor = object.successor.ok_or("missing battlefield successor")?;
         let owner = rules.cards[&object.prior.card].owner;
@@ -1103,6 +1085,9 @@ fn validate_captured_result(
             .iter()
             .copied()
             .eq(result.objects.iter().map(|o| o.prior)),
+        Some(ResolvedEffectKind::Copy { target, .. }) => {
+            matches!(result.objects.as_slice(), [one] if one.prior == *target)
+        }
         // A bound can already have ended during the same resolution.
         None => matches!(until, Until::AsLongAs { .. }),
         _ => false,
@@ -1124,6 +1109,24 @@ fn validate_captured_result(
         return Err("invalid captured battlefield result".into());
     }
     Ok(())
+}
+
+/// CR 121.6b: the cards drawn since the first attempt of a draw sequence
+/// that is still going on: its own, those a replaced draw drew instead, and
+/// any another replacement effect's own instruction drew.
+fn cards_drawn(txn: &RulesTxn, result: &StepResult) -> Quantity {
+    use history_query::{HistoryFact, HistoryId};
+
+    let Some(first) = result.events.first() else {
+        return Quantity::zero();
+    };
+    let drawn = (txn.state.rules.history.records.iter().rev())
+        .filter(|row| {
+            matches!(row.fact, HistoryFact::Drew {})
+                && matches!(&row.id, HistoryId::Actual(id) if id.occurrence.batch >= first.batch)
+        })
+        .count();
+    Quantity::from(drawn as i64)
 }
 
 /// CR 121.2, 701.9a, 701.21a: the player projection is derived from
@@ -1195,7 +1198,11 @@ fn validate_reported_players(
         }
     }
     if objects.next().is_some()
-        || result.amount != Some(Quantity::from(result.objects.len() as i64))
+        // CR 121.6c: a replaced draw's own cards are counted, not named.
+        || result.amount.as_ref().is_none_or(|amount| {
+            let named = Quantity::from(result.objects.len() as i64);
+            *amount < named || (verb != EvaluatedVerb::Draw && *amount != named)
+        })
         || result.players != actual
     {
         return Err(invalid());
@@ -1249,7 +1256,7 @@ fn validate_member_discard(
 fn validate_result(
     txn: &RulesTxn,
     result: &StepResult,
-    first_batch: u64,
+    batches: &std::ops::Range<u64>,
     verb: EvaluatedVerb,
 ) -> Result<(), String> {
     // CR 400.7: drawn and sacrificed objects are new incarnations; a
@@ -1265,20 +1272,28 @@ fn validate_result(
             | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
-    if verb == EvaluatedVerb::TapStatus
-        && (result.amount != Some(Quantity::from(result.objects.len() as i64))
+    // CR 701.26a: a tap counts only those whose status it changed.
+    let named = Quantity::from(result.objects.len() as i64);
+    let counted = match (verb, &result.amount) {
+        (EvaluatedVerb::TapStatus, Some(changed)) => {
+            *changed <= named && *changed >= Quantity::from(0)
+        }
+        (_, amount) => *amount == Some(named),
+    };
+    if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Designate)
+        && (!counted
             || !result
                 .objects
                 .windows(2)
                 .all(|pair| pair[0].prior < pair[1].prior))
     {
-        return Err("invalid tap result".into());
+        return Err("invalid set an instruction acted on".into());
     }
     let rules = &txn.state.rules;
     if result
         .events
         .iter()
-        .any(|event| event.batch < first_batch || event.batch >= rules.next_batch_id)
+        .any(|event| !batches.contains(&event.batch))
         || !result
             .events
             .windows(2)

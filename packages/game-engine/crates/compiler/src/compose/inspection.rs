@@ -20,8 +20,7 @@
 //! through the last sibling that reads that player. A choice between
 //! instructions is never folded.
 //!
-//! A sibling whose reads the kernel scan cannot inspect, or a fold that
-//! would readdress a step result read, rejects under
+//! A sibling whose reads the kernel scan cannot inspect rejects under
 //! `compose.inspection:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -53,7 +52,7 @@ fn chosen_player(domain: &kir::ChoiceDomain, body: &Node) -> Option<u32> {
 /// an inspection or a choice among objects or players, before its body is
 /// folded.
 fn unfolded_binder(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         Node::Inspect { body, .. }
         | Node::Choose {
             domain: kir::ChoiceDomain::Objects { .. },
@@ -70,7 +69,7 @@ fn unfolded_binder(node: &Node) -> bool {
 /// earlier look bound, and "put it into your hand" then reads that look's
 /// variable).
 fn shown_vars(binder: &Node) -> Result<BTreeSet<u32>, Failure> {
-    match binder {
+    match binder.unnamed() {
         Node::Inspect { var, .. } => {
             let Some(mut vars) = kir::bound_reads(binder) else {
                 return reject("unscanned_reader");
@@ -90,6 +89,7 @@ fn shown_vars(binder: &Node) -> Result<BTreeSet<u32>, Failure> {
 /// The body of an [`unfolded_binder`].
 fn binder_body(node: &mut Node) -> &mut Box<Node> {
     match node {
+        Node::Keep { node, .. } => binder_body(node),
         Node::Choose {
             domain: kir::ChoiceDomain::Players { .. },
             body,
@@ -107,16 +107,16 @@ fn binder_body(node: &mut Node) -> &mut Box<Node> {
 /// `vars`, or the cards an unfolded choice among them binds (CR 608.2c:
 /// "that card" reads the choice, which reads the inspection).
 fn last_reader<'n>(
-    siblings: impl IntoIterator<Item = &'n Node>,
+    siblings: impl IntoIterator<Item = &'n Node> + Clone,
     vars: &BTreeSet<u32>,
 ) -> Result<Option<usize>, Failure> {
     let mut vars = vars.clone();
     let mut last = None;
-    for (index, node) in siblings.into_iter().enumerate() {
+    for (index, node) in siblings.clone().into_iter().enumerate() {
         match kir::bound_reads(node) {
             Some(reads) if !reads.is_disjoint(&vars) => {
                 last = Some(index);
-                if let Node::Choose { var, .. } = node
+                if let Node::Choose { var, .. } = node.unnamed()
                     && unfolded_binder(node)
                 {
                     vars.insert(*var);
@@ -126,7 +126,24 @@ fn last_reader<'n>(
             None => return reject("unscanned_reader"),
         }
     }
-    Ok(last)
+    let Some(mut last) = last else {
+        return Ok(None);
+    };
+    // CR 608.2c: a later sibling that reads what one of these did ("exile
+    // it. You may play that card") belongs to them.
+    let mut named = BTreeSet::new();
+    for (index, node) in siblings.into_iter().enumerate() {
+        let Some(reads) = kir::past_reads(node) else {
+            return reject("unscanned_reader");
+        };
+        if !reads.is_disjoint(&named) {
+            last = last.max(index);
+        }
+        if index <= last {
+            named.extend((node.kept()).map(|id| kir::Past::Kept { id }));
+        }
+    }
+    Ok(Some(last))
 }
 
 /// Fold every inspection of the block's instructions (`instructions[base..]`)
@@ -166,6 +183,7 @@ pub(super) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
 pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
     match node {
         Node::Seq(members) => fold_members(members),
+        Node::Keep { node, .. } => fold_node(node),
         Node::Inspect {
             var,
             viewer,
@@ -185,8 +203,7 @@ pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
     }
 }
 
-/// [`fold`] within one sequence. Its members are numbered steps (CR 608.2c),
-/// so a fold must not readdress a step result any member reads.
+/// [`fold`] within one sequence.
 fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
     let mut at = 0;
     while at < members.len() {
@@ -194,29 +211,6 @@ fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
             && let Some(last) = last_reader(&members[at + 1..], &shown_vars(&members[at])?)?
         {
             let end = at + 2 + last;
-            // A moved member's step reads resolve against the new body
-            // sequence, so any of them would be renumbered; a member left
-            // outside shifts only if it reads a step after the inspection. A
-            // member sequence numbers its own steps and reads no others.
-            let readdressed = |member: &Node, moved: bool| {
-                !matches!(member, Node::Seq(_))
-                    && kir::step_reads(member).is_none_or(|reads| {
-                        if moved {
-                            !reads.is_empty()
-                        } else {
-                            reads.range(at as u32 + 1..).next().is_some()
-                        }
-                    })
-            };
-            if members[at + 1..end]
-                .iter()
-                .any(|member| readdressed(member, true))
-                || members[end..]
-                    .iter()
-                    .any(|member| readdressed(member, false))
-            {
-                return reject("readdressed_step");
-            }
             let readers: Vec<Node> = members.drain(at + 1..end).collect();
             **binder_body(&mut members[at]) = Node::Seq(readers);
         }
@@ -258,22 +252,38 @@ fn decides(node: &Node) -> bool {
 /// other player sees a decision pending. "If it's a land card, you may put
 /// it onto the battlefield" asks its looker whatever the card is, and does
 /// nothing for a card that does not match (`Optional` over `If`). That
-/// rewrite is made only for the body's last instruction, so no later
-/// instruction reads the recorded decision (CR 118.12). Any other decision
+/// rewrite is made only where no later instruction reads the recorded
+/// decision (CR 118.12); one may read whether the card moved, which every
+/// player saw (CR 400.2). Any other decision
 /// under a condition on the looked-at cards rejects as
 /// `compose.inspection:private_match_decision`.
 fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> Result<(), Failure> {
-    if let Node::Seq(members) = body
-        && let Some(last) = members.last_mut()
-        && let Node::If {
-            condition,
-            then,
-            otherwise: None,
-        } = last
+    if let Node::Seq(members) = body {
+        for at in 0..members.len() {
+            let (read, later) = members[at..].split_first_mut().expect("a member");
+            if (read.kept()).is_none_or(|id| !later.iter().any(|node| reads_decision(node, id))) {
+                ask_first(var, viewer, read)?;
+            }
+        }
+    }
+    hidden_match_decides(var, body)
+}
+
+/// Turn a question under a condition on the cards of `var` into that
+/// question over the condition.
+fn ask_first(var: u32, viewer: &kir::PlayerExpr, node: &mut Node) -> Result<(), Failure> {
+    if let Node::Keep { node, .. } = node {
+        return ask_first(var, viewer, node);
+    }
+    if let Node::If {
+        condition,
+        then,
+        otherwise: None,
+    } = node
         && let Node::Optional {
             chooser,
             up_to: false,
-            node,
+            node: action,
         } = then.as_mut()
         && chooser == viewer
         && reads_var(condition, var)?
@@ -283,13 +293,31 @@ fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> R
             up_to: false,
             node: Box::new(Node::If {
                 condition: condition.clone(),
-                then: std::mem::replace(node, Box::new(Node::Seq(vec![]))),
+                then: std::mem::replace(action, Box::new(Node::Seq(vec![]))),
                 otherwise: None,
             }),
         };
-        *last = asked;
+        *node = asked;
     }
-    hidden_match_decides(var, body)
+    Ok(())
+}
+
+/// Whether `node` reads what was decided of the step named `id`.
+fn reads_decision(node: &Node, id: u32) -> bool {
+    fn read(condition: &kir::Cond, step: kir::Past) -> bool {
+        match condition {
+            kir::Cond::Past { of, .. } => *of == step,
+            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
+                read(condition, step)
+            }
+            kir::Cond::All { conditions } => conditions.iter().any(|at| read(at, step)),
+            _ => false,
+        }
+    }
+    node.any_along(
+        kir::Edges::BODIES,
+        &mut |node| matches!(node, Node::If { condition, .. } if read(condition, kir::Past::Kept { id })),
+    )
 }
 
 fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {

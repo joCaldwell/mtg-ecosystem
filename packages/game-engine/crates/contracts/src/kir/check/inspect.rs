@@ -116,6 +116,11 @@ impl Walk<'_, '_> {
             }
         };
         self.bind(var, RefKind::Inspected)?;
+        let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
+            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
+            || matches!(source, InspectSource::Objects { set: SetExpr::Revealed { var, .. } }
+                if self.single_vars.contains(var));
+        self.pick(var, single, visibility == InspectVisibility::Public);
         // CR 701.20a: the found cards are revealed library cards;
         // their filter reads no hidden or private state.
         if let Some(until) = until {

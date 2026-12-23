@@ -74,7 +74,13 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         installer: Option<O>,
     },
-    Followup {},
+    /// CR 603.7c, 603.12: a trigger a resolving spell or ability created.
+    Followup {
+        /// The objects it was created about that it would still find now, by
+        /// the handles their viewer already has.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        about: Vec<O>,
+    },
     Rule {
         label: String,
     },
@@ -113,7 +119,9 @@ impl<O, E> VisibleTriggerAbility<O, E> {
                 grant: grant.map_handles(convert, effect),
                 installer: None,
             },
-            Self::Followup {} => VisibleTriggerAbility::Followup {},
+            Self::Followup { about } => VisibleTriggerAbility::Followup {
+                about: about.into_iter().map(convert).collect(),
+            },
             Self::Rule { label } => VisibleTriggerAbility::Rule { label },
             Self::Emblem { label } => VisibleTriggerAbility::Emblem { label },
         }

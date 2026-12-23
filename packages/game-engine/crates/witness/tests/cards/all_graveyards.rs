@@ -65,7 +65,7 @@ fn every_graveyard_moves_in_one_event() {
 #[test]
 fn a_return_after_an_exile_saves_its_entry_choice() {
     let mut spell = serde_json::to_value(lower(LIVING_DEATH)).unwrap();
-    let exile = &mut spell["spell"]["instructions"][0]["node"]["seq"][0]["do"];
+    let exile = &mut spell["spell"]["instructions"][0]["node"]["keep"]["node"]["do"];
     let kind = &mut exile["what"]["filter"][0]["kind"];
     assert_eq!(*kind, "creature");
     *kind = "enchantment".into();

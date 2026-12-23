@@ -44,9 +44,14 @@ pub(super) fn board_for_each(
     filter: &ast::ObjectFilter,
     factor: &ast::Amount,
 ) -> Result<Amount, Failure> {
+    // CR 608.2h: "for each [card] [event] this way" counts the linked step's
+    // actual objects.
+    if let Some(linked) = card_result::linked_count(cx, filter)? {
+        return per_count(factor, linked);
+    }
     if filter.characteristic_relations.is_some() {
         pilot_each_filter(cx, filter, factor, None)
-    } else if names_controller(filter) {
+    } else if names_controller(filter) || referent::other_names_antecedent(filter) {
         per_count(factor, named_board_count(cx, filter)?)
     } else {
         lower_for_each(filter, factor, cx.context)
@@ -109,17 +114,17 @@ pub(super) fn pilot_count(
     if let (Some(ast::PlayerRef::They(_)), Some(member)) = (of.controlled_by.as_deref(), subject)
         && matches!(
             of.relation.as_deref(),
-            Some(ast::ObjectRelation::EventResult(_))
+            Some(ast::ObjectRelation::EventResult(_) | ast::ObjectRelation::ZoneChange(_))
         )
     {
         let mut unowned = of.clone();
         unowned.controlled_by = None;
         if let Some(Amount::Count {
             set:
-                SetExpr::Result {
-                    step,
+                SetExpr::Past {
+                    of,
+                    reached,
                     mut filter,
-                    destination,
                 },
         }) = card_result::linked_count(cx, &unowned)?
         {
@@ -127,10 +132,10 @@ pub(super) fn pilot_count(
                 player: member.clone(),
             });
             return Ok(Amount::Count {
-                set: SetExpr::Result {
-                    step,
+                set: SetExpr::Past {
+                    of,
+                    reached,
                     filter,
-                    destination,
                 },
             });
         }
@@ -275,6 +280,23 @@ pub(super) fn pilot_amount_relative(
         }
         ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
+        // CR 608.2h: "the greatest power among creatures sacrificed this
+        // way", each read as it last was.
+        ast::Amount::AttributeExtremum(extremum)
+            if extremum.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                && extremum.among.relation.is_some()
+                && let Some(Amount::Count { set }) =
+                    card_result::linked_count(cx, &extremum.among)? =>
+        {
+            let member = cx.vars.bind();
+            let stat = crate::operands::attribute_stat(extremum.attribute);
+            Ok(Amount::greatest_stat_of(member.id(), set, stat))
+        }
+        ast::Amount::AttributeSum(sum) => Ok(Amount::Total {
+            set: among(cx, &sum.among, subject)?
+                .ok_or_else(|| operand("amount", "attribute_sum:among"))?,
+            stat: crate::operands::attribute_stat(sum.attribute),
+        }),
         ast::Amount::AttributeExtremum(extremum) => {
             let member = cx.vars.bind();
             crate::operands::lower_greatest(extremum, cx.context, member.id(), "amount", |filter| {
@@ -289,6 +311,9 @@ pub(super) fn pilot_amount_relative(
                 Property::ManaValue => kir::Stat::ManaValue,
                 _ => return Err(operand("amount", "unsupported object measure")),
             };
+            if let Some(shown) = shown_card(cx, &attribute.of)? {
+                return Ok(Amount::Total { set: shown, stat });
+            }
             let object = measured_object(cx, &attribute.of)?;
             Ok(Amount::StatOf { object, stat })
         }
@@ -357,35 +382,95 @@ fn fraction(
     })
 }
 
+/// CR 608.2h, 701.20a: the one card an earlier step showed where it still
+/// is ("reveal the top card of your library. You gain life equal to that
+/// card's toughness"), as the set that is empty when there was none. An
+/// instruction between them that can move a card is refused.
+fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    let Some((shown, _)) = crate::references::inspection(of) else {
+        return Ok(None);
+    };
+    let shows = |Instruction::Kernel { node, .. }: &Instruction| {
+        matches!(node.unnamed(),
+            kir::Node::Inspect { var, .. } | kir::Node::Choose { var, .. } if *var == shown)
+    };
+    let stays = |verb: &kir::Verb| {
+        matches!(
+            verb,
+            kir::Verb::GainLife { .. }
+                | kir::Verb::LoseLife { .. }
+                | kir::Verb::Damage { .. }
+                | kir::Verb::Continuous { .. }
+                | kir::Verb::PutCounters { .. }
+        )
+    };
+    let since = (cx.program.instructions.iter().rposition(shows)).map_or(0, |at| at + 1);
+    let moves = cx.program.instructions[since..]
+        .iter()
+        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| !stays(verb)));
+    match moves {
+        true => Err(operand("amount", "shown_card:moved")),
+        false => Ok(Some(SetExpr::Revealed {
+            var: shown,
+            filter: kir::Pred::default(),
+            except: None,
+        })),
+    }
+}
+
+/// The set "among [objects]" reads: those a filter would count, or those of
+/// an earlier step ("the creatures sacrificed this way").
+fn among(
+    cx: &mut StepCx<'_>,
+    among: &ast::ObjectRef,
+    subject: Option<&PlayerExpr>,
+) -> Result<Option<SetExpr>, Failure> {
+    let count = match among {
+        ast::ObjectRef::Each(each) => pilot_count(cx, &each.filter, subject)?,
+        ast::ObjectRef::Related(related) if related.filter.relation.is_none() => {
+            let mut filter = (*related.filter).clone();
+            filter.relation = Some(related.relation.clone());
+            match card_result::linked_count(cx, &filter)? {
+                Some(count) => count,
+                None => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(match count {
+        Amount::Count { set } => Some(set),
+        _ => None,
+    })
+}
+
 /// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the
 /// objects of a set have among them, read as the effect is applied ("for
 /// each of that spell's colors", "for each color among permanents you
 /// control"). One object is a set of one; a set is the one the same filter
-/// would count. Other characteristics stay rejected here.
+/// would count, or an earlier step's, whose card types also count
+/// (CR 205.2a). Other characteristics stay rejected here.
 fn pilot_distinct(
     cx: &mut StepCx<'_>,
     distinct: &ast::AmountDistinctCount,
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
     use ast::AmountDistinctCountCharacteristic as C;
-    let ast::AmountDistinctCount {
-        characteristic,
-        among,
-    } = distinct;
-    let characteristic = match characteristic {
+    let characteristic = match distinct.characteristic {
         C::Color => kir::DistinctCharacteristic::Color,
+        C::CardType => kir::DistinctCharacteristic::CardType,
         _ => return Err(operand("amount", "distinct_count:characteristic")),
     };
-    let set = match among.as_ref() {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One {
-            object: pilot_object(cx, among)?,
+    let set = match distinct.among.as_ref() {
+        one @ (ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) => SetExpr::One {
+            object: pilot_object(cx, one)?,
         },
-        ast::ObjectRef::Each(each) => match pilot_count(cx, &each.filter, subject)? {
-            Amount::Count { set } => set,
-            _ => return Err(operand("amount", "distinct_count:among")),
-        },
-        _ => return Err(operand("amount", "distinct_count:among")),
+        several => {
+            among(cx, several, subject)?.ok_or_else(|| operand("amount", "distinct_count:among"))?
+        }
     };
+    if characteristic == kir::DistinctCharacteristic::CardType && set.kept_id().is_none() {
+        return Err(operand("amount", "distinct_count:characteristic"));
+    }
     Ok(Amount::Distinct {
         set,
         characteristic,
@@ -439,9 +524,6 @@ pub(super) fn pilot_x_binding(
         && let ast::Amount::TimesCast(cast) = &*binding.value
         && binding.as_of.is_none()
     {
-        if cx.result_from.is_some() {
-            return Err(operand("bindings", "linked_result_lifetime"));
-        }
         return event_spell_command_casts(cx, cast).map(Some);
     }
     if !sentence.steps.iter().all(|step| {
@@ -484,7 +566,7 @@ pub(super) fn pilot_x_binding(
             pilot_player(cx, who)?;
         }
         let value = pilot_count(cx, &count.of, None)?;
-        if cx.result_from.is_some() {
+        if kir::amount_reads_past(&value) {
             return Err(operand("bindings", "linked_result_lifetime"));
         }
         return Ok(Some(value));
@@ -505,7 +587,7 @@ pub(super) fn pilot_x_binding(
     let Some(amount) = amount else {
         return Err(original);
     };
-    if cx.result_from.is_some() {
+    if kir::amount_reads_past(&amount) {
         return Err(operand("bindings", "linked_result_lifetime"));
     }
     if contains_x(&amount) || cx.program.targets.len() != target_count {

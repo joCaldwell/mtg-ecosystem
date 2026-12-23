@@ -560,8 +560,8 @@ impl Until {
                 // CR 608.2c, 611.2a, 400.7: what an exiled card, or a bound
                 // result, was given has no printed duration and stays with it.
                 let follows = match what {
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Exile,
+                    SetExpr::Past {
+                        reached: Some(ZoneExpr::Exile),
                         ..
                     } => grants,
                     SetExpr::Pool {

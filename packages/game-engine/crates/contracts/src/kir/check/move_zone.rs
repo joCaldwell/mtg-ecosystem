@@ -9,16 +9,6 @@ use super::*;
 pub(super) struct MoveZone;
 
 impl VerbDesc for MoveZone {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        let Verb::Move { what, to } = verb else {
-            return StepFacts::default();
-        };
-        StepFacts {
-            result_zone: move_result_zone(to),
-            singleton_move: matches!(what, SetExpr::One { .. }),
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::ReturnFromLinkedExile => Ok(()),
@@ -249,7 +239,7 @@ impl Walk<'_, '_> {
     }
 
     /// CR 110.2a, 608.2f: every member of `set` enters in one event, each
-    /// under its owner's control. The set is the captured cards, matching
+    /// under its owner's control. The set is the cards a trigger took, matching
     /// cards of the graveyards, an earlier step's exiled cards, or the cards
     /// linked to the source (CR 607.2a).
     pub(super) fn owner_return(
@@ -261,13 +251,13 @@ impl Walk<'_, '_> {
         self.set(set)?;
         if !self.scan {
             match set {
-                SetExpr::Captured {} => self.audit_control_set(set)?,
+                set if self.takes(set) => {}
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } => Self::graveyard_card_filter(filter)?,
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
+                SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
                     ..
                 }
                 | SetExpr::LinkedExile { .. } => {}
@@ -345,7 +335,12 @@ impl Walk<'_, '_> {
                         object: Ref::Source
                     }
                 );
+            // CR 607.2a: so does one card chosen among public cards.
+            let chosen = matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+                if self.graveyard_pools.contains(id))
+                && matches!(to, Destination::Battlefield { .. });
             if !spell_self
+                && !chosen
                 && !matches!(
                     what,
                     SetExpr::Targets { .. }
@@ -536,6 +531,20 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 402.1, 406.3: one player's whole hand is exiled face up.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of },
+                    filter,
+                },
+                Destination::Exile {
+                    counters,
+                    face_down: false,
+                },
+            ) if filter.is_empty() && counters.is_empty() && Self::evaluated_singleton(of) => {
+                self.audit_evaluated_player(of)?;
+                Ok(Tiers::EXECUTES)
+            }
             // CR 402.1, 404.1, 701.24d: your whole hand, or each player's
             // whole graveyard, even if no card moves.
             (
@@ -586,14 +595,15 @@ impl Walk<'_, '_> {
                     Ok(tiers.meet(self.audit_target_move(*slot, to)?))
                 })
             }
-            // CR 400.3, 603.7c: move the captured permanents still on the battlefield.
-            (SetExpr::Captured {}, Destination::Exile { .. } | Destination::OwnerHand) => {
+            // CR 400.3, 603.7c: move the objects the trigger took that are
+            // still where they were.
+            (what, Destination::Exile { .. } | Destination::OwnerHand) if self.takes(what) => {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 110.2a, 400.7e, 603.7c: the captured card a death left,
-            // onto the battlefield under the trigger's controller.
+            // CR 110.2a, 400.7e, 603.7c: the card a death left, onto the
+            // battlefield under the trigger's controller.
             (
-                SetExpr::Captured {},
+                what,
                 Destination::Battlefield {
                     face: EntryFace::Front | EntryFace::Transformed,
                     controller,
@@ -601,7 +611,9 @@ impl Walk<'_, '_> {
                     counters,
                     attacking: None,
                 },
-            ) if controller.is_you() && counters.is_empty() => Ok(Tiers::EXECUTES),
+            ) if self.takes(what) && controller.is_you() && counters.is_empty() => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 400.3, 400.7: return the live battlefield object of the
             // event to its owner's hand.
             (
@@ -701,13 +713,31 @@ impl Walk<'_, '_> {
             // CR 400.7h: finding the cast spell does not retire its stack
             // entry. Only the announced spell target path handles that move.
             (
-                SetExpr::LiveResult {
-                    zone: ResultZone::Battlefield | ResultZone::Exile,
-                    ..
-                }
-                | SetExpr::Revealed { .. },
+                SetExpr::Revealed { .. },
                 Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 400.7j, 608.2c: what an earlier step acted on or moved to a
+            // public zone, still there, moves in one event.
+            (
+                what,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
+            ) if self.earlier_permanents(what) || self.earlier_cards(what) => Ok(Tiers::EXECUTES),
+            // CR 400.3, 401.1, 701.24c: one such object to its owner's
+            // library.
+            (
+                what @ SetExpr::Past {
+                    of: Past::Kept { id },
+                    ..
+                },
+                Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. }
+                | Destination::OwnerLibraryShuffled,
+            ) if self.kept_one(*id)
+                && (self.earlier_permanents(what) || self.earlier_cards(what)) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 401.4, 400.7: a move into a library never mixes cards
             // already in that library with cards from another zone, which
             // the runtime refuses as "library placement mixed with a zone
@@ -719,14 +749,12 @@ impl Walk<'_, '_> {
             // CR 401.4, 701.20a: revealed library cards go beneath their
             // owner's library in a random order.
             // CR 401.4, 702.85a: so do the cards an earlier step exiled.
-            (
-                SetExpr::Revealed { .. }
-                | SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
-                    ..
-                },
-                Destination::OwnerLibraryBottomRandom,
-            ) => Ok(Tiers::EXECUTES),
+            (SetExpr::Revealed { .. }, Destination::OwnerLibraryBottomRandom) => {
+                Ok(Tiers::EXECUTES)
+            }
+            (what, Destination::OwnerLibraryBottomRandom) if self.earlier_cards(what) => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 607.2a, 406.3: an ability exiles cards an enclosing
             // inspection shows face down, linked to its source.
             (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { face_down: true })
@@ -734,28 +762,15 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 607.2a, 400.3: the cards linked to the source go to their
-            // owners' hands or onto the battlefield under its controller.
-            (SetExpr::LinkedExile { .. }, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
-            (SetExpr::LinkedExile { .. }, Destination::Battlefield { controller, .. })
-                if *controller == PlayerExpr::you(self.env.context) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
-            (
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
-                    ..
-                }
-                | SetExpr::Revealed { .. },
-                Destination::Battlefield { controller, .. },
-            ) if controller.is_you()
-                || matches!(
-                    controller,
-                    PlayerExpr::OwnerOf {
-                        object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }
-                    }
-                ) =>
+            (what, Destination::Battlefield { controller, .. })
+                if (matches!(what, SetExpr::Revealed { .. }) || self.earlier_cards(what))
+                    && (controller.is_you()
+                        || matches!(
+                            controller,
+                            PlayerExpr::OwnerOf {
+                                object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }
+                            }
+                        )) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -1096,9 +1111,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         }
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
-        | SetExpr::Captured {}
+        | SetExpr::Past { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

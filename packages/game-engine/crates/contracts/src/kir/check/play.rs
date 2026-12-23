@@ -43,21 +43,6 @@ fn audited_quality(spell: &Pred) -> Result<(), KirError> {
 }
 
 impl VerbDesc for Play {
-    /// CR 400.7h, 608.2g: the spell one resolution cast put onto the stack.
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            result_zone: matches!(
-                verb,
-                Verb::Play {
-                    any_number: false,
-                    ..
-                }
-            )
-            .then_some(ResultZone::Stack),
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::GrantPlay { what, .. } => walk.set(what),
@@ -107,8 +92,8 @@ impl VerbDesc for Play {
             } => {
                 let exile = matches!(
                     what,
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Exile,
+                    SetExpr::Past {
+                        reached: Some(ZoneExpr::Exile),
                         ..
                     }
                 ) && match until {
@@ -200,7 +185,16 @@ impl VerbDesc for Play {
             } if !spell.is_empty() => unaudited("resolution play quality"),
             Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
-                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::Past {
+                        of: Past::Kept { id },
+                        reached: None,
+                        ..
+                    } => {
+                        // CR 707.12: the copies an earlier step made.
+                        walk.producer(*id).and_then(StepProducer::verb)
+                            == Some(EvaluatedVerb::CopyCard)
+                    }
+                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
                     SetExpr::One {
                         object: Ref::Target { .. },
                     }
@@ -219,11 +213,9 @@ impl VerbDesc for Play {
                         filter.is_empty() && except.is_none()
                     }
                     SetExpr::Matching { .. }
-                    | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::DamageSources { .. }
                     | SetExpr::TappedFor { .. }
-                    | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,
                 };
                 if !admitted {
@@ -231,7 +223,7 @@ impl VerbDesc for Play {
                 }
                 // CR 701.57a, 702.85a: the pool already asks the quality the
                 // exiled card was found by.
-                if !matches!(what, SetExpr::LiveResult { filter, .. } if filter == spell) {
+                if !matches!(what, SetExpr::Past { filter, .. } if filter == spell) {
                     audited_quality(spell)?;
                 }
                 Ok(Tiers::EXECUTES)
@@ -253,7 +245,7 @@ impl VerbDesc for Play {
                 out.insert(Capability::ResolutionCastV1);
             }
             Verb::GrantPlay { what, .. } => {
-                out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
+                out.insert(if matches!(what, SetExpr::Past { .. }) {
                     Capability::ExilePlayPermissionV1
                 } else {
                     Capability::GraveyardPlayPermissionV1

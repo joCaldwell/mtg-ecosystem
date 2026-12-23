@@ -83,7 +83,7 @@ impl SpellProgram {
         }
         self.variable_target_count().is_none()
             && self.targets.iter().all(|t| {
-                t.announcement.distinct_from.is_empty()
+                (t.announcement.distinct_from.is_empty() || !modal_spell)
                     && !t.selection_id.contains('/')
                     && if modal_spell {
                         !t.announcement.optional
@@ -94,6 +94,7 @@ impl SpellProgram {
                     } else {
                         t.domain.is_player()
                             || t.domain.is_battlefield_permanent()
+                            || t.route() == Some(Route::Entity)
                             || (t.route() == Some(Route::Stack) && !t.announcement.optional)
                     }
             })
@@ -329,7 +330,7 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
 /// One verb consumes the occurrence as a set. Later steps can read its
 /// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
-    match node {
+    match node.unnamed() {
         kir::Node::Do(verb) => verb.batches_targets(count),
         // CR 608.2b: the condition cannot read an absent target. Its
         // body must consume the same whole occurrence as an unguarded batch.
@@ -343,7 +344,7 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
             up_to: false,
             node,
         } if chooser.is_you() => {
-            matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
+            matches!(node.verb(), Some(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
         kir::Node::Seq(steps) => {
             kir::Node::sole_target_reader(steps).is_some_and(|step| batch_group_node(step, count))
@@ -443,8 +444,8 @@ fn validate_counted_target_group(
     // simultaneous placement over the whole group.
     let placement = |node: &kir::Node| {
         battlefield
-            && matches!(node,
-                kir::Node::Do(verb @ kir::Verb::PutCounters { .. })
+            && matches!(node.verb(),
+                Some(verb @ kir::Verb::PutCounters { .. })
                     if matches!(verb.sole_counter_part(),
                         Some(kir::CounterPart { on: kir::SetExpr::Targets { slots }, .. })
                             if slots.iter().copied().eq(0..count as u32)))
@@ -456,8 +457,8 @@ fn validate_counted_target_group(
     // each acts on the legal members still there.
     let keeps = |node: &kir::Node| {
         matches!(
-            node,
-            kir::Node::Do(
+            node.verb(),
+            Some(
                 kir::Verb::Tap { .. }
                     | kir::Verb::Untap { .. }
                     | kir::Verb::PutCounters { .. }
@@ -475,7 +476,7 @@ fn validate_counted_target_group(
             || placement(node)
             || any_target
                 && (2..=7).contains(&count)
-                && matches!(node, kir::Node::Do(verb @ kir::Verb::Damage { .. })
+                && matches!(node.verb(), Some(verb @ kir::Verb::Damage { .. })
                     if verb.batches_targets(count))
     };
     let batch = targeted.split_last().is_some_and(|(_, before)| {
@@ -693,16 +694,14 @@ pub(super) fn validate_target_bindings(
     } else if p.has_optional_targets() {
         validate_optional_target(p)?;
     }
-    // CR 109.2, 201.5: "another" excludes the ability's own source. With a
-    // second occurrence it would instead name a different target, so it is
-    // admitted for a permanent's ability with one occurrence or one group.
+    // CR 109.2, 201.5: "another" excludes the ability's own source; one that
+    // names an earlier target is that slot's `distinct_from`.
     if p.targets.iter().any(|t| {
         t.filter
             .as_ref()
             .and_then(|f| f.predicate.as_ref())
             .is_some_and(kir::excludes_source)
-    }) && !(matches!(context, Some(Context::Activated | Context::Triggered))
-        && (p.targets.len() == 1 || p.target_group().is_some()))
+    }) && context == Some(Context::Spell)
     {
         return cell("target", "another_requires_one_ability_occurrence");
     }
@@ -717,18 +716,22 @@ pub(super) fn validate_target_bindings(
     }
     // CR 115.3, 601.2c: "another target" names distinct objects; "each
     // mode must target a different player" names distinct players. A
-    // distinct pair shares one object or player route.
+    // distinct pair shares one object or player route, or compares the
+    // recipients of "any other target" with it (CR 115.4).
     for target in &p.targets {
         let announcement = &target.announcement;
+        let entity = |route| matches!(route, Some(Route::Object | Route::Player | Route::Entity));
         let route = target.route();
         if announcement
             .distinct_from
             .windows(2)
             .any(|pair| pair[0] >= pair[1])
             || announcement.distinct_from.iter().any(|slot| {
-                *slot >= target.slot
-                    || !matches!(route, Some(Route::Object | Route::Player))
-                    || p.targets[*slot as usize].route() != route
+                *slot >= target.slot || !entity(route) || {
+                    let earlier = p.targets[*slot as usize].route();
+                    earlier != route
+                        && !(entity(earlier) && [earlier, route].contains(&Some(Route::Entity)))
+                }
             })
         {
             return cell("target", "distinct_from_requires_earlier_same_route_slots");

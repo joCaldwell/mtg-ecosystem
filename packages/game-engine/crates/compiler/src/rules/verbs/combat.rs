@@ -85,8 +85,8 @@ fn affected(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<CombatScope<kir::SetExpr>, Failure> {
-    // CR 608.2c: "those creatures" an earlier step acted on.
-    if let Some(target) = card_result::acted_selection(cx, what)? {
+    // CR 608.2c: the permanents of an earlier step.
+    if let Some(target) = named::live(cx, what)? {
         return Ok(CombatScope::Target { target });
     }
     // CR 611.2c, 109.5: a class is read at each declaration with "you" as

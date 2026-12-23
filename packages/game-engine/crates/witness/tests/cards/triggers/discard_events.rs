@@ -12,13 +12,27 @@ const VALIANT_RESCUER: &str = record!("c9de9f0b-bf07-4171-b54d-69033424a212");
 
 #[test]
 fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
-    mtg_witness::run_cases(&[(
-        "cycling a namesake triggers the battlefield observer once and the cycled card never",
-        &[HORROR],
-        "0B Horror of the Broken Lands; 0H Horror of the Broken Lands; 0B Swamp; libs Island*6",
-        "act 1; pay 2; req; chk stack=2; restore; settle",
-        "pt 0=6/5; zone 1=G0; hand 0=1",
-    )]);
+    mtg_witness::run_cases(&[
+        (
+            "cycling a namesake triggers the battlefield observer once and the cycled card never",
+            &[HORROR],
+            "0B Horror of the Broken Lands; 0H Horror of the Broken Lands; 0B Swamp; libs Island*6",
+            "act 1; pay 2; req; chk stack=2; restore; settle",
+            "pt 0=6/5; zone 1=G0; hand 0=1",
+        ),
+        (
+            // CR 614.6, 701.9a: a discarded card may go elsewhere.
+            "a discard exiled by rest in peace still triggers",
+            &[
+                record!("ef809e99-34a2-4471-8269-f56bf8037686"),
+                record!("2f807301-37df-4724-871a-08e3512b07b3"),
+                record!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+            ],
+            "any; 0B Geth's Grimoire; 0B Rest in Peace; 0H Burglar Rat; 0B Swamp*2; 1H Forest; libs Island*6",
+            "play 2 pay=3,4 prio; to_choice; recover; opt y; settle",
+            "zone 5=E; hand 0=1",
+        ),
+    ]);
 
     // Cycling another Fox triggers own Fox (+1/+1) and opp Stoic Champion (+2/+2), not cycled Fox in GY.
     let mut g = setup(

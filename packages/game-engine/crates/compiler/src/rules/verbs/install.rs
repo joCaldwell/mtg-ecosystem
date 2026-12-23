@@ -79,7 +79,7 @@ pub(super) fn untap_skip(
     }
     let affects = if let Some(set) = referent::target_group(cx, &e.what)? {
         set
-    } else if let Some(set) = card_result::acted_selection(cx, &e.what)? {
+    } else if let Some(set) = named::live(cx, &e.what)? {
         set
     } else {
         let object = match &*e.what {
