@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { type ReactNode, createContext, useContext } from 'react';
 import type { DieFinish } from './draw-throw.ts';
 import styles from './TableLook.module.css';
 
@@ -22,10 +22,10 @@ export interface TableLook {
   mat: keyof typeof felts | Art;
   intensity: number;
   dice: DieFinish;
-  sleeve: keyof typeof sleeves | Art;
+  sleeve: keyof typeof sleeves | Art | { name: string; print: ReactNode };
 }
-export const defaultLook: TableLook = { mat: 'Classic', intensity: 62, dice: 'Ivory', sleeve: 'Multiverse' };
-export const TableLookContext = createContext(defaultLook);
+export const defaultLook = { mat: 'Classic', intensity: 62, dice: 'Ivory', sleeve: 'Multiverse' } satisfies TableLook;
+export const TableLookContext = createContext<TableLook>(defaultLook);
 
 export function Playmat({ sample, bare, seat }: { sample?: TableLook['mat']; bare?: boolean; seat?: 'viewer' | 'opponent' }) {
   const look = useContext(TableLookContext);
@@ -47,7 +47,7 @@ export function TableSleeve({ sample, deck }: { sample?: TableLook['sleeve']; de
   const look = useContext(TableLookContext);
   const sleeve = sample ?? look.sleeve;
   return <span aria-hidden="true" className={`${styles.fill} ${styles.sleeve} ${deck ? styles.deck : ''}`}>
-    {typeof sleeve === 'string' ? <SleevePrint sleeve={sleeve} /> : <img className={styles.fill} src={sleeve.image_art_crop} alt="" />}
+    {typeof sleeve === 'string' ? <SleevePrint sleeve={sleeve} /> : "print" in sleeve ? sleeve.print : <img className={styles.fill} src={sleeve.image_art_crop} alt="" />}
   </span>;
 }
 

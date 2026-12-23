@@ -1,22 +1,24 @@
 import { useState, type ReactNode } from "react";
-import { defaultLook, dieFinishes, DieSample, felts, Playmat, sleeveNames, TableLookContext, TableSleeve, type TableLook } from "@multiverse/game-ui";
+import { defaultLook, dieFinishes, DieSample, felts, Playmat, sleeveNames, TableLookContext, TableSleeve } from "@multiverse/game-ui";
 import type { DeckSummary } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { useFolders } from "../../app/Folders.tsx";
 import { usePreferences } from "../../app/Preferences.tsx";
-import { resolveTableLook, useTableLook, useTableOverrides } from "../../app/TableAppearance.tsx";
-import { artCredit, creditedArt, type CreditedArt } from "../../domain/art.ts";
+import { type TableLook, resolveTableLook, useTableLook, useTableOverrides } from "../../app/TableAppearance.tsx";
+import { artCredit, creditedArt } from "../../domain/art.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ErrorLine, ErrorPanel, Icon, Loading, Select, TextField } from "../../ui/index.ts";
 import { useSettingsAutosave } from "./useSettingsAutosave.ts";
+import { SleevePicker } from "./SleevePicker.tsx";
 import { TablePreview, usePreviewCards, usePreviewDice } from "./TablePreview.tsx";
 import styles from "./TableSettings.module.css";
 
 const landscapes = ["Study Hall", "Forbidden Orchard", "Dark Depths", "Dreadship Reef", "Thespian's Stage", "The World Tree"];
 const sections = { mat: "Playmat", dice: "Dice", sleeve: "Sleeves" };
 type Section = keyof typeof sections;
-const id = (value?: string | CreditedArt) => typeof value === "string" ? value : value?.oracle_id;
-const label = (value: string | CreditedArt) => typeof value === "string" ? value : value.name;
+const id = (value?: string | TableLook["sleeve"]) => typeof value === "string" ? value
+  : value && "choice" in value ? JSON.stringify(value.choice) : value?.oracle_id;
+const label = (value: string | TableLook["sleeve"]) => typeof value === "string" ? value : value.name;
 const same = (a: Partial<TableLook>, b: Partial<TableLook>) =>
   id(a.mat) === id(b.mat) && id(a.sleeve) === id(b.sleeve) && a.dice === b.dice && a.intensity === b.intensity;
 
@@ -42,7 +44,8 @@ function useLookField(saved: Partial<TableLook>, deckId?: number) {
   return useSettingsAutosave({
     saved, equal: same, label: "Table",
     write: async next => {
-      await saveTableLook(next, deckId);
+      const { sleeve } = next;
+      await saveTableLook({ ...next, sleeve: typeof sleeve === "object" && "choice" in sleeve ? sleeve.choice : sleeve }, deckId);
       reloadPreferences();
       return next;
     },
@@ -98,7 +101,7 @@ function TableEditor({ field, name, inherited, section, setSection, picker, card
   const [category, setCategory] = useState(section === "mat" ? "Landscapes" : "Designs");
   const [query, setQuery] = useState("");
   const preview = usePreviewDice();
-  const categories = section === "mat" ? ["Landscapes", "Felt", "Card art"] : ["Designs", "Card art"];
+  const categories = section === "mat" ? ["Landscapes", "Felt", "Card art"] : ["Designs", "Color", "My designs", "Card art"];
   const search = category === "Card art";
   const showArt = section !== "dice" && (search || category === "Landscapes");
   const cards = useCardSearch(!showArt ? "" : search && query.trim() ? query : landscapes.map(name => `!"${name}"`).join(" or "));
@@ -159,7 +162,9 @@ function TableEditor({ field, name, inherited, section, setSection, picker, card
       </div>
       {showArt && search && <TextField type="search" aria-label="Find card art" placeholder="Find a card…" value={query} onChange={e => setQuery(e.target.value)} />}
       {showArt && (cards.loading ? <Loading /> : cards.error ? <ErrorLine>{cards.error}</ErrorLine> : !art.length && <p>No matching cards with credited art.</p>)}
-      <div className={styles.tiles} data-kind={section} data-search={search || undefined}>
+      {section === "sleeve" && !showArt && <SleevePicker category={category} library={() => setCategory("My designs")}
+        sleeve={look.sleeve} deck={name} assign={sleeve => edit({ ...value, sleeve }, true)}/>}
+      {(section !== "sleeve" || category === "Designs" || showArt) && <div className={styles.tiles} data-kind={section} data-search={search || undefined}>
         {section === "dice" ? dieFinishes.map(name => <Option key={name} name={name} selected={look.dice === name}
           choose={() => { update({ dice: name }); preview.roll(); }}><DieSample finish={name} /></Option>)
           : showArt ? art.map(item => <Option key={item.oracle_id} name={item.name} artist={item.artist} selected={id(look[section]) === item.oracle_id}
@@ -170,8 +175,8 @@ function TableEditor({ field, name, inherited, section, setSection, picker, card
             choose={() => update({ mat: name })}><Playmat sample={name} /></Option>)
           : sleeveNames.map(name => <Option key={name} name={name} selected={look.sleeve === name}
             choose={() => update({ sleeve: name })}><TableSleeve sample={name} /></Option>)}
-      </div>
-      {section !== "dice" && typeof look[section] !== "string" && <small>{artCredit(look[section], false)}</small>}
+      </div>}
+      {section !== "dice" && typeof look[section] !== "string" && "oracle_id" in look[section] && <small>{artCredit(look[section], false)}</small>}
       {inherited && <div className={styles.row}>
         {value[section] === undefined ? <small>Using the default {sections[section].toLowerCase()}</small> : <>
           <small>Custom {sections[section].toLowerCase()} for {name}</small>

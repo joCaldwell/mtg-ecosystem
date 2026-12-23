@@ -1,5 +1,5 @@
 import type { GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
-import type { AccountApi, DeckLayout, DeckState, DeckSummary } from "./client.ts";
+import type { AccountApi, SleeveDesign, DeckLayout, DeckState, DeckSummary } from "./client.ts";
 
 type Decision = Pick<DeckState["log"][number], "kind" | "summary" | "ts" | "revision" | "cards">;
 export interface GuestDeckContents extends GuestSnapshot {
@@ -128,6 +128,7 @@ const lookKey = (id = "") => ["table", id];
 
 export function guestLooks() {
   return transact("readonly", store => {
+    const library = store.get("sleeves");
     const looks = new Map<string, SavedLook>();
     const read = store.openCursor();
     read.onsuccess = () => {
@@ -136,12 +137,42 @@ export function guestLooks() {
       if (Array.isArray(row.key) && row.key[0] === "table") looks.set(String(row.key[1]), row.value);
       row.continue();
     };
-    return () => looks;
+    return () => ({ looks, sleeveDesigns: (library.result ?? []) as SleeveDesign[] });
+  }, ["layout"]);
+}
+
+// Serialize assignment and removal in the same layout store. A stale tab
+// cannot replace an original, remove an assigned sleeve or revive a reference.
+export function changeGuestSleeves(item: SleeveDesign | { remove: string }) {
+  return transact("readwrite", store => {
+    const read = store.get("sleeves");
+    let error: string | undefined;
+    read.onsuccess = () => {
+      const library: SleeveDesign[] = read.result ?? [];
+      if ("remove" in item) {
+        const looks = store.getAll(IDBKeyRange.bound(["table"], ["table", []]));
+        looks.onsuccess = () => {
+          if (looks.result.some(look => look.sleeve?.design_id === item.remove))
+            error = "Choose another sleeve wherever this design is in use first.";
+          else store.put(library.filter(d => d.id !== item.remove), "sleeves");
+        };
+      } else if (library.some(d => d.id === item.id)) error = "Save a new copy of this design.";
+      else if (library.length >= 100) error = "Remove an unused design before saving another.";
+      else store.put([item, ...library], "sleeves");
+    };
+    return () => error;
   }, ["layout"]);
 }
 
 export function saveGuestLook(look: SavedLook, id?: string) {
   return transact("readwrite", (store, tx) => {
+    const sleeve = look.sleeve;
+    if (typeof sleeve === "object" && "design_id" in sleeve) {
+      const library = store.get("sleeves");
+      library.onsuccess = () => {
+        if (!library.result?.some((d: SleeveDesign) => d.id === sleeve.design_id)) tx.abort();
+      };
+    }
     if (!id) {
       store.put(look, lookKey());
       return () => true;

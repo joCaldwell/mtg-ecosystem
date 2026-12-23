@@ -1,10 +1,23 @@
 import type { ReactNode } from "react";
-import { defaultLook, dieFinishes, felts, sleeveNames, TableLookContext, type TableLook } from "@multiverse/game-ui";
+import { defaultLook, dieFinishes, felts, sleeveNames, TableLookContext, type TableLook as SharedLook } from "@multiverse/game-ui";
+import { sleevePrint } from "../mtg/SleevePrint.tsx";
+import type { SleeveChoice, SleeveDesign } from "../api/client.ts";
 import { creditedArt } from "../domain/art.ts";
 import { usePreferences } from "./Preferences.tsx";
 
+type Printed = Extract<SharedLook["sleeve"], { print: ReactNode }>;
+export type TableLook = Omit<SharedLook, "sleeve"> & {
+  sleeve: Exclude<SharedLook["sleeve"], Printed> | (Printed & { choice: SleeveChoice });
+};
+
+export function printedSleeve(source: SleeveDesign | SleeveDesign["background"]) {
+  if ("id" in source) return { name: source.name, choice: { design_id: source.id }, print: sleevePrint(source) };
+  return { name: source.fill === "Solid" ? "Solid" : source.fill + " gradient", choice: { paint: source },
+    print: sleevePrint({ background: source, layers: [] }) };
+}
+
 // Preserve absent choices so a deck keeps following later changes to the defaults.
-function choices(saved: ReturnType<typeof usePreferences>["tableLook"]): Partial<TableLook> {
+function choices(saved: ReturnType<typeof usePreferences>["tableLook"], designs: SleeveDesign[]): Partial<TableLook> {
   if (!saved) return {};
   const { mat, intensity, dice, sleeve } = saved;
   const look: Partial<TableLook> = {};
@@ -15,13 +28,15 @@ function choices(saved: ReturnType<typeof usePreferences>["tableLook"]): Partial
   }
   if (dice !== undefined) look.dice = dieFinishes.find(name => name === dice) ?? defaultLook.dice;
   if (sleeve !== undefined) look.sleeve = typeof sleeve === "string" ? sleeveNames.find(name => name === sleeve) ?? defaultLook.sleeve
+    : "paint" in sleeve ? printedSleeve(sleeve.paint)
+    : "design_id" in sleeve ? designs.filter(d => d.id === sleeve.design_id).map(printedSleeve)[0] ?? defaultLook.sleeve
     : creditedArt([sleeve])[0] ?? defaultLook.sleeve;
   return look;
 }
 
 export function useTableOverrides(deckId?: number): Partial<TableLook> {
-  const { deckLooks } = usePreferences();
-  return choices(deckId === undefined ? undefined : deckLooks[deckId]);
+  const { deckLooks, sleeveDesigns } = usePreferences();
+  return choices(deckId === undefined ? undefined : deckLooks[deckId], sleeveDesigns);
 }
 
 export function resolveTableLook(defaults?: Partial<TableLook>, overrides?: Partial<TableLook>): TableLook {
@@ -29,9 +44,9 @@ export function resolveTableLook(defaults?: Partial<TableLook>, overrides?: Part
 }
 
 export function useTableLook(deckId?: number): TableLook {
-  const { tableLook } = usePreferences();
+  const { tableLook, sleeveDesigns } = usePreferences();
   const overrides = useTableOverrides(deckId);
-  return resolveTableLook(choices(tableLook), overrides);
+  return resolveTableLook(choices(tableLook, sleeveDesigns), overrides);
 }
 
 export function TableAppearance({ children, deckId, own = true }: { children: ReactNode; deckId?: number; own?: boolean }) {

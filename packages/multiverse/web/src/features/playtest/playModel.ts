@@ -237,7 +237,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   function covered(id: string, bare: boolean): PlayCovered {
     const o = f.objects[id]!, face = playFace(s.cards[o.oracle_id]!, ownFace(o));
     const tags = [o.role === "commander" ? "Commander" : null, o.face_down ? null : copyOf(s.cards, o)?.label].filter((x) => !!x), tag = tags.length ? { tag: tags.join(" · ") } : {};
-    return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, hiddenFace: face, ...tag }
+    return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, sleeved: o.owner === 0, hiddenFace: face, ...tag }
       : { face, ...tag, ...(bare || !face.text ? {} : { rules: face.text.split("\n") }) };
   }
   function card(id: string): PlayCard {
@@ -331,6 +331,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       liveStats: stats,
       facts,
       faceDown: down,
+      ...(down && { sleeved: obj.owner === 0 }),
       ...(onField && obj.phased_out ? { phasedOut: true } : {}),
       ...(doors ? { doors } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
