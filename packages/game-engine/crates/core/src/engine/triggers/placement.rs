@@ -197,10 +197,11 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     if !placement.order.is_empty() {
         return None;
     }
-    // CR 603.3b: an order among copies of one printed or granted ability
-    // whose labels (source, read facts) its controller cannot tell apart is
-    // no choice; they go in id order. A delayed, reflexive or rule trigger
-    // carries facts its label omits, so its order is always asked.
+    // CR 603.3b: an order among copies of one ability whose labels (source,
+    // read facts) its controller cannot tell apart is no choice; they go in
+    // id order. A rule trigger's label omits the player it reads. A delayed
+    // or reflexive trigger's omits facts of its creation, so its order is
+    // always asked.
     let group: Vec<_> = (txn.state.rules.pending_triggers.iter())
         .filter(|t| t.id.0 < placement.before && t.controller == player)
         .collect();
@@ -214,13 +215,29 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
             | EffectiveTriggerAbility::FaceDown { .. }
             | EffectiveTriggerAbility::Intrinsic { .. }
             | EffectiveTriggerAbility::Granted { .. }
-    ) && rest
-        .iter()
-        .all(|t| t.ability == first.ability && t.source_key == first.source_key)
-        && trigger_order_labels(txn, player)
-            .windows(2)
-            .all(|pair| pair[0].0 == pair[1].0);
+            | EffectiveTriggerAbility::Emblem { .. }
+            | EffectiveTriggerAbility::Rule { .. }
+    ) && rest.iter().all(|t| {
+        t.ability == first.ability
+            && t.source_key == first.source_key
+            && rule_reads(txn, t) == rule_reads(txn, first)
+    }) && trigger_order_labels(txn, player)
+        .windows(2)
+        .all(|pair| pair[0].0 == pair[1].0);
     (!alike).then_some(player)
+}
+
+/// CR 726.2: the player a rule trigger's program reads besides its own
+/// controller, by the reader its resolution uses: who becomes the monarch.
+fn rule_reads(txn: &RulesTxn, trigger: &PendingTrigger) -> Option<PlayerId> {
+    let EffectiveTriggerAbility::Rule {
+        ability: RuleTriggeredAbility::TransferDesignationOnCombatDamage,
+    } = trigger.ability
+    else {
+        return None;
+    };
+    let creature = (trigger.binding).measured_object(txn, EventObjectRole::DealtDamage);
+    creature.ok().flatten().map(|facts| facts.controller)
 }
 
 fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
