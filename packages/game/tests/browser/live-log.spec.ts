@@ -283,6 +283,7 @@ test("an opponent's combat lands damage before the next spell", async ({ page })
 });
 
 test('the bar shows day or night as of the step on screen, not the newest view', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1920, height: 1080 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
