@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
-import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { PlayCardView } from './PlayCard.tsx';
+import { PlayFaceView } from './PlayCardFace.tsx';
 import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaText } from './PlayMana.tsx';
