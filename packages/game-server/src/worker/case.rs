@@ -71,11 +71,11 @@ pub fn case(game: &Path, out: &Path, before: usize) -> Result<String, String> {
     counts
 }
 
-/// SIGINT, SIGTERM and SIGHUP remove `out`, then end the process.
+/// SIGINT, SIGTERM, SIGHUP and SIGQUIT remove `out`, then end the process.
 fn remove_on_signal(out: PathBuf) -> io::Result<()> {
     use tokio::{runtime::Builder, signal::unix};
-    type Kind = unix::SignalKind;
-    for kind in [Kind::interrupt(), Kind::terminate(), Kind::hangup()] {
+    type On = unix::SignalKind;
+    for kind in [On::interrupt(), On::terminate(), On::hangup(), On::quit()] {
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let mut signal = runtime.block_on(async { unix::signal(kind) })?;
         let out = out.clone();
