@@ -304,6 +304,13 @@ fn payment_advice_pays_what_it_names() {
     ];
     let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; act 2; \
         t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; to_turn 0; to_main 0; cast 1";
+    let asked = [
+        record!("cf14d4e5-5965-45ad-97f7-26facf2884b5"),
+        record!("bf71c210-8fef-4eda-a943-8c52cbae6159"),
+        record!("8b755881-a72d-4e21-a369-d2924eb4585a"),
+        record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a"),
+    ];
+    let grow = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1";
     for (cards, board, steps, after) in [
         (
             &[
@@ -555,9 +562,16 @@ fn payment_advice_pays_what_it_names() {
         ),
         (
             // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
-            &[record!("cf14d4e5-5965-45ad-97f7-26facf2884b5")][..],
+            &asked[..],
             "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
-            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1",
+            grow,
+            "",
+        ),
+        (
+            // CR 107.4b: whatever color it asks for pays generic.
+            &asked[..],
+            "any; 0H Fertile Ground; 0H Bonded Horncrest; 0B Forest*2; 0B Mountain; libs Forest*6",
+            grow,
             "",
         ),
         (
@@ -817,6 +831,25 @@ fn payment_advice_pays_what_it_names() {
         let staged = staged(&g, &view, &hand, &advised, &taps);
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
+    }
+    // CR 107.4b: the land that asks and one more make {2}{G}, but no {C}.
+    for (spell, fill) in [("Cultivate", Some(2)), ("Matter Reshaper", None)] {
+        let board = "0B Forest*2; 0B Mountain; libs Forest*6";
+        let mut g = setup(
+            &asked,
+            &format!("any; 0H Fertile Ground; 0H {spell}; {board}"),
+        );
+        exec(&mut g, grow);
+        let view = read(&mut g, 0);
+        let plan = advice(&g, &view).map(|advice| match advice {
+            PaymentAdvice::Plan { activations, .. } => activations,
+            PaymentAdvice::Answer { .. } => panic!("{spell}"),
+        });
+        let plan = plan.map(|plan| plan.into_iter().map(Into::into).collect::<Vec<_>>());
+        let fills = plan.map(|plan| staged(&g, &view, &[], &plan, &[]).fill);
+        let asks = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
+        assert!(fills.iter().flatten().any(|s| s.source == asks) == fill.is_some());
+        assert_eq!(fills.map(|fill| fill.len()), fill, "{spell}");
     }
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";

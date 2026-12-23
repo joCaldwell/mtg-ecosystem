@@ -562,9 +562,9 @@ test('an attack cost core proves unpayable says so', async ({ page }) => {
   await host(page, 'produce', { declared: true, short: true });
   await expect(page.getByRole('status').filter({ hasText: 'Insufficient mana' })).toBeVisible();
 });
-test('a payment core has no plan for says Auto can\'t pay it, until the first pick', async ({ page }) => {
+test('a payment core has no plan for says Auto found none, until the first pick', async ({ page }) => {
   await host(page, 'produce', { short: 'unplanned' });
-  const note = page.getByRole('status').filter({ hasText: "Auto can't pay this" });
+  const note = page.getByRole('status').filter({ hasText: 'Auto found no way to pay' });
   await expect(note).toBeVisible();
   await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
   await expect(note).toBeHidden();

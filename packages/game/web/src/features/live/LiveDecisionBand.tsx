@@ -73,7 +73,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(bar.yieldPrimary.held)}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
   // It comes with core's answer: above the bar, where it moves none of its buttons.
-  const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't pay this</span></TableActionNote>;
+  const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto found no way to pay</span></TableActionNote>;
   const notes = yieldNote || status || refusalNote || autoNote ? <>{yieldNote}{status}{refusalNote}{autoNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
