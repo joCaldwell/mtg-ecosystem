@@ -122,17 +122,28 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
   // Where the pointer lay still while something else came under it (a bar
   // closed, a card slid in), until it moves on; and the preview that waits for that.
   const still = useRef<{ x: number; y: number } | null>(null), waiting = useRef<(() => void) | null>(null);
+  // One card looks active at a time: when the pointer moves to another card
+  // or zone, focus leaves the card it rested on.
+  const unfocus = useCallback((over: Node) => {
+    const table = root.current, slot = table?.ownerDocument.activeElement?.closest('[data-play-slot]');
+    if (!table || !slot || !table.contains(slot) || !table.contains(over) || slot.contains(over)) return;
+    table.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     const win = root.current?.ownerDocument.defaultView;
     if (!win) return;
     let at: { x: number; y: number } | null = null;
     const near = (e: PointerEvent, from: { x: number; y: number } | null, px: number) => !!from && e.pointerType !== 'touch' && Math.hypot(e.clientX - from.x, e.clientY - from.y) < px;
     const heard = (e: PointerEvent) => {
-      if (!near(e, still.current, QUIET_FROM)) still.current = null;
+      const lay = still.current;
+      if (!near(e, lay, QUIET_FROM)) still.current = null;
       // The browser says what a still pointer is over anew, at the place it last moved to.
       if (e.type !== 'pointermove') { if (near(e, at, 1)) still.current ??= at; return; }
       at = { x: e.clientX, y: e.clientY };
-      if (!still.current) waiting.current?.();
+      if (still.current) return;
+      const next = waiting.current;
+      if (lay && e.pointerType === 'mouse') unfocus(e.target as Node);
+      next?.();
     };
     const types = ['pointerout', 'pointerover', 'pointermove'] as const;
     for (const type of types) win.addEventListener(type, heard, true);
@@ -208,14 +219,8 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     // An attached card's slot lies inside its host's, and is another card.
     return !!still.current && target.current?.element !== element && !!slot && !!root.current?.contains(slot) && slot !== element.closest('[data-play-slot]');
   }, []);
-  // One card looks active at a time: when the pointer moves to another card
-  // or zone, focus leaves the card it rested on.
   const pointerOver = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== 'mouse' || still.current) return;
-    const active = e.currentTarget.ownerDocument.activeElement;
-    const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
-    if (!slot || !e.currentTarget.contains(slot) || slot.contains(e.target as Node)) return;
-    e.currentTarget.focus({ preventScroll: true });
+    if (e.pointerType === 'mouse' && !still.current) unfocus(e.target as Node);
   }, []);
 
   return { lit, hover, inspect, hold, yields, beginDrag, registerDrop, refocus, pointerOver };
