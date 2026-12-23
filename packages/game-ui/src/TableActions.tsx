@@ -405,8 +405,11 @@ export function useSpaceAction(scope: RefObject<Element | null>, run: (() => voi
     const owner = scope.current?.ownerDocument;
     if (!owner) return;
     function key(e: KeyboardEvent) {
-      if (!current.current || !takesPrimaryKey(e, scope.current, { ctrl })) return;
+      if (!takesPrimaryKey(e, scope.current, { ctrl })) return;
+      // With nothing to go on with (a question waits for a card), the press
+      // would scroll the board under the bar above it.
       e.preventDefault();
+      if (!current.current) return;
       e.stopPropagation();
       current.current();
     }
