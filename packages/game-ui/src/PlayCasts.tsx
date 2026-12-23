@@ -106,8 +106,8 @@ function leave(row: HTMLElement, layer: HTMLElement, list: HTMLElement | null, m
   if (!still) for (const card of cards) {
     const to = tiles.get(card.dataset.cast!)?.getBoundingClientRect(), from = card.getBoundingClientRect();
     if (!to) { card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms * .7, fill: 'forwards' }); continue; }
-    // The strip of its picture that the name lies on, as wide as the name's row.
-    const k = to.width / from.width, top = from.height * .16, foot = Math.max(0, from.height - top - to.height / k);
+    // It shrinks to a strip of its picture where the name lies.
+    const k = Math.min(.7, to.width / from.width), top = from.height * .16, foot = Math.max(0, from.height - top - to.height / k);
     card.animate([{ transform: 'none', clipPath: 'inset(0 round .4rem)' },
       { transform: `translate(${to.left - from.left}px, ${to.top - from.top - top * k}px) scale(${k})`, clipPath: `inset(${top}px 0 ${foot}px round .2rem)` }],
     { duration: ms, easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'forwards' });
@@ -143,7 +143,8 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
   const fixed = groups.length * LIST.head + (groups.length - 1) * LIST.gap;
   const least = room ? Math.max(1, Math.floor((room.height - fixed) / LIST.least)) : total;
   // The oldest go first, and the list says so.
-  let hidden = total > least ? total - least + 1 : 0;
+  const none = room !== null && room.height < LIST.head + 2 * LIST.least;
+  let hidden = none ? total : total > least ? total - least + 1 : 0;
   const line = room ? Math.min(LIST.name, Math.max(LIST.least, Math.floor((room.height - fixed) / (total - hidden + (hidden ? 1 : 0))))) : LIST.name;
   const more = hidden;
   const kept = groups.flatMap((g) => { const cut = Math.min(hidden, g.casts.length); hidden -= cut; return cut < g.casts.length ? [{ ...g, casts: g.casts.slice(cut) }] : []; });
@@ -151,7 +152,7 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
   return <section ref={ref} className={styles.list} aria-label="What the others cast" data-cast-list=""
     style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    {more > 0 && <p className={styles.more}>{more} earlier, in the log</p>}
+    {more > 0 && <p className={styles.more}>{more} {none ? 'cast' : 'earlier'}, in the log</p>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b>{g.triggers > 0 && <small>{count(g.triggers, 'trigger')}</small>}</p>
       {g.casts.map((cast) => {
@@ -177,17 +178,17 @@ function fitName(full: string, all: readonly string[], width: number) {
 }
 
 /** The free column left of the hand, from the table's foot up to the first
- * thing over it; with no width there, the one over the hand. */
+ * thing over it; with no width there, the one over the hand or the bar. */
 function listRoom(frame: HTMLElement) {
   const outer = frame.getBoundingClientRect(), hand = frame.querySelector('[data-play-hand]');
   const boxes = (root: ParentNode | null | undefined, selector: string) => [...root?.querySelectorAll(selector) ?? []].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
   const cards = boxes(hand, '[data-play-card]'), left = cards.length ? Math.min(...cards.map((b) => b.left)) - outer.left : outer.width / 2;
   const beside = left - LIST.side - 12, fits = beside >= LIST.narrow, width = Math.min(LIST.wide, fits ? beside : LIST.wide * .75);
-  const floor = fits ? outer.height - LIST.side : (cards.length ? Math.min(...cards.map((b) => b.top)) : hand?.getBoundingClientRect().top ?? outer.bottom) - outer.top - 6;
-  const over = [...boxes(frame, '[data-play-field] [data-play-card], [data-play-seats], [data-play-prompt] > * > *')]
-    .filter((b) => b.left - outer.left < LIST.side + width + 6 && b.top - outer.top < floor);
-  const bottomOf = (b: DOMRect) => b.bottom - outer.top + 6;
-  // A bar over a hand with no room at its side is what the list then stands on.
-  const top = Math.max(0, ...over.map(bottomOf).filter((y) => y < floor - LIST.head - LIST.least));
-  return { width: Math.round(width), height: Math.round(floor - top), bottom: Math.round(outer.height - floor) };
+  const over = (selector: string) => boxes(frame, selector).filter((b) => b.left - outer.left < LIST.side + width + 6).map((b) => ({ top: b.top - outer.top - 6, bottom: b.bottom - outer.top + 6 }));
+  const hands = cards.length ? cards : hand ? [hand.getBoundingClientRect()] : [], bars = over('[data-play-prompt] > * > *');
+  const foot = fits ? outer.height - LIST.side : Math.min(outer.height, ...hands.map((b) => b.top - outer.top - 6));
+  // A bar with no room under it is what the list stands on.
+  const floor = Math.min(foot, ...bars.filter((b) => b.bottom > foot - LIST.head - 2 * LIST.least).map((b) => b.top));
+  const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
+  return { width: Math.round(width), height: Math.round(Math.max(0, floor - top)), bottom: Math.round(outer.height - floor) };
 }

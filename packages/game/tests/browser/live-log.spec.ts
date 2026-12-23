@@ -205,21 +205,37 @@ test('a name in the log keeps its card preview while the game goes on', async ({
   await expect(preview).toBeHidden();
 });
 
-test('reduced motion still shows a spell the bots cast and resolve in one go', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+test('a round of bot spells shows them in a row, then lists them beside the open question until the first answer', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const spell = structuredClone(last().observation);
-  spell.view.active = spell.view.turn_owner = 1;
-  cast(spell.view, 'g-j2', 'heal', 1);
-  const done = structuredClone(spell);
-  resolve(done.view, 'heal', 'healed');
-  publish(spell, [{ kind: 'pushed', handle: 'heal', controller: 1, spell: 'heal' }]);
-  publish(done, [{ kind: 'resolving', handle: 'heal', passed: [1, 2, 3, 0] },
-    { kind: 'departed', handle: 'heal', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'healed' }]);
-  await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeHidden();
+  const list = page.getByRole('region', { name: 'What the others cast' });
+  // What the game's start listed goes with a click.
+  await list.getByRole('button').first().click();
+  await expect(list).toHaveCount(0);
+  const act = (edit: (next: Observation) => void, ...events: Step['events']) => { const next = structuredClone(last().observation); edit(next); publish(next, events); };
+  for (const [card, handle, result] of [['g-j2', 'one', 'resolved'], ['g-i2', 'two', 'resolved'], ['g-y2', 'three', 'countered']] as const) {
+    act(({ view }) => { view.active = view.turn_owner = 1; cast(view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
+    act(({ view }) => resolve(view, handle, `${handle}-done`), { kind: 'departed', handle, outcome: result === 'countered' ? { result, by: 'x' } : { result }, destination: { zone: 'battlefield' }, successor: `${handle}-done` });
+  }
+  act((next) => {
+    next.view.priority = 0;
+    next.decision = { player: 0, token: 'asked', reason: { reason: 'priority' }, candidates: [{ candidate: 'action', action: { action: 'pass' } }],
+      shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
+    next.decision_context = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'pass', verb: 'Choose' }] } as never;
+  });
+  const pass = page.getByRole('button', { name: 'Pass', exact: true });
+  // The same card twice is one in the row. No question while it stands.
+  await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(2);
+  await expect(pass).toHaveCount(0);
+  await expect(pass).toBeVisible();
+  await expect(page.locator('[data-cast-row]')).toHaveCount(0);
+  await expect(list.getByRole('group', { name: 'Seat 2' }).getByRole('button')).toHaveCount(2);
+  await expect(list.getByRole('button', { name: 'Isamaru, Hound of Konda, ×2' })).toBeVisible();
+  await list.getByRole('button', { name: 'Yargle and Multani, Countered' }).focus();
+  await expect(page.locator('[data-play-popup]')).toBeVisible();
+  await pass.click();
+  await expect(list).toHaveCount(0);
 });
 
 test('the totals of a log begun mid-game show their whole label', async ({ page }) => {

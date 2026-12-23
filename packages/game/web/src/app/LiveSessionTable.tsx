@@ -49,10 +49,6 @@ export function LiveTableShell({ account, back, status = 'Starting game', busy =
   </GameSurface></TableMinWidth>;
 }
 
-/** The steps the table has shown: up to `frame`, or all of them. */
-const upTo = (trail: readonly TrailStep[], frame: { readonly cursor: string } | undefined) =>
-  frame ? trail.slice(0, trail.findIndex((step) => step.cursor === frame.cursor) + 1) : trail;
-
 /** The narrow-window message's way out, the bar's own. */
 const leave = (back: LiveBack | undefined) => back && { label: back.label, href: back.href, onClick: back.go };
 
@@ -116,9 +112,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     recorded.current = head.cursor;
   }, [log, coinScope, outcome, snapshot.trail, way?.record]);
   const latestLog = useRef<(() => LiveLog) | null>(null);
-  // Set once shown: a kept log that cannot be drawn is not kept again.
-  // It is kept whole, whatever the table still has to show.
-  useEffect(() => { latestLog.current = account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, snapshot.trail) : null; });
   useEffect(() => {
     const save = () => { if (latestLog.current) keepLog(latestLog.current()); };
     addEventListener('pagehide', save);
@@ -249,7 +242,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     !request || request.player !== view?.viewer ? 'none' : judged?.token !== request.token ? 'unjudged' : judged.host ? 'host' : 'viewer', warmAttack);
   const frame = playback.step;
   // The log follows the step on screen, never ahead of it.
-  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, upTo(snapshot.trail, frame))); }, [snapshot.trail, frame?.cursor, coinScope]);
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [snapshot.trail, frame?.cursor, coinScope]);
+  // Set once shown: a kept log that cannot be drawn is not kept again.
+  // It is kept whole, whatever the table still has to show.
+  useEffect(() => { latestLog.current = account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, playback.all) : null; });
   // The table reads the outcome before the host's record says so: nothing is
   // left to end then, and what is left to end keeps its question. The way
   // back to the playtest comes once the end itself shows.
@@ -300,7 +296,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [displayed, coinScope, coinPrompt, frame]);
   useEffect(() => {
-    if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, upTo(snapshot.trail, frame)));
+    if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, playback.past));
   }, [snapshot.trail, frame?.cursor, coinScope]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
