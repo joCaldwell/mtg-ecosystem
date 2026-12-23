@@ -1,5 +1,5 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
-use mtg_contracts::kir::{Amount, CastOrigin, SpellCostChange, StaticEffect, StaticRule, ZoneExpr};
+use mtg_contracts::kir::{Amount, CastOrigin, StaticEffect, StaticRule, ZoneExpr};
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
 use crate::engine::{
@@ -57,7 +57,7 @@ impl RulesTxn {
     /// CR 601.2f: the static changes to `proposed`'s total cost, cast
     /// from `from` (CR 601.2a: where the cast began, never the stack),
     /// with `targets` announced target instances (zero before 601.2c) and
-    /// X `x` (CR 601.2b), and whether a reduction among them reads that count.
+    /// X `x` (CR 601.2b), and what one that waits on the targets can take off.
     #[inline]
     pub(in crate::engine) fn static_cost_changes(
         &self,
@@ -67,7 +67,7 @@ impl RulesTxn {
         targets: u32,
         chosen: &[ObjectId],
         x: Option<&Quantity>,
-    ) -> Result<(Vec<costs::LockedChange>, bool), String> {
+    ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
         static_cost_changes(self, proposed, caster, from, targets, chosen, x)
     }
 
@@ -82,7 +82,7 @@ impl RulesTxn {
         mana_ability: bool,
         keyword: Option<mtg_contracts::ActivationKeyword>,
         targets: &[ObjectId],
-    ) -> Result<(Vec<costs::LockedChange>, bool), String> {
+    ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
         static_activation_changes(self, source, activator, mana_ability, keyword, targets)
     }
 
@@ -197,7 +197,7 @@ fn static_cost_changes(
     targets: u32,
     chosen: &[ObjectId],
     x: Option<&Quantity>,
-) -> Result<(Vec<costs::LockedChange>, bool), String> {
+) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
     let object = txn
         .state
         .rules
@@ -221,7 +221,7 @@ fn static_cost_changes(
             .into_owned(),
     )?;
     let mut changes = Vec::new();
-    let mut reduced_by_targets = false;
+    let mut open = costs::OpenCut::None;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::SpellCost { .. })
     })? {
@@ -255,7 +255,7 @@ fn static_cost_changes(
             // CR 601.2c, 601.2f: "if it targets [a permanent]" reads the
             // targets announced; before them the quote is a bound.
             if let Some(wanted) = wanted {
-                reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
+                open = open.max(costs::OpenCut::of(change));
                 if !txn.chosen_target_in(wanted, source, chosen)? {
                     continue;
                 }
@@ -266,7 +266,7 @@ fn static_cost_changes(
                     // CR 601.2c, 601.2f, 115.3: the spell being cast's
                     // announced target instances, beyond the first few.
                     Amount::SpellTargets { beyond } => {
-                        reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
+                        open = open.max(costs::OpenCut::of(&change));
                         Quantity::from(i64::from(targets.saturating_sub(*beyond)))
                     }
                     _ => txn
@@ -298,7 +298,7 @@ fn static_cost_changes(
             changes.push(costs::LockedChange::installed(&effect.origin, change));
         }
     }
-    Ok((changes, reduced_by_targets))
+    Ok((changes, open))
 }
 
 fn static_activation_changes(
@@ -308,11 +308,11 @@ fn static_activation_changes(
     mana_ability: bool,
     keyword: Option<mtg_contracts::ActivationKeyword>,
     targets: &[ObjectId],
-) -> Result<(Vec<costs::LockedChange>, bool), String> {
+) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
     let target = txn.current(source)?;
     let summary = txn.static_summary();
     if !summary.unresolved && !summary.activation_costs {
-        return Ok((vec![], false));
+        return Ok((vec![], costs::OpenCut::None));
     }
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
@@ -343,14 +343,14 @@ fn static_activation_changes(
         })
         .peekable();
     if rules.peek().is_none() {
-        return Ok((vec![], false));
+        return Ok((vec![], costs::OpenCut::None));
     }
     // CR 601.2f, 602.2b: read as the cost is determined, on the source's
     // values then, in whatever zone the ability functions.
     let facts = txn.derived_characteristics_with_sources(target.id, None)?;
     let keywords = txn.current_keywords(target.id)?;
     let mut changes = Vec::new();
-    let mut reduced_by_targets = false;
+    let mut open = costs::OpenCut::None;
     for (static_source, affects, change, chosen) in rules {
         if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords, None)? {
             continue;
@@ -358,7 +358,7 @@ fn static_activation_changes(
         if let Some(chosen) = chosen {
             // CR 115.1, 601.2c: "that target [this]": some chosen target is
             // in the scope.
-            reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
+            open = open.max(costs::OpenCut::of(change));
             if !txn.chosen_target_in(chosen, static_source, targets)? {
                 continue;
             }
@@ -369,7 +369,7 @@ fn static_activation_changes(
             change.clone(),
         ));
     }
-    Ok((changes, reduced_by_targets))
+    Ok((changes, open))
 }
 
 fn has_flash_permission(

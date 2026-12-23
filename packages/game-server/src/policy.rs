@@ -221,7 +221,7 @@ impl Scripted {
             self.tried.clear();
         }
         let short = match &d.mana_hint {
-            Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+            Some(ManaHint::ShortCasts { candidates, .. }) => candidates.as_slice(),
             _ => &[],
         };
         let key = |action: &Action<Viewer>| match action {
