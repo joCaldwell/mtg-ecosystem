@@ -69,7 +69,7 @@
 }
 .motifs button:hover { color: var(--brand); background: var(--control-active); }
 .motifs svg { width: 68%; height: 68%; }
-.motifs svg g [stroke-width], .layer span svg g [stroke-width] {
+:is(.motifs, .layer) svg:not([data-weight]) [stroke-width]:not([stroke-width="0"]) {
   vector-effect: non-scaling-stroke;
   stroke-width: .8px;
 }

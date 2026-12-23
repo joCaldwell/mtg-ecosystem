@@ -18,7 +18,7 @@ type Props = {
 
 function Picture({ kind, stroke }: { kind: Motif; stroke?: number }) {
   const [w, h] = dimensions(kind);
-  return <svg viewBox={[-w * .54, -h * .54, w * 1.08, h * 1.08].join(" ")} aria-hidden="true"
+  return <svg data-weight={stroke} viewBox={[-w * .54, -h * .54, w * 1.08, h * 1.08].join(" ")} aria-hidden="true"
     fill="currentColor" stroke="currentColor" strokeWidth="0">{motif(kind, stroke)}</svg>;
 }
 
