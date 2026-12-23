@@ -71,7 +71,7 @@ function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
     return () => observer.disconnect();
   }, []);
   const split = candidateSplit(adapter);
-  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split))), box.width, box.height, settings.rows);
+  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split))), box.width, box.height, settings.rows, !!seat);
   const accepts = seat && dragged && dragged !== seat.id;
   return <div className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
@@ -80,7 +80,8 @@ function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
     <div className={styles.felt} data-seat={seat ? '' : undefined} aria-hidden="true"><Playmat seat={seat ? 'opponent' : 'viewer'} /></div>
     {seat ? <OpponentPicker seat={seat} opponents={opponents} panorama={panorama} />
       : <button type="button" className={styles.matLabel} aria-label="Show your board" onClick={onHome}>You <TableBarIcon name="focus" /></button>}
-    <div ref={area} className={styles.matArea} data-compact-mat={fit.card < FIT.min || undefined} style={{ '--game-card-w': `${fit.card}px` } as CSSProperties}>
+    <div ref={area} className={styles.matArea} data-opponent-mat={!!seat || undefined}
+      data-compact-mat={fit.card < FIT.min || undefined} style={{ '--game-card-w': `${fit.card}px` } as CSSProperties}>
       <Board key={seat?.id} seat={seat} rows={rows} fit={fit} mat />
     </div>
   </div>;
