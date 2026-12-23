@@ -249,8 +249,10 @@ fn whose(player: &PlayerExpr, verb: &str) -> Option<String> {
 }
 
 fn compared(what: &str, cmp: Cmp, value: &Amount) -> Option<String> {
-    let Amount::Fixed { value } = value else {
-        return None;
+    let value = match value {
+        Amount::Fixed { value } => value.to_string(),
+        value if value.is_announced_x() => "X".into(),
+        _ => return None,
     };
     Some(match cmp {
         Cmp::AtLeast => format!("with {what} {value} or greater"),

@@ -281,7 +281,7 @@ impl RulesTxn {
     /// CR 608.2h: a comparison bound that names a number ("less than this
     /// spell's mana value") is read once, as the step is performed.
     #[inline]
-    pub(in crate::engine::kir::control) fn measured_filter(
+    pub(in crate::engine) fn measured_filter(
         &self,
         task: &Task,
         filter: &Pred,
