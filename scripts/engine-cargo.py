@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fair FIFO build slots, fresh-target seeding, and leak-proof jobserver leases.
+"""Fair FIFO build slots, light check/test slots, fresh-target seeding, and leak-proof jobserver leases.
 
 Invoked by `scripts/engine-bin/cargo` only for building Cargo subcommands
 (build, check, test, clippy, doc, bench, rustc, rustdoc, install). Non-building
@@ -9,10 +9,21 @@ subcommands (`fmt`, `metadata`, `tree`, ...) exec real Cargo directly in sh.
    timestamped ticket under `$locks/queue/` and acquire a free slot in FIFO
    order, reaping dead-PID tickets. `MTG_ENGINE_BUILD_SLOT` already set (nested
    Cargo or server release) or `MTG_ENGINE_BUILD_SLOTS=0` skips the slot wait.
-2. Fresh-target seeding: if the checkout's own `target/engine` has no
+   `cargo check` and `cargo clippy` use a separate light pool
+   (`MTG_ENGINE_CHECK_SLOTS`, default 2, `check-queue/` + `check-slot-N.lock`)
+   while host `MemAvailable >= MTG_ENGINE_CHECK_MIN_AVAIL_MIB` (default 8192
+   MiB), falling back to a heavy build slot under memory pressure.
+2. Slot handoff for explicit-target `cargo test`: runs one real Cargo process
+   with `--message-format=json-render-diagnostics`, dropping Cargo's JSON lines
+   until `{"reason":"build-finished","success":true}`. On `build-finished`, if
+   `MemAvailable >= MTG_ENGINE_CHECK_MIN_AVAIL_MIB` and one of
+   `MTG_ENGINE_TEST_SLOTS` (default 2) `test-slot-N.lock` locks is immediately
+   free (non-blocking), releases the build slot and jobserver lease and holds
+   the test slot until Cargo exits; otherwise keeps the build slot.
+3. Fresh-target seeding: if the checkout's own `target/engine` has no
    `debug/.fingerprint` yet and `ENGINE_CACHE_SEED != 0`, hard-links external
    units from the shared seed before Cargo runs.
-3. Per-invocation jobserver lease: unless `CARGO_BUILD_JOBS` is explicit,
+4. Per-invocation jobserver lease: unless `CARGO_BUILD_JOBS` is explicit,
    `MTG_ENGINE_JOBSERVER=0`, or already inside a leased Cargo, creates a private
    `leases/<id>.{lock,fifo}` managed by `engine-jobserver.py` (v2). When Cargo
    exits or is SIGKILLed, its lock drops and 100% of its tokens return to active
@@ -20,6 +31,7 @@ subcommands (`fmt`, `metadata`, `tree`, ...) exec real Cargo directly in sh.
 """
 import fcntl
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -27,6 +39,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -64,6 +77,173 @@ def summarize_cargo(subcmd, raw, code, elapsed):
         return f'cargo {subcmd}: ok ({", ".join(parts)})\n'
     body = re.sub(r'\n{3,}', '\n\n', '\n'.join(ln for ln in clean.splitlines() if not NOISE_RE.match(ln))).strip() or '\n'.join(clean.splitlines()[-30:]).strip()
     return (f'{body}\n' if body else '') + f'cargo {subcmd}: FAILED (exit {code}, {elapsed:.1f}s) — full log: {save_log()}\n'
+
+
+CARGO_JSON_REASONS = frozenset({
+    'compiler-artifact',
+    'compiler-message',
+    'build-script-executed',
+    'build-finished',
+    'timing-info',
+})
+TEST_VALUE_FLAGS = frozenset({
+    '-p', '--package', '--exclude', '--bin', '--example', '--test', '--bench',
+    '-F', '--features', '--target', '--target-dir', '--manifest-path',
+    '--profile', '-j', '--jobs', '--color', '--config', '-Z', '--artifact-dir',
+    '--lockfile-path', '-C',
+})
+
+
+def mem_available_mib():
+    try:
+        with open('/proc/meminfo', 'r', encoding='utf-8') as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        return None
+    return None
+
+
+def parse_subcommand(args):
+    for arg in args:
+        if arg == '--':
+            return None
+        if arg.startswith(('-', '+')):
+            continue
+        return arg
+    return None
+
+
+def releasable_test_args(args):
+    if parse_subcommand(args) not in ('test', 't'):
+        return None
+    if '--' in args:
+        sep = args.index('--')
+        pre, post = args[:sep], args[sep:]
+    else:
+        pre, post = list(args), []
+    has_target = False
+    seen_sub = False
+    i = 0
+    n = len(pre)
+    while i < n:
+        arg = pre[i]
+        if not seen_sub:
+            if not arg.startswith(('-', '+')):
+                seen_sub = True
+            i += 1
+            continue
+        if (
+            arg in ('--no-run', '--doc', '-h', '--help', '-V', '--version')
+            or arg == '--message-format'
+            or arg.startswith('--message-format=')
+        ):
+            return None
+        if arg in TEST_VALUE_FLAGS:
+            if i + 1 >= n:
+                return None
+            if arg in ('--test', '--bin', '--example'):
+                has_target = True
+            i += 2
+            continue
+        if '=' in arg and arg.startswith('-'):
+            if arg.split('=', 1)[0] in ('--test', '--bin', '--example'):
+                has_target = True
+        elif arg in ('--tests', '--lib', '--bins', '--examples'):
+            has_target = True
+        i += 1
+    if not has_target:
+        return None
+    return [*pre, '--message-format=json-render-diagnostics', *post]
+
+
+def try_acquire_test_slot(locks_dir, test_slots, min_avail_mib):
+    if test_slots <= 0:
+        return None
+    avail = mem_available_mib()
+    if avail is None or avail < min_avail_mib:
+        return None
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    for slot in range(test_slots):
+        lock_path = locks_dir / f'test-slot-{slot}.lock'
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            os.close(fd)
+    return None
+
+
+def acquire_check_slot(locks_dir, check_slots, build_slots, min_avail_mib):
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    queue_dir = locks_dir / 'check-queue'
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    name = f'{time.time_ns():020d}-{os.getpid()}'
+    tmp_ticket = queue_dir / f'.tmp-{name}'
+    ticket = queue_dir / name
+    ticket_fd = os.open(tmp_ticket, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    published = False
+    try:
+        fcntl.flock(ticket_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.write(ticket_fd, f'{os.getpid()}\n'.encode())
+        os.replace(tmp_ticket, ticket)
+        published = True
+        waited = False
+        while True:
+            alive_ahead = 0
+            try:
+                entries = sorted(os.scandir(queue_dir), key=lambda e: e.name)
+            except OSError:
+                entries = []
+            for entry in entries:
+                if entry.name.startswith('.'):
+                    continue
+                if entry.name == ticket.name:
+                    break
+                if reap_if_unlocked(entry.path):
+                    continue
+                alive_ahead += 1
+
+            if alive_ahead == 0:
+                avail = mem_available_mib()
+                if avail is not None and avail >= min_avail_mib:
+                    for slot in range(check_slots):
+                        lock_path = locks_dir / f'check-slot-{slot}.lock'
+                        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            return f'check-{slot}', fd
+                        except BlockingIOError:
+                            os.close(fd)
+                else:
+                    for slot in range(build_slots):
+                        lock_path = locks_dir / f'build-slot-{slot}.lock'
+                        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            return str(slot), fd
+                        except BlockingIOError:
+                            os.close(fd)
+
+            if not waited:
+                print(
+                    f'engine: waiting for a check slot (MTG_ENGINE_CHECK_SLOTS={check_slots}, min_avail={min_avail_mib} MiB)',
+                    file=sys.stderr,
+                    flush=True,
+                )
+                waited = True
+            time.sleep(0.1 if alive_ahead == 0 else 0.25)
+    finally:
+        if published:
+            ticket.unlink(missing_ok=True)
+        else:
+            tmp_ticket.unlink(missing_ok=True)
+        try:
+            os.close(ticket_fd)
+        except OSError:
+            pass
 
 
 def load_module(name, filename):
@@ -228,12 +408,35 @@ def main():
     args = sys.argv[1:]
     env = dict(os.environ)
     slots = int(env.get('MTG_ENGINE_BUILD_SLOTS', '3') or '3')
+    check_slots = int(env.get('MTG_ENGINE_CHECK_SLOTS', '2') or '2')
+    test_slots = int(env.get('MTG_ENGINE_TEST_SLOTS', '2') or '2')
+    min_avail_mib = int(env.get('MTG_ENGINE_CHECK_MIN_AVAIL_MIB', '8192') or '8192')
     locks_dir = Path(env.get('MTG_ENGINE_BUILD_SLOT_DIR') or Path.home() / '.local/share/mtg-ecosystem/engine-verification/locks')
 
     slot_fd = None
+    test_slot_fd = None
     lease = None
     child = None
     capture = None
+    hb_stop = None
+
+    def release_build():
+        nonlocal lease, slot_fd
+        if lease is not None:
+            lock_fd, _, base, js = lease
+            lease = None
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+            js.wake_daemon(base)
+        if slot_fd is not None:
+            fd = slot_fd
+            slot_fd = None
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     def forward(signum, _frame):
         if child is not None and child.poll() is None:
@@ -250,8 +453,12 @@ def main():
 
     try:
         if not env.get('MTG_ENGINE_BUILD_SLOT') and slots > 0:
-            slot, slot_fd = acquire_slot(locks_dir, slots)
-            env['MTG_ENGINE_BUILD_SLOT'] = str(slot)
+            if parse_subcommand(args) in ('check', 'c', 'clippy') and check_slots > 0:
+                slot_id, slot_fd = acquire_check_slot(locks_dir, check_slots, slots, min_avail_mib)
+                env['MTG_ENGINE_BUILD_SLOT'] = slot_id
+            else:
+                slot, slot_fd = acquire_slot(locks_dir, slots)
+                env['MTG_ENGINE_BUILD_SLOT'] = str(slot)
 
         maybe_seed_fresh(env)
         lease = open_jobserver_lease(env)
@@ -264,33 +471,82 @@ def main():
         started = time.monotonic()
         heartbeat = float(env.get('MTG_HEARTBEAT_SECS', '15') or '15') if subcmd else 0
         capture = tempfile.TemporaryFile(mode='w+b') if subcmd else None
-        child = subprocess.Popen([real, *args], env=env, stdout=capture, stderr=subprocess.STDOUT if capture else None)
+        test_args = releasable_test_args(args) if (slot_fd is not None and test_slots > 0) else None
+        if test_args is None:
+            child = subprocess.Popen([real, *args], env=env, stdout=capture, stderr=subprocess.STDOUT if capture else None)
+            while True:
+                try:
+                    rc = child.wait(timeout=heartbeat if heartbeat > 0 else None)
+                    break
+                except subprocess.TimeoutExpired:
+                    print(f'cargo {subcmd}: running ({int(time.monotonic() - started)}s)...', file=sys.stderr, flush=True)
+                except KeyboardInterrupt:
+                    if child.poll() is None:
+                        child.send_signal(signal.SIGINT)
+            code = (128 - rc) if rc < 0 else rc
+            if capture is not None:
+                capture.seek(0)
+                print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
+            return code
+
+        if subcmd and heartbeat > 0:
+            hb_stop = threading.Event()
+            def _heartbeat():
+                while not hb_stop.wait(heartbeat):
+                    print(f'cargo {subcmd}: running ({int(time.monotonic() - started)}s)...', file=sys.stderr, flush=True)
+            threading.Thread(target=_heartbeat, daemon=True).start()
+
+        stdout_buf = bytearray() if capture is not None else None
+        child = subprocess.Popen([real, *test_args], env=env, stdout=subprocess.PIPE, stderr=capture if capture is not None else None)
+        build_done = False
+        assert child.stdout is not None
+        while True:
+            line = child.stdout.readline()
+            if not line:
+                break
+            if not build_done and line.startswith(b'{'):
+                try:
+                    msg = json.loads(line)
+                except (ValueError, UnicodeDecodeError):
+                    msg = None
+                if isinstance(msg, dict) and msg.get('reason') in CARGO_JSON_REASONS:
+                    if msg.get('reason') == 'build-finished':
+                        build_done = True
+                        if msg.get('success') is True:
+                            test_slot_fd = try_acquire_test_slot(locks_dir, test_slots, min_avail_mib)
+                            if test_slot_fd is not None:
+                                release_build()
+                    continue
+            if stdout_buf is not None:
+                stdout_buf.extend(line)
+            else:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
         while True:
             try:
-                rc = child.wait(timeout=heartbeat if heartbeat > 0 else None)
+                rc = child.wait()
                 break
-            except subprocess.TimeoutExpired:
-                print(f'cargo {subcmd}: running ({int(time.monotonic() - started)}s)...', file=sys.stderr, flush=True)
             except KeyboardInterrupt:
                 if child.poll() is None:
                     child.send_signal(signal.SIGINT)
+        if hb_stop is not None:
+            hb_stop.set()
         code = (128 - rc) if rc < 0 else rc
         if capture is not None:
             capture.seek(0)
-            print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
+            err_bytes = capture.read()
+            sep = b'\n' if err_bytes and stdout_buf and not err_bytes.endswith(b'\n') else b''
+            raw = (err_bytes + sep + bytes(stdout_buf)).decode('utf-8', errors='replace')
+            print(summarize_cargo(subcmd, raw, code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
         return code
     finally:
+        if hb_stop is not None:
+            hb_stop.set()
         if capture is not None: capture.close()
-        if lease is not None:
-            lock_fd, _, base, js = lease
+        release_build()
+        if test_slot_fd is not None:
             try:
-                os.close(lock_fd)
-            except OSError:
-                pass
-            js.wake_daemon(base)
-        if slot_fd is not None:
-            try:
-                os.close(slot_fd)
+                os.close(test_slot_fd)
             except OSError:
                 pass
 
