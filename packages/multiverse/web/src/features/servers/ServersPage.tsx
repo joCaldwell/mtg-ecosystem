@@ -106,7 +106,7 @@ export function ServersPage({ deckId, server }: { deckId?: number; server?: stri
         </ConfirmDialog>
         : <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={busy} sheet={phone} onClose={close}
           onConfirm={() => void act(() => api.removeGame(game.id), "Couldn't remove this game.", "Game removed").then(ok => { if (ok) close(); })}>
-          It is deleted from your games and from {server.name}.
+          It is deleted from your games and from {server.name}. If you reported a problem with it, that machine keeps a copy.
           {error && <ErrorLine>{error}</ErrorLine>}
         </ConfirmDialog>;
     })()}

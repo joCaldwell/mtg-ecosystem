@@ -144,6 +144,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         if (!result?.answer || !result.started) throw failure();
         return result;
       },
+      lastAnswer: async (game, signal) => await call("last_answer", { game }, signal) as number,
       proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);

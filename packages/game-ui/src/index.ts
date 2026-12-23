@@ -48,6 +48,6 @@ export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './Ta
 export { FloatPanel, float } from './FloatPanel.tsx';
 export { TableMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';
-export { useDismiss } from './play-dismiss.ts';
+export { useDismiss, useOverlayDismiss } from './play-dismiss.ts';
 export { defaultLook, felts, sleeveNames, TableLookContext, Playmat, TableSleeve, type TableLook } from './TableLook.tsx';
 export { TableThrow, DieSample, dieFinishes } from './TableThrow.tsx';

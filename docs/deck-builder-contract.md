@@ -37,10 +37,6 @@ Tokens and emblems are excluded from normal deck membership and card search.
 
 ## 5. Decks
 
-### 5.1 Model
-
-Decks carry lifecycle state, cards, slots, tags, brief and power metadata.
-
 ### 5.2 Lifecycle and editing permissions
 
 Lifecycle transitions (`paper`, `theorycrafted`, `archived`) are owner-only.
@@ -139,6 +135,7 @@ Personal tokens are `dbk_` + 32 random bytes, stored SHA-256 hashed.
 
 - UI-only export covers owned rows without auth secrets.
 - Typed-handle-confirmed deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
+- A reported game's data outlives the owner deleting the game, not the account. The browser learns only sent or failed; games with a second human can't be reported.
 - Never commit personal contact information.
 
 ## 18. Sharing

@@ -3,3 +3,4 @@ export { forgetFinalGame, keepFinal, loadFinalGame } from '../session/effects/fi
 export type { GameSessionProps } from './GameSession.tsx';
 export type { FinalGame } from '../session/effects/final-game.ts';
 export { LiveTableShell } from './LiveSessionTable.tsx';
+export { ReportForm, useReport } from '../features/live/ReportForm.tsx';
