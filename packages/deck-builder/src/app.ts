@@ -91,7 +91,7 @@ import { createArtPrintings, publicProfile, updateProfile } from "./profiles.ts"
 import { answerInvite, createLink, createPlaygroup, createPost, deletePost, inviteByHandle, joinByLink, leavePlaygroup, linkExists, markMentionsSeen,
   myPlaygroups, playgroupInbox, playgroupPage, previewLink, removeMember, updatePlaygroup } from "./playgroups.ts";
 import { linkPreview, withPreview } from "./preview.ts";
-import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
+import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tokenSource } from "./playtest/service.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, imagePath } from "./image-source.ts";
 import { createCardImages, type CardImageOptions } from "./card-images.ts";
@@ -397,7 +397,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
-  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tableCard(db, viewer, id) }));
+  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tokenSource(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
   // History comes as steps; a write answers lean when it can.
   route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held")));
@@ -698,9 +698,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     }
   });
 
-  // Signed in: a live table's token art (pre-flight 3), never a catalog dump.
-  // `ids`: a playtest's own tokens, for the board it sends the engine.
-  route("GET", /^\/api\/token-printings$/, (_actor, _p, _b, url) => {
+  // Shared token facts by oracle id, readable without an account (§18.6): the
+  // tokens a table's cards make, never a catalog dump. `ids`: a playtest's own
+  // tokens, for the board it sends the engine.
+  publicRoute(/^\/api\/token-printings$/, (_viewer, _p, _b, url) => {
     const list = (name: string) => (url.searchParams.get(name) ?? "").split(",").filter(Boolean);
     return url.searchParams.has("ids") ? knownTokens(db, list("ids")) : tokenPrintings(db, list("made_by"));
   });

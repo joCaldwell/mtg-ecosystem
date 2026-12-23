@@ -5,6 +5,7 @@
 }
 /* Wide, the page scrolls inside main; narrow, Page grows and the window scrolls. */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.table { display: flex; flex-direction: column; min-width: 0; height: 100dvh; }
 .foot { margin-block-start: auto; padding: var(--s-5); }
 .foot > a { inline-size: 100%; justify-content: center; }
 

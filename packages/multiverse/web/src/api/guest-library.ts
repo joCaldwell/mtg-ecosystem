@@ -12,7 +12,7 @@ export interface GuestDeck extends GuestDeckContents {
   revision: number;
 }
 
-const STORE = "decks";
+const STORE = "decks", PLAYTESTS = "playtests";
 
 // Keep the projection explicit even when handed a full composite or library row.
 export function snapshot({ name, cards, category, brief, tags, slots }: GuestSnapshot): GuestSnapshot {
@@ -47,9 +47,9 @@ function stored(value: GuestDeck): GuestDeck {
 
 // One connection per operation. Only a completed transaction confirms a save.
 // https://w3c.github.io/IndexedDB/#transaction-scheduling
-function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T, table = STORE): Promise<T> {
+function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, tx: IDBTransaction) => () => T, tables = [STORE]): Promise<T> {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open("multiverse-guest-library", 2);
+    const open = indexedDB.open("multiverse-guest-library", 3);
     let blocked = false;
     open.onblocked = () => {
       blocked = true;
@@ -57,16 +57,17 @@ function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => (
     };
     open.onerror = () => reject(open.error);
     open.onupgradeneeded = () => {
-      if (!open.result.objectStoreNames.contains(STORE)) open.result.createObjectStore(STORE, { keyPath: "id" });
-      open.result.createObjectStore("layout");
+      const have = open.result.objectStoreNames;
+      if (!have.contains(STORE)) open.result.createObjectStore(STORE, { keyPath: "id" });
+      for (const name of ["layout", PLAYTESTS]) if (!have.contains(name)) open.result.createObjectStore(name);
     };
     open.onsuccess = () => {
       const db = open.result;
       try {
         if (blocked) return;
-        const tx = db.transaction(table, mode, { durability: "strict" });
+        const tx = db.transaction(tables, mode, { durability: "strict" });
         tx.onabort = () => reject(tx.error);
-        const result = run(tx.objectStore(table));
+        const result = run(tx.objectStore(tables[0]!), tx);
         tx.oncomplete = () => {
           try { resolve(result()); } catch (error) { reject(error); }
         };
@@ -120,17 +121,47 @@ export async function saveGuestDeck(edit: GuestDeck): Promise<GuestDeck | "confl
   });
 }
 
+/** Deletes the deck and its playtest together. */
 export function deleteGuestDeck(deck: GuestDeck) {
-  return transact("readwrite", store => {
+  return transact("readwrite", (store, tx) => {
     const read = store.get(deck.id);
     let deleted = false;
     read.onsuccess = () => {
       if (read.result?.revision !== deck.revision) return;
       store.delete(deck.id);
+      tx.objectStore(PLAYTESTS).delete(deck.id);
       deleted = true;
     };
     return () => deleted;
-  });
+  }, [STORE, PLAYTESTS]);
+}
+
+/** A deck's saved table as JSON, and any it replaced that no longer read. */
+export interface GuestPlaytest { payload: string; unreadable?: string[] }
+
+/** Reads a deck's playtest and saves what `step` makes of it in one
+ * transaction, so no other tab's write falls between and a deck deleted
+ * meanwhile keeps none (undefined). A `step` that throws saves nothing.
+ * `opponents` is the count last chosen, on any deck. */
+export function guestPlaytest<T>(mode: IDBTransactionMode, id: string,
+  step: (saved: GuestPlaytest | undefined, opponents: unknown) => { result: T; save?: GuestPlaytest; opponents?: number }): Promise<T | undefined> {
+  return transact(mode, (store, tx) => {
+    const playtests = tx.objectStore(PLAYTESTS);
+    const deck = store.getKey(id), saved = playtests.get(id), opponents = playtests.get("opponents");
+    let done: () => T | undefined = () => undefined;
+    opponents.onsuccess = () => {
+      if (deck.result === undefined) return;
+      try {
+        const { result, save, opponents: count } = step(saved.result, opponents.result);
+        if (save) playtests.put(save, id);
+        if (count !== undefined) playtests.put(count, "opponents");
+        done = () => result;
+      } catch (error) {
+        done = () => { throw error; };
+      }
+    };
+    return () => done();
+  }, [STORE, PLAYTESTS]);
 }
 
 export function guestLayout(next?: DeckLayout) {
@@ -145,5 +176,5 @@ export function guestLayout(next?: DeckLayout) {
       }
     };
     return () => result;
-  }, "layout");
+  }, ["layout"]);
 }

@@ -39,6 +39,8 @@ function createLiveStore() {
   };
 }
 const fallback = createLiveStore();
+/** Applies changes another tab saved to this browser's own library. */
+export const applyLocalChanges = fallback.apply;
 const LiveContext = createContext(fallback);
 export function LiveProvider({ children }: { children: ReactNode }) {
   const [store] = useState(createLiveStore);

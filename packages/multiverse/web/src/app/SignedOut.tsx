@@ -18,6 +18,9 @@ export function SignedOut() {
   const route = parseRoute(location.pathname, location.search);
   const { page } = route;
   const library = page === "decks" || (route.page === "deck" && route.deckId < 0);
+  // The table fills the window, as it does signed in.
+  if (route.page === "playtest" && route.deckId < 0)
+    return <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.table}><GuestLibrary id={route.deckId} playtest /></main>;
   const missing = page === "missing";
   if (!missing && (!library && page !== "home" || query.has("sig") || query.has("error"))) {
     return <SignInDialog key={page} page={page} />;
