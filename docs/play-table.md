@@ -42,7 +42,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under
   reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
-  line above it. The two cues are independent. A picked board holds until the turn
+  line above it. The two cues are independent. During an attack the live table's attacked
+  chips say what core forecasts combat damage will do; the client works nothing out, and
+  shows nothing and no hint where core has no result (Josh, 2026-12-22). A picked board holds until the turn
   changes; unpicked, a player who is out sees the turn player's board and a finished
   game shows the winner's (Josh, 2026-12-14). When full chips need more rows than
   compact cells, the chips become cells (total, name and menu; stacked when narrow),

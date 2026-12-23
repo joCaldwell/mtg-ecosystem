@@ -190,6 +190,7 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
   // total still edits on click. The name may still be cut short: its title
   // holds it whole.
   const narrow = width !== undefined && width < FIT.seatNamed;
+  const forecast = seat.forecast;
   const whole = seat.commander ? `${seat.name} (${seat.commander})` : narrow ? seat.name : undefined;
   const tight = width !== undefined && (narrow || (width < FIT.seatSteps && (candidate !== null || choices > 0)));
   // Beside the seat's own choice a narrow seat counts its board's below the name, so neither is cut.
@@ -327,6 +328,11 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
         {below && count}
       </div>
     </div>
+    {forecast ? <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
+      <span className={styles.hidden}>{forecast.label}</span>
+      <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}>{forecast.lead}</span>}{forecast.total}</span>
+      <span aria-hidden="true" className={styles.note}>{forecast.note}</span>
+    </div> : forecast === null && candidate && <div className={styles.forecast} />}
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
       onClick={(e) => { if (panel || menu) { setPanel(null); setMenu(null); return; }

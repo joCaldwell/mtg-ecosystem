@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { unmet?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -121,6 +121,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   };
   if (options.short === true) request.mana_hint = { kind: 'insufficient' };
   read.state.observation.decision = request;
+  if (options.forecast) Object.assign(read.state.observation, { combat_forecast: options.forecast });
   // Seat 2 chooses for the viewer, who only watches; core names the fate.
   if (options.watching) hand[0]!.zone = { zone: 'battlefield' } as never;
   if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]], fate: 'sacrificed', answers: [[0, true], [2, false]] } } });
@@ -250,7 +251,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
       const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
       const reason = admissible ? {} : { reason: 'Card 1 must attack.' };
-      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [], ...reason } }); return;
+      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [], ...reason, forecast: options.drafted?.[JSON.stringify(draft.picks)] } }); return;
     }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
@@ -879,6 +880,19 @@ test('a blocker with room for more blocks several attackers before confirming', 
   await page.getByRole('button', { name: 'Block', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
+});
+
+test("a drafted block's damage replaces the view's on the seat, and goes when a reply has none", async ({ page }) => {
+  const row = (blocks: boolean, damage: string, life: string) => [{ player: 0, blocks, result: { damage, life, poison_added: '0', poison: '0' } }];
+  await host(page, 'block', { forecast: row(false, '7', '33'), drafted: { '[[1]]': row(true, '3', '37') } });
+  const said = page.getByText(/combat damage/);
+  await expect(said).toHaveText('7 combat damage if unblocked: life 33');
+  await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
+  const attacker = page.getByRole('button', { name: /^Choosable: Block with / }).first();
+  await attacker.click();
+  await expect(said).toHaveText('3 combat damage: life 37');
+  await attacker.click();
+  await expect(said).toHaveCount(0);
 });
 
 test('a divided amount steps on its cards by arrow keys, Esc keeps it, and the bar holds the player and sends the split', async ({ page }) => {
