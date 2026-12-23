@@ -21,7 +21,7 @@ test('read-only production table, decision jump and honest join boundary', async
   await expect(page.getByRole('complementary', { name: 'Card inspector' })).toHaveCount(0);
   expect(errors).toEqual([]);
   await testInfo.attach('browser-version', { body: browser.version(), contentType: 'text/plain' });
-  await page.screenshot({ path: testInfo.outputPath('desktop.png'), fullPage: true });
+  if (process.env.TABLE_SHOTS) await page.screenshot({ path: testInfo.outputPath('desktop.png'), fullPage: true });
 });
 test('source-backed card inspection preserves same-name identity and restores keyboard focus', async ({ page }, testInfo) => {
   await page.goto('/');
@@ -38,7 +38,7 @@ test('source-backed card inspection preserves same-name identity and restores ke
   await otherCommander.click();
   await expect(inspector.getByText('Seat 3 · Command zone', { exact: true })).toBeVisible();
   await expect(inspector.getByText('No printed rules text', { exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('inspector.png'), fullPage: true });
+  if (process.env.TABLE_SHOTS) await page.screenshot({ path: testInfo.outputPath('inspector.png'), fullPage: true });
   await inspector.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(otherCommander).toBeFocused();
 });
@@ -79,6 +79,6 @@ test('desktop workspace keeps the hand in view while switching between decisions
     await inspector.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(last).toBeFocused();
     await expect(choice).toBeInViewport({ ratio: 1 });
-    await page.screenshot({ path: testInfo.outputPath(`workspace-${viewport.width}.png`), fullPage: true });
+    if (process.env.TABLE_SHOTS) await page.screenshot({ path: testInfo.outputPath(`workspace-${viewport.width}.png`), fullPage: true });
   }
 });
