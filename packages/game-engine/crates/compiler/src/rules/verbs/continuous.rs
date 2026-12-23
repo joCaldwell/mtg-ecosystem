@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{Change, ChangeOp, CopyException, SubtypeFamily, Until};
+use kir::{Change, ChangeOp, CopyException, Until};
 
 /// CR 611.2c, 613.1: one resolving continuous effect of `changes` on the
 /// objects `what` captures, lasting `until`.
@@ -352,67 +352,18 @@ pub(super) fn lower_become(
     else {
         return Err(step("become", "characteristic_shape"));
     };
-    let artifact = types.as_deref().is_some_and(|types| {
-        types.len() == 2
-            && types.iter().any(|t| t == "artifact")
-            && types.iter().any(|t| t == "creature")
-    });
-    let creature_subtypes = |op| Change::Subtypes {
-        op,
-        family: SubtypeFamily::Creature,
-        subtypes: subtypes.clone().unwrap_or_default(),
-    };
-    let mut changes = match (types.as_deref(), in_addition) {
-        (None, None) if subtypes.is_none() => vec![],
-        // CR 205.1a: "becomes a [creature type]" replaces its creature types.
-        (None, None)
-            if subtypes
-                .as_deref()
-                .is_some_and(|s| s.iter().all(|t| kir::is_creature_subtype(t))) =>
-        {
-            vec![creature_subtypes(ChangeOp::Set)]
-        }
-        // CR 205.1b: "artifact creature" retains existing card types; a
-        // "[creature type] artifact creature" replaces its creature types.
-        (_, None) if artifact => {
-            let mut changes = vec![Change::AddTypes {
-                kinds: vec![CardKind::Artifact, CardKind::Creature],
-            }];
-            if subtypes.is_some() {
-                changes.push(creature_subtypes(ChangeOp::Set));
-            }
-            changes
-        }
-        (Some([kind]), Some(ast::BecomeSpecInAddition::Types)) if kind == "creature" => {
-            let mut changes = vec![Change::AddTypes {
-                kinds: vec![CardKind::Creature],
-            }];
-            if subtypes.as_deref().is_some_and(|s| !s.is_empty()) {
-                changes.push(creature_subtypes(ChangeOp::Add));
-            }
-            changes
-        }
-        (Some([kind]), Some(ast::BecomeSpecInAddition::Types))
-            if kind == "artifact" && subtypes.is_none() =>
-        {
-            vec![Change::AddTypes {
-                kinds: vec![CardKind::Artifact],
-            }]
-        }
-        // CR 205.1b, 205.3d: "becomes a [creature type] in addition to its
-        // other types" keeps every card type and subtype it has.
-        (None, Some(ast::BecomeSpecInAddition::Types))
-            if subtypes.as_deref().is_some_and(|s| {
-                !s.is_empty() && s.iter().all(|t| kir::is_creature_subtype(t))
-            }) =>
-        {
-            vec![creature_subtypes(ChangeOp::Add)]
-        }
-        _ => return Err(step("become", "type_operation")),
+    let mut changes = if types.is_some() || subtypes.is_some() {
+        let gap = |reason: &str| step("become", reason);
+        type_changes::lower(&type_changes::becomes(spec), &gap, &mut |_| None)?
+    } else {
+        vec![]
     };
     if let Some(colors) = colors {
         changes.push(Change::Colors {
-            op: ChangeOp::Set,
+            op: match in_addition {
+                Some(ast::BecomeSpecInAddition::Colors) => ChangeOp::Add,
+                _ => ChangeOp::Set,
+            },
             colors: kir::ColorsValue::Listed {
                 colors: colors.iter().map(color).collect(),
             },
@@ -450,7 +401,7 @@ pub(super) fn modify(
     stated_as: Option<ast::EffectModifyCharacteristicsStatedAs>,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    // CR 608.2d: a color chosen as the effect is applied is bound by a
+    // CR 608.2d: a color or type chosen as the effect is applied is bound by a
     // decided choice around the effect, held while it is lowered.
     let vars = cx.vars;
     let mut chosen = None;
@@ -461,29 +412,15 @@ pub(super) fn modify(
         use ast::ResolvingCharacteristicModifier as M;
         match modifier {
             M::Types(m) if types.is_none() => {
-                let mut change = (*m.change).clone();
-                let mut changes = vec![];
-                use ast::TypeChangeCardTypesOperation as Op;
-                if change.card_types.is_none() && all_creature_types(&change, Op::Remove) {
-                    // CR 205.3m, 613.1d: replace the whole family after changeling.
-                    types = Some(vec![Change::Subtypes {
-                        op: ChangeOp::Set,
-                        family: SubtypeFamily::Creature,
-                        subtypes: vec![],
-                    }]);
-                    continue;
-                }
-                let all = all_creature_types(&change, Op::Add);
-                if all {
-                    change.subtypes = None;
-                }
-                if change.card_types.is_some() || !all {
-                    changes.extend(type_changes::Site::Resolving.lower(&change)?);
-                }
-                if all {
-                    changes.push(Change::AllCreatureTypes);
-                }
-                types = Some(changes);
+                let gap = |reason: &str| step("modify-characteristics", reason);
+                types = Some(type_changes::lower(&m.change, &gap, &mut |domain| {
+                    chosen.is_none().then(|| {
+                        let bound = vars.bind();
+                        let var = bound.id();
+                        chosen = Some((bound, domain));
+                        var
+                    })
+                })?);
             }
             M::Colors(m) if colors.is_none() => {
                 let ast::ResolvingCharacteristicModifierColors {
@@ -501,7 +438,7 @@ pub(super) fn modify(
                     // one to five, as the effect is applied; one choice
                     // serves every recipient.
                     Colors::FreshChoice(choice)
-                        if matches!(*choice.who, ast::PlayerRef::You(_)) =>
+                        if chosen.is_none() && matches!(*choice.who, ast::PlayerRef::You(_)) =>
                     {
                         let bound = vars.bind();
                         let var = bound.id();
@@ -509,7 +446,13 @@ pub(super) fn modify(
                             Quantity::One => 1,
                             Quantity::OneOrMore => 5,
                         };
-                        chosen = Some((bound, 1, maximum));
+                        chosen = Some((
+                            bound,
+                            kir::ValueDomain::Colors {
+                                minimum: 1,
+                                maximum,
+                            },
+                        ));
                         kir::ColorsValue::Chosen { var }
                     }
                     _ => return Err(step("modify-characteristics", "color_choice")),
@@ -587,7 +530,7 @@ pub(super) fn modify(
     {
         return Err(step("modify-characteristics", "entry_timing"));
     }
-    let Some((bound, minimum, maximum)) = chosen else {
+    let Some((bound, kind)) = chosen else {
         return Ok(instruction);
     };
     let Instruction::Kernel { node, source_block } = instruction;
@@ -595,9 +538,7 @@ pub(super) fn modify(
         node: kir::Node::Choose {
             var: bound.id(),
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Value {
-                kind: kir::ValueDomain::Colors { minimum, maximum },
-            },
+            domain: kir::ChoiceDomain::Value { kind },
             body: Box::new(node),
         },
         source_block,
@@ -637,10 +578,7 @@ pub(super) fn on_entry(
         Instruction::Kernel {
             node:
                 kir::Node::Do(Verb::Move {
-                    what:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
+                    what: SetExpr::One { object },
                     to,
                 }),
             source_block: block,
@@ -649,20 +587,41 @@ pub(super) fn on_entry(
     else {
         return Err(gap());
     };
-    if *block != source_block
-        || !program
-            .targets
-            .get(*slot as usize)
-            .is_some_and(TargetSpec::graveyard_creature)
-        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: None }
-            if *controller == PlayerExpr::you(context) && counters.is_empty())
-    {
+    let you = PlayerExpr::you(context);
+    let kir::Destination::Battlefield {
+        controller,
+        tapped: false,
+        counters,
+        attacking: None,
+        face_down: None,
+    } = to
+    else {
+        return Err(gap());
+    };
+    let bound = match object {
+        Ref::Target { slot } => {
+            *controller == you
+                && program
+                    .targets
+                    .get(*slot as usize)
+                    .is_some_and(TargetSpec::graveyard_creature)
+        }
+        Ref::EventObject {
+            role: kir::EventObjectRole::ZoneChangeSuccessor,
+        } => true,
+        _ => false,
+    };
+    if *block != source_block || !bound {
         return Err(gap());
     }
     if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
         return Err(step("modify-characteristics", "entry_haste"));
     }
-    *to = kir::Destination::BattlefieldWithEffects { changes };
+    *to = kir::Destination::BattlefieldWithEffects {
+        controller: controller.clone(),
+        counters: std::mem::take(counters),
+        changes,
+    };
     Ok(())
 }
 

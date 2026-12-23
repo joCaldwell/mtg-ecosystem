@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
     self, ChoiceDomain, ColorsValue, CombatSays, Fixed, Lasting, Lasts, PlayerExpr, ReplacedEvent,
-    ReplacementUses, Stat, ValueDomain,
+    ReplacementUses, Stat, SubtypesValue, ValueDomain,
 };
 
 impl RulesTxn {
@@ -827,22 +827,23 @@ fn valid_resolved_changes(
     saved: &[ResolvedChange],
     announced_x: Option<&Quantity>,
 ) -> bool {
-    // CR 105.4, 608.2d: the bounds of the decided colour choice above the
-    // step that binds `var`.
-    let color_bounds = |var: u32| {
+    // CR 608.2d: the domain of the decided choice above the step that
+    // binds `var`.
+    let domain = |var: u32| {
         let (root, path) = scope;
         (0..path.len()).find_map(|depth| match root.at(&path[..depth])? {
             Node::Choose {
                 var: bound,
                 chooser: mtg_contracts::kir::ChoiceBy::Decision { .. },
-                domain:
-                    ChoiceDomain::Value {
-                        kind: ValueDomain::Colors { minimum, maximum },
-                    },
+                domain: ChoiceDomain::Value { kind },
                 ..
-            } if *bound == var => Some((*minimum, *maximum)),
+            } if *bound == var => Some(kind),
             _ => None,
         })
+    };
+    let color_bounds = |var: u32| match domain(var) {
+        Some(ValueDomain::Colors { minimum, maximum }) => Some((*minimum, *maximum)),
+        _ => None,
     };
     // The value `amount` reads with `x` as the announced X, when it
     // reads nothing else.
@@ -982,6 +983,33 @@ fn valid_resolved_changes(
                             mtg_contracts::kir::colors_within(&colors, minimum, maximum)
                         })
                     }),
+                // CR 608.2d: the saved subtype is one the choice offered.
+                (
+                    Change::Subtypes {
+                        op,
+                        family,
+                        subtypes: SubtypesValue::Chosen { var },
+                    },
+                    ResolvedChange::Types {
+                        types:
+                            Change::Subtypes {
+                                op: saved,
+                                family: saved_family,
+                                subtypes: SubtypesValue::Listed { subtypes },
+                            },
+                    },
+                ) => {
+                    (op, family) == (saved, saved_family)
+                        && matches!(subtypes.as_slice(), [subtype] if match domain(*var) {
+                            Some(ValueDomain::CreatureType) => {
+                                mtg_contracts::kir::is_creature_subtype(subtype)
+                            }
+                            Some(ValueDomain::BasicLandType) => {
+                                mtg_contracts::kir::is_basic_land_type(subtype)
+                            }
+                            _ => false,
+                        })
+                }
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
                 (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn

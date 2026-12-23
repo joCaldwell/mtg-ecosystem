@@ -105,6 +105,7 @@ pub(crate) fn static_interference(
                     | Change::Colors { .. }
                     | Change::AddTypes { .. }
                     | Change::AddSupertype { .. }
+                    | Change::RemoveSupertype { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
@@ -265,6 +266,7 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
                 | Change::Colors { .. }
                 | Change::AddTypes { .. }
                 | Change::AddSupertype { .. }
+                | Change::RemoveSupertype { .. }
                 | Change::SetCardTypes { .. }
                 | Change::RemoveCardTypes { .. }
                 | Change::AllCreatureTypes

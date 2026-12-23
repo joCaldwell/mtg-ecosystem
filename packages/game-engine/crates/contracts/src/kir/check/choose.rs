@@ -354,7 +354,7 @@ impl Walk<'_, '_> {
                 };
                 self.bind(*var, bound)?;
                 // CR 608.2d: one decision performs its body once.
-                let outer = self.value_choice.replace(*var);
+                let outer = self.value_choice.replace((*var, value.kind()));
                 let result = self.nested_with(body, true, false);
                 self.value_choice = outer;
                 self.bound.pop();

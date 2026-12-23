@@ -62,12 +62,10 @@ pub(super) fn layered_predicate(
             player_is_bound(player)
         }
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
-        // CR 122.1, 613.1f: an ability-layer or later effect can read the
+        // CR 122.1: counters are no characteristic, so no layer changes the
         // count of a named counter, or of counters of every kind ("with a
-        // counter on it"), without inspecting the recipient's abilities.
-        Atom::Counters { counter, value, .. } => {
-            layer >= Layer::Ability && counter_test_valid(counter.as_ref(), value)
-        }
+        // counter on it").
+        Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
         // CR 700.9, 613.8: counters, and attachments' subtypes and
         // controllers, settle before the ability layer applies.
         Atom::Modified => layer >= Layer::Ability,

@@ -1053,6 +1053,7 @@ pub(super) fn describe(
             let prompt = match kind {
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
+                ChooseValueKind::BasicLandType => "Choose a basic land type",
                 ChooseValueKind::CardType => "Choose a card type",
                 ChooseValueKind::Colors if n > 1 => {
                     commit = Some("Set colours");

@@ -1273,7 +1273,9 @@ fn nested_continuous_kind(
     task: &Task,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::{Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily};
+    use mtg_contracts::kir::{
+        Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily, SubtypesValue,
+    };
     let Verb::Continuous(Lasting {
         hold: Fixed { what, .. },
         changes,
@@ -1314,7 +1316,7 @@ fn nested_continuous_kind(
             Change::Subtypes {
                 op: ChangeOp::Add,
                 family: SubtypeFamily::Creature,
-                subtypes,
+                subtypes: SubtypesValue::Listed { subtypes },
             } => Some(subtypes),
             _ => None,
         })
@@ -1372,6 +1374,26 @@ fn nested_continuous_kind(
                 ResolvedChange::Colors {
                     op: *op,
                     colors: colors.clone(),
+                }
+            }
+            // CR 608.2d, 608.2h: the type the enclosing choice named, saved
+            // as the effect begins.
+            Change::Subtypes {
+                op,
+                family,
+                subtypes: SubtypesValue::Chosen { var },
+            } => {
+                let subtype = match task.bindings.get(var) {
+                    Some(Binding::Value(value)) => value.subtype(),
+                    _ => None,
+                };
+                let subtype = subtype.ok_or("missing chosen subtype")?;
+                ResolvedChange::Types {
+                    types: Change::Subtypes {
+                        op: *op,
+                        family: *family,
+                        subtypes: SubtypesValue::list([subtype]),
+                    },
                 }
             }
             // CR 608.2d, 105.4: the colour the enclosing choice named, saved

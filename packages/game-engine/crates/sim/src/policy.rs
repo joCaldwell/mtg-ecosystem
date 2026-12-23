@@ -667,13 +667,14 @@ impl Strategy<'_> {
                     .ok_or("no color offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type, instruction option (CR 608.2d) or vote (CR
+            // A card type, land type, instruction option (CR 608.2d) or vote (CR
             // 701.38a) the policy cannot yet weigh against the effect: the
             // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_core::ChooseValueKind::CounterKind
+                        | mtg_core::ChooseValueKind::BasicLandType
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
                         | mtg_core::ChooseValueKind::Vote,

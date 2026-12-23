@@ -176,6 +176,28 @@ impl RulesTxn {
         static_matches(self, scope, source, target, characteristics, controller)
     }
 
+    /// CR 301.5f, 303.4m: whether an attachment static reaches `target`, the
+    /// object its source is attached to. `rest` is the scope's filter after
+    /// the host ([`Scope::attachment`]): its type noun is no test, while any
+    /// other quality is.
+    pub(in crate::engine) fn attachment_matches(
+        &self,
+        rest: &[Atom],
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+    ) -> Result<bool, String> {
+        let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
+        Ok(!enters_apart(self, source, target)
+            && self.static_predicate(
+                &Pred(qualities.cloned().collect()),
+                Holder::of(source),
+                target,
+                characteristics,
+                target.controller,
+            )?)
+    }
+
     /// CR 614.12: counts read the prior zone occupancy. In particular the
     /// entrant does not yet add its mana symbols to devotion (THB Release Notes).
     /// https://magic.wizards.com/en/news/feature/theros-beyond-death-release-notes-2020-01-10
@@ -1198,6 +1220,13 @@ fn reads_keyword(pred: &Pred) -> bool {
     })
 }
 
+/// CR 614.12: the entrant's own statics can affect the entrant during
+/// lookahead; they are not yet in effect for other objects.
+fn enters_apart(txn: &RulesTxn, source: &Object, target: &Object) -> bool {
+    (txn.prospective_entry.as_ref()).is_some_and(|entry| entry.entrant == source.id)
+        && source.id != target.id
+}
+
 /// [`static_matches`], reading `keywords` (the recipient's settled layer-6
 /// keywords) for a filter's keyword atoms.
 fn scope_matches(
@@ -1209,14 +1238,7 @@ fn scope_matches(
     controller: PlayerId,
     keywords: Option<&[KeywordAbility]>,
 ) -> Result<bool, String> {
-    // CR 614.12: the entrant's own statics can affect the entrant
-    // during lookahead; they are not yet in effect for other objects.
-    if txn
-        .prospective_entry
-        .as_ref()
-        .is_some_and(|entry| entry.entrant == source.id)
-        && source.id != target.id
-    {
+    if enters_apart(txn, source, target) {
         return Ok(false);
     }
     match scope {

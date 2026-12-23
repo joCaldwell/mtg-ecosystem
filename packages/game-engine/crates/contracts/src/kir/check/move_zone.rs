@@ -75,10 +75,7 @@ impl VerbDesc for MoveZone {
                 .map(drop),
             Verb::Move { what, to } => {
                 walk.set(what)?;
-                match to {
-                    Destination::BattlefieldWithEffects { changes } => walk.entry_changes(changes),
-                    _ => walk.destination(to),
-                }
+                walk.destination(to)
             }
             _ => foreign(verb),
         }
@@ -228,8 +225,16 @@ impl Walk<'_, '_> {
             | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard => Ok(()),
-            Destination::BattlefieldWithEffects { .. } => {
-                unaudited("entry effects require a direct move")
+            Destination::BattlefieldWithEffects {
+                controller,
+                counters,
+                changes,
+            } => {
+                self.player(controller)?;
+                counters
+                    .iter()
+                    .try_for_each(|entry| self.amount(&entry.amount))?;
+                self.entry_changes(changes)
             }
         }
     }
@@ -670,7 +675,8 @@ impl Walk<'_, '_> {
                             role: EventObjectRole::ZoneChangeSuccessor,
                         },
                 },
-                Destination::Battlefield { controller, .. },
+                Destination::Battlefield { controller, .. }
+                | Destination::BattlefieldWithEffects { controller, .. },
             ) if self.env.event.is_some_and(|event| {
                 event.alternatives().all(|event| {
                     matches!(
@@ -961,8 +967,16 @@ impl Walk<'_, '_> {
             // CR 611.2e: one card, put onto the battlefield under your
             // control. The printed creature restriction is checked at both
             // target boundaries. The changes apply only to its successor.
-            (Destination::BattlefieldWithEffects { changes }, _)
-                if !changes.is_empty() && self.env.targets[slot as usize].graveyard_creature() =>
+            (
+                Destination::BattlefieldWithEffects {
+                    controller,
+                    changes,
+                    ..
+                },
+                _,
+            ) if !changes.is_empty()
+                && *controller == you
+                && self.env.targets[slot as usize].graveyard_creature() =>
             {
                 Ok(Tiers::EXECUTES)
             }

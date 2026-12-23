@@ -825,19 +825,32 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
 fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     let summary = txn.static_summary();
+    // CR 611.2c: a resolved effect sets land types as a static does.
+    let resolved = |effect: &ResolvedEffect| match &effect.kind {
+        ResolvedEffectKind::Continuous { changes, .. } => (changes.iter())
+            .filter_map(ResolvedChange::type_change)
+            .any(sets_land_type),
+        _ => false,
+    };
+    if txn.state.rules.effects.iter().any(resolved) {
+        return true;
+    }
     if !summary.unresolved {
         return summary.land_type_setters;
     }
-    txn.any_static_change(sources, |c| {
-        matches!(
-            c,
-            Change::Subtypes {
-                op: ChangeOp::Set,
-                family: SubtypeFamily::Land,
-                ..
-            }
-        )
-    })
+    txn.any_static_change(sources, sets_land_type)
+}
+
+/// CR 305.7: a change that sets a basic land type.
+fn sets_land_type(change: &Change) -> bool {
+    matches!(
+        change,
+        Change::Subtypes {
+            op: ChangeOp::Set,
+            family: SubtypeFamily::Land,
+            ..
+        }
+    )
 }
 fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
@@ -980,9 +993,7 @@ fn printed_abilities_lost_with_sources(
     {
         return Ok(false);
     }
-    // CR 305.7: check for removed rules text when a static land subtype setter
-    // exists. Resolved land subtype setters would also need this read when
-    // admitted (mtg_contracts::kir::check rejects them today).
+    // CR 305.7: rules text is gone only while an effect sets a land type.
     if txn.resolved_removal(object)
         || (txn.land_type_setters(sources) && txn.type_layer(object)?.rules_text_removed)
     {

@@ -1110,6 +1110,16 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 1,
             ),
             ChoiceDomain::Value {
+                kind: ValueDomain::BasicLandType,
+            } => (
+                ValueKind::BasicLandType,
+                BasicLandType::ALL
+                    .map(|kind| Candidate::BasicLandType { kind })
+                    .into(),
+                1,
+                1,
+            ),
+            ChoiceDomain::Value {
                 kind: ValueDomain::CardType { among },
             } => (
                 ValueKind::CardType,

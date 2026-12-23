@@ -1,22 +1,24 @@
 use super::super::lasting::{Holder, Holders};
 use super::*;
 
-/// CR 613.6, 613.8: a static whose first layer is 4 may read card types in
-/// its scope. The layer-4 resolver re-tests every static's recipients after
+/// CR 613.6, 613.8: a static whose first layer is 4 may read card types and
+/// subtypes in its scope. The layer-4 resolver re-tests every static's recipients after
 /// each other effect applies and orders by dependency; the set fixed there
 /// is the one its later layers use.
 pub(super) fn layer4_scope(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| {
-        matches!(
-            atom,
-            Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. }
-        ) || predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type)
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } => true,
+        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(layer4_scope)
+        }
+        _ => predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type),
     })
 }
 
 // CR 613.8: only the Creature term can depend on a layer-4 change.
 // The interpreter settles that term against resolving animation first.
-pub(in crate::kir) fn only_stable_creature_filter(filter: &Pred) -> bool {
+fn only_stable_creature_filter(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| {
         matches!(
             atom,
@@ -34,9 +36,12 @@ pub(in crate::kir) fn only_stable_creature_filter(filter: &Pred) -> bool {
 /// CR 613.8: conditions on a layer-4 change read nothing any layer changes.
 fn layer_free_condition(condition: &Cond) -> bool {
     match condition {
-        Cond::Compare { left, right, .. } => [left, right]
-            .iter()
-            .all(|a| matches!(a, Amount::Fixed { .. } | Amount::Devotion { .. })),
+        Cond::Compare { left, right, .. } => [left, right].iter().all(|a| match a {
+            Amount::Fixed { .. } | Amount::Devotion { .. } => true,
+            // CR 122.1: counters are no characteristic.
+            Amount::CountersOn { object, .. } => *object == Ref::Source,
+            _ => false,
+        }),
         Cond::Among { player, players } => {
             *player == PlayerExpr::active() && player_is_bound(players)
         }
@@ -134,6 +139,9 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             // permanent shows, like its card types.
             | Atom::Named { .. }
             | Atom::NotNamed { .. }
+            | Atom::Subtype { .. }
+            | Atom::NotSubtype { .. }
+            | Atom::Counters { .. }
             | Atom::Token
             | Atom::NotToken => true,
             Atom::ControlledBy { player } => player_is_bound(player),
@@ -167,27 +175,6 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                     .0
                     .iter()
                     .any(|a| matches!(a, Atom::ControlledBy { .. })))
-                && changes.iter().all(|c| {
-                    c.layer() != Layer::Type
-                        || (matches!(
-                            c,
-                            Change::Subtypes {
-                                op: ChangeOp::Set,
-                                family: SubtypeFamily::Land,
-                                ..
-                            }
-                        ) && filter.0.iter().all(|a| {
-                            matches!(
-                                a,
-                                Atom::Type {
-                                    kind: CardKind::Land
-                                } | Atom::Basic
-                                    | Atom::NotBasic
-                                    | Atom::ManaCostX {}
-                                    | Atom::ControlledBy { .. }
-                            )
-                        }))
-                })
         }
     }
 }
@@ -266,7 +253,7 @@ pub(super) fn validate_continuous(
     let condition_ok = |c: &Cond| {
         condition_supported(c)
             && if first_layer <= Layer::Type {
-                gate || replaces && !removes && *affects == Scope::Source && layer_free_condition(c)
+                gate || !removes && *affects == Scope::Source && layer_free_condition(c)
             } else {
                 !removes
             }

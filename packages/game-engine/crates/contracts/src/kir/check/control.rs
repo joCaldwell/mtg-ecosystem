@@ -4,11 +4,12 @@ use super::*;
 
 /// Whether `verb` is a continuous effect one of whose changes sets the
 /// colors bound to `var`.
-fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
+fn saves_choice(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
         change,
         Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
-        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } } if *read == var
+        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } }
+        | Change::Subtypes { subtypes: SubtypesValue::Chosen { var: read }, .. } if *read == var
     )))
 }
 
@@ -31,8 +32,8 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::RemoveAllAbilities
-        | Change::AddSupertype { .. } | Change::AddTypes { .. }
-        | Change::Subtypes { .. }
+        | Change::AddSupertype { .. } | Change::RemoveSupertype { .. } | Change::AddTypes { .. }
+        | Change::Subtypes { subtypes: SubtypesValue::Listed { .. }, .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }
         | Change::AllCreatureTypes
@@ -171,11 +172,11 @@ impl Walk<'_, '_> {
         }
         // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed
         // once; a durable result there is admitted only when everything it
-        // reads of the choice is saved as it begins (the chosen colors, or
+        // reads of the choice is saved as it begins (the chosen colors or type, or
         // the affected set it locks), so its origin needs no binding.
         if self
             .value_choice
-            .is_some_and(|var| !saves_chosen_colors(verb, var) && !locks_its_reads(verb))
+            .is_some_and(|(var, _)| !saves_choice(verb, var) && !locks_its_reads(verb))
         {
             return unaudited("durable result inside a value choice that does not read it");
         }

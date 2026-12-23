@@ -1505,6 +1505,7 @@ fn candidate_label(
             .into()
         }
         Candidate::CreatureType { kind } => kind.clone(),
+        Candidate::BasicLandType { kind } => kind.subtype().into(),
         Candidate::CounterKind { counter } => {
             if let Some(Candidate::CounterKind { counter }) = rules_candidate {
                 use mtg_contracts::kir::CounterKind;

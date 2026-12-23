@@ -50,7 +50,10 @@ pub enum Change {
     /// Layer 7c: a signed modification. A resolving effect reads each
     /// amount once, as it begins (CR 608.2h, 611.2d); a negative delta is
     /// `Times { factor: -1 }`.
-    PowerToughness { power: Amount, toughness: Amount },
+    PowerToughness {
+        power: Amount,
+        toughness: Amount,
+    },
     /// Layer 7b (CR 613.4b): a setter can leave either characteristic alone.
     SetPowerToughness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,16 +66,24 @@ pub enum Change {
     SwitchPowerToughness,
     /// Layer 6. Never a fixed-colour protection keyword: those are
     /// [`Change::ColorProtection`].
-    AddKeywords { keywords: Vec<KeywordAbility> },
+    AddKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
     /// Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one
     /// separate quality per colour. A chosen colour is named as the effect
     /// is applied and saved with it (CR 608.2d, 105.4).
-    ColorProtection { colors: ColorsValue },
+    ColorProtection {
+        colors: ColorsValue,
+    },
     /// CR 702.16a,g: protection from fixed characteristic predicates.
-    QualityProtection { qualities: Vec<Pred> },
+    QualityProtection {
+        qualities: Vec<Pred>,
+    },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
-    RemoveKeywords { keywords: Vec<KeywordAbility> },
+    RemoveKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
     /// Layer 6 (CR 113.10, 613.1f): every ability the recipient has when the
     /// change applies, including intrinsic land mana abilities (CR 305.6).
     /// What the same effect grants after it in the list survives ("loses all
@@ -80,23 +91,39 @@ pub enum Change {
     RemoveAllAbilities,
     /// Layer 6 (CR 613.1f): the recipient can't have the listed keywords,
     /// whenever they would be granted.
-    ForbidKeywords { keywords: Vec<KeywordAbility> },
+    ForbidKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
     /// Layer 6 (CR 113.10, 113.10a, 613.1f): a quoted ability the
     /// recipients have. It belongs to the object that has it: that object
     /// pays its costs and "you" is whoever activates it (CR 109.5).
-    GrantAbility { ability: GrantedAbility },
+    GrantAbility {
+        ability: GrantedAbility,
+    },
     /// Layer 6 (CR 607.2a, 613.1f): every activated ability, mana abilities
     /// included (CR 605.1a), of the cards in `of`, read as the change
     /// applies. A static alone gives it, from its own linked exile; each
     /// ability belongs to the object that has it, as a quoted one does.
-    AbilitiesOf { of: SetExpr },
+    AbilitiesOf {
+        of: SetExpr,
+    },
     /// Layer 5 (CR 105.3, 613.1e): `Set` makes the recipient's colors
     /// exactly `colors`; `Add` adds them to its other colors.
-    Colors { op: ChangeOp, colors: ColorsValue },
+    Colors {
+        op: ChangeOp,
+        colors: ColorsValue,
+    },
     /// Layer 4.
-    AddTypes { kinds: Vec<CardKind> },
+    AddTypes {
+        kinds: Vec<CardKind>,
+    },
     /// CR 205.4b, 613.1d: independent of card types and subtypes.
-    AddSupertype { supertype: Supertype },
+    AddSupertype {
+        supertype: Supertype,
+    },
+    RemoveSupertype {
+        supertype: Supertype,
+    },
     /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
     /// the existing ones, or replace every subtype of that family. Only a
     /// recipient of the family's card type has subtypes of it. Replacing
@@ -107,18 +134,24 @@ pub enum Change {
     Subtypes {
         op: ChangeOp,
         family: SubtypeFamily,
-        subtypes: Vec<String>,
+        subtypes: SubtypesValue,
     },
     /// Layer 4 (CR 205.1a): the new card types replace the existing ones,
     /// and subtypes no remaining card type correlates with are removed.
     /// Supertypes are kept (CR 205.4b).
-    SetCardTypes { kinds: Vec<CardKind> },
+    SetCardTypes {
+        kinds: Vec<CardKind>,
+    },
     /// Layer 4 (CR 205.1a): remove card types with their correlated subtypes.
-    RemoveCardTypes { kinds: Vec<CardKind> },
+    RemoveCardTypes {
+        kinds: Vec<CardKind>,
+    },
     /// Layer 4 (CR 205.3m): the recipient is every creature type.
     AllCreatureTypes,
     /// Layer 2.
-    Controller { player: PlayerExpr },
+    Controller {
+        player: PlayerExpr,
+    },
     /// Layer 1 (CR 613.2a, 707.2): the recipient's copiable values become
     /// those `of` has as the effect begins, and stay fixed while it lasts
     /// (CR 707.2b, 611.2c), with `exceptions` (CR 707.9). The change list
@@ -219,7 +252,7 @@ impl CopyException {
     }
 }
 
-/// CR 205.4a: a supertype a copy exception removes.
+/// CR 205.4a: a supertype an effect adds or removes.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -228,6 +261,35 @@ pub enum Supertype {
     Legendary,
     Basic,
     Snow,
+}
+
+/// CR 205.3: the subtypes a [`Change::Subtypes`] sets or adds.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SubtypesValue {
+    /// The printed subtypes.
+    Listed { subtypes: Vec<String> },
+    /// CR 608.2d, 608.2h: the type an enclosing decided [`Node::Choose`]
+    /// over creature or basic land types bound to `var`, saved as listed
+    /// when the effect begins.
+    Chosen { var: u32 },
+}
+
+impl SubtypesValue {
+    pub fn list<S: Into<String>>(subtypes: impl IntoIterator<Item = S>) -> Self {
+        Self::Listed {
+            subtypes: subtypes.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// The printed subtypes; `None` for a chosen one.
+    pub fn listed(&self) -> Option<&[String]> {
+        match self {
+            Self::Listed { subtypes } => Some(subtypes),
+            Self::Chosen { .. } => None,
+        }
+    }
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
@@ -327,6 +389,7 @@ impl Change {
             | Self::AbilitiesOf { .. } => Layer::Ability,
             Self::Colors { .. } => Layer::Color,
             Self::AddSupertype { .. }
+            | Self::RemoveSupertype { .. }
             | Self::AddTypes { .. }
             | Self::Subtypes { .. }
             | Self::AllCreatureTypes
@@ -347,10 +410,11 @@ pub enum ChangeOp {
     Set,
 }
 
-/// The card type a subtype correlates with (CR 205.3d, 205.3i).
+/// The card type a subtype correlates with (CR 205.3d, 205.3g-m).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtypeFamily {
     Creature,
     Land,
+    Artifact,
 }

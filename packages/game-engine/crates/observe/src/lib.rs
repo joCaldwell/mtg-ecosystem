@@ -500,6 +500,7 @@ pub fn encode(
                     .map_or(-1, |k| i32::from(k.index())),
                 0,
             ),
+            Candidate::BasicLandType { kind } => (17, -1, -1, *kind as i32, 0),
             Candidate::CardType { kind } => (
                 17,
                 -1,

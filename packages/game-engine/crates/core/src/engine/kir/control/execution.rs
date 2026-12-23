@@ -921,6 +921,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } else {
             match input.one()? {
                 Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::BasicLandType { kind } => ChosenValue::BasicLandType { kind: *kind },
                 Candidate::CounterKind { counter }
                     if task.movable_kinds(txn)?.contains(counter) =>
                 {

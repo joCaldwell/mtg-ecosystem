@@ -946,6 +946,16 @@
       ],
       "type": "object"
     },
+    "BasicLandType": {
+      "enum": [
+        "plains",
+        "island",
+        "swamp",
+        "mountain",
+        "forest"
+      ],
+      "type": "string"
+    },
     "BoardAnswer": {
       "description": "A running board match as a board (`BOARD_ROUTE`), or why not now.",
       "oneOf": [
@@ -3056,6 +3066,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 305.6: one basic land type a value choice names.",
+          "properties": {
+            "candidate": {
+              "const": "basic_land_type",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/BasicLandType"
+            }
+          },
+          "required": [
+            "candidate",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 122.5: a kind present on the permanent supplying a counter.",
           "properties": {
             "candidate": {
@@ -3931,6 +3959,7 @@
       "enum": [
         "counter_kind",
         "creature_type",
+        "basic_land_type",
         "card_type",
         "colors",
         "instruction",

@@ -323,6 +323,8 @@ pub enum ValueDomain {
     CounterKind,
     /// CR 205.3m: one creature type.
     CreatureType,
+    /// CR 305.6: one basic land type.
+    BasicLandType,
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
     /// CR 110.4 list.
     CardType { among: Vec<CardTypeName> },
@@ -352,6 +354,7 @@ impl ValueDomain {
         match self {
             Self::CounterKind => Some(ValueKind::CounterKind),
             Self::CreatureType => Some(ValueKind::CreatureType),
+            Self::BasicLandType => Some(ValueKind::BasicLandType),
             Self::CardType { .. } => Some(ValueKind::CardType),
             Self::Colors { .. } => Some(ValueKind::Colors),
             Self::Coin { .. } | Self::Die { .. } => None,
@@ -367,6 +370,7 @@ impl ValueDomain {
 pub enum ValueKind {
     CounterKind,
     CreatureType,
+    BasicLandType,
     CardType,
     /// CR 105.4: one or more of the five colors.
     Colors,
@@ -466,6 +470,9 @@ pub enum ChosenValue {
     CreatureType {
         kind: CreatureType,
     },
+    BasicLandType {
+        kind: crate::BasicLandType,
+    },
     CardType {
         kind: CardTypeName,
     },
@@ -482,14 +489,14 @@ impl ChosenValue {
     /// they are read only through [`ColorsValue::Chosen`]. `negated` is the
     /// one predicate an object "that isn't of the chosen type" satisfies.
     pub fn atom(&self, negated: bool) -> Option<Atom> {
-        let subtype = |kind: &CreatureType| kind.name().to_owned();
+        if let Some(subtype) = self.subtype().map(str::to_owned) {
+            return Some(if negated {
+                Atom::NotSubtype { subtype }
+            } else {
+                Atom::Subtype { subtype }
+            });
+        }
         Some(match (self, negated) {
-            (Self::CreatureType { kind }, false) => Atom::Subtype {
-                subtype: subtype(kind),
-            },
-            (Self::CreatureType { kind }, true) => Atom::NotSubtype {
-                subtype: subtype(kind),
-            },
             (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
                 (Some(kind), false) => Atom::Type { kind },
                 (Some(kind), true) => Atom::NotType { kind },
@@ -500,14 +507,24 @@ impl ChosenValue {
                     alternatives: vec![Pred::default()],
                 },
             },
-            (Self::CounterKind { .. } | Self::Colors { .. }, _) => return None,
+            _ => return None,
         })
+    }
+
+    /// CR 205.3: the subtype this names.
+    pub fn subtype(&self) -> Option<&'static str> {
+        match self {
+            Self::CreatureType { kind } => Some(kind.name()),
+            Self::BasicLandType { kind } => Some(kind.subtype()),
+            _ => None,
+        }
     }
 
     pub fn kind(&self) -> ValueKind {
         match self {
             Self::CounterKind { .. } => ValueKind::CounterKind,
             Self::CreatureType { .. } => ValueKind::CreatureType,
+            Self::BasicLandType { .. } => ValueKind::BasicLandType,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
         }
@@ -519,7 +536,8 @@ impl ChosenValue {
             (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
                 counter.admitted() || *counter == CounterKind::Loyalty
             }
-            (Self::CreatureType { .. }, ValueDomain::CreatureType) => true,
+            (Self::CreatureType { .. }, ValueDomain::CreatureType)
+            | (Self::BasicLandType { .. }, ValueDomain::BasicLandType) => true,
             (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
             (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
                 colors_within(colors, minimum, maximum)

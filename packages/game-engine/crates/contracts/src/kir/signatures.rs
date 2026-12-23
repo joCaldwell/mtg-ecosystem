@@ -993,7 +993,9 @@ impl<'a> Evaluated<'a> {
                     .into_iter()
                     .map(|class| (slot(0), class))
                     .collect();
-                if let Destination::Battlefield { controller, .. } = to {
+                if let Destination::Battlefield { controller, .. }
+                | Destination::BattlefieldWithEffects { controller, .. } = to
+                {
                     out.push((slot(1), OperandClass::player(controller)));
                 }
                 out
@@ -1016,16 +1018,20 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
-    /// CR 611.2e: the targeted move creates these fixed changes on its
-    /// actual entrant.
+    /// CR 611.2e: the move of a target, or of the card an event's object
+    /// became, creates these fixed changes on its actual entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
                 what:
                     SetExpr::One {
-                        object: Ref::Target { .. },
+                        object:
+                            Ref::Target { .. }
+                            | Ref::EventObject {
+                                role: EventObjectRole::ZoneChangeSuccessor,
+                            },
                     },
-                to: Destination::BattlefieldWithEffects { changes },
+                to: Destination::BattlefieldWithEffects { changes, .. },
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }

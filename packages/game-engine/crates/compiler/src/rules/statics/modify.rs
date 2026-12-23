@@ -475,7 +475,8 @@ pub(super) fn modify(
             }
             M::Types(m) => {
                 plain!(m);
-                changes.extend(type_changes::Site::Static.lower(&m.change)?);
+                let gap = |reason: &str| gap(&format!("modifier:{reason}"));
+                changes.extend(type_changes::lower(&m.change, &gap, &mut |_| None)?);
                 continue;
             }
             M::LoseAbilities(m) => {
@@ -555,7 +556,13 @@ pub(super) fn modify(
     if bound.is_some() && !bound_read {
         return Err(gap("modifier:bindings"));
     }
-    if !rules.is_empty() && changes.iter().any(|c| c.layer() <= kir::Layer::Color) {
+    // The rule reads a filtered set anew once every layer has applied. What
+    // the source is, or is attached to, doesn't move with its own changes
+    // (CR 303.4m).
+    if !rules.is_empty()
+        && affects.is_set()
+        && changes.iter().any(|c| c.layer() <= kir::Layer::Color)
+    {
         return Err(gap("modifier:mixed-selection-layer"));
     }
     if own_colors {

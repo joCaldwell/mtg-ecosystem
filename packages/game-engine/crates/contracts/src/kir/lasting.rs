@@ -99,7 +99,10 @@ impl<'a> Holders<'a> {
                 Scope::Source => printed.characteristics.can_have_creature_types(),
                 Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
             },
-            printed_stats: false,
+            printed_stats: match scope {
+                Scope::Source => printed.characteristics.power.is_some(),
+                Scope::Matching { .. } => scope.filter().is_some_and(|f| vehicles(&f)),
+            },
         }
     }
 
@@ -114,11 +117,27 @@ impl<'a> Holders<'a> {
         }
     }
 
+    /// CR 205.3d: a land type is a land's alone; a creature type can be a
+    /// Kindred card's.
     fn requires(&self, kind: CardKind) -> bool {
-        self.scope
-            .filter()
-            .is_some_and(|f| f.0.contains(&Atom::Type { kind }))
+        self.scope.filter().is_some_and(|f| {
+            f.0.iter().any(|atom| match atom {
+                Atom::Type { kind: stated } => *stated == kind,
+                Atom::Subtype { subtype } => {
+                    kind == CardKind::Land && subtype_card_type(subtype) == Some(kind)
+                }
+                _ => false,
+            })
+        })
     }
+}
+
+/// CR 301.7a: a Vehicle has a printed power and toughness.
+pub(super) fn vehicles(filter: &Pred) -> bool {
+    filter
+        .0
+        .iter()
+        .any(|a| matches!(a, Atom::Subtype { subtype } if subtype == "Vehicle"))
 }
 
 fn distinct<T: PartialEq>(items: &[T]) -> bool {
@@ -143,15 +162,19 @@ impl Change {
         let any = |test: fn(&Change) -> bool| all.iter().any(test);
         // CR 208.3a: a change to power, toughness or creature keywords waits
         // until its holder is a creature. A static names creatures.
-        let creatures = to.creature || !by_static;
-        // CR 208.3, 613.6: the same effect makes its holders creatures in
-        // layer 4 and sets both base values in 7b.
-        let animates = any(|c| match c {
-            Self::AddTypes { kinds } | Self::SetCardTypes { kinds } => {
-                kinds.contains(&CardKind::Creature)
-            }
-            _ => false,
-        });
+        // CR 208.3, 613.6: the same effect can make its holders creatures in
+        // layer 4 and set both base values in 7b.
+        let becomes = |kind: CardKind| {
+            all.iter().any(|c| match c {
+                Self::AddTypes { kinds } | Self::SetCardTypes { kinds } => kinds.contains(&kind),
+                _ => false,
+            })
+        };
+        let animates = becomes(CardKind::Creature);
+        let creatures = to.creature || !by_static || animates;
+        // CR 205.3d: they have the card type its subtypes need. A resolving
+        // effect gives none to a holder without it.
+        let has = |kind: CardKind| !by_static || to.requires(kind) || becomes(kind);
         let sets_base = any(|c| {
             matches!(
                 c,
@@ -161,17 +184,16 @@ impl Change {
                 }
             )
         });
-        // Not yet: a static that adds types and also sets some.
-        let adds_only = !by_static
-            || !all
-                .iter()
-                .any(|c| c.takes_away() && c.layer() == Layer::Type);
-        // Not yet: a resolving loss beside a grant.
-        let loss_apart = by_static || !any(|c| c.grants_unquoted() || c.grants_ability());
+        // CR 608.2d: a chosen subtype is named as the effect is applied.
+        let named = |subtypes: &SubtypesValue, fits: fn(&str) -> bool| match subtypes {
+            SubtypesValue::Listed { subtypes } => {
+                distinct(subtypes) && subtypes.iter().all(|s| fits(s))
+            }
+            SubtypesValue::Chosen { .. } => at(&[H::Captured]),
+        };
         match self {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
-            // independent of layer-7 results. Not yet beside other changes
-            // of a resolving effect.
+            // independent of layer-7 results.
             Self::PowerToughness { power, toughness } => match to.holder {
                 H::Source | H::Attached | H::Set => {
                     creatures
@@ -182,13 +204,13 @@ impl Change {
                         })
                 }
                 H::FromEmblem => self.fixed_amounts(),
-                H::Captured => alone,
+                H::Captured => true,
                 _ => false,
             },
             Self::SetPowerToughness { power, toughness } => match to.holder {
                 // Not yet: one side alone.
                 H::Source | H::Attached | H::Set => {
-                    (creatures || animates)
+                    creatures
                         && [power, toughness].into_iter().all(|n| {
                             n.as_ref()
                                 .is_some_and(|n| n.as_fixed().is_some() || member_read(to.scope, n))
@@ -257,7 +279,6 @@ impl Change {
             Self::RemoveKeywords { keywords } | Self::ForbidKeywords { keywords } => {
                 at(&[H::Attached, H::Set, H::Captured])
                     && creatures
-                    && loss_apart
                     && distinct(keywords)
                     && !keywords.iter().any(|k| {
                         matches!(
@@ -273,7 +294,6 @@ impl Change {
             // effect's grants stay.
             Self::RemoveAllAbilities => {
                 at(&[H::Attached, H::Set, H::Captured])
-                    && loss_apart
                     && !(all.iter())
                         .take_while(|c| **c != Self::RemoveAllAbilities)
                         .any(Self::grants)
@@ -319,57 +339,37 @@ impl Change {
             }
             // CR 205.1b: types added to every other type.
             Self::AddTypes { kinds } => {
-                !at(&[
-                    H::FromGraveyard,
-                    H::FromEmblem,
-                    H::Spell,
-                    H::Exiled,
-                    H::Entering,
-                ]) && adds_only
+                !at(&[H::FromGraveyard, H::FromEmblem, H::Spell, H::Exiled])
                     && distinct(kinds)
                     && kinds.iter().all(|k| match k {
-                        CardKind::Artifact => true,
-                        CardKind::Enchantment => by_static,
-                        CardKind::Creature => {
-                            sets_base
-                                || to.printed_stats
-                                    && kinds.contains(&CardKind::Artifact)
-                                    && !any(|c| {
-                                        matches!(
-                                            c,
-                                            Self::Subtypes { .. } | Self::SetPowerToughness { .. }
-                                        )
-                                    })
-                        }
+                        CardKind::Artifact | CardKind::Enchantment => true,
+                        CardKind::Land => !at(&[H::Elsewhere]),
+                        CardKind::Creature => to.creature || sets_base || to.printed_stats,
                         _ => false,
                     })
             }
+            // CR 205.4b: apart from every card type and subtype.
             Self::AddSupertype { supertype } => {
-                at(&[H::FromEmblem]) && *supertype == Supertype::Legendary
+                at(&[H::Source, H::Attached, H::Set, H::Captured])
+                    || at(&[H::FromEmblem]) && *supertype == Supertype::Legendary
             }
-            // CR 205.1a-b, 205.3d: only a creature has creature types.
+            Self::RemoveSupertype { .. } => at(&[H::Attached, H::Set, H::Captured]),
+            // CR 205.1a-b, 205.3d: only a creature has creature types. The
+            // resolver re-reads a scope after every other layer-4 effect
+            // (CR 613.8), and an effect's own change never moves its scope.
             Self::Subtypes {
                 op,
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => {
-                let listed = distinct(subtypes) && subtypes.iter().all(|s| is_creature_subtype(s));
-                (to.creature || animates)
-                    && match (to.holder, op) {
-                        (H::Source | H::Attached | H::Set | H::Elsewhere, ChangeOp::Add) => {
-                            // CR 613.8: a scope its own change can't alter.
-                            // Not yet beside another type change.
-                            listed
-                                && adds_only
-                                && to
-                                    .scope
-                                    .filter()
-                                    .is_none_or(|f| super::statics::only_stable_creature_filter(&f))
-                                && all.iter().filter(|c| c.layer() == Layer::Type).count() == 1
-                        }
-                        (H::Source | H::Attached | H::Entering, ChangeOp::Set)
-                        | (H::Entering | H::Captured, ChangeOp::Add) => listed,
-                        (H::Captured, ChangeOp::Set) => listed || subtypes.is_empty(),
+                creatures
+                    && (named(subtypes, is_creature_subtype)
+                        || *op == ChangeOp::Set
+                            && at(&[H::Attached, H::Set, H::Captured])
+                            && subtypes.listed().is_some_and(<[String]>::is_empty))
+                    && match to.holder {
+                        H::Source | H::Attached | H::Set | H::Entering | H::Captured => true,
+                        H::Elsewhere => *op == ChangeOp::Add,
                         _ => false,
                     }
             }
@@ -380,28 +380,34 @@ impl Change {
                 family: SubtypeFamily::Land,
                 subtypes,
             } => {
-                let sets_land = any(
-                    |c| matches!(c, Self::SetCardTypes { kinds } if kinds.contains(&CardKind::Land)),
-                );
-                distinct(subtypes)
+                has(CardKind::Land)
                     && match op {
                         ChangeOp::Add => {
-                            at(&[H::Attached, H::Set, H::Elsewhere])
-                                && adds_only
-                                && to.requires(CardKind::Land)
-                                && subtypes.iter().all(|s| is_land_subtype(s))
+                            at(&[H::Attached, H::Set, H::Elsewhere, H::Captured])
+                                && named(subtypes, is_land_subtype)
                         }
                         ChangeOp::Set => {
-                            at(&[H::Source, H::Attached, H::Set])
-                                && (to.requires(CardKind::Land) || sets_land)
-                                && subtypes.iter().all(|s| is_basic_land_type(s))
+                            at(&[H::Source, H::Attached, H::Set, H::Captured])
+                                && (named(subtypes, is_basic_land_type)
+                                    || subtypes.listed().is_some_and(<[String]>::is_empty))
                         }
                     }
+            }
+            Self::Subtypes {
+                family: SubtypeFamily::Artifact,
+                subtypes,
+                ..
+            } => {
+                has(CardKind::Artifact)
+                    && at(&[H::Source, H::Attached, H::Set, H::Captured])
+                    && named(subtypes, |s| {
+                        subtype_card_type(s) == Some(CardKind::Artifact)
+                    })
             }
             // CR 205.1a: in canonical order. Instants and sorceries keep
             // their type. A creature needs its base power and toughness.
             Self::SetCardTypes { kinds } => {
-                at(&[H::Source, H::Attached])
+                at(&[H::Source, H::Attached, H::Set, H::Captured, H::Entering])
                     && distinct(kinds)
                     && kinds.is_sorted()
                     && kinds.iter().all(|k| {
@@ -413,9 +419,7 @@ impl Change {
                                 | CardKind::Enchantment
                         )
                     })
-                    && (!kinds.contains(&CardKind::Creature)
-                        || to.requires(CardKind::Creature)
-                        || sets_base)
+                    && (!kinds.contains(&CardKind::Creature) || to.creature || sets_base)
             }
             Self::RemoveCardTypes { kinds } => {
                 at(&[H::Source])
@@ -426,20 +430,12 @@ impl Change {
                         .is_some_and(|d| d.characteristics.kind == CardKind::Creature)
             }
             // CR 205.3d, 205.3m, 613.8a: every creature type counts only
-            // while the holder is a creature, so a static's scope reads
-            // nothing layer 4 changes beyond card types. Not yet beside
-            // another change of a static.
+            // while the holder is a creature.
             Self::AllCreatureTypes => match to.holder {
-                H::Captured => true,
-                H::Source => {
-                    alone
-                        && to
-                            .printed
-                            .is_some_and(|d| d.characteristics.kind == CardKind::Creature)
-                }
-                H::Attached | H::Set | H::Elsewhere => {
-                    alone && to.scope.attachment().is_none_or(<[Atom]>::is_empty)
-                }
+                H::Captured | H::Attached | H::Set | H::Elsewhere => true,
+                H::Source => to
+                    .printed
+                    .is_some_and(|d| d.characteristics.kind == CardKind::Creature),
                 _ => false,
             },
             // CR 303.4m, 613.1b: "You control enchanted …" is an Aura's whole
@@ -466,6 +462,7 @@ impl Change {
             self,
             Self::SetCardTypes { .. }
                 | Self::RemoveCardTypes { .. }
+                | Self::RemoveSupertype { .. }
                 | Self::Subtypes {
                     op: ChangeOp::Set,
                     ..
@@ -573,8 +570,8 @@ impl Until {
                 matches!(rule, R::UntapSkip { next: false, .. })
             }
             // CR 611.2a, 400.7: with no stated duration a change lasts while
-            // its holder remains the same object. Pumps, creature types
-            // alone, losses and most grants are always printed with one.
+            // its holder remains the same object. Pumps and most grants
+            // are always printed with one.
             (Self::Indefinite, Lasts::Changes { what, .. }) => {
                 if grants {
                     list.len() == 1
@@ -593,10 +590,6 @@ impl Until {
                         )
                 } else {
                     !pump
-                        && !has(|c| c.takes_away() && c.layer() == Layer::Ability)
-                        && !list.iter().all(|c| {
-                            matches!(c, Change::Subtypes { .. } | Change::AllCreatureTypes)
-                        })
                 }
             }
             (Self::Indefinite, Lasts::Combat(_)) => false,

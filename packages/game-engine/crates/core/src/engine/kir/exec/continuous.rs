@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, Stat};
+use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, Stat, SubtypesValue};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -152,26 +152,23 @@ fn fixed_resolved_change(
             // CR 608.2d: read only by `nested_continuous_kind`.
             None => return Ok(None),
         },
-        Change::AddTypes { kinds } => ResolvedChange::AddTypes {
-            kinds: kinds.clone(),
-        },
+        // CR 608.2d: read only by `nested_continuous_kind`.
         Change::Subtypes {
-            op,
-            family,
-            subtypes,
-        } => ResolvedChange::Subtypes {
-            op: *op,
-            family: *family,
-            subtypes: subtypes.clone(),
+            subtypes: SubtypesValue::Chosen { .. },
+            ..
+        } => return Ok(None),
+        Change::AddSupertype { .. }
+        | Change::RemoveSupertype { .. }
+        | Change::AddTypes { .. }
+        | Change::Subtypes { .. }
+        | Change::AllCreatureTypes
+        | Change::SetCardTypes { .. }
+        | Change::RemoveCardTypes { .. } => ResolvedChange::Types {
+            types: change.clone(),
         },
-        Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
         Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
-        Change::GrantAbility { .. }
-        | Change::AbilitiesOf { .. }
-        | Change::AddSupertype { .. }
-        | Change::SetCardTypes { .. }
-        | Change::RemoveCardTypes { .. } => {
+        Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
             return Err("resolving continuous change has no audited executor".into());
         }
     }))

@@ -22,7 +22,7 @@ pub use combat::{
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
-pub(super) use continuous::{member_read, modifier_member, only_stable_creature_filter};
+pub(super) use continuous::{member_read, modifier_member};
 use damage::damage_event_valid;
 pub use damage::{
     DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,

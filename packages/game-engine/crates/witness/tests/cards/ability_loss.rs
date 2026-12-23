@@ -145,3 +145,85 @@ fn ability_loss_layers_dependencies_and_land_types() {
         ),
     ]);
 }
+
+/// CR 205.1a, 303.4m, 305.7, 611.2e, 613.8, 704.5j: printed and resolving effects set, add and
+/// remove card types, land types and supertypes in one order.
+#[test]
+fn printed_and_resolving_type_changes_share_layer_four() {
+    const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
+    const SPREADING_SEAS: &str = record!("af32757c-9d3c-4f6c-a6fa-d5729a440382");
+    const SLIMY_KAVU: &str = record!("95625072-c457-4224-b509-5feaa35e9ca6");
+    const ASHAYA: &str = record!("162572f2-1757-42e9-bd97-e6bd9a762c0e");
+    const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+    const HIDDEN_GIBBONS: &str = record!("2315b044-bfd2-40dd-a73e-4cf064b36999");
+    const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+    const JEST: &str = record!("5bc66b2d-a93c-449d-a090-b61e1613aa15");
+    const LEYLINE: &str = record!("bc9f159b-984d-4b9f-8904-b38b5cb79636");
+    const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+    const VITALITY: &str = record!("3577c47e-76d3-4659-b922-31c4b74be3a0");
+    run_cases(&[
+        (
+            "an Urborg made an Island makes no Swamps",
+            &[URBORG, SPREADING_SEAS],
+            "any; 0B Urborg, Tomb of Yawgmoth; 0B Forest; 0H Spreading Seas; 0B Island*2; libs Forest*6",
+            "chk subtypes 1=Forest,Swamp; cast 2; t 0; mana 3; col U; mana 4; col U; finish; settle",
+            "subtypes 0=Island; mana_abils 0=U; subtypes 1=Forest; mana_abils 1=G",
+        ),
+        (
+            "a land made a Swamp by a resolved effect loses its own mana ability for the turn",
+            &[SLIMY_KAVU, CRUMBLING_NECROPOLIS],
+            "any; 0B Slimy Kavu; 0B Crumbling Necropolis; libs Forest*6",
+            "use 0 t=1; settle; chk subtypes 1=Swamp; chk mana_abils 1=B; to_turn 1",
+            "subtypes 1=-; mana_abils 1=U,B,R",
+        ),
+        (
+            "the Swamp a creature land became waits for a newer Ashaya",
+            &[ASHAYA, SLIMY_KAVU, LLANOWAR_ELVES, CLOUDSHIFT],
+            "any; 0B Ashaya, Soul of the Wild; 0B Slimy Kavu; 0B Llanowar Elves; 0H Cloudshift; 0B Plains; libs Forest*6",
+            "use 1 t=2; settle; play 3 t=0 pay=4; settle",
+            "subtypes 2=Elf,Druid,Swamp; mana_abils 2=B; has_type 2=Creature; pt 0=4/4",
+        ),
+        (
+            "an enchantment that becomes a creature is no enchantment",
+            &[HIDDEN_GIBBONS, BOLT],
+            "any; 0B Hidden Gibbons; 1H Lightning Bolt; 1B Mountain; libs Forest*6",
+            "pass; play 1 t=p0 pay=2; settle",
+            "kind 0=Creature; subtypes 0=Ape; pt 0=4/4; life 0=37",
+        ),
+        (
+            "one effect removes abilities and sets type, color and size of all a player's creatures",
+            &[LLANOWAR_ELVES, KEIGA, JEST],
+            "any; 1B Llanowar Elves; 1B Keiga, the Tide Star; 0H Polymorphist's Jest; 0B Island*3; libs Forest*6",
+            "play 2 t=p1 pay=3,4,5; settle",
+            "subtypes 0=Frog; mana_abils 0=-; pt 0=1/1; kw 1=-; col 0=U; pt 1=1/1",
+        ),
+        (
+            "two copies made legendary meet the legend rule",
+            &[LEYLINE],
+            "any; 0B Grizzly Bears*2; 1B Grizzly Bears; 0H Leyline of Singularity; 0B Island*4; libs Forest*6",
+            "play 3 pay=4,5,6,7 prio; choice; pick 0; settle",
+            "zone 0=B; zone 1=G0; zone 2=B",
+        ),
+        (
+            "\"enchanted creature\" is no test: the older Elk stops the newer Opalescence",
+            &[
+                OPALESCENCE,
+                HIDDEN_GIBBONS,
+                KENRITHS_TRANSFORMATION,
+                DISENCHANT,
+            ],
+            "any; 0B Opalescence; 0B Hidden Gibbons; 0H Kenrith's Transformation; 0H Opalescence; 0H Disenchant; 0B Forest*3; 0B Plains*6; libs Forest*6",
+            "play 2 t=1 pay=5,6,7; settle; play 3 pay=8..=11; settle; play 4 t=0 pay=12,13; settle",
+            "zone 0=G0; attach 2=1; kind 1=Creature; subtypes 1=Elk; pt 1=3/3",
+        ),
+        (
+            "a creature returns as an enchantment under its owner, once",
+            &[VITALITY, MURDER, DISENCHANT],
+            "any; 1>0B Enduring Vitality; 0B Grizzly Bears; 0H Murder; 0H Disenchant; 0B Swamp*3; 0B Plains*2; libs Forest*6",
+            "play 2 t=0 pay=4,5,6; settle; chk zone 0=B; chk ctrl 0=1; chk kind 0=Enchantment; chk no_pt 0=y; chk mana_abils 1=-; restore; \
+             play 3 t=0 pay=7,8; settle",
+            "zone 0=G1",
+        ),
+    ]);
+}

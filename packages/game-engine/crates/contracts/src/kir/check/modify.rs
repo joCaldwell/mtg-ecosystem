@@ -2,7 +2,7 @@
 //! installed replacements and rules, and attachments (CR 611.2c, 613,
 //! 614, 701.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::super::lasting::{Holder, Holders, Lasts};
+use super::super::lasting::{Holder, Holders, Lasts, vehicles};
 use super::*;
 
 pub(super) struct Modify;
@@ -377,6 +377,24 @@ impl Walk<'_, '_> {
                 self.bound_reads.insert(*var);
                 if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
                     return scope("chosen colors outside their choice");
+                }
+                Ok(())
+            }
+            // CR 205.3d, 608.2d: a type of the family it joins, named by
+            // the decided choice around the effect.
+            Change::Subtypes {
+                family,
+                subtypes: SubtypesValue::Chosen { var },
+                ..
+            } => {
+                self.bound_reads.insert(*var);
+                let kind = match family {
+                    SubtypeFamily::Creature => ValueKind::CreatureType,
+                    SubtypeFamily::Land => ValueKind::BasicLandType,
+                    SubtypeFamily::Artifact => return scope("chosen artifact type"),
+                };
+                if self.value_choice != Some((*var, Some(kind))) {
+                    return scope("chosen subtype outside its choice");
                 }
                 Ok(())
             }
@@ -806,12 +824,24 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Target { slot },
             } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
+            SetExpr::Matching { filter, .. } => (false, vehicles(filter)),
             _ => (bound, false),
         };
         // CR 208.3, 301.7b: an ability's own source, or an announced
         // Vehicle, becomes an artifact creature with its printed stats.
         let own = matches!(self.env.context, Context::Activated | Context::Triggered)
-            && *what == SetExpr::source();
+            && match what {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => true,
+                SetExpr::One {
+                    object: Ref::EventObject { role },
+                } => {
+                    *role == EventObjectRole::Entered
+                        && (self.env.event).is_some_and(|e| *e == EventPattern::self_enters())
+                }
+                _ => false,
+            };
         Ok(Holders {
             creature,
             printed_stats: own || vehicle,
@@ -1688,11 +1718,14 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Whether two changes of one effect are of one kind; quoted abilities may
-/// differ.
+/// Whether two changes of one effect are of one kind; quoted abilities,
+/// supertypes and families of subtypes may differ.
 fn repeated(changes: &[Change]) -> bool {
     let same = |a: &Change, b: &Change| match (a, b) {
         (Change::GrantAbility { .. }, Change::GrantAbility { .. }) => a == b,
+        (Change::Subtypes { family: a, .. }, Change::Subtypes { family: b, .. }) => a == b,
+        (Change::AddSupertype { .. }, Change::AddSupertype { .. })
+        | (Change::RemoveSupertype { .. }, Change::RemoveSupertype { .. }) => a == b,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     };
     (changes.iter().enumerate()).any(|(i, c)| changes[..i].iter().any(|d| same(c, d)))
@@ -1703,6 +1736,7 @@ fn refused<T>(change: &Change, grants: bool, holder: Holder) -> Result<T, KirErr
     match change {
         Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => kind("resolving ability grant"),
         Change::AddSupertype { .. }
+        | Change::RemoveSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }
         | Change::Subtypes {

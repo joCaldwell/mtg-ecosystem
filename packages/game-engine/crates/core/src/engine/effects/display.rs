@@ -7,7 +7,8 @@ use mtg_contracts::kir::{
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
     Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
     NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent,
-    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb, ZoneExpr,
+    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb,
+    ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -1095,7 +1096,41 @@ fn change_text(
                 }
             }
         },
-        ResolvedChange::AddTypes { kinds } => {
+        ResolvedChange::Types { types } => type_text(types, plural),
+        ResolvedChange::Controller { player } => Some(if *player == viewer {
+            "under your control".into()
+        } else {
+            format!("controlled by {}", player_name(viewer, *player))
+        }),
+        ResolvedChange::Owners => {
+            Some(verb("under its owner's control", "under their owners' control").into())
+        }
+    }
+}
+
+/// What a layer-4 change does, in words.
+fn type_text(change: &Change, plural: bool) -> Option<String> {
+    let verb = |singular: &'static str, many: &'static str| if plural { many } else { singular };
+    match change {
+        Change::AddSupertype { supertype } => Some(format!(
+            "{} {}",
+            verb("is", "are"),
+            supertype_word(*supertype)
+        )),
+        Change::RemoveSupertype { supertype } => Some(format!(
+            "{} {}",
+            verb("isn\u{2019}t", "aren\u{2019}t"),
+            supertype_word(*supertype)
+        )),
+        Change::SetCardTypes { kinds } => {
+            let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
+            (!words.is_empty()).then(|| format!("{} only {}", verb("is", "are"), list(&words)))
+        }
+        Change::RemoveCardTypes { kinds } => {
+            let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
+            (!words.is_empty()).then(|| format!("no longer {}", list(&words)))
+        }
+        Change::AddTypes { kinds } => {
             if kinds.is_empty() {
                 return None;
             }
@@ -1107,11 +1142,12 @@ fn change_text(
                 Some(format!("is also {}", list(&words)))
             }
         }
-        ResolvedChange::Subtypes {
+        Change::Subtypes {
             op,
             family,
             subtypes,
         } => {
+            let subtypes = subtypes.listed()?;
             if subtypes.is_empty() {
                 return (*op == ChangeOp::Set && *family == SubtypeFamily::Creature)
                     .then(|| format!("{} all creature types", verb("loses", "lose")));
@@ -1119,6 +1155,7 @@ fn change_text(
             let fam = match family {
                 SubtypeFamily::Creature => "creature",
                 SubtypeFamily::Land => "land",
+                SubtypeFamily::Artifact => "artifact",
             };
             let joined = subtypes.join(" ");
             if *op == ChangeOp::Add {
@@ -1134,17 +1171,16 @@ fn change_text(
                 ))
             }
         }
-        ResolvedChange::AllCreatureTypes => {
-            Some(format!("{} all creature types", verb("has", "have")))
-        }
-        ResolvedChange::Controller { player } => Some(if *player == viewer {
-            "under your control".into()
-        } else {
-            format!("controlled by {}", player_name(viewer, *player))
-        }),
-        ResolvedChange::Owners => {
-            Some(verb("under its owner's control", "under their owners' control").into())
-        }
+        Change::AllCreatureTypes => Some(format!("{} all creature types", verb("has", "have"))),
+        _ => None,
+    }
+}
+
+fn supertype_word(supertype: Supertype) -> &'static str {
+    match supertype {
+        Supertype::Basic => "basic",
+        Supertype::Legendary => "legendary",
+        Supertype::Snow => "snow",
     }
 }
 

@@ -426,9 +426,7 @@ fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) 
         ResolvedChange::RemoveAllAbilities
         | ResolvedChange::GrantAbility { .. }
         | ResolvedChange::Colors { .. }
-        | ResolvedChange::AddTypes { .. }
-        | ResolvedChange::Subtypes { .. }
-        | ResolvedChange::AllCreatureTypes
+        | ResolvedChange::Types { .. }
         | ResolvedChange::Controller { .. }
         | ResolvedChange::Owners => true,
     }

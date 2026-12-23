@@ -1000,7 +1000,7 @@ fn validate_battlefield_result(
         }
         Verb::Move {
             what,
-            to: Destination::Battlefield { .. },
+            to: Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. },
         } => match what {
             SetExpr::LiveResult {
                 step,

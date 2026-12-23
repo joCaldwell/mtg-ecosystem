@@ -143,6 +143,10 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: S::CreatureType,
     },
+    /// CR 305.6: one basic land type a value choice names.
+    BasicLandType {
+        kind: mtg_contracts::BasicLandType,
+    },
     /// CR 122.5: a kind present on the permanent supplying a counter.
     CounterKind {
         counter: S::CounterKind,

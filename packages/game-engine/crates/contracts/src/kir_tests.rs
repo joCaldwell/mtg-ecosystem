@@ -339,7 +339,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         check(&k(&tpl.replace("$W", "$T0").replace("$X", chg)), &env).unwrap();
     }
     run_table(
-        r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_turn"},"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":[]}]}}"#,
+        r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_turn"},"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":{"value":"listed","subtypes":[]}}]}}"#,
         &spell(&ct),
     );
     let pt = target(TargetDomain::BattlefieldPermanent, false);
@@ -382,7 +382,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
         Until::Indefinite,
     ];
     let anim = r#"{"change":"add_types","kinds":["creature"]},{"change":"set_power_toughness","power":{"amount":"fixed","value":"2"},"toughness":{"amount":"fixed","value":"2"}}"#;
-    let vamp = r#"{"change":"subtypes","op":"add","family":"creature","subtypes":["Vampire"]}"#;
+    let vamp = r#"{"change":"subtypes","op":"add","family":"creature","subtypes":{"value":"listed","subtypes":["Vampire"]}}"#;
     for (changes, row) in [
         (
             r#"{"change":"controller","player":$YT}"#.into(),
@@ -400,10 +400,10 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             format!("{anim},{vamp}"),
             [true, true, false, true, true, true],
         ),
-        (vamp.into(), [true, true, false, true, true, false]),
+        (vamp.into(), [true, true, false, true, true, true]),
         (
             r#"{"change":"remove_all_abilities"}"#.into(),
-            [true, true, false, true, true, false],
+            [true, true, false, true, true, true],
         ),
     ] {
         let changes: Vec<Change> = k(&format!("[{changes}]"));

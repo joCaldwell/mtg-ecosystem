@@ -464,7 +464,7 @@ fn validate_characteristic_identity(
             base.subtypes.contains(s)
                 || vocabulary().any(|change| {
                     matches!(change, Change::Subtypes { family, subtypes, .. }
-                    if subtypes.contains(s) && family_contains(*family, s)
+                    if subtypes.listed().is_none_or(|l| l.contains(s)) && family_contains(*family, s)
                         && change_takes_effect(change, c))
                 })
         });

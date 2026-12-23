@@ -52,19 +52,24 @@ pub enum ResolvedChange {
         op: ChangeOp,
         colors: Vec<Color>,
     },
-    AddTypes {
-        kinds: Vec<CardKind>,
+    /// CR 613.1d: a layer-4 change. A chosen subtype is saved as listed
+    /// (CR 608.2h).
+    Types {
+        types: Change,
     },
-    Subtypes {
-        op: ChangeOp,
-        family: SubtypeFamily,
-        subtypes: Vec<String>,
-    },
-    AllCreatureTypes,
     Controller {
         player: PlayerId,
     },
     Owners,
+}
+
+impl ResolvedChange {
+    pub(in crate::engine) fn type_change(&self) -> Option<&Change> {
+        match self {
+            Self::Types { types } => Some(types),
+            _ => None,
+        }
+    }
 }
 
 /// CR 613.4c: one member's signed power and toughness delta.
