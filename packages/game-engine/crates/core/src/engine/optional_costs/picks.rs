@@ -179,17 +179,25 @@ pub(in crate::engine) fn most_reduction(
 }
 
 /// CR 605.3a, 702.180a: whether mana abilities used before the cast could
-/// raise what one object takes off for `option`.
+/// raise what objects take off for `option`: one could have more power, or a
+/// bestowed Aura become a creature as what it enchants leaves (CR 702.103f).
 pub(in crate::engine) fn reduction_may_rise(
     txn: &RulesTxn,
     entry: &StackInstance,
     option: &CastOption,
 ) -> Result<bool, String> {
-    let (Some(cost), Some(PaidReduction::Power)) = (option.chosen_object(), option.less) else {
+    let Some(cost) = option.chosen_object().filter(|_| option.less.is_some()) else {
         return Ok(false);
     };
+    let player = entry.controller;
+    let mut permanents = (txn.state.rules.objects.values()).filter(|o| o.present_on_battlefield());
+    if permanents.any(|object| object.bestowed && object.controller == player) {
+        return Ok(true);
+    }
     let creatures = SpellPayer::of(txn, entry)?.eligible(txn, cost)?;
-    Ok(!creatures.is_empty() && chosen_cost::power_may_rise(txn, entry.controller, &creatures)?)
+    Ok(option.less == Some(PaidReduction::Power)
+        && !creatures.is_empty()
+        && chosen_cost::power_may_rise(txn, player, &creatures)?)
 }
 
 /// CR 601.2h, 800.4a: whether each object picked for `slot` can still pay.
