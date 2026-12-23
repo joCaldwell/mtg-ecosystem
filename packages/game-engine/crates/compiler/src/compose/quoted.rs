@@ -312,9 +312,9 @@ fn quoted_trigger(
     let ast::AbilityTriggered {
         ability_word,
         condition,
-        trigger: event,
+        trigger: _,
         effects,
-        limit,
+        limit: _,
         variable_constraints,
         action_limit,
     } = triggered;
@@ -324,11 +324,8 @@ fn quoted_trigger(
     if modal::declared(effects) {
         return Err(reject("modal"));
     }
-    let once = trigger_limit(limit.as_deref())?;
-    // CR 508.1m: as a printed trigger's.
-    let fold = once && !matches!(**event, ast::Trigger::Attacks(_));
     let mut plain = triggered.clone();
-    let modifiers = plain.trigger.take_modifiers(fold);
+    let (once, modifiers) = trigger_limit(&mut plain)?;
     // The references of the event are read from the copy without them.
     let plain = crate::references::copied(ability, ast::Ability::Triggered(Box::new(plain)));
     let ast::Ability::Triggered(plain) = &*plain else {
