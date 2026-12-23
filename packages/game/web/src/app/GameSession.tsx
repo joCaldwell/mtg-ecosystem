@@ -47,7 +47,7 @@ function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, heading
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */
 export function GameSession(props: GameSessionProps) {
-  return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={props.gameId} {...props} /> : <>{props.back && <TableBar start={<LiveBackControl back={props.back} />} />}<p role="alert">This game link is invalid. Open the game from Saved games on Play.</p></>;
+  return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={props.gameId} {...props} /> : <>{props.back && <TableBar start={<LiveBackControl back={props.back} />} />}<p role="alert">This game link is invalid. Open the game from Game history on Play.</p></>;
 }
 
 /** A finished game's kept final table, read-only: input is off and the bar names the winner. */

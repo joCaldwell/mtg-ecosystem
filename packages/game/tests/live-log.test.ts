@@ -91,6 +91,9 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   const setup = (players: [number, boolean, number][], phase: 'declare' | 'bottom' = 'declare') =>
     view({ setup: { round: 0, phase, players: players.map(([player, kept, mulligans_taken]) => ({ player, kept, mulligans_taken })) } as NonNullable<View['setup']> });
   const log = read(setup([[0, false, 1], [1, false, 0]]), setup([[0, false, 2], [1, true, 0]]), setup([[0, true, 2], [1, true, 0]], 'bottom'), view({ turn: 1 }));
+  const [draw] = steps(view({ turn: 2, round: 2 }));
+  const next = observeLog(log, log.scope, [{ ...draw!, events: [{ kind: 'drawn', player: 1, count: '2' }] }]);
+  assert.deepEqual(next.rounds?.map(r => [r.round, r.seats[1]?.totals?.drawn]), [[0, 0], [1, 0], [2, 2]]);
   assert.equal(log.since, null);
   assert.deepEqual(lines(log), ['You: Mulliganed', 'You: Mulliganed', 'Seat 2: Kept 7', 'You: Kept 6']);
   const panel = liveLogPanel(log, log.view!, metadata);

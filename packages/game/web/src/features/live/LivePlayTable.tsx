@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
+import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
@@ -496,7 +496,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={ended && back?.recap ?
+        <TableDecisionBar label="Game result" layoutKey="result" name={over} prompt={view.setup ? null : `Round ${view.turn.round}`}
+          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={back.recap}>View recap</TableAction></>} /> : band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

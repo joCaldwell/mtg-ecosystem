@@ -1,5 +1,8 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
-import { useEffect, useMemo } from "react";
+import { api, type GameRound } from "../../api/client.ts";
+import { Recap } from "../play/index.ts";
+import { useToast } from "../../ui/index.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
 import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost } from "../../app/game-host.ts";
@@ -33,7 +36,21 @@ function useHostedGameHost() {
 export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
-  return <GameLiveGamePage key={userId} host={host} gameId={gameId} TableAppearance={TableAppearance} />;
+  const { toast } = useToast();
+  const [show, setShow] = useState(false);
+  const saves = useRef(Promise.resolve());
+  const recapHost = useMemo(() => ({
+    ...host, onRecap: () => setShow(true),
+    recordRounds(rounds: GameRound[]) {
+      saves.current = saves.current.then(async () => {
+        for (let i = 0; i < rounds.length; i += 32) await api.recordRounds(gameId, rounds.slice(i, i + 32));
+      }).catch(() => { toast("Some rounds couldn’t be saved.", { tone: "error" }); });
+    },
+  }), [host, gameId, toast]);
+  return <>
+    <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
+    {show && <Recap gameId={gameId} onClose={() => setShow(false)} finalBoard beforeLoad={() => saves.current} />}
+  </>;
 }
 
 export function LiveGameStarting({ launch }: { launch: Parameters<typeof GameLiveGameStarting>[0]["launch"] }) {

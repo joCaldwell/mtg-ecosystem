@@ -108,8 +108,7 @@ export function Lobby({ deckId, decks, gallery, host, gameOpen, onDeck, onLaunch
   onDeck(id: number): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const precons = useQuery(api.listPrecons, [], { resources: [] });
-  const { bots, setBots } = usePlaySetup();
-  const [editing, setEditing] = useState<number | null>(null);
+  const { bots, setBots, editing, setEditing } = usePlaySetup();
   // A live roster refresh must not change an in-flight launch or its retry key.
   const [frozen, setFrozen] = useState<{ player: DeckSummary; lineup: Deck[] } | null>(null);
   const player = frozen?.player ?? decks.find(d => d.id === deckId);

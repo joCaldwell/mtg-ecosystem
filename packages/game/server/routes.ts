@@ -86,7 +86,11 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.end(packed ?? encoded);
   };
   const body = req.method === "POST" ? await readJson(req) : {};
-  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|report|board|board\/ready))?$/);
+  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|report|recap|title|rounds|board|board\/ready))?$/);
+  if (req.method === "GET" && url.pathname === "/api/games/history") return sendJson(200, { games: await games.history(actor) });
+  if (match && req.method === "GET" && match[3] === "recap") return sendJson(200, await games.recap(actor, match[1]));
+  if (match && req.method === "POST" && match[3] === "title") return json(200, await games.renameGame(actor, match[1], body.title));
+  if (match && req.method === "POST" && match[3] === "rounds") return json(200, await games.recordRounds(actor, match[1], body.rounds));
   const checksBoard = url.pathname === "/api/games/board/check";
   if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();

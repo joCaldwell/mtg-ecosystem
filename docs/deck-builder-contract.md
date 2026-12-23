@@ -135,6 +135,7 @@ Personal tokens are `dbk_` + 32 random bytes, stored SHA-256 hashed.
 
 - UI-only export covers owned rows without auth secrets.
 - Typed-handle-confirmed deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
+- Game titles and round summaries are private to the owner and deleted with the game. Only the host supplies results.
 - A reported game's data outlives the owner deleting the game, not the account. The browser learns only sent or failed; games with a second human can't be reported.
 - Never commit personal contact information.
 

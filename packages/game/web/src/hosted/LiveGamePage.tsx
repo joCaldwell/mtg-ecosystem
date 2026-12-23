@@ -244,6 +244,7 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
   const report = game && !denied && reportable(game) ? reporting : undefined;
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
+    ...(host.onRecap && !denied ? { recap: host.onRecap, ...(host.recordRounds && { record: host.recordRounds }) } : {}),
     ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest, report };
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
@@ -253,12 +254,14 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
     {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
-      {(game.state === "paused" || !current?.file && !final && (endable || playtest || report)) && <div className={styles.actions}>
+      {(game.state === "paused" || !current?.file && !final && (endable || playtest || report || host.onRecap)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask(() => null)}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
+        {!current?.file && !final && host.onRecap && (game.state === "completed" || game.state === "interrupted") &&
+          <Button variant="primary" onClick={host.onRecap}>View recap</Button>}
         {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
       {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
