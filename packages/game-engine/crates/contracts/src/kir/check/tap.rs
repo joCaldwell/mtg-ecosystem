@@ -69,6 +69,12 @@ impl VerbDesc for Status {
                         object: Ref::EventObject { role },
                     },
                 ..
+            }
+            | Evaluated::ChangeFace {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
             } if walk
                 .env
                 .event
@@ -79,19 +85,11 @@ impl VerbDesc for Status {
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. }
             | Evaluated::PhaseOut { what }
+            | Evaluated::ChangeFace { what }
             | Evaluated::ClearStatus { what, .. } => {
                 walk.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)
             }
-            // CR 701.27a,g: a permanent's own ability transforms that permanent.
-            Evaluated::ChangeFace {
-                what: SetExpr::One {
-                    object: Ref::Source,
-                },
-            } if matches!(walk.env.context, Context::Activated | Context::Triggered) => {
-                Ok(Tiers::EXECUTES)
-            }
-            Evaluated::ChangeFace { .. } => unaudited("face change operand"),
             _ => foreign(verb),
         }
     }

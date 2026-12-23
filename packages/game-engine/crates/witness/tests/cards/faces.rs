@@ -12,7 +12,13 @@ const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
 const BEAST: &str = record!("7fbb9547-a805-4768-8574-e283e64600a4");
 const EXCISE: &str = record!("d3264482-2a5a-45e8-987f-593b8aceac12");
 const SKETCH: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
+const MOONMIST: &str = record!("2c306e87-e3c8-4066-9be5-570e2f2d6bad");
+const LOGGER: &str = record!("29b22d41-4c6e-46de-8553-983d05f12f0f");
+const WAXING: &str = record!("4ea5409e-9b39-434c-bdb8-8c798128f199");
+const IMMERWOLF: &str = record!("3c2445ee-84d5-47de-8b09-dbdc89ca2db7");
+const INQUISITOR: &str = record!("89a59a6d-e9d4-405c-8518-4da86dae30d1");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 /// CR 506.4, 712.3, 712.15: a modal card's attacker that turns into an
 /// artifact leaves combat; it is the same tapped permanent.
@@ -131,13 +137,14 @@ fn a_delayed_return_turns_its_card_unless_the_owner_left() {
     );
 }
 
-/// CR 111.10i, 701.27f, 707.8a: two activations turn an Incubator once, and a
-/// copy of the turned token is a turned Incubator without the counters.
+/// CR 111.10i, 701.27f, 707.8a: two activations turn an Incubator once, which
+/// another permanent sees; a copy of the turned token is a turned Incubator
+/// without the counters.
 #[test]
 fn an_incubator_turns_once_and_its_copy_is_turned_too() {
     let mut g = setup(
-        &[BEAST, SKETCH],
-        "any; empty; 0H Converter Beast; 0H Relm's Sketching; 0B Forest*6; 0B Island*8",
+        &[BEAST, SKETCH, INQUISITOR],
+        "any; empty; 0H Converter Beast; 0H Relm's Sketching; 0B Forest*6; 0B Island*8; 0B Norn's Inquisitor",
     );
     exec(&mut g, "cast 0; pay 2,3,4,5; settle_stack");
     check(
@@ -150,10 +157,10 @@ fn an_incubator_turns_once_and_its_copy_is_turned_too() {
     );
     check(
         &g,
-        "transforms T0=1; has_type T0=Creature; pt T0=5/5; subtypes T0=Phyrexian",
+        "transforms T0=1; has_type T0=Creature; pt T0=6/6; subtypes T0=Phyrexian; ctr T0:+1=6",
     );
     exec(&mut g, "cast 1; t T0; pay 10,11,12,13; settle_stack");
-    check(&g, "zone T1=gone; pt T0=5/5");
+    check(&g, "zone T1=gone; pt T0=6/6");
 }
 
 /// CR 701.53a, 800.4b: "its controller incubates X" makes that player's
@@ -174,4 +181,40 @@ fn the_exiled_permanents_controller_incubates() {
             check(&g, "ctr T0:+1=2; zone 1=E");
         }
     }
+}
+
+/// CR 701.27a-f: "all Humans" turns those that can turn, all at once. "Into a
+/// non-Human creature" reads the new face; "can't transform" then holds the
+/// one permanent it covers while the opponent's turns back.
+#[test]
+fn a_rule_holds_one_of_two_turned_permanents() {
+    let mut g = setup(
+        &[MOONMIST, LOGGER, WAXING, IMMERWOLF],
+        "any; empty; 0B Hinterland Logger; 1B Hinterland Logger; 0B Cult of the Waxing Moon; 0B Immerwolf; 0H Moonmist*2; 0B Forest*4; libs Forest*20",
+    );
+    exec(&mut g, "cast 4; pay 6,7; settle_stack; recover");
+    check(
+        &g,
+        "transforms 0=1; transforms 1=1; transforms 2=0; pt 0=5/3; tok 0:Wolf Token=1; tok 0=1",
+    );
+    exec(&mut g, "cast 5; pay 8,9; settle_stack; to_main 1");
+    check(&g, "transforms 0=1; transforms 1=2; tok 0=1");
+}
+
+/// CR 306.5b, 704.5i: loyalty counters come with entering, so a creature that
+/// turns into a planeswalker has none and dies.
+#[test]
+fn a_human_that_turns_into_a_planeswalker_dies() {
+    let card = crate::pair_faces(
+        FaceLayout::Transforming,
+        mtg_witness::lower(WAXING),
+        mtg_witness::lower(JACE),
+    );
+    let mut g = mtg_witness::board_defs([card, mtg_witness::lower(MOONMIST)])
+        .battlefield(0, "Cult of the Waxing Moon")
+        .hand(0, "Moonmist")
+        .battlefield_n(0, "Forest", 2)
+        .start();
+    exec(&mut g, "cast 1; pay 2,3; settle_stack");
+    check(&g, "zone 0=G0");
 }

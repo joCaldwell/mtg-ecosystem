@@ -225,6 +225,7 @@ pub(crate) fn static_interference(
             StaticRule::CostContribution { .. }
             | StaticRule::Combat { .. }
             | StaticRule::Designate { .. }
+            | StaticRule::CantTurnOver { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
             | StaticRule::SpellCost { .. }

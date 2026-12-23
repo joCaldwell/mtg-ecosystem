@@ -434,6 +434,12 @@ impl Walk<'_, '_> {
                                 object: Ref::Source,
                             },
                         ..
+                    }
+                    | Verb::ChangeFace {
+                        what:
+                            SetExpr::One {
+                                object: Ref::Source,
+                            },
                     },
                 ),
             ) => self.resolution_trigger_child(program, child, Captured::Nothing)?,

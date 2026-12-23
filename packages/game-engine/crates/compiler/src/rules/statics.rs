@@ -355,6 +355,9 @@ pub(crate) fn lower_static(
                     Battlefield
                 };
                 rule(zone, StaticRule::CantBeCountered { affects }, condition)
+            } else if *x.action == ast::CantAction::Transform {
+                let affects = scope(&x.what, false)?;
+                rule(Battlefield, StaticRule::CantTurnOver { affects }, condition)
             } else {
                 rule(
                     Battlefield,

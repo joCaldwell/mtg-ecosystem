@@ -5,7 +5,7 @@ use mtg_contracts::kir::SetExpr;
 
 impl RulesTxn {
     /// The members of `what` that turn over now, each once. One that can't
-    /// (`faces::turned`) is skipped. CR 701.27g: a permanent's own ability
+    /// (`faces::turned`, `faces::held`) is skipped. CR 701.27g: a permanent's own ability
     /// does nothing to it once it has turned since the ability was put onto
     /// the stack.
     #[inline]
@@ -42,7 +42,7 @@ fn turning_members(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Vec<Ob
         if own && object.transforms != entry.source_transforms {
             continue;
         }
-        if faces::turned(txn, object)?.is_some() {
+        if faces::turned(txn, object)?.is_some() && !faces::held(txn, id)? {
             members.insert(id);
         }
     }

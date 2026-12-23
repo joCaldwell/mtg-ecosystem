@@ -74,7 +74,7 @@ pub(super) fn entrant(
 }
 
 /// CR 701.27: `object`'s turn count once it has turned over; none when it
-/// can't.
+/// can't, whatever a rule says of it (`held`).
 pub(super) fn turned(txn: &RulesTxn, object: &Object) -> Result<Option<u32>, String> {
     let card = txn.physical_definition(object.id.card)?;
     let turns = object
@@ -86,6 +86,26 @@ pub(super) fn turned(txn: &RulesTxn, object: &Object) -> Result<Option<u32>, Str
         && card.transforms()
         && stays_up(card, state::face_after(object.id.face, turns)))
     .then_some(turns))
+}
+
+/// CR 101.2, 701.27a: whether a rule keeps `object` from turning over.
+pub(super) fn held(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    use mtg_contracts::kir::StaticRule;
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.holds_faces {
+        return Ok(false);
+    }
+    let rules = txn.static_declaration_rules_with_sources(None, |rule| {
+        matches!(rule, StaticRule::CantTurnOver { .. })
+    })?;
+    for (source, rule) in rules {
+        if let StaticRule::CantTurnOver { affects } = rule
+            && txn.declaration_scope(affects, source, object)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the turns an object carries are ones it can have made.

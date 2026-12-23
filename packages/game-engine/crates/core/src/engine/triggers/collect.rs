@@ -180,9 +180,7 @@ fn status_witness(
         return Ok(None);
     }
     let watches = |pattern: &EventPattern| matches!(pattern, EventPattern::BecomesStatus { status: expected, .. } if *expected == status);
-    // CR 708.8: any permanent can watch another turn face up; every other
-    // status is watched by its subject alone.
-    let watched = if status == kir::ObjectStatus::FaceUp {
+    let watched = if status.watched_by_others() {
         current.face_down.is_none() && observed(txn, watches)?
     } else {
         observes(txn, object, watches)?
@@ -510,11 +508,14 @@ fn collect_triggers(
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?,
-            ProposedEvent::ChangeFace {
-                object,
-                change: FaceChange::RevealFront,
-            } => txn
-                .status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+            ProposedEvent::ChangeFace { object, change } => txn
+                .status_witness(
+                    match change {
+                        FaceChange::RevealFront => kir::ObjectStatus::FaceUp,
+                        FaceChange::OtherPrintedFace => kir::ObjectStatus::Transformed,
+                    },
+                    *object,
+                )?
                 .into_iter()
                 .collect(),
             // CR 702.140d: every component's ability triggers.

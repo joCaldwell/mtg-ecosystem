@@ -160,11 +160,21 @@ pub enum ActionSubject {
 #[serde(rename_all = "snake_case")]
 pub enum ObjectStatus {
     FaceUp,
+    /// CR 701.27f, 712.7: it turned its other printed face up.
+    Transformed,
     Designated(ObjectDesignation),
     /// CR 717.2a: the source became this level.
     ClassLevel(u8),
     /// CR 702.140d: a mutating creature spell merged with the source.
     Mutated,
+}
+
+impl ObjectStatus {
+    /// CR 701.27f, 708.8: any permanent can watch another turn over or face
+    /// up; the collector observes every other status only on its source.
+    pub fn watched_by_others(self) -> bool {
+        matches!(self, Self::FaceUp | Self::Transformed)
+    }
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
@@ -226,8 +236,8 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         untapped: bool,
     },
-    /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
-    /// matched on its face-up characteristics.
+    /// CR 701.27f, 702.37e, 708.8: a permanent is turned face up, turns
+    /// over or gets a status. It is matched on what it is right after.
     BecomesStatus { object: Pred, status: ObjectStatus },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
@@ -967,6 +977,13 @@ impl EventPattern {
                 },
                 Role::TurnedFaceUp,
             )
+            | (
+                Self::BecomesStatus {
+                    object,
+                    status: ObjectStatus::Transformed,
+                },
+                Role::Transformed,
+            )
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (
                 Self::DamagePrevented {
@@ -1088,6 +1105,7 @@ impl EventPattern {
                     | Role::ManaProducer
                     | Role::AbilitySource
                     | Role::TurnedFaceUp
+                    | Role::Transformed
                     | Role::Spared,
                 ) => true,
                 _ => false,
@@ -2223,10 +2241,8 @@ fn check_event_branches(
         ) {
             return Err(KirError::Scope("mana type of a tap for no mana".into()));
         }
-        // CR 603.2, 708.8: any permanent can watch another turn face up; the
-        // collector observes every other status only on its source.
         if let EventPattern::BecomesStatus { status, .. } = pattern
-            && *status != ObjectStatus::FaceUp
+            && !status.watched_by_others()
             && (*object != Pred::source()
                 || matches!(status, ObjectStatus::ClassLevel(0 | 1))
                 || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))

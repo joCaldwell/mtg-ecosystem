@@ -1725,6 +1725,13 @@ impl TriggerEventWitness {
                     object,
                 },
                 Role::TurnedFaceUp,
+            )
+            | (
+                Self::BecameStatus {
+                    status: kir::ObjectStatus::Transformed,
+                    object,
+                },
+                Role::Transformed,
             ) => object,
             // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
             (

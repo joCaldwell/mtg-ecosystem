@@ -425,10 +425,8 @@ fn collect_pass(
     // into the object table's slots would expose their former private IDs
     // through the positions of already public observers.
     let status_change = matches!(&witness, TriggerEventWitness::BecameStatus { .. });
-    // CR 708.8: any permanent can watch another turn face up; every other
-    // status is observed by its subject alone.
     let source_status = matches!(&witness, TriggerEventWitness::BecameStatus { status, .. }
-        if *status != kir::ObjectStatus::FaceUp);
+        if !status.watched_by_others());
     enum Holder<'a> {
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),

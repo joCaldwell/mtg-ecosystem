@@ -1496,7 +1496,7 @@ fn validate_trigger_branch(
                 && if Some(object.object) == source {
                     object.controller == controller
                 } else {
-                    *status == kir::ObjectStatus::FaceUp
+                    status.watched_by_others()
                 }
                 && (*status != kir::ObjectStatus::FaceUp || object.face_down.is_none())
                 && txn

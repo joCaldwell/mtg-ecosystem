@@ -183,6 +183,10 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&change.what)?;
         }
+        T::Transforms(change) => {
+            reads(&["what", "into"])?;
+            object(&change.what)?;
+        }
         T::AnyOf(_) => reads(&["events"])?,
         T::UnlocksDoor(_) => reads(&["who", "door"])?,
         _ => return Err(trigger_field(name, "unlowered")),
@@ -1216,6 +1220,27 @@ pub(super) fn pattern(
                 }))
             })
         }
+        // CR 701.27f: tested right after the permanent turned over, so the
+        // face an ability names as its own is up whenever it can trigger.
+        T::Transforms(change) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["what", "into"]) {
+                return Ok(None);
+            }
+            let mut object = subject(card, &change.what)?;
+            match change.into.as_deref() {
+                Some(ast::TriggerTransformsInto::Filter(into)) => object
+                    .0
+                    .extend(crate::operands::lower_linked_event_filter(&into.filter)?.0),
+                Some(ast::TriggerTransformsInto::Face(_)) if object != Pred::source() => {
+                    return Err(trigger_field(name, "into"));
+                }
+                _ => {}
+            }
+            Ok(Some(EventPattern::BecomesStatus {
+                object,
+                status: kir::ObjectStatus::Transformed,
+            }))
+        }),
         // CR 603.2c: account for and lower each printed branch using the same
         // event rules as a standalone trigger.
         T::AnyOf(any) => tiers(None, Err(unbound()), &|| {

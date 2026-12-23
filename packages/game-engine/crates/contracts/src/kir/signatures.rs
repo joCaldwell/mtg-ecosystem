@@ -595,10 +595,6 @@ const REMOVE_COUNTERS: VerbSignature = VerbSignature {
 /// CR 701.27a: the selected permanents turn over together.
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
-    slots: &[OperandSlot {
-        accepts: &[OperandClass::Source],
-        ..BATTLEFIELD_SUBJECTS
-    }],
     ..PHASE_OUT
 };
 const COUNTER: VerbSignature = VerbSignature {

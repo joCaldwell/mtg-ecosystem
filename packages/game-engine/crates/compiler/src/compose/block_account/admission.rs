@@ -437,7 +437,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
-        T::Variant33(_) => true,
+        T::Variant33(_) | T::Transforms(_) => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
