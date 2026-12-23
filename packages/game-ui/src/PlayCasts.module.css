@@ -1,0 +1,71 @@
+/* What other players cast: the row over the felt, then the list beside the
+   hand (free-lane.ts and PlayCasts.tsx place them). Nothing in the row takes
+   the pointer, and it lies over the beats' landing rings (z 30). */
+.row { position: absolute; inset: 0; z-index: 31; pointer-events: none; font-family: var(--game-sans); }
+.row > * { position: absolute; }
+.dim { border-radius: 1rem; background: rgb(7 8 7 / .86); }
+.who, .also {
+  translate: -50% 0;
+  color: var(--game-soft);
+  text-shadow: 0 1px 3px #000, 0 0 .5rem #000;
+}
+.who { display: flex; align-items: center; gap: .3em; font-size: var(--game-text-lg); line-height: 20px; white-space: nowrap; color: var(--game-text); }
+.who b { font-weight: 600; }
+.who::before, .head b::before { content: ''; inline-size: .5em; block-size: .5em; margin-inline-end: .35em; border-radius: 50%; background: var(--game-panel-seat); }
+.card { border-radius: calc(var(--game-card-w) * .048); box-shadow: 0 .625rem 1.625rem rgb(0 0 0 / .75); transform-origin: 0 0; }
+.card > :first-child { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; border-radius: inherit; overflow: hidden; }
+.card[data-failed] > :first-child { filter: grayscale(1) brightness(.6); }
+.back { display: grid; place-items: center; padding: .5rem; background: var(--game-raised); color: var(--game-soft); font-size: var(--game-text-body); text-align: center; }
+.marks { position: absolute; inset-inline: 4px; inset-block-start: 42%; display: flex; flex-wrap: wrap; gap: 3px; }
+.marks small {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgb(11 12 11 / .94);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .3);
+  color: var(--game-text);
+  font: 600 var(--game-text-small)/18px var(--game-sans);
+  white-space: nowrap;
+}
+.marks small[data-seat] { color: var(--game-panel-seat); }
+.marks small[data-bad], .name small[data-bad] { color: var(--game-bad); }
+.also { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 8px; inline-size: max-content; font-size: var(--game-text-body); line-height: 20px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding-inline: 3px 7px; border-radius: 5px; background: #303030; white-space: nowrap; text-shadow: none; }
+.chip img { inline-size: 1.25rem; block-size: .9375rem; border-radius: 3px; object-fit: cover; object-position: 50% 20%; }
+.said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.list { position: absolute; z-index: 8; inset-inline-start: 14px; display: grid; gap: 8px; font-family: var(--game-sans); }
+.list p { display: flex; justify-content: space-between; align-items: center; margin: 0; block-size: 20px; color: var(--game-text); font-size: var(--game-text-body); white-space: nowrap; }
+.list .more { color: var(--game-soft); }
+.head b { display: flex; align-items: center; font-weight: 600; }
+.head small { color: var(--game-muted); font-size: var(--game-text-small); }
+.name {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  inline-size: 100%;
+  block-size: calc(var(--game-cast-line) - 2px);
+  margin: 0 0 2px;
+  padding: 0 4px 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: #161716;
+  color: #fff;
+  font: 500 min(var(--game-cast-name), calc(var(--game-cast-line) * .62))/1.45 var(--game-sans);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.name:hover, .name:focus-visible { outline: 1px solid var(--game-accent); outline-offset: 0; }
+.name img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: 50% 35%; }
+.name img[data-whole] { block-size: auto; inset-block-start: 50%; translate: 0 -31%; }
+.name::before { content: ''; position: absolute; z-index: 1; inset: 0; background: linear-gradient(90deg, rgb(16 17 16 / .94) 20%, rgb(16 17 16 / .72) 60%, transparent); }
+.name b { position: relative; z-index: 1; flex: 1 1 auto; min-inline-size: 0; overflow: hidden; font-weight: 500; text-shadow: 0 1px 2px #000; }
+.name small { position: relative; z-index: 1; flex: none; padding-inline: 5px; border-radius: 999px; background: rgb(0 0 0 / .8); font-size: min(var(--game-text-small), 1em); line-height: 16px; }
+@keyframes join { from { opacity: 0; translate: 0 4px; } }
+@keyframes fade { from { opacity: 0; } }
+.row > * { animation: fade 120ms ease-out; }
+.row > [data-leaving], [data-leaving] > * { animation: none; }
+@media (prefers-reduced-motion: no-preference) { .row > .card { animation-name: join; } [data-leaving] > .card { animation: none; } }
+@media (forced-colors: active) { .name { outline: 1px solid ButtonText; } }
