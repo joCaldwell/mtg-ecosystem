@@ -303,6 +303,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   seen.combat = [{ attacker: 'b1', defender: 0, blocked: false, blockers: [] }, { attacker: 'b2', defender: 0, planeswalker: 'jace', blocked: false, blockers: [] }];
   const attackers = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
+  // A blocked attacker says so on its card.
+  seen.combat[0] = { ...seen.combat[0]!, blocked: true, blockers: ['jace'] };
+  const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));
+  assert.equal(marked.find(c => c.id === 'b1')!.marks?.find(b => b.key === 'blocked')?.label, 'Blocked by Jace Token');
   // Only an object named by its source says what it is.
   assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger']);
   // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by the face it showed.
