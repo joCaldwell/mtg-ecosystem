@@ -161,6 +161,12 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   const latest = useRef(current);
   latest.current = current;
   const [flying, setFlying] = useState(NONE);
+  // A pile takes its card once the flight there ends, also when the beat ends first.
+  const launch = (cards: ReadonlySet<string>, ms: number) => {
+    if (!cards.size) return;
+    setFlying((was) => new Set([...was, ...cards]));
+    setTimeout(() => setFlying((was) => new Set([...was].filter((id) => !cards.has(id)))), ms);
+  };
   // The controls and the final board must describe the live view. Collapse
   // outstanding results together instead of erasing them like a manual skip.
   const catchUp = (root: HTMLElement, count = latest.current.queue.length) => {
@@ -170,9 +176,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     const reduced = reducedMotion();
     const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
-    const landing = toLand(through);
-    setFlying(landing);
-    setTimeout(() => setFlying((was) => was === landing ? NONE : was), 310);
+    launch(toLand(through), 310);
     if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed, reduced).tag);
     fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
     if (!rest.length) return toNow(false);
@@ -258,6 +262,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
       const land = duration(phases.land);
       if (latest.current.queue[0]?.key !== beat.key) return;
       latest.current.landed = true;
+      launch(toLand([beat]), Math.max(land, 280));
       run.land(root, beat.lands, latest.current.view.viewer, latest.current.objects, Math.max(land, 280), reduced);
       show({ stack: beat.settled, landed: true });
       await wait(land);

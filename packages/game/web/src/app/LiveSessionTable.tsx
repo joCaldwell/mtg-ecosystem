@@ -23,6 +23,7 @@ import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
 import { observeLog, type LiveLog } from '../presentation/live-log.ts';
+import { isType } from '../presentation/log-lines.ts';
 import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
@@ -162,9 +163,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
   const ended = !!snapshot.read?.outcome;
-  // The table reads the outcome before the host's record says so: nothing is
-  // left to end then, and what is left to end keeps its question.
-  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined, keepBoard: undefined } : { playtest: undefined }) };
   const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
   if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
@@ -212,10 +210,28 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return ready;
     };
   }, [prints, images, textCards]);
+  // Boards the table doesn't show load their creatures' faces before they
+  // attack: on a first game the attack's own wait is too short for that.
+  const faced = useRef(new Set<string>());
+  useEffect(() => {
+    if (!textCards) for (const o of view?.objects ?? []) {
+      if (o.zone.zone !== 'battlefield' || o.controller === view?.viewer || !isType(o, 'creature') || faced.current.has(o.handle)) continue;
+      const src = faceOf(o, prints, images).image;
+      if (!src) continue;
+      faced.current.add(o.handle);
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.src = src;
+    }
+  }, [view, prints, images, textCards]);
   // What put the viewer out, or ended the game, still shows before the end does.
   const playback = usePlayback(snapshot.trail, speed, !observation || !!limit || (!ended && (!interactive || closed || snapshot.connection !== 'ready')),
     !request || request.player !== view?.viewer ? 'none' : judged?.token !== request.token ? 'unjudged' : judged.host ? 'host' : 'viewer', warmAttack);
   const frame = playback.step;
+  // The table reads the outcome before the host's record says so: nothing is
+  // left to end then, and what is left to end keeps its question. The way
+  // back to the playtest comes once the end itself shows.
+  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined, keepBoard: undefined } : {}), ...((!ended && !closed) || frame ? { playtest: undefined } : {}) };
   const displayed = frame?.observation ?? observation;
   const model = useMemo(() => {
     const read = snapshot.read;

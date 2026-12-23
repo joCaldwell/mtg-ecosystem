@@ -134,10 +134,3 @@ export function pace(moments: readonly Moment[], budget: number): number[] {
   }
   return times;
 }
-
-/** The live table shows the attack that is next to show, as when blocks are asked for. */
-export function showsAttack({ seen, moments }: Playback): boolean {
-  const attack = moments.at(-1), view = seen?.observation.view;
-  return attack?.kind === 'attack' && moments.every(m => m === attack || m.kind === 'art')
-    && !!view?.combat.length && attack.step.observation.view.turn.number === view.turn.number;
-}

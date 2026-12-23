@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSkipBeats } from '../features/live/use-stack-beats.ts';
 import type { BeatSpeed } from '../presentation/live-beats.ts';
-import { advance, live, next, showsAttack } from '../presentation/live-playback.ts';
+import { advance, live, next } from '../presentation/live-playback.ts';
 import type { TrailStep } from '../session/read-state.ts';
 
 /** The bar's own controls, menus and dialogs keep their clicks. */
@@ -23,7 +23,6 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   let now = state;
   if (halted || speed === 'instant') { if (state.seen !== seen || state.moments.length) now = live(seen); }
   else if (seen !== state.seen) now = advance(state, trail, pacing());
-  if (question === 'viewer' && showsAttack(now)) now = live(seen);
   if (now !== state) setState(now);
   const head = now.moments[0], top = seen?.observation.view.stack.at(-1), topId = top?.handle ?? top?.spell;
   if (question === 'viewer' && !head && topId) opened.current.add(topId);
