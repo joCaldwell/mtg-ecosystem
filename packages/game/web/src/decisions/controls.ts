@@ -39,7 +39,7 @@ export interface Option {
   /** The printed card behind a source-backed option, for its image when the
    * viewer is permitted the card but not an object handle. */
   readonly oracle?: string;
-  /** A colour candidate's colour, for its mana symbol. */
+  /** A colour candidate's colour, or the mana a basic land type taps for (CR 305.6), for its mana symbol. */
   readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
 }
 export interface ChoiceRow extends Option {
@@ -173,6 +173,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
     .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
+const LAND_MANA = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' } as const;
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -217,7 +218,7 @@ export function candidateOption(
   return {
     id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : {}),
+    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */

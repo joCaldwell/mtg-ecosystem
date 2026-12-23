@@ -24,7 +24,7 @@ export interface TableOption {
   readonly oracle: string | null;
   /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
   readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
-  /** A colour candidate's colour, for its mana symbol. */
+  /** The colour whose mana symbol the option carries. */
   readonly color?: Option['color'];
 }
 
