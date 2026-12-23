@@ -311,11 +311,12 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
                 continue;
             }
             for (output, symbols) in (0u32..).zip(&offered.outputs) {
-                if !symbols.is_empty()
-                    && let Some((made, _)) = taps_for_mana.made(object, symbols, true, work)?
-                    && made != *symbols
-                {
-                    counted.insert((offer.candidate, option, output), made);
+                if symbols.is_empty() {
+                    continue;
+                }
+                let made = taps_for_mana.made(object, symbols, true, work)?;
+                if made.symbols != *symbols {
+                    counted.insert((offer.candidate, option, output), made.symbols);
                 }
             }
         }
@@ -635,6 +636,7 @@ fn plan(
                 cost: None,
                 hybrid: vec![],
                 harm: false,
+                last: false,
             });
         }
     }
@@ -1457,9 +1459,11 @@ fn source<'a>(
             if symbols.is_empty() {
                 continue;
             }
-            let Some((symbols, waits)) = taps_for_mana.made(object, symbols, certain, work)? else {
-                continue;
-            };
+            let Made {
+                symbols,
+                waits,
+                asks,
+            } = taps_for_mana.made(object, symbols, certain, work)?;
             let colors: Vec<_> = (symbols.iter().copied())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
@@ -1494,6 +1498,7 @@ fn source<'a>(
                     }),
                     hybrid: hybrid.clone(),
                     harm: harm || waits,
+                    last: asks,
                 }
             }));
         }
@@ -1815,17 +1820,15 @@ impl<'a> ManaTaps<'a> {
         )
     }
 
-    /// All the mana sure to be made as `object` is tapped for `symbols`, and
-    /// whether a trigger then waits for the payment to end (CR 603.3).
-    /// `certain`: the option passes [`certain`]. `None` inside when a trigger
-    /// may ask for a color.
+    /// What is made as `object` is tapped for `symbols`. `certain`: the option
+    /// passes [`certain`].
     fn made(
         &self,
         object: &VisibleObject,
         symbols: &[Color],
         certain: bool,
         work: &mut Work,
-    ) -> Option<Option<(Vec<Color>, bool)>> {
+    ) -> Option<Made> {
         let types: BTreeSet<_> = symbols.iter().copied().collect();
         let mut made = symbols.to_vec();
         // CR 106.12b: a multiplier replaces only the tapped permanent's mana.
@@ -1834,7 +1837,7 @@ impl<'a> ManaTaps<'a> {
                 made = made.repeat(*factor);
             }
         }
-        let mut waits = false;
+        let (mut waits, mut asks) = (false, false);
         for trigger in &self.triggers {
             let matched = trigger.matches(self.view, object, &types, work)?;
             if matched == Tri::No {
@@ -1849,7 +1852,10 @@ impl<'a> ManaTaps<'a> {
                 ManaProduction::EventProducedType {} if types.len() == 1 => {
                     types.iter().copied().collect()
                 }
-                _ => return Some(None),
+                _ => {
+                    asks = true;
+                    continue;
+                }
             };
             // Every other recipient is the player who tapped `object`.
             if certain
@@ -1862,8 +1868,23 @@ impl<'a> ManaTaps<'a> {
             }
         }
         work.charge(made.len())?;
-        Some(Some((made, waits)))
+        Some(Made {
+            symbols: made,
+            waits,
+            asks,
+        })
     }
+}
+
+/// What tapping a permanent for mana makes.
+struct Made {
+    /// All the mana sure to be made.
+    symbols: Vec<Color>,
+    /// Whether a trigger waits for the payment to end (CR 603.3).
+    waits: bool,
+    /// Whether a trigger may ask for a color (CR 605.4a). Its mana isn't
+    /// counted.
+    asks: bool,
 }
 
 impl TapTrigger<'_> {
