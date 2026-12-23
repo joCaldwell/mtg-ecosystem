@@ -10,8 +10,7 @@
 //! the CR 303.4c/704.5m state-based action. A static that starts in layer 2
 //! continues even if its source loses its abilities in layer 6 (CR 613.6).
 //! Objects of departed players are absent and no grant goes to one
-//! (CR 800.4a). One controller's simultaneous grants that would decide a
-//! controller are refused (CR 613.7m).
+//! (CR 800.4a).
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::first_layer;
@@ -124,35 +123,13 @@ fn derived_controllers(txn: &RulesTxn) -> Result<BTreeMap<ObjectId, PlayerId>, S
         }
         Ok(())
     };
-    let ambiguous = super::apply_in_dependency_order(
+    super::apply_in_dependency_order(
         effects,
         &mut state,
         |e, s| txn.control_application(e, s),
         Vec::is_empty,
         apply,
-        |effects, a, b, grants, s| {
-            let (x, y) = (&effects[a], &effects[b]);
-            let (ControlKind::Static { source: sx, .. }, ControlKind::Static { source: sy, .. }) =
-                (&x.kind, &y.kind)
-            else {
-                return Ok(false);
-            };
-            if (x.order.0, x.order.2) != (y.order.0, y.order.2) || sx.id == sy.id {
-                return Ok(false);
-            }
-            let run = |first: usize, second: usize| -> Result<Layer2, String> {
-                let mut s = s.clone();
-                apply(&effects[first], &grants[first], &mut s)?;
-                let next = txn.control_application(&effects[second], &s)?;
-                apply(&effects[second], &next, &mut s)?;
-                Ok(s)
-            };
-            Ok(run(a, b)? != run(b, a)?)
-        },
     )?;
-    if ambiguous {
-        return Err("simultaneous control grants require timestamp order (CR 613.7m)".into());
-    }
     Ok(state)
 }
 fn control_application(

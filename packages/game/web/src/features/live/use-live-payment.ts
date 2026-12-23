@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MANA_NAMES, PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -199,7 +199,7 @@ export function useLivePayment({
   const spared = (id: string) => (sources?.find(s => s.handle === id)?.creature ?? tapPayers.get(id)?.creature) === 'other';
   const advisedTaps = useFill ? (staging?.taps ?? []).flatMap(p => objectAt(p.candidate) ?? []) : [];
   const creatures = [...new Set([...plan.map(p => p.plan.source), ...tapReserved.keys(), ...advisedTaps])].filter(spared);
-  const payLabel = ['Pay', [...plan.map(p => p.effect), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
+  const payLabel = ['Pay', [...planEffects(plan), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
     .filter(Boolean).join(', ')].filter(Boolean).join(' · ');
   // Auto is offered only when it would settle the whole cost.
   const finishes = !!(staging?.projected ?? staging?.paid)?.covered || !!adviceRead?.uncounted;

@@ -62,6 +62,11 @@ pub enum Shape<S: Space = Viewer> {
         /// Life still due when this payment completes (CR 119.4, 601.2h).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         life: Option<Quantity>,
+        /// Damage the payer will be dealt by triggers of earlier taps, which
+        /// still wait or are on the stack (CR 603.3). No amount when it isn't
+        /// known. Only set while mana may be made.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        damage_due: Option<ManaEffect>,
         pool: ManaPool,
         step: PayStep,
     },
@@ -137,6 +142,7 @@ impl<S: Space> Shape<S> {
                 cost,
                 any_mana,
                 life,
+                damage_due,
                 pool,
                 step,
             } => Shape::Pay {
@@ -144,6 +150,7 @@ impl<S: Space> Shape<S> {
                 cost,
                 any_mana,
                 life,
+                damage_due,
                 pool,
                 step,
             },
