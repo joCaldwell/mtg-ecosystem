@@ -1215,7 +1215,7 @@ fn acted_on_by_step(
 ) -> bool {
     match NamedStep::find(program, effect.origin.cursor, id).and_then(NamedStep::producer) {
         Some((Verb::Continuous { .. }, step)) => captured_by_step(txn, effect, &step, targets),
-        Some((verb, step)) if matches!(verb, Verb::CreateTokens { .. }) => {
+        Some((Verb::CreateTokens { .. }, step)) => {
             (targets.iter()).all(|&target| created_by_step(txn, effect, &step, target))
         }
         Some(_) => true,

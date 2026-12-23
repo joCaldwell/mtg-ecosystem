@@ -770,10 +770,11 @@ fn object_action_scope<'txn>(
     let mut root = task.clone();
     // An owner return moves its whole set at once wherever it stands (CR
     // 110.2a, 608.2f): in a sequence, or under an "if you do".
-    if task.path.len() > 1 && root.path.pop() == Some(0) {
-        if let Some(scope) = txn.node_at(&root)?.0.returned_to_owners() {
-            return Ok(Some(scope));
-        }
+    if task.path.len() > 1
+        && root.path.pop() == Some(0)
+        && let Some(scope) = txn.node_at(&root)?.0.returned_to_owners()
+    {
+        return Ok(Some(scope));
     }
     root.path.clear();
     Ok(match txn.node_at(&root)?.0 {

@@ -316,7 +316,7 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             count,
             what,
             ..
-        } => graveyard(!player.is_group() && count.as_ref().map_or_else(|| one(what), &fixed_one)),
+        } => graveyard(!player.is_group() && count.as_ref().map_or_else(|| one(what), fixed_one)),
         Verb::Discard {
             player,
             amount,
