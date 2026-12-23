@@ -844,29 +844,29 @@ fn collect_pass(
 
 /// What one event shows every observer: the facts its patterns read.
 #[derive(Clone, Copy)]
-pub(super) struct EventSeen<'a> {
-    pub(super) observers: &'a RulesTxn,
-    pub(super) witness: &'a TriggerEventWitness,
+struct EventSeen<'a> {
+    observers: &'a RulesTxn,
+    witness: &'a TriggerEventWitness,
     /// CR 603.10a: the observers are the game before the event.
-    pub(super) look_back: bool,
-    pub(super) enters: bool,
-    pub(super) dies: bool,
-    pub(super) subject: Option<ObjectId>,
-    pub(super) dying: Option<&'a Object>,
+    look_back: bool,
+    enters: bool,
+    dies: bool,
+    subject: Option<ObjectId>,
+    dying: Option<&'a Object>,
 }
 
 /// Facts read at most once per event, for the observers that need them.
 #[derive(Default)]
-pub(super) struct EventReads {
-    pub(super) entry_facts: Option<ObjectBefore>,
-    pub(super) damage_match_recipient: Option<Box<ObjectBefore>>,
+struct EventReads {
+    entry_facts: Option<ObjectBefore>,
+    damage_match_recipient: Option<Box<ObjectBefore>>,
 }
 
 /// The permanent or card a pattern is tested for, and its controller.
-pub(super) struct Observer<'a> {
+struct Observer<'a> {
     /// `None` for an emblem (CR 114.5).
-    pub(super) object: Option<&'a Object>,
-    pub(super) players: PlayerView,
+    object: Option<&'a Object>,
+    players: PlayerView,
     /// The pattern's ability binds the entering object (CR 603.6a).
-    pub(super) entered_role: bool,
+    entered_role: bool,
 }
