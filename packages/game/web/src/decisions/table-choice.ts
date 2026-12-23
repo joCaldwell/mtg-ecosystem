@@ -407,21 +407,45 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
-/** Picking a pile's cards together: each copy a click could still add, the
- * pile's last first, with the draft once it is in. Empty for an order and
- * for several targets, where each card's place matters. */
-export function pileTablePicks(request: Decision, draft: TableDraft, ids: readonly string[], offered: (id: string) => readonly Pick<TableOption, 'index' | 'slot'>[]): { readonly id: string; readonly picks: TableDraft }[] {
-  if (request.shape.shape !== 'pick' || namedSlots(request, null)) return [];
-  const size = (picks: TableDraft) => picks.reduce((n, slot) => n + slot.length, 0);
-  let all = draft;
-  return [...ids].reverse().flatMap((id) => {
-    const options = offered(id);
-    if (new Set(options.map((option) => option.index)).size !== 1 || options.some((option) => all[option.slot]?.includes(option.index))) return [];
-    const next = chooseTablePick(request, all, options);
-    if (!next || size(next) <= size(all)) return [];
-    all = next;
-    return [{ id, picks: next }];
-  });
+/** The rule asking the picks for a total, such as power (crew), rather than a number of them. */
+function totalRule(shape: PickShape | null): WeightRule | undefined {
+  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+}
+
+/** The cards one number can pick from their stack: those of a pick of several
+ * from one set, by handle. Copies with one `key` are alike to the question.
+ * None for an order, several targets or a repeatable option, where each pick stands for itself. */
+export function pileOptions(request: Decision, pick: TablePick): ReadonlyMap<string, { readonly key: string; readonly index: number }> {
+  const { shape } = request, slot = shape.shape === 'pick' && shape.slots.length === 1 ? shape.slots[0]! : null;
+  if (shape.shape !== 'pick' || !slot || slot.repeat || pick.single || takenSlot(request, slot)) return new Map();
+  const found = new Map<string, { key: string; index: number }>(), twice = new Set<string>();
+  for (const { handle, index, verb, action } of pick.options) {
+    if (!handle) continue;
+    if (found.has(handle)) twice.add(handle);
+    found.set(handle, { index, key: JSON.stringify([verb, action, shape.rules.map((rule) => rule.rule === 'weight_at_least' ? rule.weights[index] : null)]) });
+  }
+  for (const handle of twice) found.delete(handle);
+  return found;
+}
+
+/** How many of a stack's `copies` are held and how many it can hold now. `click`
+ * is what a click on the stack makes it: all still needed of an exact number,
+ * else one more, as how many is the player's to say; none once it is full. */
+export function pileCount(request: Decision, draft: TableDraft, copies: readonly number[]) {
+  const shape = tableShape(request)!, slot = shape.slots[0]!, own = new Set(copies), picks = draft[0] ?? [];
+  const held = picks.filter((index) => own.has(index)), exact = slot.min === slot.max && !totalRule(shape);
+  /** The draft holding `count` of them: the last ones picked go back first. */
+  const to = (count: number): TableDraft => {
+    if (count <= held.length) { const back = new Set(held.slice(count)); return [picks.filter((index) => !back.has(index))]; }
+    let next: TableDraft = [picks], room = count - held.length;
+    for (const index of [...copies].reverse()) {
+      if (!room) break;
+      if (admitsTablePick(request, next, { index, slot: 0 })) { next = [[...next[0]!, index]]; room--; }
+    }
+    return next;
+  };
+  const most = held.length + to(copies.length)[0]!.length - picks.length;
+  return { held: held.length, most, exact, needed: slot.max - picks.length, limit: slot.max, to, click: most === held.length ? 0 : exact ? most : held.length + 1 };
 }
 
 /** A click no open slot takes, placed by moving one held pick to another
@@ -481,8 +505,8 @@ export function tableMost(request: Decision): number {
  * requirement. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
-  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
-  if (threshold?.rule === 'weight_at_least') {
+  const threshold = totalRule(shape);
+  if (threshold) {
     const power = request.reason.reason === 'chosen_object_cost' && request.reason.action === 'tap';
     return `${power ? 'Power ' : ''}${pickedWeight(threshold.weights, draft) ?? '–'} of ${threshold.min}`;
   }

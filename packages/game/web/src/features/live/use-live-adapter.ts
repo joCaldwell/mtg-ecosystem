@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, idlePicks, pileTablePicks, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -11,6 +11,7 @@ import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, ty
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 import type { LiveFormState } from './use-live-form.tsx';
 import type { LivePayment } from './use-live-payment.ts';
+import type { LivePiles } from './use-live-piles.ts';
 import type { LiveStage } from './use-live-stage.tsx';
 
 export interface LiveAdapterInput {
@@ -41,6 +42,7 @@ export interface LiveAdapterInput {
   readonly payment: LivePayment;
   readonly stage: LiveStage;
   readonly form: LiveFormState;
+  readonly piles: LivePiles;
   readonly stackMenu: { readonly has: (id: string) => boolean; readonly open: (id: string, anchor: HTMLElement) => void };
   readonly printed: ReadonlyMap<string, PrintedSource>;
   readonly cardAt: (id: string) => PlayCard | undefined;
@@ -56,7 +58,7 @@ const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenM
 export function useLiveAdapter({
   own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-  move, browse, setBrowse, autopilot, payment, stage, form, stackMenu, printed, cardAt, rules, onRulesChange,
+  move, browse, setBrowse, autopilot, payment, stage, form, piles, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
   const pileCards = model.pileCards;
   const dropOn = (place: PlayPlace): string | null | undefined =>
@@ -80,31 +82,10 @@ export function useLiveAdapter({
       return c?.candidate === 'action' && c.action.action === 'unlock_door' && c.action.permanent === id && c.action.half === (half ? 'right' : 'left');
     }) : undefined;
 
-  const fate = draft?.explanation?.fate;
-  const idle = useMemo(() => {
-    const tapped = new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : []));
-    return pick ? idlePicks(pick, fate, (handle) => tapped.has(handle)) : null;
-  }, [view, pick, fate]);
-
-  // A pile of cards the pick can take several of: one, all it can still take, or a count asked for.
-  const pileItems = ({ id, group, zone }: PlayMenuTarget): PlayMenuItem[] => {
-    if (!current || !asked || !pick || zone !== 'battlefield' || payment.running || payment.sources) return [];
-    const picks = pileTablePicks(asked, state.picks, group, offered), first = offered(id)[0];
-    if (picks.length < 2 || !first) return [];
-    // Core's word for the action; without one the option's verb is its name.
-    const verb = first.verb === first.label ? 'Choose' : first.verb;
-    return [
-      { id: 'pile:1', label: `${verb} 1`, onSelect: () => draftStep({ picks: picks[0]!.picks, focus: null, armed: null }) },
-      { id: 'pile:all', label: `${verb} ${picks.length}`, onSelect: () => draftStep({ picks: picks.at(-1)!.picks, focus: null, armed: null }) },
-      ...(picks.length > 2 ? [{ id: 'pile:count', label: 'Choose how many…', onSelect: () => form.setSplitting({ ids: picks.map((copy) => copy.id).reverse(), at: id, verb, identity }) }] : []),
-    ];
-  };
-
   return useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
-    offerMenu: pileItems,
     menu: (target) => {
       const { id, ids, group } = target;
       // Right-click lists what core offers on the card, as its hover list
@@ -118,8 +99,6 @@ export function useLiveAdapter({
           ...((held) => held && !payment.tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${payment.alternative ?? 'tap'}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapReserved.has(g))),
         ] : [];
         if (!current || !pick || !asked) return [];
-        const pile = pileItems(target);
-        if (pile.length) return pile;
         const all = offered(id), here = [...new Map(all.map((option) => [option.index, option])).values()];
         return [...here.flatMap((option): PlayMenuItem[] => {
           // One candidate may fill several slots.
@@ -184,11 +163,16 @@ export function useLiveAdapter({
       setHandOrder(moveBefore(handIds, ids, place.before ?? null));
     },
     openPile: (id) => { if (pileCards.has(id)) setBrowse((was) => was?.pile === id && was.open ? null : { pile: id, open: true }); },
-    amount: (id) => {
+    pile: (id) => piles.options.get(id)?.key ?? null,
+    amount: (id, group) => {
+      const pile = piles.at(group);
+      if (pile) return pile.shown ? { value: String(pile.held), up: pile.held < pile.most, down: pile.held > 0,
+        label: `${offered(id)[0]!.verb}: ${cardAt(id)?.face.name ?? 'cards'}`, pile: { said: pile.said, ...(pile.take ? { take: pile.take } : {}) } } : null;
       const at = form.splitStep(id);
       return at && { value: String(at.value), label: `${form.splitOn!.control.title}: ${at.field.label}`, up: at.up, down: at.down };
     },
-    stepAmount: form.stepSplit,
+    stepAmount: (id, delta, group) => { const pile = piles.at(group); if (pile) pile.set(pile.held + delta); else form.stepSplit(id, delta); },
+    typeAmount: (id, group) => form.setSplitting({ ids: group, at: id, pick: true, identity }),
     candidate: (id) => {
       // The hand's Play offer must not split the preview out of its land stack.
       if (move?.to === 'lands' && move.id === id) return null;
@@ -229,12 +213,12 @@ export function useLiveAdapter({
       const actions = [...new Set(here.map((option) => option.action))];
       const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
-        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && idle?.has(id) ? { quiet: true } : {}),
+        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
         ...(offers.length ? { offers } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
-    choose: (id) => {
+    choose: (id, group) => {
       if (payment.running) return;
       // A click adds one, as + does.
       if (form.splitOn) { form.stepSplit(id, 1); return; }
@@ -246,6 +230,8 @@ export function useLiveAdapter({
       if (payment.sources) { if (payment.tapsOnClick(id)) payment.tapFor(id); else payment.chooseSource(id); return; }
       if (payment.follow === id) { payment.resetEdit(); return; }
       if (!current || !pick || !asked) return;
+      const pile = piles.at(group);
+      if (pile) { pile.click(); return; }
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
@@ -258,5 +244,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, form.formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.options, form.formDraft]);
 }

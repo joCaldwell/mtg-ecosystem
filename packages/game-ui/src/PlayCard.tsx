@@ -52,11 +52,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const offers = ids.map(offer);
   // The face spends the next copy not yet picked. Each used copy's symbol takes that copy back.
   const chosen = ids.reduce((last, id, i) => offers[i] && offers[i]?.pays === undefined && !offers[i]?.picked ? id : last, card.id);
-  const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
+  const candidate = offers[ids.indexOf(chosen)] ?? offers.find((o) => o && play.adapter.pile?.(card.id)) ?? null;
   // A stack with a copy picked shows it while it still offers another.
   const copyPicked = ids.length > 1 && offers.some((o) => o?.picked && !o.quiet && o.pays === undefined);
-  // A card holding an amount stands alone (candidateSplit).
-  const amount = play.adapter.amount?.(card.id) ?? null;
+  // A split's amount, on a card alone (candidateSplit), or how many of a stack are chosen.
+  const amount = play.adapter.amount?.(card.id, ids) ?? null;
   // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
   // A land used before the source it will fund pays none yet, and still needs its way back out of a stack.
   const staged = offers.flatMap((o, i) => o?.pays || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
@@ -83,7 +83,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   }
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }
-    if (candidate) { if (play.adapter.choose?.(chosen) === 'menu') openMenu(e.currentTarget, e.clientX, e.clientY, chosen); return; }
+    if (candidate) { if (play.adapter.choose?.(chosen, ids) === 'menu') openMenu(e.currentTarget, e.clientX, e.clientY, chosen); return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) { play.select(ids, 'toggle'); return; }
     // The host decides per zone what a click means; the setting marks which
     // gesture is primary.
@@ -105,7 +105,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (candidate) { if (play.adapter.choose?.(chosen) === 'menu') { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.top, chosen); } }
+      if (candidate) { if (play.adapter.choose?.(chosen, ids) === 'menu') { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.top, chosen); } }
       // Enter on a stack object opens its menu: its actions are never one key away.
       else if (zone === play.stackZone) { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom); }
       else if (!play.adapter.activate(card.id, zone, play.settings.activation, true)) play.select([card.id], 'replace');
@@ -174,7 +174,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
-      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}
+      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said)}
       aria-describedby={offerList ? offersId : undefined}
       data-drag={draggable || undefined}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
@@ -232,6 +232,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
     {size !== 'hand' && size !== 'row' && overlays}
-    {amount && size !== 'tucked' && <PlayAmount id={card.id} step={amount} />}
+    {amount && size !== 'tucked' && <PlayAmount id={card.id} group={ids} step={amount} />}
   </div>;
 }
