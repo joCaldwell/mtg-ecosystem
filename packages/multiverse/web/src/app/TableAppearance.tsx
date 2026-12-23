@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { defaultLook, dieFinishes, felts, sleeveNames, TableLookContext, type TableLook as SharedLook } from "@multiverse/game-ui";
 import { sleevePrint } from "../mtg/SleevePrint.tsx";
 import type { SleeveChoice, SleeveDesign } from "../api/client.ts";
@@ -53,5 +53,24 @@ export function useTableLook(deckId?: number): TableLook {
 
 export function TableAppearance({ children, deckId, own = true }: { children: ReactNode; deckId?: number; own?: boolean }) {
   const look = useTableLook(deckId);
-  return <TableLookContext.Provider value={own ? look : defaultLook}>{children}</TableLookContext.Provider>;
+  // A library can show every unknown position at once. Serialize the active
+  // print once per table and let all backs share the same image. Designs
+  // are immutable, so the choice (design ID or paint) identifies the print.
+  const custom = own && typeof look.sleeve === "object" && "choice" in look.sleeve ? look.sleeve : null;
+  const key = custom && JSON.stringify(custom.choice);
+  const [image, setImage] = useState<{ key: string; src: string }>();
+  const ready = image?.key === key;
+  const sleeve = custom ? {
+    name: custom.name,
+    print: ready && <img src={image.src} alt="" draggable={false}
+      style={{ display: "block", width: "100%", height: "100%", borderRadius: "inherit" }} />,
+  } : look.sleeve;
+  return <TableLookContext.Provider value={own ? { ...look, sleeve } : defaultLook}>
+    {key && !ready && <span hidden ref={node => {
+      if (!node?.firstElementChild) return;
+      const svg = new XMLSerializer().serializeToString(node.firstElementChild);
+      setImage({ key, src: "data:image/svg+xml," + encodeURIComponent(svg) });
+    }}>{custom.print}</span>}
+    {children}
+  </TableLookContext.Provider>;
 }
