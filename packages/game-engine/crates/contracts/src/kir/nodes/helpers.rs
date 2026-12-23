@@ -1,0 +1,749 @@
+//! Helper methods and pattern queries on control nodes and choice types.
+use crate::kir::{
+    ActivationProhibition, Amount, Atom, Cmp, CombatScope, CounterKind, CounterPart, DamageHit,
+    DamageTo, Destination, Domain, Edges, InstallableRule, Past, PlayerExpr, Pred, Ref, SetExpr,
+    StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
+    target_slots,
+};
+use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
+
+use super::{
+    CardTypeName, ChoiceBy, ChoiceDomain, ChosenValue, Cond, ManaRequirement, Node, PaidX,
+    PaidXValue, ReflexiveWhen, ResolutionCost, Take, TakeFrom, ValueDomain, ValueKind,
+};
+
+impl ManaRequirement {
+    pub fn fixed_cost(&self) -> Option<ManaCost> {
+        if !self.hybrid_mana.is_empty() {
+            return None;
+        }
+        Some(ManaCost {
+            generic: self.generic.as_fixed()?.clone(),
+            colored: self.colored.clone(),
+        })
+    }
+
+    /// CR 107.4e: the admitted hybrid has two distinct colors.
+    pub fn hybrid_choices(&self) -> Option<[HybridPayment; 2]> {
+        let [symbol] = self.hybrid_mana.as_slice() else {
+            return None;
+        };
+        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors else {
+            return None;
+        };
+        (a != b && a != Color::C && b != Color::C).then_some(symbol.colors)
+    }
+}
+
+impl From<ManaCost> for ManaRequirement {
+    fn from(cost: ManaCost) -> Self {
+        Self {
+            generic: Amount::Fixed {
+                value: cost.generic,
+            },
+            colored: cost.colored,
+            hybrid_mana: vec![],
+            contains_x: false,
+        }
+    }
+}
+
+impl ResolutionCost {
+    pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
+        Self::Mana { cost: cost.into() }
+    }
+}
+
+impl ChoiceBy {
+    pub fn decision(player: PlayerExpr) -> Self {
+        Self::Decision { player }
+    }
+
+    /// The one deciding player; a random outcome, a vote and a choice for
+    /// each player have none.
+    pub fn decider(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Decision { player } => Some(player),
+            Self::Random { .. } | Self::Vote { .. } | Self::Each { .. } => None,
+        }
+    }
+}
+
+impl ValueDomain {
+    /// The kind a player names; a coin or a die is never named.
+    pub fn kind(&self) -> Option<ValueKind> {
+        match self {
+            Self::CounterKind => Some(ValueKind::CounterKind),
+            Self::CreatureType => Some(ValueKind::CreatureType),
+            Self::BasicLandType => Some(ValueKind::BasicLandType),
+            Self::CardType { .. } => Some(ValueKind::CardType),
+            Self::Colors { .. } => Some(ValueKind::Colors),
+            Self::Coin { .. } | Self::Die { .. } => None,
+        }
+    }
+}
+
+impl CardTypeName {
+    /// CR 205.2a: the card types a Commander object can have, in that
+    /// rule's alphabetical order.
+    pub const ALL: [Self; 9] = [
+        Self::Artifact,
+        Self::Battle,
+        Self::Creature,
+        Self::Enchantment,
+        Self::Instant,
+        Self::Kindred,
+        Self::Land,
+        Self::Planeswalker,
+        Self::Sorcery,
+    ];
+    /// CR 110.4: the permanent types.
+    pub const PERMANENT: [Self; 6] = [
+        Self::Artifact,
+        Self::Battle,
+        Self::Creature,
+        Self::Enchantment,
+        Self::Land,
+        Self::Planeswalker,
+    ];
+
+    /// The represented card type, if any admitted object can have it.
+    pub fn card_kind(self) -> Option<CardKind> {
+        Some(match self {
+            Self::Artifact => CardKind::Artifact,
+            Self::Creature => CardKind::Creature,
+            Self::Enchantment => CardKind::Enchantment,
+            Self::Instant => CardKind::Instant,
+            Self::Land => CardKind::Land,
+            Self::Planeswalker => CardKind::Planeswalker,
+            Self::Sorcery => CardKind::Sorcery,
+            Self::Kindred => CardKind::Kindred,
+            Self::Battle => return None,
+        })
+    }
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    /// The printed name (CR 205.2a).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Artifact => "Artifact",
+            Self::Battle => "Battle",
+            Self::Creature => "Creature",
+            Self::Enchantment => "Enchantment",
+            Self::Instant => "Instant",
+            Self::Kindred => "Kindred",
+            Self::Land => "Land",
+            Self::Planeswalker => "Planeswalker",
+            Self::Sorcery => "Sorcery",
+        }
+    }
+}
+
+impl ChosenValue {
+    /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
+    /// satisfies, whichever carrier holds the answer. A type no admitted
+    /// object has matches nothing. Chosen colors have no such reading:
+    /// they are read only through [`crate::kir::ColorsValue::Chosen`]. `negated` is the
+    /// one predicate an object "that isn't of the chosen type" satisfies.
+    pub fn atom(&self, negated: bool) -> Option<Atom> {
+        if let Some(subtype) = self.subtype().map(str::to_owned) {
+            return Some(if negated {
+                Atom::NotSubtype { subtype }
+            } else {
+                Atom::Subtype { subtype }
+            });
+        }
+        Some(match (self, negated) {
+            (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
+                (Some(kind), false) => Atom::Type { kind },
+                (Some(kind), true) => Atom::NotType { kind },
+                (None, false) => Atom::AnyType { kinds: vec![] },
+                // Nothing has a type no object can have, so every object
+                // is not of it.
+                (None, true) => Atom::AnyOf {
+                    alternatives: vec![Pred::default()],
+                },
+            },
+            _ => return None,
+        })
+    }
+
+    /// CR 205.3: the subtype this names.
+    pub fn subtype(&self) -> Option<&'static str> {
+        match self {
+            Self::CreatureType { kind } => Some(kind.name()),
+            Self::BasicLandType { kind } => Some(kind.subtype()),
+            _ => None,
+        }
+    }
+
+    pub fn kind(&self) -> ValueKind {
+        match self {
+            Self::CounterKind { .. } => ValueKind::CounterKind,
+            Self::CreatureType { .. } => ValueKind::CreatureType,
+            Self::BasicLandType { .. } => ValueKind::BasicLandType,
+            Self::CardType { .. } => ValueKind::CardType,
+            Self::Colors { .. } => ValueKind::Colors,
+        }
+    }
+
+    /// Whether the answer is in `domain`.
+    pub fn within(&self, domain: &ValueDomain) -> bool {
+        match (self, domain) {
+            (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
+                counter.admitted() || *counter == CounterKind::Loyalty
+            }
+            (Self::CreatureType { .. }, ValueDomain::CreatureType)
+            | (Self::BasicLandType { .. }, ValueDomain::BasicLandType) => true,
+            (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
+            (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
+                colors_within(colors, minimum, maximum)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// CR 105.4: `colors` are between `minimum` and `maximum` distinct colors,
+/// none of them colorless.
+pub fn colors_within(colors: &[Color], minimum: u32, maximum: u32) -> bool {
+    let count = colors.len() as u32;
+    (minimum..=maximum).contains(&count)
+        && colors
+            .iter()
+            .enumerate()
+            .all(|(i, c)| *c != Color::C && !colors[..i].contains(c))
+}
+
+impl Take {
+    /// The entry, and the creator's name of the step that saved it.
+    pub fn kept(&self) -> Option<(u32, u32)> {
+        match self.from {
+            TakeFrom::Past { of } => Some((self.id, of.kept_id()?)),
+            _ => None,
+        }
+    }
+}
+
+impl Node {
+    /// CR 603.7c: what the trigger this node creates takes.
+    pub fn takes(&self) -> &[Take] {
+        match self {
+            Self::Delayed { take, .. } | Self::Reflexive { take, .. } => take,
+            _ => &[],
+        }
+    }
+
+    /// CR 608.2c: whether a choice's instruction acts on what was not chosen
+    /// ("the rest"), so that what was chosen is kept.
+    pub fn keeps_chosen(&self) -> bool {
+        self.rest_verb().is_some()
+    }
+
+    /// CR 608.2c: the verb of a choice's instruction that acts on the rest.
+    pub fn rest_verb(&self) -> Option<&Verb> {
+        let Self::Choose { var, body, .. } = self else {
+            return None;
+        };
+        let unchosen = Atom::IsNot {
+            object: Ref::BoundVar { id: *var },
+        };
+        body.try_walk(Edges::ALL, &mut |node| match node {
+            Self::Do(
+                verb @ (Verb::Destroy {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }
+                | Verb::Sacrifice {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }
+                | Verb::Move {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }),
+            ) if filter.0.contains(&unchosen) => Err(verb),
+            _ => Ok(()),
+        })
+        .err()
+    }
+
+    /// CR 705.2: a called flip with no branches produces a numeric win indicator.
+    pub fn called_choice(&self) -> bool {
+        matches!(self.unnamed(), Self::Choose {
+            chooser: ChoiceBy::Random { .. },
+            domain: ChoiceDomain::Value { kind: ValueDomain::Coin { called: true } },
+            body, ..
+        } if matches!(body.as_ref(), Self::Seq(steps) if steps.is_empty()))
+    }
+
+    /// CR 608.2c, 705.2: each continuing pass consumed one independent win.
+    /// Its zero-based terminal iteration is exactly the number of wins.
+    pub fn repeated_flipper(&self) -> Option<&PlayerExpr> {
+        let Self::Repeat {
+            more: None,
+            body,
+            again:
+                Cond::Compare {
+                    left:
+                        Amount::Var {
+                            of:
+                                Ref::Past {
+                                    of: Past::Kept { id: read },
+                                    role: StepRole::Amount,
+                                    side: None,
+                                },
+                        },
+                    cmp: Cmp::Exactly,
+                    right,
+                },
+        } = self.unnamed()
+        else {
+            return None;
+        };
+        let Self::Seq(steps) = body.as_ref() else {
+            return None;
+        };
+        let [Self::Keep { id, node: choice }] = steps.as_slice() else {
+            return None;
+        };
+        match choice.as_ref() {
+            Self::Choose {
+                chooser: ChoiceBy::Random { player },
+                ..
+            } if id == read
+                && right.as_fixed() == Some(&Quantity::from(1))
+                && choice.called_choice() =>
+            {
+                Some(player)
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 608.2c, 608.2d: "each player may [act]" exposes only the players
+    /// who said yes to later siblings ("for each player who does").
+    pub fn projects_players(&self) -> bool {
+        matches!(
+            self.unnamed(),
+            Self::Choose {
+                chooser: ChoiceBy::Each { .. },
+                domain: ChoiceDomain::Players { .. },
+                ..
+            }
+        )
+    }
+
+    /// CR 608.2c: these control steps expose only a number to later siblings.
+    pub fn projects_number(&self) -> bool {
+        self.called_choice() || self.repeated_flipper().is_some()
+    }
+
+    /// CR 111.1, 603.7c: the unique creation by the controller in this
+    /// action, including a single batch distributed over a player set.
+    pub fn controller_creation(&self) -> Option<(&[u32], &[TokenPart])> {
+        let path: &[u32] = match self.unnamed() {
+            Self::Do(_) => &[],
+            _ if self.distributes_selection() => &[0, 0],
+            Self::ForEach {
+                over: Domain::Players { .. },
+                body,
+                ..
+            } if matches!(**body, Self::Seq(_)) => &[0, 0],
+            Self::ForEach {
+                var,
+                over: Domain::Objects { .. },
+                body,
+            } if distributes_object_actions(*var, body) => &[0],
+            _ if self.distributes_tokens() => &[0],
+            Self::If {
+                then: node,
+                otherwise: None,
+                ..
+            }
+            | Self::IfPays { node, .. }
+            | Self::Optional { node, .. }
+                if matches!(**node, Self::Do(_)) =>
+            {
+                &[0]
+            }
+            _ => return None,
+        };
+        match self.performed_once_at(path)?.verb()? {
+            Verb::CreateTokens {
+                controller, parts, ..
+            } if controller.is_you() => Some((path, parts)),
+            _ => None,
+        }
+    }
+
+    /// CR 110.2a, 608.2f: the owner return, which moves every member of its
+    /// set onto the battlefield in one event, each under its owner's
+    /// control: its member variable and set. The one object-distributed
+    /// action that may also be a step of a direct sequence (CR 608.2c).
+    pub fn returned_to_owners(&self) -> Option<(u32, &SetExpr)> {
+        match self.unnamed() {
+            Self::ForEach {
+                var,
+                over: Domain::Objects { set },
+                body,
+            } if matches!(body.unnamed(), Self::Do(Verb::Move { .. }))
+                && distributes_object_actions(*var, body) =>
+            {
+                Some((*var, set))
+            }
+            _ => None,
+        }
+    }
+
+    /// The final action may create one independent resolution trigger.
+    pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
+        match self {
+            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
+                Some((self, program))
+            }
+            Self::Seq(nodes) => nodes.last()?.resolution_followup(),
+            Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
+                trigger.resolution_followup()
+            }
+            _ => self.guarded_delay()?.resolution_followup(),
+        }
+    }
+
+    /// CR 603.7a: the delayed trigger that is all a condition or payment
+    /// guards ("If it was kicked, sacrifice it at the beginning of ...").
+    pub fn guarded_delay(&self) -> Option<&Self> {
+        match self.unnamed() {
+            Self::If {
+                then: node,
+                otherwise: None,
+                ..
+            }
+            | Self::IfPays { node, .. }
+                if matches!(**node, Self::Delayed { .. }) =>
+            {
+                Some(node)
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 603.12: the final `IfPays` whose body is its reflexive trigger
+    /// ("you may [pay]. When you do, ..."): its payer, payment and trigger.
+    pub fn reflexive_payment(&self) -> Option<(&PlayerExpr, &ResolutionCost, &Self)> {
+        match self {
+            Self::IfPays {
+                payer,
+                payment,
+                node,
+                ..
+            } if matches!(
+                node.as_ref(),
+                Self::Reflexive {
+                    when: ReflexiveWhen::Paid,
+                    ..
+                }
+            ) =>
+            {
+                Some((payer, payment, node))
+            }
+            Self::Seq(nodes) => nodes.last()?.reflexive_payment(),
+            _ => None,
+        }
+    }
+
+    /// CR 107.3f: a payment whose payer chooses its X as they start to pay.
+    pub fn payer_chooses_x(&self) -> bool {
+        matches!(
+            self.unnamed(),
+            Self::IfPays {
+                x: Some(PaidX {
+                    value: PaidXValue::Chosen { .. },
+                    ..
+                }),
+                ..
+            }
+        )
+    }
+
+    /// CR 608.2e-f: a single token batch can follow another action in
+    /// a sequence. Each player's quantity reads the same settled results.
+    pub fn distributes_tokens(&self) -> bool {
+        matches!(self.unnamed(), Self::ForEach { var, over: Domain::Players { .. }, body }
+            if matches!(body.unnamed(), Self::Do(Verb::CreateTokens { .. }))
+                && distributes_player_actions(*var, body))
+    }
+
+    /// CR 608.2d-f: a single choice binds the entire set distributed by its child.
+    pub fn distributes_selection(&self) -> bool {
+        matches!(self.unnamed(), Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
+            if body.distributes_tokens() && matches!(body.unnamed(), Self::ForEach {
+                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
+            } if id == var))
+    }
+
+    /// CR 608.2d, 608.2h: a choice of exactly one object for one created
+    /// replacement or prevention effect, which keeps the object it chose.
+    /// The body is performed once.
+    pub fn installs_for_chosen_object(&self) -> bool {
+        matches!(self.unnamed(), Self::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { minimum, maximum, .. },
+            body,
+            ..
+        } if minimum == maximum
+            && minimum.as_fixed() == Some(&Quantity::from(1))
+            && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
+    }
+
+    /// CR 115.3, 608.2b: the node acts once on every announced slot,
+    /// `0..count`, as one set. A value chosen once for the whole set (CR
+    /// 608.2d: "the color of your choice") may lead a uniform continuous
+    /// effect over it, and a choice among the whole set may lead the move of
+    /// the chosen members.
+    pub fn batches_targets(&self, count: usize) -> bool {
+        match self.unnamed() {
+            Self::Do(verb) => verb.batches_targets(count),
+            Self::Choose {
+                domain: ChoiceDomain::Value { .. },
+                body,
+                ..
+            } => matches!(body.unnamed(), Self::Do(verb)
+                if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
+            Self::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Targets { slots },
+                        ..
+                    },
+                body,
+                ..
+            } => {
+                slots.iter().copied().eq(0..count as u32)
+                    && matches!(body.verb(), Some(Verb::Move {
+                        what: SetExpr::Pool { pool: Ref::BoundVar { id } },
+                        to: Destination::Battlefield { .. },
+                    }) if id == var)
+            }
+            _ => false,
+        }
+    }
+
+    /// CR 608.2b-c: the one step of a sequence that reads an announced
+    /// target, whose siblings act without one. `None` when several do.
+    pub fn sole_target_reader(steps: &[Self]) -> Option<&Self> {
+        let mut readers = steps.iter().filter(|step| !target_slots(step).is_empty());
+        readers.next().filter(|_| readers.next().is_none())
+    }
+
+    /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
+    /// counters on that target alone, with an amount that does not read it.
+    /// Without that target those parts have no recipient and the other
+    /// parts still place, so the instruction is not skipped.
+    pub fn places_without_target(&self, slot: u32) -> bool {
+        let Some(Verb::PutCounters { parts }) = self.verb() else {
+            return false;
+        };
+        let reads = |part: CounterPart| {
+            target_slots(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&slot)
+        };
+        parts.len() > 1
+            && parts.iter().all(|part| {
+                !reads(part.clone())
+                    || (part.on == SetExpr::target(slot)
+                        && !reads(CounterPart {
+                            on: SetExpr::source(),
+                            ..part.clone()
+                        }))
+            })
+    }
+
+    /// CR 608.2b: the one announced object a target-group leaf acts on.
+    /// The leaf's whole action applies to that object, so it is skipped
+    /// when the object was not chosen or is an illegal target.
+    pub fn group_leaf_slot(&self) -> Option<u32> {
+        let one = |set: &SetExpr| match set {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        };
+        let slot = match self.verb()? {
+            Verb::Destroy { what, .. }
+            | Verb::Move { what, .. }
+            | Verb::Tap { what }
+            | Verb::Untap { what }
+            | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
+            | Verb::ExchangeControl { what }
+            | Verb::ClearStatus { what, .. } => one(what)?,
+            verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
+            verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
+            Verb::Damage {
+                source: Ref::Source,
+                hits,
+            } => match hits.as_slice() {
+                [DamageHit { to, .. }] => match to.as_slice() {
+                    [
+                        DamageTo::Ref {
+                            who: Ref::Target { slot },
+                        },
+                    ] => *slot,
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            Verb::SetCombatRules {
+                affects: CombatScope::Target { target },
+                ..
+            } => one(target)?,
+            Verb::InstallRule {
+                rule:
+                    InstallableRule::Activation(ActivationProhibition {
+                        affects: Ref::Target { slot },
+                        ..
+                    }),
+                ..
+            } => *slot,
+            _ => return None,
+        };
+        (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
+    }
+
+    /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.
+    pub fn tap_choice(&self) -> Option<&PlayerExpr> {
+        let Self::Choose {
+            var,
+            chooser: ChoiceBy::Decision { player },
+            domain:
+                ChoiceDomain::Objects {
+                    set,
+                    minimum,
+                    maximum: Amount::Count { set: counted },
+                },
+            body,
+        } = self.unnamed()
+        else {
+            return None;
+        };
+        (minimum.as_fixed() == Some(&Quantity::zero()) && set == counted &&
+            matches!(body.verb(), Some(Verb::Tap { what: SetExpr::Pool { pool: Ref::BoundVar { id } } }) if id == var)).then_some(player)
+    }
+
+    /// CR 118.12, 608.2d: one player's pick of objects, which was made if
+    /// anything was picked, and what they pick from. A pick of two or more
+    /// could be made in part, so it has no single answer.
+    pub fn decided_choice(&self) -> Option<(&PlayerExpr, &SetExpr)> {
+        match self.unnamed() {
+            Self::Choose {
+                chooser: ChoiceBy::Decision { player },
+                domain: ChoiceDomain::Objects { set, minimum, .. },
+                ..
+            } if !player.is_group()
+                && minimum.as_fixed().is_some_and(|n| *n <= Quantity::from(1)) =>
+            {
+                Some((player, set))
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 118.12, 608.2d: one player's "you may put a card from your hand"
+    /// or graveyard somewhere: done if a card was picked. A hand never
+    /// shows whether it held such a card (CR 402.3), so the answer is only
+    /// "did" or "didn't".
+    pub fn decided_search(&self) -> Option<&PlayerExpr> {
+        match self.unnamed() {
+            Self::Do(Verb::Search { player, search })
+                if search.optional
+                    && !search.from.is_library()
+                    && !player.is_group()
+                    && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
+            {
+                Some(player)
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 608.2d, 609.3: a single public selection of exactly or up to
+    /// a fixed number of battlefield objects, before capping to availability.
+    pub fn fixed_battlefield_choice(&self) -> Option<(&SetExpr, &Quantity, &Quantity)> {
+        let Self::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain:
+                ChoiceDomain::Objects {
+                    set:
+                        set @ SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                    minimum,
+                    maximum,
+                },
+            ..
+        } = self.unnamed()
+        else {
+            return None;
+        };
+        Some((set, minimum.as_fixed()?, maximum.as_fixed()?))
+    }
+
+    /// CR 701.34a, 608.2d: proliferate's pick of any number of permanents,
+    /// then any number of players, then their counters. Choosing none is
+    /// legal, so it can always be done.
+    pub fn proliferate_choice(&self) -> bool {
+        let Self::Choose {
+            var: objects,
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { minimum, .. },
+            body,
+        } = self.unnamed()
+        else {
+            return false;
+        };
+        let Self::Choose {
+            var: players,
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Players { minimum: least, .. },
+            body,
+        } = body.as_ref()
+        else {
+            return false;
+        };
+        let zero = Some(&Quantity::zero());
+        minimum.as_fixed() == zero
+            && least.as_fixed() == zero
+            && matches!(body.verb(), Some(Verb::AddExistingCounters {
+                on: SetExpr::Pool { pool: Ref::BoundVar { id: on } },
+                players: Some(PlayerExpr::Is { who: Ref::BoundVar { id: who } }),
+                ..
+            }) if on == objects && who == players)
+    }
+
+    /// CR 608.2d, 701.3: the two objects of an attachment, possibly
+    /// under singleton choices binding either side of that very action.
+    pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {
+        match self.unnamed() {
+            Self::Do(Verb::Attach { what, to }) => Some((*what, *to)),
+            Self::Choose {
+                var,
+                chooser: ChoiceBy::Decision { .. },
+                domain:
+                    ChoiceDomain::Objects {
+                        minimum, maximum, ..
+                    },
+                body,
+            } if minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1)) => {
+                let pair = body.attachment_operands()?;
+                let bound = Ref::BoundVar { id: *var };
+                ((pair.0 == bound) ^ (pair.1 == bound)).then_some(pair)
+            }
+            _ => None,
+        }
+    }
+}

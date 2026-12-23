@@ -1,0 +1,491 @@
+//! CR 608.2c: stages 4–6 of object anaphor resolution (coreference, salience, and liveness).
+
+use super::position::{mode_step, order, sentence_of};
+use super::referent::Agreement;
+use super::{Anaphor, Named, Referent, Tier, within};
+use crate::ast;
+use crate::compose::block_account::{
+    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, acts_on, after, antecedents, bound_var,
+    entry_path, in_scope, mode_split, no, object_evidence, operand, printed_number, source,
+    target_ref,
+};
+
+impl Walker<'_> {
+    /// Recency within a noun class: of `Acted` candidates printed in
+    /// different sentences of one mode, the one in the latest sentence. It
+    /// is not applied to a later instruction's elided repeat of its
+    /// sentence's subject, which names what that subject named; nor when
+    /// the latest candidate's sentence holds only under a state condition
+    /// (its object may not exist), a typed noun's candidate is not
+    /// described with that type, or a plural names one chosen object.
+    fn most_recent<'r>(
+        &self,
+        anaphor: &Anaphor<'_>,
+        ranked: &'r [Referent],
+        tier: Tier,
+    ) -> Option<&'r Referent> {
+        if tier != Tier::Acted {
+            return None;
+        }
+        let index = |c: &Referent| {
+            let sentence = sentence_of(&c.at);
+            let (mode, local) = mode_split(&sentence);
+            let n = local.strip_prefix("/effects/")?.parse::<usize>().ok()?;
+            Some((mode.to_owned(), n))
+        };
+        let placed: Vec<(String, usize)> = ranked.iter().map(index).collect::<Option<_>>()?;
+        let mut sentences: Vec<usize> = placed.iter().map(|(_, n)| *n).collect();
+        sentences.sort_unstable();
+        sentences.dedup();
+        if sentences.len() != ranked.len() || placed.iter().any(|(mode, _)| *mode != placed[0].0) {
+            return None;
+        }
+        let latest = sentences.last()?;
+        let (pick, _) = ranked.iter().zip(&placed).find(|(_, (_, n))| n == latest)?;
+
+        if self.elided_subject(anaphor.path).is_some() {
+            return None;
+        }
+        let sentence = self.paths.sentence(&sentence_of(&pick.at))?;
+        if !matches!(
+            sentence.condition.as_deref(),
+            None | Some(
+                ast::Condition::YouDo(_) | ast::Condition::YouDont(_) | ast::Condition::Pays(_)
+            )
+        ) {
+            return None;
+        }
+        if !anaphor.types.is_empty() {
+            let described = self
+                .paths
+                .filter(&format!("{}/filter", pick.at))
+                .or_else(|| self.paths.filter(&format!("{}/what/filter", pick.at)))
+                .and_then(|filter| filter.types.as_deref())?;
+            if !anaphor.types.iter().all(|t| described.contains(t)) {
+                return None;
+            }
+        }
+        if self.one_object(&pick.at) && !anaphor.one {
+            return None;
+        }
+        Some(pick)
+    }
+
+    /// CR 608.2c: the one object an instruction's "it" has its own sentence
+    /// mention before it, in printed order: a leading condition's source
+    /// ("If this spell was kicked, it ..."; the AST marks a trailing one),
+    /// then each object the sentence's earlier instructions refer to.
+    /// `true` when the mention is the leading condition's. Players are not
+    /// objects; a condition's other reference, an object an earlier
+    /// instruction introduces, or two objects leave salience to the tiers.
+    fn sentence_mention(&self, anaphor: &Anaphor<'_>) -> Option<(ResolvedRef, bool)> {
+        let path = anaphor.path;
+        let sentence = sentence_of(path);
+        let instructions = format!("{sentence}/steps/");
+        if !anaphor.it || !path.starts_with(&instructions) {
+            return None;
+        }
+        let mut mentions: Vec<(ResolvedRef, bool)> = vec![];
+        let leading = self
+            .paths
+            .sentence(&sentence)
+            .is_some_and(|s| s.condition.is_some() && s.condition_position.is_none());
+        if leading {
+            let condition = format!("{sentence}/condition");
+            for object in &self.tree.objects {
+                let within = object
+                    .path
+                    .strip_prefix(&condition)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+                if !within {
+                    continue;
+                }
+                match object_evidence::reference(self.paths, &object.path) {
+                    // CR 201.5: "this spell"; a trigger about its source
+                    // names it as the event's object instead.
+                    Some(object_evidence::Reference::Source) if !self.source_event => {
+                        mentions.push((source(), true));
+                    }
+                    Some(_) => return None,
+                    None => {}
+                }
+            }
+        }
+        // An earlier instruction of the sentence; the anaphor's own
+        // instruction's subject is not its antecedent ("this enchantment
+        // deals 2 damage to it").
+        let index = |p: &str| {
+            p.strip_prefix(&instructions)
+                .and_then(|rest| rest.split('/').next())
+                .and_then(|i| i.parse::<usize>().ok())
+        };
+        let own = index(path)?;
+        let earlier = |p: &str| index(p).is_some_and(|i| i < own);
+        // An object an earlier instruction introduces ("search for a
+        // card", "create a token") is a mention no reference records.
+        let referenced = |at: &str| {
+            self.out
+                .iter()
+                .any(|entry| matches!(entry, RefEntry::Ref(_)) && entry_path(entry) == at)
+        };
+        if self
+            .named
+            .iter()
+            .any(|(_, at)| earlier(at) && !referenced(at))
+        {
+            return None;
+        }
+        for entry in &self.out {
+            let RefEntry::Ref(row) = entry else { continue };
+            let at = entry_path(entry);
+            if !earlier(at) {
+                continue;
+            }
+            let object = match row.r#ref.as_ref() {
+                ResolvedRef::Controller(_)
+                | ResolvedRef::EventPlayer(_)
+                | ResolvedRef::AnnouncedX(_) => false,
+                ResolvedRef::Target(target) => self
+                    .named
+                    .iter()
+                    .any(|(named, _)| *named == Named::Target(target.slot)),
+                _ => true,
+            };
+            if object && !mentions.iter().any(|(m, _)| m == row.r#ref.as_ref()) {
+                mentions.push((row.r#ref.as_ref().clone(), false));
+            }
+        }
+        match mentions.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
+    }
+
+    /// Stage 4, CR 400.7, 608.2h: an instruction's objects and the
+    /// earlier mention it acted on are one entity, which the anaphor
+    /// names as the latest object. A permanent's noun after a move off
+    /// the battlefield ("exile it. If you do, create a token that's a
+    /// copy of that creature") reads the permanent it was.
+    fn collapse_produced(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
+        let permanent_noun = !anaphor.types.is_empty() && anaphor.cls.is_none();
+        if candidates.len() <= 1 {
+            return;
+        }
+        let chained: Vec<(usize, usize, bool)> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(later, c)| {
+                let (from, card) = c.produced_from.as_ref()?;
+                // "Exile target creature, then return that card": each
+                // instruction's object replaced the one before.
+                let earlier = std::iter::successors(Some(from.clone()), |from| match from {
+                    ResolvedRef::StepResult(result) => self.acted_on(&result.step).filter(|next| {
+                        !matches!(next, ResolvedRef::StepResult(before)
+                                if order(&before.step) >= order(&result.step))
+                    }),
+                    _ => None,
+                })
+                .find_map(|from| {
+                    candidates
+                        .iter()
+                        .position(|e| e.named.as_ref() == Ok(&from))
+                })
+                .filter(|earlier| *earlier != later)?;
+                Some((later, earlier, *card))
+            })
+            .collect();
+        let (_, path_local) = mode_split(anaphor.path);
+        let drop: Vec<usize> = chained
+            .iter()
+            .map(|&(later, earlier, card)| {
+                if card && permanent_noun && !operand(path_local) {
+                    later
+                } else {
+                    earlier
+                }
+            })
+            .collect();
+        let mut index = 0;
+        candidates.retain(|_| {
+            index += 1;
+            !drop.contains(&(index - 1))
+        });
+    }
+
+    /// Stage 5: the one most salient candidate.
+    pub(super) fn salient(
+        &self,
+        anaphor: &Anaphor<'_>,
+        mut candidates: Vec<Referent>,
+        agreement: &Agreement,
+    ) -> Proof<Referent> {
+        let path = anaphor.path;
+        // CR 608.2c: "If this spell was kicked, it deals damage ...", "put a
+        // +1/+1 counter on that creature and it gains haste": "it" names the
+        // one object its own sentence mentioned before it, or what an
+        // instruction made of that object (stage 4), over objects only an
+        // earlier sentence names.
+        if agreement.found.is_empty()
+            && let Some((mention, condition)) = self.sentence_mention(anaphor)
+        {
+            let same = |c: &Referent| {
+                c.named.as_ref() == Ok(&mention)
+                    || c.produced_from
+                        .as_ref()
+                        .is_some_and(|(from, _)| from == &mention)
+            };
+            if candidates.iter().any(same) {
+                candidates.retain(same);
+            } else if condition {
+                // The leading condition's mention is accounted after the
+                // instructions it governs.
+                candidates = vec![Referent {
+                    named: Ok(mention),
+                    tier: Tier::Fallback,
+                    at: format!("{}/condition", sentence_of(path)),
+                    produced_from: None,
+                    near: true,
+                }];
+            }
+        }
+        if candidates.iter().any(|c| c.tier != Tier::Fallback) {
+            candidates.retain(|c| c.tier != Tier::Fallback);
+        }
+        self.set_aside(anaphor, &mut candidates);
+        // CR 701.23a: "search their library for a card, put that card (it)
+        // onto the battlefield": the pronoun names the card the sentence's
+        // search found, over objects an earlier sentence named; an object a
+        // later instruction of the sentence made (CR 400.7) may be meant.
+        // CR 701.20a: "reveal cards ... until you reveal a creature card. Put
+        // that card onto the battlefield" names the card the reveal found.
+        if let [card] = agreement.found.as_slice()
+            && candidates.len() > 1
+            && !agreement.near
+        {
+            candidates.retain(|c| c.named.as_ref() == Ok(card));
+        }
+        self.collapse_produced(anaphor, &mut candidates);
+        let Some(best) = candidates.iter().map(|c| c.tier).min() else {
+            return Err(no("ref:unbound"));
+        };
+        let ranked: Vec<Referent> = candidates
+            .iter()
+            .filter(|c| c.tier == best)
+            .cloned()
+            .collect();
+        // CR 608.2c fixes no order within a tier. An instruction's operand
+        // names what its own sentence acted on ("search ... for four land
+        // cards, put them onto the battlefield", "look at the top four cards
+        // ..., then put them back") over an earlier sentence's object; any
+        // other tie is ambiguous, except that among objects earlier
+        // instructions acted on, each in its own sentence, the anaphor names
+        // the most recent one (recency within a noun class).
+        let (_, path_local) = mode_split(path);
+        let pick = match ranked.as_slice() {
+            [one] => one.clone(),
+            _ => {
+                let near: Vec<&Referent> = ranked.iter().filter(|c| c.near).collect();
+                match near.as_slice() {
+                    [one] if operand(path_local) && best != Tier::Fallback => (*one).clone(),
+                    _ => match self.most_recent(anaphor, &ranked, best) {
+                        Some(latest) => latest.clone(),
+                        None => return Err(no("ref:ambiguous")),
+                    },
+                }
+            }
+        };
+        // "This creature deals damage equal to its power": an amount may
+        // read the object its own instruction names; "it deals damage equal
+        // to its power" reads the damage source both pronouns name.
+        // "Each creature deals damage to itself equal to its power" reads
+        // the member dealing it (CR 608.2h).
+        let step = mode_step(path);
+        let source = step.map(|step| format!("{step}/source"));
+        let member = source.as_deref().map(bound_var);
+        let subject = source.as_deref().and_then(|source| {
+            self.out
+                .iter()
+                .find(|entry| entry_path(entry) == source)
+                .and_then(|entry| match entry {
+                    RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
+                    _ => member.as_ref(),
+                })
+        });
+        if path.contains("/amount")
+            && subject != pick.named.as_ref().ok()
+            && self.named.iter().any(|(named, at)| {
+                // CR 109.1: a player is no object, nor is what the pick names
+                // another one.
+                !matches!(named, Named::Player)
+                    && !matches!(named, Named::Target(slot)
+                        if pick.named.as_ref() == Ok(&target_ref(*slot)))
+                    // CR 201.5: the source names itself "this creature", so
+                    // "that creature" never competes with it ("this
+                    // creature deals damage equal to that creature's power").
+                    && (anaphor.it || !matches!(named, Named::Source))
+                    && step.is_some()
+                    && mode_step(at) == step
+            })
+        {
+            return Err(no("ref:ambiguous"));
+        }
+        Ok(pick)
+    }
+
+    /// Candidates that are the same object as another, or that the anaphor's
+    /// place in its instruction rules out.
+    fn set_aside(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
+        let path = anaphor.path;
+        // CR 608.2c: in the instructions of "for each creature token you
+        // control", "it" is the token they are being done for, whatever an
+        // earlier sentence made.
+        let each = candidates
+            .iter()
+            .filter(|c| matches!(c.named, Ok(ResolvedRef::BoundVar(_))))
+            .filter_map(|c| c.at.strip_suffix("/each"))
+            .max_by_key(|step| step.len())
+            .map(str::to_owned);
+        if let Some(step) = each {
+            candidates.retain(|c| within(&step, &c.at));
+        }
+        // CR 111.1, 608.2c: "those tokens", and "them" after a loop, are what
+        // it made, not the group it was performed for.
+        if anaphor.types.is_empty() {
+            let made: Vec<_> = (candidates.iter())
+                .filter(|c| matches!(self.paths.effect(&c.at), Some(ast::Effect::ForEach(_))))
+                .map(|c| format!("{}/each", c.at))
+                .collect();
+            candidates.retain(|c| !made.contains(&c.at));
+        }
+        // CR 701.3a: what is attached is not what it is attached to.
+        if let Some(step) = path.strip_suffix("/to")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
+            && let Some(attached) = self.acted_on(step)
+            && candidates.len() > 1
+        {
+            candidates.retain(|c| c.named.as_ref() != Ok(&attached));
+        }
+        // CR 201.5: an event about the source and the source are one object.
+        if candidates.len() > 1 && candidates.iter().all(|c| self.prints_source(&c.at)) {
+            let event = candidates
+                .iter()
+                .position(|c| self.left && matches!(c.named, Ok(ResolvedRef::EventObject(_))));
+            let kept = candidates.swap_remove(event.unwrap_or(candidates.len() - 1));
+            *candidates = vec![kept];
+        }
+        // "Creatures you control get +1/+1 and gain lifelink": the later
+        // instructions of a sentence repeat its one printed subject.
+        if let [first, rest @ ..] = candidates.as_slice()
+            && !rest.is_empty()
+            && let Some(subject @ ast::ObjectRef::All(_)) = self.paths.object(&first.at)
+            && rest.iter().all(|c| {
+                sentence_of(&c.at) == sentence_of(&first.at)
+                    && self.paths.object(&c.at) == Some(subject)
+            })
+        {
+            candidates.truncate(1);
+        }
+    }
+
+    /// Stage 6: CR 400.7, 608.2h: whether an intervening move leaves the
+    /// pick unproved. A new object changes no other object's identity; it
+    /// is a candidate (stage 1) instead.
+    pub(super) fn live(&self, path: &str, entry: &ResolvedRef) -> Proof<()> {
+        // An object an instruction selected or found after the last move
+        // ("sacrifice a land. If you do, search ... put them onto the
+        // battlefield", "shuffles it ..., then reveals the top card") is
+        // not an object that move could have named.
+        // CR 608.2c: only an earlier instruction moves or introduces
+        // anything before `path` is read. A sentence's or step's own
+        // condition is checked before its instructions are performed
+        // ("If it's an Ally, scry 2"), and an instruction's own operands
+        // are fixed as it is performed.
+        let reaches = |at: &&String| {
+            in_scope(at, path)
+                && !self.undone(at, path)
+                && after(at, path)
+                && path != at.as_str()
+                && !path.starts_with(&format!("{at}/"))
+        };
+        let moved_it = self.moves.iter().filter(reaches).any(|moved| {
+            let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
+                if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
+                    && after(moved, &result.step)
+                    && mode_step(&result.step) != Some(moved.as_str()));
+            // CR 608.2c: "the rest" leaves out what an earlier pick from the
+            // same cards took.
+            let picked = matches!(entry, ResolvedRef::StepResult(result)
+            if result.role == StepResultRole::Objects
+                && self.moves_the_rest(moved)
+                && matches!(
+                    self.paths.object(&format!("{}/what", result.step)),
+                    Some(ast::ObjectRef::FromPool(_))
+                ));
+            !selected_after_move && !picked && self.may_have_moved(moved, entry)
+        });
+        // CR 608.2h: a read of an object the move took ("draw cards equal
+        // to that creature's power") uses its current information while it
+        // is where it was expected, else its last-known information; only
+        // an instruction acting on it would need the object it became.
+        if moved_it && acts_on(path) {
+            return Err(no("ref:moved"));
+        }
+        // CR 400.7j, 608.2h: a source a cost moved is read by its last
+        // known information; an instruction acting on it means the object
+        // it became.
+        if self.source_moved && matches!(entry, ResolvedRef::Source(_)) && acts_on(path) {
+            return Err(no("ref:moved"));
+        }
+        Ok(())
+    }
+
+    /// Whether `path`'s sentence is performed only if the sentence before
+    /// it, which holds the move at `at`, did not put its card anywhere ("If
+    /// you don't put the card onto the battlefield, ...").
+    pub(super) fn undone(&self, at: &str, path: &str) -> bool {
+        let own = sentence_of(path);
+        antecedents::prior_sentence(&own).is_some_and(|prior| within(&prior, at))
+            && matches!(
+                self.paths.sentence(&own).and_then(|sentence| sentence.condition.as_deref()),
+                Some(ast::Condition::Not(not)) if matches!(&*not.of,
+                    ast::Condition::PutActionHistory(put)
+                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual)
+            )
+    }
+
+    /// Whether the move at `moved` may have moved what `entry` names.
+    ///
+    /// CR 400.7: a move of one named object (this permanent, a target, the
+    /// event's object) or of one object its player chooses ("sacrifice a
+    /// Forest") moves only that object. An action on another referent keeps
+    /// it, since core object ids carry their incarnation: were the two the
+    /// same object, the stale id finds nothing and the action does nothing,
+    /// as CR 400.7 requires. A move of a group (several or all objects, or
+    /// one each of several players) may have moved any referent.
+    fn may_have_moved(&self, moved: &str, entry: &ResolvedRef) -> bool {
+        if matches!(entry, ResolvedRef::StepResult(result) if mode_step(&result.step) == Some(moved))
+        {
+            return true;
+        }
+        if matches!(
+            self.paths.player(&format!("{moved}/who")),
+            Some(ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_))
+        ) {
+            return true;
+        }
+        let what = format!("{moved}/what");
+        match self.paths.object(&what) {
+            Some(object @ ast::ObjectRef::Filter(_)) => printed_number(object) != Some(true),
+            Some(_) => match self.out.iter().rev().find(|row| entry_path(row) == what) {
+                Some(RefEntry::Ref(row)) => match row.r#ref.as_ref() {
+                    single @ (ResolvedRef::Source(_)
+                    | ResolvedRef::Target(_)
+                    | ResolvedRef::EventObject(_)) => single == entry,
+                    _ => true,
+                },
+                _ => true,
+            },
+            None => true,
+        }
+    }
+}
