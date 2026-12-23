@@ -313,8 +313,6 @@ impl Export<'_> {
             counters,
             life,
             mana,
-            kept_mana,
-            restricted_mana,
             // `ready` tells what it is compared with (CR 702.30a).
             steps: _,
             // The check before priority reads it (CR 704.5b).
@@ -323,11 +321,12 @@ impl Export<'_> {
             status: _,
             last_known: _,
         } = facts;
-        for _ in 0..restricted_mana.len() + kept_mana.len() {
-            self.drop_fact(At::Player(seat), None, DropKind::ManaRule);
+        for unit in mana {
+            if unit.kind.rule.is_some() || !unit.kind.until.is_step() {
+                self.drop_fact(At::Player(seat), None, DropKind::ManaRule);
+            }
         }
-        let mut mana = mana.clone();
-        mana.retain(|_, amount| *amount > Quantity::zero());
+        let mana = mana.only(|kind| kind.rule.is_none()).by_color();
 
         let rules = &txn.state.rules;
         let mut commanders = vec![];

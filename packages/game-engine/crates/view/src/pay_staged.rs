@@ -9,6 +9,7 @@ use crate::pay_split::{
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
 use crate::{
     CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayKind, TapPayer, TapPick,
+    VisibleMana,
 };
 use mtg_contracts::mana_spend::Kept;
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
@@ -39,11 +40,8 @@ pub struct PlannedMana {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReservePick {
-    pub color: Color,
-    /// Index into the decision's `ManaPool.restricted`; absent for
-    /// unrestricted mana.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bucket: Option<u32>,
+    /// Index into the decision's `ManaPool`.
+    pub group: u32,
     pub pays: ReserveUse,
     pub amount: Quantity,
 }
@@ -69,11 +67,8 @@ pub enum ReserveUse {
 pub enum ManaFrom {
     /// A planned activation.
     Step { source: ObjectHandle },
-    /// Mana already floating: a restricted bucket, or unrestricted mana.
-    Pool {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bucket: Option<u32>,
-    },
+    /// Mana already floating, by its index in the decision's `ManaPool`.
+    Pool { group: u32 },
     /// CR 702.51a, 702.126a: a tapped permanent, which makes no mana.
     Tap { candidate: u32 },
 }
@@ -137,11 +132,7 @@ pub enum UsableMana {
         hybrid: Vec<HybridPayment>,
     },
     /// Named as in [`ReservePick`].
-    Pool {
-        color: Color,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bucket: Option<u32>,
-    },
+    Pool { group: u32 },
 }
 
 /// What the seat can still pick some mana for.
@@ -257,15 +248,15 @@ pub struct MadeMana {
     pub colors_matter: bool,
 }
 
-/// CR 601.2h: the Spend answer when the unrestricted pool allows exactly
-/// one: each colored symbol takes its color, and the generic part takes
-/// the whole remainder or the only color left. None with restricted mana,
+/// CR 601.2h: the Spend answer when a pool with one kind of each color, none
+/// with a rule, allows exactly one: each colored symbol takes its color, and the generic part takes
+/// the whole remainder or the only color left. None for any other pool,
 /// when the pool cannot pay, or when the generic part has a choice.
 pub fn only_spend(cost: &ManaCost, pool: &ManaPool) -> Option<PayAnswer> {
-    if !pool.restricted.is_empty() {
+    let mut left = pool.available();
+    if pool.has_rules() || left.len() != pool.0.len() {
         return None;
     }
-    let mut left = pool.unrestricted.clone();
     let mut spent = BTreeMap::<Color, Quantity>::new();
     let one = Quantity::from(1);
     for color in &cost.colored {
@@ -290,9 +281,7 @@ pub fn only_spend(cost: &ManaCost, pool: &ManaPool) -> Option<PayAnswer> {
             spent.entry(color).or_default().add(&take);
         }
     }
-    Some(PayAnswer::Spend {
-        unrestricted: spent,
-    })
+    pool.spend_colors(&spent)
 }
 
 /// CR 107.4e, 602.2b: `option`'s mana cost once `hybrid` announces each of
@@ -427,7 +416,7 @@ impl Picks {
         let reserve = self.reserve.iter().filter(|_| reach != Reach::Made);
         let made = made.iter().flatten().flat_map(|step| &step.lots);
         for lot in reserve.chain(made) {
-            if lot.key.is_some() && lot.spendable && lot.pick.is_none() {
+            if lot.ruled && lot.spendable && lot.pick.is_none() {
                 kept.make(lot.color, &lot.amount);
             }
         }
@@ -468,7 +457,7 @@ impl Waiting {
     /// restriction, may have for something else.
     fn undo_made(&self, kept: &mut Kept) {
         for lot in &self.lots {
-            if lot.key.is_none() && lot.pick.is_none() {
+            if !lot.ruled && lot.pick.is_none() {
                 kept.make(lot.color, &lot.amount);
             }
         }
@@ -730,37 +719,30 @@ impl<'a> Staging<'a> {
         let mut own_costs = BTreeMap::new();
         for generic in [false, true] {
             for pick in reserve {
-                let key = match pick.bucket {
-                    Some(bucket) => {
-                        let bucket = self.pool.restricted.get(bucket as usize)?;
-                        (bucket.color == pick.color).then_some(())?;
-                        Some(bucket.key.as_str())
-                    }
-                    None => None,
-                };
+                let mana = self.pool.0.get(pick.group as usize)?;
                 if !pick.amount.is_positive() {
                     return None;
                 }
                 let (pick_for, fits) = match &pick.pays {
                     ReserveUse::Part { part } if (*part == CostPart::Generic) == generic => {
-                        picks.place(self, *part, pick.color, &pick.amount)
+                        picks.place(self, *part, mana.color, &pick.amount)
                     }
-                    ReserveUse::Source { source } if !generic && key.is_none() => {
+                    ReserveUse::Source { source } if !generic && mana.rule.is_none() => {
                         if !own_costs.contains_key(source) {
                             let step = plan.iter().find(|step| step.source == *source)?;
                             own_costs.insert(source, self.production(step)?.cost?);
                         }
                         let mut over = pick.amount.clone();
-                        pay_own(own_costs.get_mut(source)?, pick.color, &mut over);
+                        pay_own(own_costs.get_mut(source)?, mana.color, &mut over);
                         let mut fits = pick.amount.clone();
                         fits.subtract(&over);
                         (For::Own(source.clone()), fits)
                     }
-                    ReserveUse::Source { .. } if key.is_some() => return None,
+                    ReserveUse::Source { .. } if mana.rule.is_some() => return None,
                     _ => continue,
                 };
                 if fits != pick.amount
-                    || !Lot::set_aside(&mut picks.reserve, key, pick.color, &pick_for, &fits)
+                    || !Lot::set_aside(&mut picks.reserve, &mana.key, &pick_for, &fits)
                 {
                     return None;
                 }
@@ -854,9 +836,9 @@ impl<'a> Staging<'a> {
             lots.push(Lot {
                 reserve: false,
                 source: Some(plan[at].source.clone()),
-                bucket: None,
-                key: (option.restricted)
-                    .then(|| option.buckets.get(color).cloned().unwrap_or_default()),
+                group: None,
+                key: option.key(*color),
+                ruled: option.restricted,
                 spendable: !option.restricted || option.eligible,
                 color: *color,
                 asked: false,
@@ -891,13 +873,15 @@ impl<'a> Staging<'a> {
         // No pick takes mana before its color is known.
         lots.extend(asked.iter().enumerate().map(|(which, asked)| {
             let named = named.get(&(at, which));
+            let color = *named.unwrap_or(&asked.plain(&self.wanted));
             Lot {
                 reserve: false,
                 source: Some(plan[at].source.clone()),
-                bucket: None,
-                key: None,
+                group: None,
+                key: VisibleMana::plain_key(color),
+                ruled: false,
                 spendable: true,
-                color: *named.unwrap_or(&asked.plain(&self.wanted)),
+                color,
                 asked: named.is_none(),
                 amount: 1.into(),
                 pick: None,
@@ -1282,38 +1266,36 @@ impl<'a> Staging<'a> {
     /// The unpicked reserve that `run` spends, as picks.
     fn reserve_used(&self, run: &Run, parts: Vec<(usize, CostPart, Quantity)>) -> Vec<ReservePick> {
         let mut picks: Vec<ReservePick> = vec![];
-        let mut add = |color, bucket, pays: ReserveUse, amount: Quantity| {
-            let same =
-                |p: &&mut ReservePick| (p.color, p.bucket, &p.pays) == (color, bucket, &pays);
+        let mut add = |group, pays: ReserveUse, amount: Quantity| {
+            let same = |p: &&mut ReservePick| (p.group, &p.pays) == (group, &pays);
             match picks.iter_mut().find(same) {
                 Some(pick) => pick.amount.add(&amount),
                 None => picks.push(ReservePick {
-                    color,
-                    bucket,
+                    group,
                     pays,
                     amount,
                 }),
             }
         };
         for (at, part, amount) in parts {
-            let lot = &run.lots[at];
-            add(lot.color, lot.bucket, ReserveUse::Part { part }, amount);
+            let group = run.lots[at].group.unwrap_or_default();
+            add(group, ReserveUse::Part { part }, amount);
         }
         for funded in &run.funded {
             let own = self.reserve.unwrap_or_default().iter().filter(
                 |pick| matches!(&pick.pays, ReserveUse::Source { source } if *source == funded.source),
             );
             for row in &funded.paid {
-                let (ManaFrom::Pool { bucket }, Some(color)) = (&row.from, row.color) else {
+                let ManaFrom::Pool { group } = &row.from else {
                     continue;
                 };
                 let mut amount = row.amount.clone();
-                for pick in own.clone().filter(|pick| pick.color == color) {
+                for pick in own.clone().filter(|pick| pick.group == *group) {
                     amount.subtract(&pick.amount);
                 }
                 if amount.is_positive() {
                     let source = funded.source.clone();
-                    add(color, *bucket, ReserveUse::Source { source }, amount);
+                    add(*group, ReserveUse::Source { source }, amount);
                 }
             }
         }
@@ -1368,7 +1350,7 @@ impl<'a> Staging<'a> {
                             sum.add(&lot.amount);
                             made
                         }),
-                    restricted: top.lots.iter().any(|lot| lot.key.is_some()),
+                    restricted: top.lots.iter().any(|lot| lot.ruled),
                 })
                 .collect();
             Some(Around { decision, debts })
@@ -1759,10 +1741,9 @@ impl<'a> Staging<'a> {
                 .collect();
             uses.push(ManaUses {
                 mana: UsableMana::Pool {
-                    color: lot.color,
-                    bucket: lot.bucket,
+                    group: lot.group.unwrap_or_default(),
                 },
-                funds: lot.key.is_none() && funds(&lot.color),
+                funds: !lot.ruled && funds(&lot.color),
                 click: pays.clone(),
                 pays,
             });

@@ -184,11 +184,11 @@ impl Published {
             && objects.shares_rows(&was.objects)
             && Shared::same(stack, &was.stack)
             // Rows show whether an object entered this turn; the step and the
-            // land count are refreshed by the reuse path, except that kept mana
-            // empties at Cleanup (CR 514.2) and changes `VisiblePlayer::emptying_mana`.
+            // land count are refreshed by the reuse path, except that what is lost
+            // as the step ends (CR 500.5, 514.2) changes with it.
             && turn.number == was.turn.number
-            && ((turn.step == TurnStep::Cleanup) == (was.turn.step == TurnStep::Cleanup)
-                || players.iter().all(|p| p.kept_mana.is_empty()))
+            && (turn.step == was.turn.step
+                || players.iter().all(|p| p.mana.is_empty()))
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *players == was.players

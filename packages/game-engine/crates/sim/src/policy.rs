@@ -940,11 +940,13 @@ impl Strategy<'_> {
                     // Modes, X, tax and additional costs can change the final
                     // price. Nested activations consume the outer plan in order.
                     if !payable {
+                        let mut ruled = pool.0.clone();
+                        ruled.retain(|mana| mana.rule.is_some());
                         self.memory.mana_plan = mana_policy::plan_quotes(
                             self.catalog,
                             v,
                             self.memory.payment.exclude.as_ref(),
-                            &pool.restricted,
+                            &ruled,
                             &[
                                 mana_policy::FundingQuote {
                                     reserved_energy: self.memory.payment.reserved_energy.as_ref(),

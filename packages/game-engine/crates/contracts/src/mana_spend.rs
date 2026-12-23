@@ -362,20 +362,6 @@ fn bind_choice(pred: &mut Pred, kind: Option<CreatureType>) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RestrictedMana {
-    pub restriction: ManaUnitRule,
-    pub color: Color,
-    pub amount: Quantity,
-}
-
-impl RestrictedMana {
-    pub fn key(&self) -> (&ManaUnitRule, Color) {
-        (&self.restriction, self.color)
-    }
-}
-
 /// CR 609.4b, 118.14: the cost as a pool pays it when mana is spent "as
 /// though" of another kind: the symbols any mana now pays become generic.
 /// The cost itself keeps its symbols, and spent mana its color.

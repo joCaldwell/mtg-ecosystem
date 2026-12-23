@@ -199,26 +199,11 @@ pub struct ManaChange {
     pub production: Option<ManaProductionFacts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub spending: BTreeMap<Color, Quantity>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub restricted: Vec<RestrictedMana>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub previous: BTreeMap<Color, Quantity>,
-}
-
-/// CR 106.1, 106.3: one type and spending rule within one mana production.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManaBucket {
-    pub color: Color,
-    pub amount: Quantity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restriction: Option<ManaUnitRule>,
-    /// CR 106.4, 500.5, 514.2: kept until end of turn; it empties only as
-    /// a cleanup step ends. Never restricted.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub kept: bool,
+    #[serde(skip_serializing_if = "ManaUnits::is_empty")]
+    pub spending: ManaUnits,
+    /// CR 106.4: what a pool lost.
+    #[serde(skip_serializing_if = "ManaUnits::is_empty")]
+    pub lost: ManaUnits,
 }
 
 /// CR 106.12a: the activated ability and its own paid tap, when it had one.
@@ -237,7 +222,7 @@ pub struct ManaActivationEvidence {
 #[serde(deny_unknown_fields)]
 pub struct ManaProductionFacts {
     pub source: ObjectId,
-    pub buckets: Vec<ManaBucket>,
+    pub units: ManaUnits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activation: Option<ManaActivationEvidence>,
     /// The permanent’s frozen appearance when its own tap cost committed.

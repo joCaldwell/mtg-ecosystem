@@ -1353,11 +1353,8 @@ fn check_one(g: &Game, raw: &str) {
                     want.insert(parse_color(c), Quantity::from(parse_i64(n)));
                 }
             }
-            let pool: BTreeMap<Color, Quantity> = g.state.rules.players[usize::from(parse_u8(arg))]
-                .mana
-                .iter()
-                .filter_map(|(c, n)| (*n > Quantity::zero()).then_some((*c, n.clone())))
-                .collect();
+            let pool = &g.state.rules.players[usize::from(parse_u8(arg))].mana;
+            let pool = pool.only(|kind| kind.rule.is_none()).by_color();
             assert_eq!(pool, want, "{raw}");
         }
         "subtypes" => {

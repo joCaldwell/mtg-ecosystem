@@ -67,7 +67,7 @@ fn page(number: u64, expiry: u64) -> StreamPage {
                 "combat":[],"viewer":0,"active":0,"turn_owner":0,
                 "turn":{"number":number,"round":1,"step":"precombat_main","lands_played":0,"schedule":{"begun":[{"phase":"beginning","added":false},{"phase":"precombat_main","added":false}],"to_come":[]}},
                 "live_turn_order":[0,1,2,3],"commanders":[],"priority":0,
-                "players":[{"player":0,"status":"live","life":"-9007199254740992","mana":{"W":"9007199254740992"},"hand_count":0,"graveyard":[],"library_count":0}],
+                "players":[{"player":0,"status":"live","life":"-9007199254740992","mana":[{"key":"W","color":"W","amount":"9007199254740992"}],"hand_count":0,"graveyard":[],"library_count":0}],
                 "objects":[],"stack":[],
                 "effects":[{"handle":"viewer-effect","kind":"prevent_damage","origin":{"source":{"announced":"old-source","current":null},"oracle_id":"public-oracle","controller":0},"duration":{"duration":"end_of_turn","turn":expiry},"text":"Prevent combat damage","mark":{"icon":"shield","tone":"good"}}]
             },
@@ -283,7 +283,7 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
         json!({"answer":"distribute","amounts":["2","0"]}),
         json!({"answer":"number","value":"9007199254740993"}),
         json!({"answer":"pay","pay":{"step":"activate","source":2}}),
-        json!({"answer":"pay","pay":{"step":"spend_restricted","unrestricted":{},"restricted":[{"bucket":0,"amount":"1"}]}}),
+        json!({"answer":"pay","pay":{"step":"spend","units":[{"group":0,"amount":"1"}]}}),
     ] {
         let encoded = envelope(answer.clone()).to_string();
         decoder.decode(&encoded).unwrap();

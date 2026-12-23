@@ -65,12 +65,7 @@ fn validate_chosen_cost_frame(
         .spending
         .as_ref()
         .ok_or("snapshot lacks chosen-cost mana selection")?;
-    txn.validate_announced_allocation(
-        entry,
-        &txn.mana_due(entry, cast)?,
-        spending,
-        &cast.spending_restricted,
-    )?;
+    txn.validate_announced_allocation(entry, &txn.mana_due(entry, cast)?, spending)?;
     if (counter_source.is_some()
         && (!matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. })
             || txn.chosen_cost_request(counter_source)?.is_none()))

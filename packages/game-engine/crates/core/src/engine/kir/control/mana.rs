@@ -152,18 +152,21 @@ fn credit(
     let (node, block) = txn.node_at(task)?;
     let Node::Do(Verb::AddMana {
         spend_restriction,
-        kept_until_end_of_turn,
+        until,
         ..
     }) = node
     else {
         return Err("missing mana instruction".into());
     };
-    let (restriction, kept) = (spend_restriction.clone(), *kept_until_end_of_turn);
+    let (rule, until) = (spend_restriction.clone().map(Arc::new), *until);
     let root = txn.kernel_root()?;
-    let source = txn.entry(root.stack_id)?.source_id()?;
+    let entry = txn.entry(root.stack_id)?;
+    let source = entry.source_id()?;
+    let last = entry.source_facts.as_ref();
+    let units = mana_permanents::units_made(txn, source, last, rule, until, units)?;
     let cause = txn.instruction_cause(root, block)?;
     let actual = txn
-        .credit_mana_production(recipient, source, restriction, kept, cause, units, None)?
+        .credit_mana_production(recipient, source, cause, units, None)?
         .map(|row| row.actual);
     txn.kernel_results()?
         .push(InstructionOutcome::Effect { actual });

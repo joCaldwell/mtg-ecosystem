@@ -9,10 +9,7 @@ pub use model::*;
 mod shape;
 pub use shape::*;
 mod check;
-pub use check::{
-    Broken, Closing, Requirement, Unmet, subtract_restricted_mana, subtract_selected_mana,
-    validate_selected_mana_cost,
-};
+pub use check::{Broken, Closing, Requirement, Unmet, validate_selected_mana_cost};
 mod visible;
 pub use visible::*;
 mod effects;

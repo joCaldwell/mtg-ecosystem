@@ -54,34 +54,21 @@ impl RulesTxn {
         resolve_mana_ability(self, a, choice)
     }
 
-    /// CR 106.4, 106.6: credit actual units with their already bound rule
-    /// and retention (`kept`, CR 500.5) and retain the exact producer in
-    /// the committed occurrences.
+    /// CR 106.4, 106.6: credit `units` and retain the exact producer in the
+    /// committed occurrences.
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::engine) fn credit_mana_production(
         &mut self,
         player: PlayerId,
         source: ObjectId,
-        restriction: Option<ManaUnitRule>,
-        kept: bool,
         cause: BatchCause,
-        units: Vec<(Color, Quantity)>,
+        units: ManaUnits,
         activation: Option<(
             ManaAbilityIdentity<ObjectId, crate::EffectKey>,
             Option<&ManaActivationReceipt>,
         )>,
     ) -> Result<Option<OccurrenceResult>, String> {
-        credit_mana_production(
-            self,
-            player,
-            source,
-            restriction,
-            kept,
-            cause,
-            units,
-            activation,
-        )
+        credit_mana_production(self, player, source, cause, units, activation)
     }
 
     #[inline]
@@ -489,14 +476,40 @@ fn resolve_mana_ability(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// CR 106.3, 106.6: `units` as `source` makes them: marked by what it is
+/// now, or by `last`, what it last was, if it left.
+pub(in crate::engine) fn units_made(
+    txn: &RulesTxn,
+    source: ObjectId,
+    last: Option<&ObjectBefore>,
+    rule: Option<Arc<ManaUnitRule>>,
+    until: ManaUntil,
+    units: Vec<(Color, Quantity)>,
+) -> Result<ManaUnits, String> {
+    let from = if txn.current(source).is_ok() {
+        SourceMarks::of(&*txn.structural_characteristics(source)?)
+    } else {
+        (last_known::departed(txn, source).or(last)).map_or(SourceMarks::NONE, |facts| {
+            SourceMarks::of(&facts.characteristics)
+        })
+    };
+    let kind = |color| ManaKind {
+        rule: rule.clone(),
+        color,
+        from,
+        until,
+    };
+    Ok((units.into_iter())
+        .map(|(color, amount)| (kind(color), amount))
+        .collect())
+}
+
 fn credit_mana_production(
     txn: &mut RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    restriction: Option<ManaUnitRule>,
-    kept: bool,
     cause: BatchCause,
-    units: Vec<(Color, Quantity)>,
+    units: ManaUnits,
     activation: Option<(
         ManaAbilityIdentity<ObjectId, crate::EffectKey>,
         Option<&ManaActivationReceipt>,
@@ -523,23 +536,11 @@ fn credit_mana_production(
             paid.and_then(|receipt| receipt.own_tap.clone())
         },
     });
-    let mut amounts = BTreeMap::<Color, Quantity>::new();
-    for (color, amount) in units {
-        amounts.entry(color).or_default().add(&amount);
-    }
     let production = EventGroup::Occurrence {
         proposed: ProposedEvent::AddMana {
             player,
             source,
-            buckets: amounts
-                .into_iter()
-                .map(|(color, amount)| ManaBucket {
-                    color,
-                    amount,
-                    restriction: restriction.clone(),
-                    kept,
-                })
-                .collect(),
+            units,
             activation: evidence,
         },
     };
@@ -583,20 +584,28 @@ fn produce_mana_units(
         Some(EntrySelection::CreatureType { kind }) => Some(kind),
         _ => None,
     };
-    let restriction = a
+    let rule = a
         .ability
         .spend_restriction
         .clone()
         // CR 603.7e: the activated object is the delayed trigger's source.
         .map(|rule| {
-            rule.bind_creature_type(kind)
-                .bind_origin(triggers::mana_origin(a.source))
+            Arc::new(
+                rule.bind_creature_type(kind)
+                    .bind_origin(triggers::mana_origin(a.source)),
+            )
         });
+    let units = units_made(
+        txn,
+        source,
+        Some(&receipt.source),
+        rule,
+        ManaUntil::Step,
+        units,
+    )?;
     if let Some(occurrence) = txn.credit_mana_production(
         a.player,
         source,
-        restriction,
-        false,
         cause,
         units,
         Some((a.slot.identity(), Some(receipt))),
@@ -844,33 +853,16 @@ fn undo_mana_receipts(
     // CR 734.1: each legal mana ability may be reversed on its own unless
     // its mana was spent on a mana ability that stays. Newest first, the
     // mana each kept one spent stays owed, and an older producer of that
-    // colour stays to pay it.
+    // kind stays to pay it.
     let mut kept = Vec::new();
-    let mut owed = BTreeMap::<Color, Quantity>::new();
+    let mut owed = ManaUnits::new();
     for r in receipts.iter().rev() {
         let mut feeds_kept = false;
-        for bucket in r.credits.iter().flat_map(|c| &c.buckets) {
-            if let Some(due) = owed
-                .get_mut(&bucket.color)
-                .filter(|q| **q > Quantity::zero())
-            {
-                feeds_kept = true;
-                let paid = if bucket.amount < *due {
-                    bucket.amount.clone()
-                } else {
-                    due.clone()
-                };
-                due.subtract(&paid);
-            }
+        for unit in r.credits.iter().flat_map(|credit| &credit.units) {
+            feeds_kept |= !owed.take(&unit.kind, &unit.amount).is_zero();
         }
-        let keep = |owed: &mut BTreeMap<Color, Quantity>, kept: &mut Vec<_>| {
-            for (color, amount) in r
-                .spent
-                .iter()
-                .chain(r.spent_restricted.iter().map(|u| (&u.color, &u.amount)))
-            {
-                owed.entry(*color).or_default().add(amount);
-            }
+        let keep = |owed: &mut ManaUnits, kept: &mut Vec<_>| {
+            owed.add_all(&r.spent);
             kept.push(r.clone());
         };
         if r.kept || feeds_kept || !txn.is_live(player) {
@@ -962,40 +954,9 @@ fn apply_mana_reversal(
         let player = accounts
             .entry(credit.player)
             .or_insert_with(|| txn.state.rules.players[credit.player.0 as usize].clone());
-        for bucket in &credit.buckets {
-            if let Some(rule) = &bucket.restriction {
-                let spent = RestrictedMana {
-                    restriction: rule.clone(),
-                    color: bucket.color,
-                    amount: bucket.amount.clone(),
-                };
-                player.restricted_mana =
-                    mtg_view::subtract_restricted_mana(player.restricted_mana.clone(), &[spent])?;
-            } else {
-                let value = player
-                    .mana
-                    .get_mut(&bucket.color)
-                    .ok_or("missing produced mana")?;
-                // CR 106.4: a mana ability's credit is never kept, and
-                // unmarked units are spent first, so a credit whose units
-                // would reach below the kept mark was spent.
-                let mut floor = bucket.amount.clone();
-                floor.add(
-                    &player
-                        .kept_mana
-                        .get(&bucket.color)
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-                if bucket.kept || *value < floor {
-                    return Err("produced mana already spent".into());
-                }
-                value.subtract(&bucket.amount);
-                if *value == Quantity::zero() && credit.absent.contains(&bucket.color) {
-                    player.mana.remove(&bucket.color);
-                }
-            }
-        }
+        player.mana = (player.mana)
+            .without(&credit.units)
+            .ok_or("produced mana already spent")?;
     }
     let payer = accounts
         .entry(r.player)
@@ -1009,15 +970,7 @@ fn apply_mana_reversal(
             .or_default()
             .add(&paid.amount);
     }
-    for unit in &r.spent_restricted {
-        restricted_mana::credit(&mut payer.restricted_mana, unit);
-    }
-    for (color, amount) in &r.spent {
-        payer.mana.entry(*color).or_default().add(amount);
-    }
-    for (color, amount) in &r.spent_kept {
-        payer.kept_mana.entry(*color).or_default().add(amount);
-    }
+    payer.mana.add_all(&r.spent);
 
     // CR 400.7, 734.1: a reversal can untap only the paid incarnation.
     let mut members = Vec::new();
@@ -1076,8 +1029,6 @@ fn apply_mana_reversal(
         let current = &mut rules.players[player.0 as usize];
         current.counters = account.counters;
         current.mana = account.mana;
-        current.kept_mana = account.kept_mana;
-        current.restricted_mana = account.restricted_mana;
     }
     for member in members {
         rules

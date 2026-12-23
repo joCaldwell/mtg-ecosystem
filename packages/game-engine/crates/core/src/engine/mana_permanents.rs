@@ -10,6 +10,7 @@ mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 pub(in crate::engine) use options::{bound_spend_rule, damage_effect, rider_effect};
+pub(in crate::engine) use resolve::units_made;
 mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
@@ -55,8 +56,7 @@ pub enum ManaStage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManaOrder {
-    spending: BTreeMap<Color, Quantity>,
-    restricted: Vec<RestrictedMana>,
+    spending: ManaUnits,
     selected: Vec<ObjectId>,
     order: Option<Vec<u8>>,
 }
@@ -241,7 +241,7 @@ pub struct PaidCounterRemoval {
 testkit_fields! {
     /// A receipt describes only this activation's production, spending and source
     /// costs. Reverse in LIFO order so a Signet refunds its input before the land
-    /// receipt subtracts that mana. Existing zero entries keep their exact shape.
+    /// receipt subtracts that mana.
     #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -265,13 +265,8 @@ testkit_fields! {
         pub own_tap: Option<EventId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub own_tap_facts: Option<Box<ObjectBefore>>,
-        pub spent: BTreeMap<Color, Quantity>,
-        /// CR 106.4, 734.1: the units of `spent` that were kept until end
-        /// of turn, whose mark a reversal restores.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        pub spent_kept: BTreeMap<Color, Quantity>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub spent_restricted: Vec<RestrictedMana>,
+        #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+        pub spent: ManaUnits,
         pub sacrificed: bool,
         /// Per-seat aliases already issued for the sacrificed incarnation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,14 +325,13 @@ testkit_fields! {
     }
 }
 
-/// The credited buckets and pool shape immediately before this occurrence.
+/// The mana one occurrence added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaCredit {
     pub occurrence: OccurrenceId,
     pub player: PlayerId,
-    pub buckets: Vec<ManaBucket>,
-    pub absent: BTreeSet<Color>,
+    pub units: ManaUnits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child: Option<TriggerId>,
 }
@@ -438,25 +432,10 @@ impl ManaActivationReceipt {
             .actual
             .player
             .ok_or("mana production has no recipient")?;
-        let previous = row
-            .before
-            .players
-            .iter()
-            .find(|p| p.player == player)
-            .ok_or("missing prior mana pool")?;
-        let absent = production
-            .buckets
-            .iter()
-            .filter(|bucket| {
-                bucket.restriction.is_none() && !previous.mana.contains_key(&bucket.color)
-            })
-            .map(|bucket| bucket.color)
-            .collect();
         self.credits.push(ManaCredit {
             occurrence: row.id.clone(),
             player,
-            buckets: production.buckets.clone(),
-            absent,
+            units: production.units.clone(),
             child,
         });
         Ok(())
@@ -659,7 +638,7 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         _ => return false,
     };
     let pays_mana = ability.costs.mana().is_some();
-    let spent = !receipt.spent.is_empty() || !receipt.spent_restricted.is_empty();
+    let spent = !receipt.spent.is_empty();
     let mut balance = receipt.source.counter_balance(Some(&cost.kind));
     if paid.count < *cost.amount.minimum()
         || paid.count > balance
@@ -698,9 +677,9 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
                     ManaProduction::Combination { .. } | ManaProduction::Choose { .. }
                 ),
                 |credit| {
-                    let mut buckets = credit.buckets.iter().map(|b| b.color);
+                    let mut buckets = credit.units.iter().map(|unit| unit.kind.color);
                     let first = buckets.clone().next();
-                    !credit.buckets.is_empty()
+                    !credit.units.is_empty()
                         && buckets.all(|color| {
                             colors.colors().contains(&color)
                                 && (matches!(colors, CounterMana::EachOf(_))

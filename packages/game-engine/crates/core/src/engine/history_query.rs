@@ -365,7 +365,8 @@ pub struct HistoryCastFacts {
     pub step: TurnStep,
     pub active: PlayerId,
     pub mana_value: Quantity,
-    pub spent: BTreeMap<Color, Quantity>,
+    /// CR 601.2h: the mana that paid for it.
+    pub spent: ManaUnits,
     /// Options of the cast face ([`paid_options`]).
     pub paid_costs: Vec<ChosenOption>,
     /// The canonical announcement owned by a pending or resolving cast trigger.
@@ -675,17 +676,16 @@ impl RulesTxn {
     pub(super) fn record_cast_history(
         &mut self,
         entry: &StackInstance,
-        unrestricted: &BTreeMap<Color, Quantity>,
-        spent_units: &[RestrictedMana],
+        spent: &ManaUnits,
     ) -> Result<(), String> {
-        record_cast_history(self, entry, unrestricted, spent_units)
+        record_cast_history(self, entry, spent)
     }
 
     #[inline]
     fn history_cast_facts(
         &self,
         entry: &StackInstance,
-        spent: BTreeMap<Color, Quantity>,
+        spent: ManaUnits,
         completed: bool,
     ) -> Result<HistoryCastFacts, String> {
         history_cast_facts(self, entry, spent, completed)
@@ -1023,11 +1023,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
             (HistoryId::Cast(id), HistoryFact::Cast { cast }) => {
                 txn.validate_history_appearance(&cast.spell, record.turn)?;
                 if let Some(units) = cast.spend_triggers.last() {
-                    let mut spent_total = Quantity::zero();
-                    for value in cast.spent.values() {
-                        spent_total.add(value);
-                    }
-                    if Quantity::from_u64(u64::from(units.end)) > spent_total {
+                    if Quantity::from_u64(u64::from(units.end)) > cast.spent.total() {
                         return Err("snapshot mana trigger units exceed committed payment".into());
                     }
                 }
@@ -1039,7 +1035,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     && valid_player(cast.active)
                     && (cast.announcement_sha256.is_none() || txn.has_frozen_cast(*id))
                     && !cast.mana_value.is_negative()
-                    && cast.spent.values().all(|value| !value.is_negative())
+                    && cast.spent == cast.spent.remembered()
                     && {
                         let mut start = 0;
                         cast.spend_triggers.iter().all(|units| {
@@ -1473,17 +1469,15 @@ fn history_record(
 fn record_cast_history(
     txn: &mut RulesTxn,
     entry: &StackInstance,
-    unrestricted: &BTreeMap<Color, Quantity>,
-    spent_units: &[RestrictedMana],
+    spent: &ManaUnits,
 ) -> Result<(), String> {
-    let mut spent = unrestricted.clone();
     let mut spend_triggers = Vec::new();
     let mut end = 0u32;
-    for entry in spent_units {
-        spent.entry(entry.color).or_default().add(&entry.amount);
-        if let Some((ability, origin)) = entry.restriction.spend_trigger() {
+    for unit in spent {
+        let rule = unit.kind.rule.as_ref();
+        if let Some((ability, origin)) = rule.and_then(|rule| rule.spend_trigger()) {
             end = end
-                .checked_add(entry.amount.to_u32().ok_or("mana-spent unit count limit")?)
+                .checked_add(unit.amount.to_u32().ok_or("mana-spent unit count limit")?)
                 .ok_or("mana-spent unit count limit")?;
             let source = ObjectId {
                 card: CardId(origin.card),
@@ -1502,7 +1496,7 @@ fn record_cast_history(
             });
         }
     }
-    let mut cast = txn.history_cast_facts(entry, spent, true)?;
+    let mut cast = txn.history_cast_facts(entry, spent.remembered(), true)?;
     cast.spend_triggers = spend_triggers;
     let record = txn.history_record(
         HistoryId::Cast(entry.id),
@@ -1555,7 +1549,7 @@ fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Re
 fn history_cast_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
-    spent: BTreeMap<Color, Quantity>,
+    spent: ManaUnits,
     completed: bool,
 ) -> Result<HistoryCastFacts, String> {
     Ok(HistoryCastFacts {
@@ -1648,7 +1642,7 @@ fn read_history(
             let entry = context
                 .staged_cast
                 .ok_or("history requires an announced cast")?;
-            let cast = txn.history_cast_facts(entry, BTreeMap::new(), false)?;
+            let cast = txn.history_cast_facts(entry, ManaUnits::new(), false)?;
             staged = StoredRow::new(txn.history_record(
                 HistoryId::Cast(entry.id),
                 entry.controller,
@@ -1753,10 +1747,9 @@ fn read_history(
                     return Err("spent colours read a non-cast occurrence".into());
                 };
                 colors.extend(
-                    cast.spent
-                        .iter()
-                        .filter(|(color, paid)| **color != Color::C && **paid != Quantity::zero())
-                        .map(|(color, _)| *color),
+                    (cast.spent.iter())
+                        .map(|unit| unit.kind.color)
+                        .filter(|color| *color != Color::C),
                 );
             }
         }
@@ -2001,15 +1994,11 @@ impl HistoryRecord {
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
             (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
-                Ok(cast.spent.get(&color).cloned().unwrap_or_default())
+                Ok(cast.spent.sum(|kind| kind.color == color))
             }
-            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => Ok(cast
-                .spent
-                .values()
-                .fold(Quantity::zero(), |mut total, paid| {
-                    total.add(paid);
-                    total
-                })),
+            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => {
+                Ok(cast.spent.total())
+            }
             _ => Err("history occurrence has no selected numeric field".into()),
         }
     }

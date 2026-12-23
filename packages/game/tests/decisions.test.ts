@@ -169,7 +169,7 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeValues(dist, [['0', '3'], ['1', '2']]), { answer: 'distribute', amounts: ['3', '2'] });
 
   const cost = { generic: '9007199254740993', colored: ['U' as const] };
-  const pool = { unrestricted: { U: '2', C: '9007199254740994' } };
+  const pool = [{ key: 'U', color: 'U' as const, amount: '2' }, { key: 'C', color: 'C' as const, amount: '9007199254740994' }];
   const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', tap_payers: [], tapped: [], sources: [{ candidate: 1, options: [] }], equivalent: false } } };
   for (const [id, expected] of [['1', { step: 'activate', source: 1 }], ['finish', { step: 'finish', undo_on_failure: false }], ['finish-undo', { step: 'finish', undo_on_failure: true }]] as const) {
     assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: [id] }), { answer: 'pay', pay: expected });
@@ -180,12 +180,12 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: ['finish-undo'] }, declaration),
     { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } });
   const spend: Decision = { ...pay, shape: { shape: 'pay', cost, pool, step: { step: 'spend' } } };
-  assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
+  assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', units: [{ group: 0, amount: '1' }, { group: 1, amount: '9007199254740993' }] } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
-  // CR 106.6: a restricted bucket pays alongside unrestricted mana.
-  const unit = { key: 'u0', color: 'U' as const, amount: '1', label: 'Spend only to pay costs while an effect resolves', short_label: 'for costs while resolving' };
-  const restricted: Decision = { ...pay, shape: { shape: 'pay', cost: { generic: '1', colored: ['U'] }, pool: { unrestricted: { C: '1' }, restricted: [unit] }, step: { step: 'spend' } } };
-  assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [{ bucket: 0, amount: '1' }] } });
+  // CR 106.6: mana with a rule pays alongside mana without one.
+  const unit = { key: 'U#0', color: 'U' as const, amount: '1', rule: { key: '0', label: 'Spend only to pay costs while an effect resolves', short_label: 'for costs while resolving' } };
+  const restricted: Decision = { ...pay, shape: { shape: 'pay', cost: { generic: '1', colored: ['U'] }, pool: [{ key: 'C', color: 'C', amount: '1' }, unit], step: { step: 'spend' } } };
+  assert.deepEqual(completeValues(restricted, [['C', '1'], ['U#0', '1']]), { answer: 'pay', pay: { step: 'spend', units: [{ group: 0, amount: '1' }, { group: 1, amount: '1' }] } });
 });
 
 test('colours, basic land types and seats read by name', () => {

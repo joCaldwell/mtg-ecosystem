@@ -410,7 +410,7 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         let Shape::Pay { pool, .. } = &g.req().shape else {
             panic!()
         };
-        assert_eq!(pool.restricted.len(), usize::from(ok));
+        assert_eq!(pool.has_rules(), ok);
         exec(&mut g, "finish_undo");
         g.req();
         if ok {

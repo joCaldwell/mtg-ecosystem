@@ -569,7 +569,7 @@ fn floating(observation: &Observation) -> bool {
     view.players
         .iter()
         .find(|player| player.player == view.viewer)
-        .is_some_and(|player| !player.emptying_mana.is_empty())
+        .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
 }
 
 /// The pass of a one-choice priority pick.

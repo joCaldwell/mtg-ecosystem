@@ -983,9 +983,8 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
     Ok(pred)
 }
 
-/// One printed production, its unit rule and whether it is kept until end
-/// of turn.
-pub(super) type ManaOutput = (ManaProduction, Option<ManaUnitRule>, bool);
+/// One printed production, its unit rule and how long its mana lasts.
+pub(super) type ManaOutput = (ManaProduction, Option<ManaUnitRule>, ManaUntil);
 
 /// CR 106.4, 106.6, 608.2h: lower one printed production, its unit rule and
 /// its retention (CR 500.5, 514.2: "Until end of turn, you don't lose this
@@ -1054,9 +1053,9 @@ fn mana_output(
         ],
     )?;
     use ast::EffectAddManaKeptUntilDuration as Kept;
-    let kept = match added.kept_until.as_deref().map(|kept| kept.duration) {
-        None => false,
-        Some(Kept::EndOfTurn) => true,
+    let until = match added.kept_until.as_deref().map(|kept| kept.duration) {
+        None => ManaUntil::Step,
+        Some(Kept::EndOfTurn) => ManaUntil::Turn,
         // "Until end of combat, you don't lose this mana as steps end."
         Some(Kept::EndOfCombat) => {
             return Err(unsupported(
@@ -1071,7 +1070,7 @@ fn mana_output(
         added.riders.as_deref(),
         trigger,
     )?;
-    Ok((production, rule, kept))
+    Ok((production, rule, until))
 }
 
 pub(crate) fn lower_mana_ability(
@@ -1200,7 +1199,7 @@ pub(crate) fn lower_mana_ability(
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
     let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
-    let (production, spend_restriction, kept) = if let Some(output) = ordinary_output {
+    let (production, spend_restriction, until) = if let Some(output) = ordinary_output {
         output
     } else if let Some(removal) = costs.chosen_counter_removal() {
         // CR 601.2b, 601.2g-h, 602.2b: the removal is announced, then paid
@@ -1233,7 +1232,7 @@ pub(crate) fn lower_mana_ability(
     };
     // CR 106.4: a mana ability carries no retention; only a resolving
     // instruction's `Verb::AddMana` keeps its mana until end of turn.
-    if kept {
+    if !until.is_step() {
         return Err(unsupported("mana", "mana-ability:kept-until"));
     }
     let ability = ManaAbility {

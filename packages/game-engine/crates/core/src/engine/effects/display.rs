@@ -10,11 +10,11 @@ use mtg_contracts::kir::{
     ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb,
     ZoneExpr,
 };
-use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
+use mtg_contracts::{ManaSpendEffect, ManaSpendPermit};
 use mtg_view::{
     EffectMark, EffectMarkIcon, EffectMarkTone, VisibleEffect, VisibleEffectKind,
-    VisibleEffectSource, VisiblePlayerRule, VisibleRestrictedMana, VisibleTarget, VisibleUnmet,
-    beginning_step_label, counter_kind_label, keyword_wire,
+    VisibleEffectSource, VisibleMana, VisibleManaRule, VisiblePlayerRule, VisibleTarget,
+    VisibleUnmet, beginning_step_label, counter_kind_label, keyword_wire,
 };
 use std::collections::BTreeSet;
 
@@ -501,14 +501,48 @@ pub(in crate::engine) fn protection_text(qualities: &[Pred]) -> String {
     }
 }
 
-/// Format a single `RestrictedMana` bucket for wire display (`VisiblePlayer` and `ManaPool`).
-pub(in crate::engine) fn format_restricted_mana(
-    unit: &RestrictedMana,
+/// The [`VisibleMana::key`] of mana of this kind: its color, then whatever
+/// sets it apart.
+pub(in crate::engine) fn mana_key(kind: &ManaKind) -> String {
+    let mut key = VisibleMana::plain_key(kind.color);
+    for mark in kind.from.iter() {
+        key.push_str(&format!(".{mark:?}"));
+    }
+    if !kind.until.is_step() {
+        key.push_str(&format!("~{:?}", kind.until));
+    }
+    if let Some(rule) = &kind.rule {
+        key.push('#');
+        key.push_str(&rule_key(rule));
+    }
+    key
+}
+
+fn rule_key(rule: &ManaUnitRule) -> String {
+    mtg_contracts::digest(rule).unwrap_or_default()
+}
+
+/// One entry of `owner`'s pool as `viewer` sees it.
+pub(in crate::engine) fn format_mana(
+    unit: &ManaUnit,
     viewer: PlayerId,
     owner: PlayerId,
-) -> VisibleRestrictedMana {
-    let key = mtg_contracts::digest(&unit.key()).unwrap_or_default();
-    let permits = &unit.restriction.permit;
+) -> VisibleMana {
+    let kind = &unit.kind;
+    VisibleMana {
+        key: mana_key(kind),
+        color: kind.color,
+        amount: unit.amount.clone(),
+        marks: kind.from.iter().collect(),
+        rule: (kind.rule.as_deref()).map(|rule| format_mana_rule(rule, viewer, owner)),
+        until: kind.until,
+        emptying: false,
+    }
+}
+
+/// What a rule on mana says, for a chip of the pool and for a spend control.
+fn format_mana_rule(rule: &ManaUnitRule, viewer: PlayerId, owner: PlayerId) -> VisibleManaRule {
+    let permits = &rule.permit;
     let is_open = |p: &ManaSpendPermit| match p {
         ManaSpendPermit::Spell { filter } => filter.0.is_empty(),
         ManaSpendPermit::Activation {
@@ -550,7 +584,7 @@ pub(in crate::engine) fn format_restricted_mana(
             .collect();
         clauses.push(format!("Spend only to {}", uses.join(" or ")));
     }
-    if let Some(spent) = &unit.restriction.on_spend {
+    if let Some(spent) = &rule.on_spend {
         match spent {
             ManaSpendEffect::CannotBeCountered { .. } => {
                 clauses.push("that spell can't be countered".into());
@@ -583,10 +617,8 @@ pub(in crate::engine) fn format_restricted_mana(
     }
     let short_label = format!("for {}", short_uses.join(" or "));
 
-    VisibleRestrictedMana {
-        key,
-        color: unit.color,
-        amount: unit.amount.clone(),
+    VisibleManaRule {
+        key: rule_key(rule),
         label,
         short_label,
     }

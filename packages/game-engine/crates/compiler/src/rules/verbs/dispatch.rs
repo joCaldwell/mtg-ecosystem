@@ -248,7 +248,7 @@ fn lower_resolving_mana(
     };
     let own = player.is_you();
     let subject = (!own).then_some(&player);
-    let (production, spend_restriction, kept_until_end_of_turn) =
+    let (production, spend_restriction, until) =
         super::super::activations::lower_resolving_mana_output(s, e, cx.context, own, |amount| {
             match &e.for_each {
                 Some(filter) => pilot_each_filter(cx, filter, amount, subject),
@@ -259,7 +259,7 @@ fn lower_resolving_mana(
         player,
         production,
         spend_restriction,
-        kept_until_end_of_turn,
+        until,
     }))
 }
 
@@ -330,20 +330,19 @@ fn lower_add_mana(
             _ => referent::player(cx, &e.who)?.ok_or_else(|| operand("player", "unresolved"))?,
         }
     };
-    let (production, spend_restriction, kept_until_end_of_turn) =
-        super::super::activations::lower_mana_output(
-            s,
-            e,
-            cx.context,
-            None,
-            bound_production,
-            None,
-        )?;
+    let (production, spend_restriction, until) = super::super::activations::lower_mana_output(
+        s,
+        e,
+        cx.context,
+        None,
+        bound_production,
+        None,
+    )?;
     Ok(cx.act(Verb::AddMana {
         player,
         production,
         spend_restriction,
-        kept_until_end_of_turn,
+        until,
     }))
 }
 

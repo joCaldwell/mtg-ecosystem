@@ -165,13 +165,11 @@ fn stack_activation_payment(
         .spending
         .clone()
         .ok_or("missing explicit activation mana allocation")?;
-    let restricted = cast.spending_restricted.clone();
-    txn.validate_announced_allocation(stack, &cost, &spending, &restricted)?;
+    txn.validate_announced_allocation(stack, &cost, &spending)?;
     let mana = (cost != zero_mana_cost()).then_some(ProposedEvent::PayManaSelected {
         player,
         cost,
         spending,
-        restricted,
     });
     // CR 701.67a: what taps for the waterbend cost pays with the mana.
     let mut fixed: Vec<_> = mana.into_iter().collect();

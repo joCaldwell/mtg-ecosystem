@@ -1,7 +1,6 @@
 //! Mana-spent conditions (CR 601.2h) and mana-ability delayed triggers (CR 106.6, 603.7a/e).
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
-use std::collections::BTreeMap;
 
 const PATH_OF_ANCESTRY: &str = record!("b473e293-59e3-4e04-acf2-622604aeb25f");
 const SCALED_NURTURER: &str = record!("13b96709-0e88-476b-9485-956e682bb818");
@@ -12,41 +11,6 @@ const OPAL_PALACE: &str = record!("aa6723a2-75da-49f5-a1ba-cbfa82c55301");
 const GOGGLES: &str = record!("f76bcbfe-483f-4e63-8425-76feca1abf3e");
 const ETCHED_ORACLE: &str = record!("7ecfa47e-1165-46a6-884c-290b1c14d020");
 const GILANRA: &str = record!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0");
-
-fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>) {
-    let d = g.req();
-    g.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    let d = g.req();
-    let Shape::Pay { pool, .. } = d.shape.clone() else {
-        panic!("{d:?}")
-    };
-    let restricted = pool
-        .restricted
-        .iter()
-        .enumerate()
-        .map(|(i, u)| RestrictedSpend {
-            bucket: i as u32,
-            amount: u.amount.clone(),
-        })
-        .collect();
-    g.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::SpendRestricted {
-                unrestricted,
-                restricted,
-            },
-        },
-    );
-    g.req();
-}
 
 fn triggers_from(g: &Game, src: ObjectId) -> usize {
     let r = &g.state.rules;
@@ -140,16 +104,12 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
         );
         let path = g.obj(1);
         exec(&mut g, "mana 1; req; restore");
-        let mut un = BTreeMap::new();
         if forest {
             exec(&mut g, "mana 2; req");
-            un.insert(Color::G, 1.into());
         }
         exec(&mut g, "cast 3");
-        spend_restricted(&mut g, un);
-        assert!(
-            g.state.rules.players[0].restricted_mana.is_empty() && triggers_from(&g, path) == want
-        );
+        g.finish_with_ruled_mana();
+        assert!(g.state.rules.players[0].mana.is_empty() && triggers_from(&g, path) == want);
         assert_eq!(settle_scries(&mut g), vec![1; want]);
     }
 
@@ -165,7 +125,7 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
     exec(&mut g, "mana 0; req; pass");
     crate::token_controllers::aggression(&mut g, 3, nurt, &[4, 5, 6, 7, 8]);
     exec(&mut g, "settle; chk ctrl 0=1; mana 2; req; cast 1");
-    spend_restricted(&mut g, BTreeMap::from([(Color::R, 1.into())]));
+    g.finish_with_ruled_mana();
     assert_eq!(triggers_from(&g, nurt), 1);
     exec(&mut g, "settle; chk life 0=42");
 
@@ -177,7 +137,7 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
         &mut g,
         "mana 1; pick 1; pay 2; mana 3; mana 4; mana 5; mana 6; cast 0",
     );
-    spend_restricted(&mut g, BTreeMap::from([(Color::G, 4.into())]));
+    g.finish_with_ruled_mana();
     g.checked_recoverable();
     exec(&mut g, "settle");
     check(&g, "ctr 0:+1=1; ctr 0:loyalty=3");
@@ -187,7 +147,7 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
         "0B Pyromancer's Goggles; 0H Lightning Bolt; 1H Counterspell; 1B Island*2",
     );
     exec(&mut g, "mana 0; req; cast 1; t p1");
-    spend_restricted(&mut g, BTreeMap::new());
+    g.finish_with_ruled_mana();
     exec(
         &mut g,
         "chk stack=2; chk reads 1=stack:1; restore; pass; cast 2; t s0; pay 3,4; pass 4; req; chk zone 1=G0; chk stack=1; chk reads 1=stack:!; restore; pass 4; t p2; settle",

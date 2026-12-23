@@ -226,8 +226,6 @@ impl SampleBuildWork {
             p.counters = row.counters.clone();
             p.steps = history.steps;
             p.mana = history.mana.clone();
-            p.kept_mana = history.kept_mana.clone();
-            p.restricted_mana = history.restricted_mana.clone();
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.

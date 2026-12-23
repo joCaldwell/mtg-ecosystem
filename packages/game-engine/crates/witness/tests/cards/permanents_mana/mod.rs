@@ -1,5 +1,4 @@
 use mtg_core::testkit::*;
-use std::collections::BTreeMap;
 mod granted_mana_tests;
 mod mana_base_tests;
 

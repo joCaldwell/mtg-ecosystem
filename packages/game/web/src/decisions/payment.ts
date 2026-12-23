@@ -1,4 +1,5 @@
 import type { Answer, AutopilotRequest, AutopilotResult, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+import { livePool } from '../presentation/live-mana.ts';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** Reserve mana the player picked for one part of the payment. */
 export type ReservePick = NonNullable<NonNullable<AutopilotRequest['pay']>['reserve']>[number];
@@ -20,12 +21,10 @@ export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceRespon
 
 type View = Observation['view'];
 export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
-/** A pool as any generated wire type states it: exact amounts per color,
- * and restricted units in core's canonical order. */
-interface ManaPool {
-  readonly unrestricted: { readonly [color: string]: string | undefined };
-  readonly restricted?: readonly { readonly amount: string; readonly color: string }[];
-}
+/** Mana as core lists it, in a player's pool or in what a payment may spend. */
+type ManaPool = View['players'][number]['mana'];
+/** A `ReservePick` by its mana's key: its place in the pool can change between two decisions of one payment. */
+export type HeldMana = Omit<ReservePick, 'group'> & { readonly key: string };
 type Produce = Extract<PayShape['step'], { step: 'produce' }>;
 type ManaOption = Produce['sources'][number]['options'][number];
 type ManaCost = PayShape['cost'];
@@ -83,22 +82,26 @@ export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
     ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
     ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
 }
-/** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Restricted
- * mana never pays a source's own cost by hand. */
-export function reservePicks(rows: readonly PaidRow[], made?: string): ReservePick[] {
-  return rows.flatMap(({ color, amount, from, pays }): ReservePick[] => {
-    if (!color || (made ? from.from !== 'step' || from.source !== made : from.from !== 'pool')) return [];
-    const bucket = from.from === 'pool' ? from.bucket : null;
-    return typeof pays === 'object' && 'source' in pays ? bucket == null ? [{ color, amount, pays: { use: 'source', source: pays.source } }] : []
-      : [{ color, amount, ...(bucket != null && { bucket }), pays: { use: 'part', part: pays } }];
+/** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Mana
+ * with a rule never pays a source's own cost by hand. */
+export function heldMana(rows: readonly PaidRow[], pool: ManaPool, made?: Production): HeldMana[] {
+  return rows.flatMap(({ color, amount, from, pays }): HeldMana[] => {
+    const key = made ? from.from === 'step' && from.source === made.plan.source && color ? made.ability.kinds?.[color] ?? color : null
+      : from.from === 'pool' ? pool[from.group]?.key : null;
+    if (!key) return [];
+    return pays === 'generic' || 'color' in pays ? [{ key, amount, pays: { use: 'part', part: pays } }]
+      : pool.find(mana => mana.key === key)?.rule ? [] : [{ key, amount, pays: { use: 'source', source: pays.source } }];
   });
 }
-/** Picks of one kind of mana for one use, added up. */
-export function mergeReserve(picks: readonly ReservePick[]): ReservePick[] {
+/** Core's own picks from `pool`, held by key. */
+export const heldPicks = (picks: readonly ReservePick[], pool: ManaPool): HeldMana[] =>
+  picks.flatMap(({ group, ...pick }) => pool[group] ? [{ ...pick, key: pool[group].key }] : []);
+/** Picks as core takes them: each kind of mana for one use once, by its place in `pool`. */
+export function reservePicks(picks: readonly HeldMana[], pool: ManaPool): ReservePick[] {
   const merged = new Map<string, ReservePick>();
-  for (const pick of picks) {
-    const key = JSON.stringify([pick.color, pick.bucket ?? null, pick.pays]), same = merged.get(key);
-    merged.set(key, same ? { ...pick, amount: String(BigInt(same.amount) + BigInt(pick.amount)) } : pick);
+  for (const { key, amount, pays } of picks) {
+    const group = pool.findIndex(mana => mana.key === key), use = JSON.stringify([group, pays]), same = merged.get(use);
+    if (group >= 0) merged.set(use, { group, pays, amount: String(BigInt(same?.amount ?? 0) + BigInt(amount)) });
   }
   return [...merged.values()];
 }
@@ -152,13 +155,10 @@ export function optionCostText(option: ManaOption): string {
   const mana = option.cost && (option.cost.generic !== '0' || option.cost.colored.length || !hybrid) ? costText(option.cost) : '';
   return mana + hybrid;
 }
-/** "3 G, 1 U"; restricted mana says so. */
+/** "3 G, 1 U"; mana with a rule says so. */
 export function poolText(pool: ManaPool): string {
-  const parts = [
-    ...Object.entries(pool.unrestricted).filter(([, amount]) => amount && amount !== '0').map(([color, amount]) => `${amount} ${color}`),
-    ...(pool.restricted ?? []).map((unit) => `${unit.amount} ${unit.color} (restricted)`),
-  ];
-  return parts.length ? parts.join(', ') : 'empty';
+  const { mana, restricted = [] } = livePool({ mana: pool });
+  return [...Object.entries(mana).map(([color, amount]) => `${amount} ${color}`), ...restricted.map(({ amount, color }) => `${amount} ${color} (restricted)`)].join(', ') || 'empty';
 }
 
 /** The outcome of one advice read, for the decision and staged plan it
@@ -181,7 +181,7 @@ export interface AdviceRequest {
   readonly reserve?: readonly ReservePick[] | undefined;
 }
 export const stagedKey = (staged: readonly PlannedMana[], reserve?: readonly ReservePick[]) =>
-  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]), reserve?.map(p => [p.color, p.bucket ?? null, p.pays, p.amount]) ?? null]);
+  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]), reserve?.map(p => [p.group, p.pays, p.amount]) ?? null]);
 /** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
  * its count of those sources falls short, because it leaves out mana that a
  * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the

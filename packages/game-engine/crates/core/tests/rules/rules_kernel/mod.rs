@@ -41,10 +41,26 @@ fn mcost(generic: i64, colored: &[Color]) -> ManaCost {
         colored: colored.to_vec(),
     }
 }
-fn spend_pay(unrestricted: BTreeMap<Color, Quantity>) -> Answer {
+/// Spends these amounts of the plain mana in the decision's pool; a color it
+/// doesn't hold names no entry.
+fn spend_pay(d: &Decision<Rules>, colors: BTreeMap<Color, Quantity>) -> Answer {
+    let Shape::Pay { pool, .. } = &d.shape else {
+        panic!("no payment: {d:?}")
+    };
+    let entry = |color| pool.0.iter().position(|mana| mana.color == color);
+    let units = (colors.into_iter())
+        .map(|(color, amount)| GroupSpend {
+            group: entry(color).unwrap_or(pool.0.len()) as u32,
+            amount,
+        })
+        .collect();
     Answer::Pay {
-        pay: PayAnswer::Spend { unrestricted },
+        pay: PayAnswer::Spend { units },
     }
+}
+fn colors(amounts: &[(Color, i64)]) -> ManaUnits {
+    let amounts = amounts.iter().map(|(color, n)| (*color, q(*n)));
+    amounts.collect::<BTreeMap<_, _>>().into()
 }
 fn leaf(proposed: ProposedEvent) -> EventGroup {
     EventGroup::Occurrence { proposed }

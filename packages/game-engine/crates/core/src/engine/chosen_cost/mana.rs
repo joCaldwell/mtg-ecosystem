@@ -106,7 +106,7 @@ fn search_chosen_funding(
     let Some(can_spend) = eligible.len().checked_sub(cost.least_count()) else {
         return Ok(FundingVerdict::Shortfall);
     };
-    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, use_on)?.available());
+    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, &use_on).available());
     if initial.paid() {
         return Ok(FundingVerdict::Funded);
     }
@@ -117,10 +117,7 @@ fn search_chosen_funding(
     // color already floating, even if restricted, and every option from an
     // independent producer. These units need not be simultaneously usable.
     let account = &txn.state.rules.players[usize::from(player.0)];
-    let mut upper_pool = account.mana.clone();
-    for unit in &account.restricted_mana {
-        upper_pool.entry(unit.color).or_default().add(&unit.amount);
-    }
+    let mut upper_pool = account.mana.by_color();
 
     let mut priced = Vec::new();
     let mut plans = BTreeMap::from([(initial, 0usize)]);

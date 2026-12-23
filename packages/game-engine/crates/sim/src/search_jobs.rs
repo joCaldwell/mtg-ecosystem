@@ -7,7 +7,7 @@ use super::{
 use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{
     Advance, Answer, Budget, Observation, PayAnswer, PlayerId, PlayerStatus, QueryResult,
-    QueryValue, Reason, RootHandleMap, SampleBuildOutcome, SampledGame, SearchCapture,
+    QueryValue, Reason, RootHandleMap, SampleBuildOutcome, SampledGame, SearchCapture, Shape,
     WorldProposal,
 };
 use serde::{Deserialize, Serialize};
@@ -592,11 +592,15 @@ impl PlanSteps {
                     },
                 },
             },
-            Reason::SpendMana { .. } => Answer::Pay {
-                pay: PayAnswer::Spend {
-                    unrestricted: self.spending.clone(),
-                },
-            },
+            Reason::SpendMana { .. } => {
+                let Shape::Pay { pool, .. } = &request.shape else {
+                    return Err("root payment offers no pool".into());
+                };
+                Answer::Pay {
+                    pay: (pool.spend_colors(&self.spending))
+                        .ok_or("planned mana is not in the pool")?,
+                }
+            }
             _ => return Err("unexpected root announcement continuation".into()),
         }))
     }

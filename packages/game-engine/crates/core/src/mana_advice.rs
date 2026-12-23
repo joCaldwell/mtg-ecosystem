@@ -1727,9 +1727,22 @@ fn lands_could_produce(
     colors.into_iter().collect()
 }
 
+/// The mana of `pool` that any payment may spend, and the rest, by color.
+fn split_pool(pool: &[mtg_view::VisibleMana]) -> [BTreeMap<Color, Quantity>; 2] {
+    let mut split = [BTreeMap::new(), BTreeMap::new()];
+    for mana in pool {
+        split[usize::from(mana.rule.is_some())]
+            .entry(mana.color)
+            .or_insert_with(Quantity::zero)
+            .add(&mana.amount);
+    }
+    split
+}
+
 fn spendable_pool(view: &PermittedView) -> Option<BTreeMap<Color, Quantity>> {
     let player = view.players.iter().find(|p| p.player == view.viewer)?;
-    Some(player.mana.clone())
+    let [pool, _] = split_pool(&player.mana);
+    Some(pool)
 }
 
 pub fn plan_for(
@@ -1746,7 +1759,7 @@ pub fn plan_for_payment(
     view: &PermittedView,
     cost: &ManaCost,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_view::VisibleRestrictedMana],
+    eligible: &[mtg_view::VisibleMana],
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     plan_with_reservations(catalog, view, cost, exclude, eligible, &[])
 }
@@ -1756,7 +1769,7 @@ pub fn plan_with_reservations(
     view: &PermittedView,
     cost: &ManaCost,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_view::VisibleRestrictedMana],
+    eligible: &[mtg_view::VisibleMana],
     reserved: &[&ObjectHandle],
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     plan_quotes(
@@ -1785,7 +1798,7 @@ pub fn plan_quotes(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_view::VisibleRestrictedMana],
+    eligible: &[mtg_view::VisibleMana],
     quotes: &[FundingQuote<'_>],
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
@@ -1914,7 +1927,7 @@ fn plan_quote(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_view::VisibleRestrictedMana],
+    eligible: &[mtg_view::VisibleMana],
     quote: &FundingQuote<'_>,
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {

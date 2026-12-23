@@ -20,13 +20,7 @@ pub fn equivalent_payments(
     sources: &[ManaSource],
     alternatives: bool,
 ) -> bool {
-    if alternatives
-        || !pool.restricted.is_empty()
-        || pool
-            .unrestricted
-            .values()
-            .any(|n| *n > mtg_contracts::Quantity::zero())
-    {
+    if alternatives || !pool.0.is_empty() {
         return false;
     }
     let mut classes = BTreeMap::<BTreeSet<Color>, usize>::new();

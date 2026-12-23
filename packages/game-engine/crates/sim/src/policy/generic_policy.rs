@@ -1624,9 +1624,8 @@ impl Strategy<'_> {
                 .iter()
                 .find(|r| r.player == v.viewer)
                 .map(|r| {
-                    r.mana
-                        .values()
-                        .map(|n| n.to_string().parse::<usize>().unwrap_or(0))
+                    (r.mana.iter().filter(|mana| mana.rule.is_none()))
+                        .map(|mana| mana.amount.to_usize().unwrap_or(0))
                         .sum::<usize>()
                 })
                 .unwrap_or(0)

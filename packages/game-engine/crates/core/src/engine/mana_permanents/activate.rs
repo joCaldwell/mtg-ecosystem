@@ -801,7 +801,7 @@ fn start_mana_ability(
         ManaStage::TapObject | ManaStage::CounterCount
     ) && activation.payment_cost()?.is_none()
     {
-        pay_mana_ability(txn, activation, BTreeMap::new(), vec![], vec![])
+        pay_mana_ability(txn, activation, ManaUnits::new(), vec![])
     } else {
         txn.rules_mut().frame = Frame::ManaAbility {
             activation: Box::new(activation),
@@ -929,7 +929,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                     activation: Box::new(a),
                 };
             } else {
-                pay_mana_ability(txn, a, BTreeMap::new(), vec![], vec![])?;
+                pay_mana_ability(txn, a, ManaUnits::new(), vec![])?;
             }
         }
         Answer::Pick { .. } if a.stage == ManaStage::Hybrid => {
@@ -995,17 +995,13 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             }
         }
         Answer::Pay { pay } if a.stage == ManaStage::Spend => {
-            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            let restricted = txn.resolve_restricted_spend(
-                a.player,
-                txn.activation_mana_use(a.source, None)?,
-                restricted,
-            )?;
-            pay_mana_ability(txn, a, unrestricted.clone(), restricted, vec![])?;
+            let use_on = txn.activation_mana_use(a.source, None)?;
+            let spending = txn.selected_mana(a.player, &use_on, pay)?;
+            pay_mana_ability(txn, a, spending, vec![])?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::TapObject => {
             let selected = txn.mana_cost_picks(&a, &input)?;
-            pay_mana_ability(txn, a, BTreeMap::new(), vec![], selected)?;
+            pay_mana_ability(txn, a, ManaUnits::new(), selected)?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::Color => {
             txn.resolve_mana_ability(a, Some(input.one()?))?
@@ -1030,13 +1026,11 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
 fn pay_mana_ability(
     txn: &mut RulesTxn,
     mut a: ManaActivation,
-    spending: BTreeMap<Color, Quantity>,
-    restricted: Vec<RestrictedMana>,
+    spending: ManaUnits,
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
     let selection = ManaOrder {
         spending,
-        restricted,
         selected,
         order: None,
     };
@@ -1097,17 +1091,15 @@ fn bound_mana_payment(
         txn.validate_spending(
             a.player,
             &cost,
-            txn.activation_mana_use(a.source, None)?,
+            &txn.activation_mana_use(a.source, None)?,
             &selection.spending,
-            &selection.restricted,
         )?;
         mana = Some(ProposedEvent::PayManaSelected {
             player: a.player,
             cost,
             spending: selection.spending.clone(),
-            restricted: selection.restricted.clone(),
         });
-    } else if !selection.spending.is_empty() || !selection.restricted.is_empty() {
+    } else if !selection.spending.is_empty() {
         return Err("unexpected mana allocation".into());
     }
     let payment = BoundPayment::new(
@@ -1194,8 +1186,6 @@ fn settle_mana_ability(
         own_tap: None,
         own_tap_facts: None,
         spent: selection.spending,
-        spent_kept: BTreeMap::new(),
-        spent_restricted: selection.restricted,
         sacrificed,
         sacrifice_handles,
         chosen_sacrifice: None,
@@ -1217,20 +1207,7 @@ fn settle_mana_ability(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
-    let kept_before = rules_txn.state.rules.players[a.player.0 as usize]
-        .kept_mana
-        .clone();
     let (occurrences, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
-    // CR 106.4, 734.1: the kept units the payment spent, which only the
-    // spending can lower, for an exact reversal.
-    let kept_after = &rules_txn.state.rules.players[a.player.0 as usize].kept_mana;
-    for (color, before) in kept_before {
-        let mut spent = before;
-        spent.subtract(&kept_after.get(&color).cloned().unwrap_or_default());
-        if spent > Quantity::zero() {
-            receipt.spent_kept.insert(color, spent);
-        }
-    }
     if let Some(amount) = a.ability.costs.energy() {
         // CR 107.14. Retain the exact debit, separate from the source tap.
         let mut debits = journal.actuals.iter().filter_map(|actual| {

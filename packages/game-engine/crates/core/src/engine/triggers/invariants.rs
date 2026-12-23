@@ -1466,11 +1466,7 @@ fn validate_trigger_branch(
                             && mana_producer_holds(txn, source, pred, frozen(facts), players,
                                 &identity(facts.object)))
                 })
-                && !production.buckets.is_empty()
-                && production
-                    .buckets
-                    .iter()
-                    .all(|bucket| bucket.amount > Quantity::zero())
+                && !production.units.is_empty()
         }
         TriggerEventWitness::Tapped {
             object,

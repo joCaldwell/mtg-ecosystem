@@ -315,19 +315,19 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     whole.holding.retain(|object| object.controller == player);
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
-    for (&color, amount) in &account.mana {
-        let n = amount.to_usize()?;
-        pool.add(Bound::any_of(&[color], n))?;
-    }
-    let mut optimistic = pool;
+    let mut optimistic = Bound::default();
     let mut rules = vec![];
     let mut restricted_pool = vec![];
-    for unit_in_pool in &account.restricted_mana {
-        let n = unit_in_pool.amount.to_usize()?;
-        let output = Bound::any_of(&[unit_in_pool.color], n);
+    for unit in &account.mana {
+        let output = Bound::any_of(&[unit.kind.color], unit.amount.to_usize()?);
         optimistic.add(output)?;
-        let rule = rule_index(&mut rules, unit_in_pool.restriction.clone());
-        restricted_pool.push((rule, output));
+        match &unit.kind.rule {
+            None => pool.add(output)?,
+            Some(rule) => {
+                let rule = rule_index(&mut rules, ManaUnitRule::clone(rule));
+                restricted_pool.push((rule, output));
+            }
+        }
     }
     let mut groups = vec![];
     for (id, abilities) in sources {

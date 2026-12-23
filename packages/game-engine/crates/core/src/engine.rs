@@ -240,8 +240,8 @@ pub mod replacement;
 #[cfg(feature = "testkit")]
 pub use replacement::{OrderAnswer, OrderRequest, PendingOrder, QuantityApplication};
 pub mod control;
+mod mana_units;
 pub mod multiplayer;
-pub mod restricted_mana;
 pub use multiplayer::*;
 #[cfg(feature = "testkit")]
 pub use publish::permitted_history;

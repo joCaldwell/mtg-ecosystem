@@ -144,12 +144,20 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_payment_pool(
+    pub(super) fn mana_payment_pool(&self, player: PlayerId, use_on: &ManaUse) -> ManaPool {
+        mana_payment_pool(self, player, use_on)
+    }
+
+    /// CR 601.2h: the mana the pool holds for what `pay` picked from
+    /// [`Self::mana_payment_pool`].
+    #[inline]
+    pub(super) fn selected_mana(
         &self,
         player: PlayerId,
-        use_on: ManaUse,
-    ) -> Result<ManaPool, String> {
-        mana_payment_pool(self, player, use_on)
+        use_on: &ManaUse,
+        pay: &PayAnswer,
+    ) -> Result<ManaUnits, String> {
+        selected_mana(self, player, use_on, pay)
     }
 
     #[inline]
@@ -191,10 +199,9 @@ impl RulesTxn {
         &self,
         stack: &StackInstance,
         cost: &ManaCost,
-        spending: &BTreeMap<Color, Quantity>,
-        restricted: &[RestrictedMana],
+        spending: &ManaUnits,
     ) -> Result<(), String> {
-        validate_announced_allocation(self, stack, cost, spending, restricted)
+        validate_announced_allocation(self, stack, cost, spending)
     }
 
     #[inline]
@@ -202,21 +209,10 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         cost: &ManaCost,
-        use_on: ManaUse,
-        spending: &BTreeMap<Color, Quantity>,
-        restricted: &[RestrictedMana],
+        use_on: &ManaUse,
+        spending: &ManaUnits,
     ) -> Result<(), String> {
-        validate_spending(self, player, cost, use_on, spending, restricted)
-    }
-
-    #[inline]
-    pub(super) fn resolve_restricted_spend(
-        &self,
-        player: PlayerId,
-        use_on: ManaUse,
-        selected: &[mtg_view::RestrictedSpend],
-    ) -> Result<Vec<RestrictedMana>, String> {
-        resolve_restricted_spend(self, player, use_on, selected)
+        validate_spending(self, player, cost, use_on, spending)
     }
 
     #[inline]
@@ -412,60 +408,62 @@ fn can_pay(txn: &RulesTxn, player: PlayerId, cost: &ManaCost) -> Result<bool, St
         Err(error) => Err(error.into()),
     }
 }
-fn mana_payment_pool(
-    txn: &RulesTxn,
-    player: PlayerId,
-    use_on: ManaUse,
-) -> Result<ManaPool, String> {
-    let payer = &txn.state.rules.players[player.0 as usize];
-    let restricted = payer
-        .restricted_mana
-        .iter()
-        .filter(|unit| use_on.permits(&unit.restriction))
-        .map(|unit| effects::display::format_restricted_mana(unit, player, player))
-        .collect();
-    Ok(ManaPool {
-        unrestricted: payer.mana.clone(),
-        restricted,
-    })
+/// CR 106.6: the mana of `player` that may be spent on `use_on`.
+fn payable_mana(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> ManaUnits {
+    (txn.state.rules.players[player.0 as usize].mana)
+        .only(|kind| kind.rule.as_ref().is_none_or(|rule| use_on.permits(rule)))
 }
-fn resolve_restricted_spend(
+/// CR 106.3, 601.2h: which marks of a mana's source can matter to a payment.
+/// The payer is not asked about any other.
+fn asked_marks(_txn: &RulesTxn, _player: PlayerId, _use_on: &ManaUse) -> SourceMarks {
+    SourceMarks::NONE
+}
+/// What a payment can tell apart of `kind`. How long mana lasts is left out:
+/// the mana lost soonest is always spent first.
+pub(super) fn payment_group(kind: &ManaKind, asked: SourceMarks) -> ManaKind {
+    ManaKind {
+        from: kind.from.among(asked),
+        until: ManaUntil::Step,
+        ..kind.clone()
+    }
+}
+/// The mana that may be spent on `use_on`, by what the payment can tell apart.
+fn payment_groups(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> (SourceMarks, ManaUnits) {
+    let asked = asked_marks(txn, player, use_on);
+    let groups = (payable_mana(txn, player, use_on).iter())
+        .map(|unit| (payment_group(&unit.kind, asked), unit.amount.clone()))
+        .collect();
+    (asked, groups)
+}
+fn mana_payment_pool(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> ManaPool {
+    (payment_groups(txn, player, use_on).1.iter())
+        .map(|unit| effects::display::format_mana(unit, player, player))
+        .collect()
+}
+fn selected_mana(
     txn: &RulesTxn,
     player: PlayerId,
-    use_on: ManaUse,
-    selected: &[mtg_view::RestrictedSpend],
-) -> Result<Vec<RestrictedMana>, String> {
-    if selected.is_empty() {
-        return Ok(vec![]);
+    use_on: &ManaUse,
+    pay: &PayAnswer,
+) -> Result<ManaUnits, String> {
+    let picked = pay.spending().ok_or("expected mana allocation")?;
+    let (asked, groups) = payment_groups(txn, player, use_on);
+    let mut spending = ManaUnits::new();
+    for (at, pick) in picked.iter().enumerate() {
+        if !pick.amount.is_positive() || picked[..at].iter().any(|p| p.group == pick.group) {
+            return Err("invalid mana spend".into());
+        }
+        let group = &groups
+            .iter()
+            .nth(pick.group as usize)
+            .ok_or("mana group out of range")?
+            .kind;
+        let units = (payable_mana(txn, player, use_on))
+            .pick(|kind| payment_group(kind, asked) == *group, &pick.amount)
+            .ok_or("insufficient mana")?;
+        spending.add_all(&units);
     }
-    let payer = &txn.state.rules.players[player.0 as usize];
-    let eligible: Vec<&RestrictedMana> = payer
-        .restricted_mana
-        .iter()
-        .filter(|unit| use_on.permits(&unit.restriction))
-        .collect();
-    let mut out = Vec::with_capacity(selected.len());
-    let mut seen = BTreeSet::new();
-    for spend in selected {
-        if spend.amount <= Quantity::zero() {
-            return Err("restricted spend must be positive".into());
-        }
-        if !seen.insert(spend.bucket) {
-            return Err("duplicate restricted mana bucket".into());
-        }
-        let unit = eligible
-            .get(spend.bucket as usize)
-            .ok_or("restricted mana bucket out of range")?;
-        if spend.amount > unit.amount {
-            return Err("insufficient restricted mana".into());
-        }
-        out.push(RestrictedMana {
-            color: unit.color,
-            amount: spend.amount.clone(),
-            restriction: unit.restriction.clone(),
-        });
-    }
-    Ok(out)
+    Ok(spending)
 }
 fn can_pay_for(
     txn: &RulesTxn,
@@ -474,11 +472,8 @@ fn can_pay_for(
     use_on: ManaUse,
 ) -> Result<bool, String> {
     Ok(txn.is_live(player)
-        && mtg_contracts::mana_spend::payment(
-            cost,
-            &txn.mana_payment_pool(player, use_on)?.available(),
-        )
-        .is_some())
+        && mtg_contracts::mana_spend::payment(cost, &payable_mana(txn, player, &use_on).by_color())
+            .is_some())
 }
 fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, String> {
     Ok(if stack.kind.is_spell() {
@@ -526,39 +521,26 @@ fn validate_announced_allocation(
     txn: &RulesTxn,
     stack: &StackInstance,
     cost: &ManaCost,
-    spending: &BTreeMap<Color, Quantity>,
-    restricted: &[RestrictedMana],
+    spending: &ManaUnits,
 ) -> Result<(), String> {
     txn.validate_spending(
         stack.controller,
         cost,
-        txn.announced_mana_use(stack)?,
+        &txn.announced_mana_use(stack)?,
         spending,
-        restricted,
     )
 }
 fn validate_spending(
     txn: &RulesTxn,
     player: PlayerId,
     cost: &ManaCost,
-    use_on: ManaUse,
-    spending: &BTreeMap<Color, Quantity>,
-    restricted: &[RestrictedMana],
+    use_on: &ManaUse,
+    spending: &ManaUnits,
 ) -> Result<(), String> {
-    let payer = &txn.state.rules.players[player.0 as usize];
-    mtg_view::subtract_selected_mana(payer.mana.clone(), spending)?;
-    let eligible: Vec<RestrictedMana> = payer
-        .restricted_mana
-        .iter()
-        .filter(|unit| use_on.permits(&unit.restriction))
-        .cloned()
-        .collect();
-    mtg_view::subtract_restricted_mana(eligible, restricted)?;
-    let mut total = spending.clone();
-    for unit in restricted {
-        total.entry(unit.color).or_default().add(&unit.amount);
-    }
-    mtg_view::validate_selected_mana_cost(cost, &total)
+    payable_mana(txn, player, use_on)
+        .without(spending)
+        .ok_or("mana to spend is not in the pool")?;
+    mtg_view::validate_selected_mana_cost(cost, &spending.by_color())
 }
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
@@ -630,7 +612,6 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
         tap_payment: None,
         delve: None,
         spending: None,
-        spending_restricted: vec![],
         picks: vec![],
         undo_mana: false,
         ..cast.clone()
@@ -708,8 +689,8 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
         txn.permission_spend(entry.permission()),
     );
     let mut deficit = std::mem::take(&mut colored.generic);
-    let pool = txn.mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?;
-    let surplus = match RulesTxn::deduct_payment_cost(pool.available(), &colored) {
+    let pool = payable_mana(txn, entry.controller, &txn.announced_mana_use(entry)?).by_color();
+    let surplus = match RulesTxn::deduct_payment_cost(pool, &colored) {
         Ok(pool) => pool.into_values().fold(Quantity::zero(), |mut sum, n| {
             sum.add(&n);
             sum
@@ -782,17 +763,20 @@ fn selected_payment_pool(
     if !txn.is_live(player) || cost.generic.is_negative() {
         return Err("invalid mana payer/cost".into());
     }
-    let pool = txn
-        .state
-        .rules
-        .players
-        .get(player.0 as usize)
+    let pool = (txn.state.rules.players.get(player.0 as usize))
         .ok_or("missing paying player")?
         .mana
-        .clone();
-    let remaining = mtg_view::subtract_selected_mana(pool, spending)?;
+        .only(|kind| kind.rule.is_none());
+    let mut left = pool.by_color();
+    for (color, amount) in spending {
+        let held = left.entry(*color).or_default();
+        if amount.is_negative() || amount > held {
+            return Err("insufficient mana".into());
+        }
+        held.subtract(amount);
+    }
     mtg_view::validate_selected_mana_cost(cost, spending)?;
-    Ok(remaining)
+    Ok(left)
 }
 fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> {
     let input = txn
@@ -809,12 +793,9 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     let Answer::Pay { pay } = &input.answer else {
         return Err("expected mana spending".into());
     };
-    let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
     let stack = txn.top()?;
-    let resolved =
-        txn.resolve_restricted_spend(stack.controller, txn.announced_mana_use(stack)?, restricted)?;
-    cast.spending = Some(unrestricted.clone());
-    cast.spending_restricted = resolved;
+    let use_on = txn.announced_mana_use(stack)?;
+    cast.spending = Some(txn.selected_mana(stack.controller, &use_on, pay)?);
     enter_spent_stage(txn, cast)
 }
 /// CR 601.2g-h: a {0} total with no card alternatives has nothing to
@@ -830,7 +811,7 @@ fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
 }
 /// Step a free mana window straight to the cost stage after the spend.
 fn spend_free_mana(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> {
-    cast.spending = Some(BTreeMap::new());
+    cast.spending = Some(ManaUnits::new());
     enter_spent_stage(txn, cast)
 }
 /// The cost stage after the mana spend is chosen.
@@ -925,13 +906,11 @@ fn stack_spell_payment(
         .spending
         .clone()
         .ok_or("missing explicit mana spending")?;
-    let restricted = cast.spending_restricted.clone();
-    txn.validate_announced_allocation(stack, &cost, &spending, &restricted)?;
+    txn.validate_announced_allocation(stack, &cost, &spending)?;
     let mut fixed = vec![ProposedEvent::PayManaSelected {
         player,
         cost,
         spending,
-        restricted,
     }];
     // CR 702.51a, 702.126a, 702.66a: these choices pay mana symbols.
     // Their exact subjects settle in the fixed mana position (601.2h).
@@ -991,9 +970,12 @@ fn cast_spending_riders(
     let commander =
         txn.state.rules.commanders.owner(stack.source_id()?.card) == Some(stack.controller);
     let mut riders = SpentRiders::default();
-    for unit in &cast.spending_restricted {
-        riders.uncounterable |= unit.restriction.prevents_countering(&spell);
-        if let Some((kind, amount)) = unit.restriction.entry_counters(&spell, commander) {
+    for unit in cast.spending.iter().flatten() {
+        let Some(rule) = &unit.kind.rule else {
+            continue;
+        };
+        riders.uncounterable |= rule.prevents_countering(&spell);
+        if let Some((kind, amount)) = rule.entry_counters(&spell, commander) {
             riders.entry_counters.push(ManaEntryCounters {
                 kind: kind.clone(),
                 amount: amount.clone(),
@@ -1030,7 +1012,6 @@ fn finish_paid_cast(
         cast.spending
             .as_ref()
             .ok_or("missing committed mana spending")?,
-        &cast.spending_restricted,
     )?;
     txn.collect_cast_triggers(stack)?;
     cast_uses::spend(txn, stack)?;

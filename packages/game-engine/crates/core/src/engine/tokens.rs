@@ -46,7 +46,7 @@ pub enum RuleFault {
         capacity: usize,
         requested: usize,
     },
-    RestrictedManaBucketCapacityExceeded {
+    ManaKindCapacityExceeded {
         capacity: usize,
         requested: usize,
     },
@@ -613,9 +613,7 @@ fn capacity_error(txn: &mut RulesTxn, fault: RuleFault) -> String {
         RuleFault::TokenCapacityExceeded { .. } => "token capacity exceeded",
         RuleFault::DamageCapacityExceeded { .. } => "damage capacity exceeded",
         RuleFault::StackCapacityExceeded { .. } => "stack capacity exceeded",
-        RuleFault::RestrictedManaBucketCapacityExceeded { .. } => {
-            "restricted mana bucket capacity exceeded"
-        }
+        RuleFault::ManaKindCapacityExceeded { .. } => "restricted mana bucket capacity exceeded",
         RuleFault::EventGroupCapacityExceeded { .. } => "event group capacity exceeded",
         RuleFault::RepeatCapacityExceeded { .. } => "repeat capacity exceeded",
     };

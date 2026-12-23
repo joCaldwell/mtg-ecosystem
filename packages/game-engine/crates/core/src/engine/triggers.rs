@@ -536,11 +536,9 @@ fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore,
 pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
     let origin = mana_origin(object);
     rules.players.iter().any(|p| {
-        p.restricted_mana.iter().any(|unit| {
-            unit.restriction
-                .spend_trigger()
-                .is_some_and(|(_, o)| o == origin)
-        })
+        (p.mana.iter())
+            .filter_map(|unit| unit.kind.rule.as_ref()?.spend_trigger())
+            .any(|(_, o)| o == origin)
     })
 }
 
@@ -2187,13 +2185,7 @@ fn produced_type_holds(
     production: &ManaProductionFacts,
 ) -> bool {
     required.is_none_or(|required| {
-        required.among(
-            production
-                .buckets
-                .iter()
-                .filter(|bucket| bucket.amount > Quantity::zero())
-                .map(|bucket| bucket.color),
-        )
+        required.among((production.units.iter()).map(|unit| unit.kind.color))
     })
 }
 

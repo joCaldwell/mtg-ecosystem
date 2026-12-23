@@ -246,8 +246,10 @@ mod autopilot {
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
-            let mana = &mut player.unwrap().emptying_mana;
-            mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
+            player.unwrap().mana.push(mtg_core::VisibleMana {
+                emptying: true,
+                ..mtg_core::VisibleMana::plain(Color::G, 1.into())
+            });
             let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
             assert_eq!(
                 matches!(held, Verdict::Pass { floating: true, .. }),
@@ -1186,7 +1188,7 @@ mod policy {
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
         let mut seats = super::seats("bot,person,person,person");
         let mut answer = |sources: serde_json::Value| {
-            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
+            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": [],
                 "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
             let observation = serde_json::from_value(o.clone()).unwrap();
             let v = serde_json::to_value(seats.decide(0, &observation, 0).unwrap()).unwrap();
@@ -3285,8 +3287,7 @@ mod worker {
                 .collect();
             let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
                 let pick = pick.map(|part| ReservePick {
-                    color: B,
-                    bucket: None,
+                    group: 0,
                     pays: mtg_core::ReserveUse::Part { part },
                     amount: 1.into(),
                 });
@@ -3344,8 +3345,7 @@ mod worker {
             assert_eq!(kept, expected, "row {n}");
             let progress = progress.unwrap();
             let told: Vec<_> = progress.left.iter().filter_map(|mana| mana.color).collect();
-            let pool = (view.players[0].mana.iter()).filter(|(_, amount)| !amount.is_zero());
-            let floats: Vec<_> = pool.map(|(color, _)| *color).collect();
+            let floats: Vec<_> = view.players[0].mana.iter().map(|mana| mana.color).collect();
             assert!(progress.covered, "row {n}");
             assert_eq!((&told[..], &floats[..]), (left, left), "row {n}");
         }

@@ -1,11 +1,11 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
 //! describes them, read from each ability's costs, production and riders.
 use super::*;
-use crate::engine::effects::display::format_restricted_mana;
+use crate::engine::effects::display::mana_key;
 use crate::engine::payments::ManaUse;
 use crate::engine::triggers::{mana_origin, witness::tap_damage};
 use mtg_contracts::kir::{DamageHit, DamageTo, PlayerCounterKind};
-use mtg_contracts::mana_spend::{ManaUnitRule, RestrictedMana};
+use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption};
 
 /// Most outputs one option lists, and most mana in one output; past either
@@ -139,7 +139,7 @@ fn mana_option(
                 outputs,
                 restricted: false,
                 eligible: false,
-                buckets: Default::default(),
+                kinds: Default::default(),
                 cost: None,
                 hybrid: vec![],
                 effects: hurt.into_iter().collect(),
@@ -212,8 +212,8 @@ fn mana_option(
     effects.dedup();
     let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
-        buckets: match &ability.spend_restriction {
-            Some(rule) if eligible => bucket_keys(txn, player, source, rule, &outputs)?,
+        kinds: match &ability.spend_restriction {
+            Some(rule) if eligible => mana_keys(txn, source, rule, &outputs)?,
             _ => Default::default(),
         },
         outputs,
@@ -318,9 +318,8 @@ pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
 
 /// By color, the key the pool will show for the mana `rule` binds as `source`
 /// makes it (CR 106.6, 603.7e).
-fn bucket_keys(
+fn mana_keys(
     txn: &RulesTxn,
-    player: PlayerId,
     source: ObjectId,
     rule: &ManaUnitRule,
     outputs: &[Vec<Color>],
@@ -329,16 +328,15 @@ fn bucket_keys(
     if colors.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let restriction = bound_spend_rule(txn, source, rule)?.bind_origin(mana_origin(source));
-    let mut unit = RestrictedMana {
-        restriction,
-        color: Color::C,
-        amount: 1.into(),
+    let rule = bound_spend_rule(txn, source, rule)?.bind_origin(mana_origin(source));
+    let mut kind = ManaKind {
+        rule: Some(Arc::new(rule)),
+        ..ManaKind::plain(Color::C)
     };
     Ok((colors.into_iter())
         .map(|color| {
-            unit.color = color;
-            (color, format_restricted_mana(&unit, player, player).key)
+            kind.color = color;
+            (color, mana_key(&kind))
         })
         .collect())
 }

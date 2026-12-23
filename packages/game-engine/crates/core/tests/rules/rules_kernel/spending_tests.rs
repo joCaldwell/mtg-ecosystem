@@ -22,15 +22,21 @@ fn spending_branches_rejections_and_resumable_queries() {
     for (sp, rb, rg) in [(sel(2, 4), 2, 1), (sel(4, 2), 0, 3)] {
         let mut br = g.fork();
         let d = br.req();
-        br.reply(&d, spend_pay(sp.clone()));
+        br.reply(&d, spend_pay(&d, sp.clone()));
         br.req();
         assert!(br.mana(p(0), B) == Some(q(rb)) && br.mana(p(0), G) == Some(q(rg)));
         assert_restorable(&br);
         assert_replay_eq(&br);
-        let saw = |e: &OccurrenceResult| e.actual.mana.as_ref().is_some_and(|m| m.spending == sp);
+        let saw = |e: &OccurrenceResult| {
+            e.actual
+                .mana
+                .as_ref()
+                .is_some_and(|m| m.spending.by_color() == sp)
+        };
         assert!(br.trace().occurrences().any(saw));
     }
     assert!(g.mana(p(0), B) == Some(q(4)) && g.mana(p(0), G) == Some(q(5)));
+    let d = g.req();
     let mut zero = sel(2, 4);
     zero.insert(U, q(0));
     for sp in [
@@ -44,38 +50,28 @@ fn spending_branches_rejections_and_resumable_queries() {
         BTreeMap::new(),
     ] {
         let j = g.replay_journal();
-        reject_resp(&mut g, p(0), spend_pay(sp));
+        reject_resp(&mut g, p(0), spend_pay(&d, sp));
         assert_eq!(g.replay_journal(), j);
     }
-    reject_resp(&mut g, p(1), spend_pay(sel(2, 4)));
+    reject_resp(&mut g, p(1), spend_pay(&d, sel(2, 4)));
     reject_resp(&mut g, p(0), finish_pay(true));
     let own = obs(&g, 0);
     let dec = own.decision.unwrap();
     assert!(matches!(dec.reason, Reason::SpendMana { .. }) && own.view.priority.is_none());
     assert!(matches!(
         &dec.shape,
-        Shape::Pay { pool, cost, .. } if pool.unrestricted == sel(4, 5) && cost.generic == q(3)
+        Shape::Pay { pool, cost, .. } if pool.available() == sel(4, 5) && cost.generic == q(3)
     ));
     for seat in [1, 2, 3] {
         let other = obs(&g, seat);
         assert!(other.decision.is_none() && other.view.priority.is_none());
     }
-    verify_resumable_receipt(&mut g, dec.id, spend_pay(sel(2, 4)), false);
+    verify_resumable_receipt(&mut g, dec.id, spend_pay(&d, sel(2, 4)), false);
 }
 
 #[test]
-fn restricted_pool_buckets_are_public_to_every_seat_and_omitted_when_empty() {
-    let all = |g: &Game| -> Vec<Observation> { (0..4).map(|s| obs(g, s)).collect() };
+fn mana_with_a_rule_is_public_and_says_what_it_is_for() {
     let mut g = game();
-    let before = all(&g);
-    for o in &before {
-        for row in &o.view.players {
-            assert!(row.restricted_mana.is_empty() && row.mana_total() == row.mana);
-            let val = serde_json::to_value(row).unwrap();
-            assert!(val.get("restricted_mana").is_none());
-        }
-    }
-    let unres = g.state.rules.players[0].mana.clone();
     let act = ManaSpendPermit::Activation {
         source: Default::default(),
         battlefield: false,
@@ -84,44 +80,41 @@ fn restricted_pool_buckets_are_public_to_every_seat_and_omitted_when_empty() {
         kind: CardKind::Artifact,
     }]);
     let sp = ManaSpendPermit::Spell { filter: art };
-    let mk = |pm, color, n| RestrictedMana {
-        restriction: ManaUnitRule::new(vec![pm], None),
-        color,
-        amount: q(n),
-    };
-    let mut buckets = vec![mk(act, C, 2), mk(sp, G, 1)];
-    buckets.sort_by(|a, b| a.key().cmp(&b.key()));
-    g.state.rules.players[0].restricted_mana = buckets.clone();
-    g.validate_state().unwrap();
-    let after = all(&g);
-    let mut exp = unres.clone();
-    exp.entry(C).or_default().add(&q(2));
-    exp.entry(G).or_default().add(&q(1));
-    for (seen, old) in after.iter().zip(&before) {
-        let row = &seen.view.players[0];
-        let pairs: Vec<_> = row
-            .restricted_mana
-            .iter()
-            .map(|u| (u.color, u.amount.clone()))
-            .collect();
-        let want_pairs: Vec<_> = buckets
-            .iter()
-            .map(|u| (u.color, u.amount.clone()))
-            .collect();
-        assert!(row.mana == unres && pairs == want_pairs && row.mana_total() == exp);
-        assert!(
-            row.restricted_mana
-                .iter()
-                .all(|u| !u.label.is_empty() && !u.short_label.is_empty())
-        );
-        assert_eq!(seen.view.players, after[0].view.players);
-        let mut stripped = seen.view.clone();
-        stripped.players[0].restricted_mana.clear();
-        stripped.players[0].emptying_mana = old.view.players[0].emptying_mana.clone();
-        let sc = seen.decision.as_ref().map(|d| &d.candidates);
-        let oc = old.decision.as_ref().map(|d| &d.candidates);
-        assert!(stripped == old.view && sc == oc);
+    for (permit, color, n) in [(act, C, 2), (sp, G, 1)] {
+        let rule = Some(ManaUnitRule::new(vec![permit], None).into());
+        let kind = ManaKind {
+            rule,
+            ..ManaKind::plain(color)
+        };
+        g.state.rules.players[0].mana.add(kind, &q(n));
     }
-    let json = serde_json::to_value(&after[1].view.players[0]).unwrap();
-    assert_eq!(json["restricted_mana"].as_array().unwrap().len(), 2);
+    g.validate_state().unwrap();
+    let pool = g.state.rules.players[0].mana.clone();
+    let seen: Vec<_> = (0..4).map(|s| obs(&g, s).view.players).collect();
+    for players in &seen {
+        assert_eq!(*players, seen[0]);
+        assert_eq!(players[0].mana_total(), pool.by_color());
+        let ruled: Vec<_> = players[0]
+            .mana
+            .iter()
+            .filter_map(|m| m.rule.as_ref())
+            .collect();
+        assert_eq!(ruled.len(), 2);
+        assert!((ruled.iter()).all(|r| !r.label.is_empty() && !r.short_label.is_empty()));
+    }
+}
+
+/// CR 106.4, 601.2h, 734.1: of two kinds of red, a payment nobody asks about
+/// takes the one lost soonest, and undoing gives back the kind that was taken.
+#[test]
+fn a_payment_takes_the_mana_lost_soonest() {
+    let kept = ManaKind {
+        until: ManaUntil::Turn,
+        ..ManaKind::plain(R)
+    };
+    let mut pool = colors(&[(R, 1)]);
+    pool.add(kept.clone(), &q(1));
+    let left = pool.pick(|kind| kind.color == R, &q(1)).unwrap();
+    assert_eq!(left, colors(&[(R, 1)]));
+    assert_eq!(pool.without(&left).unwrap().amount(&kept), q(1));
 }

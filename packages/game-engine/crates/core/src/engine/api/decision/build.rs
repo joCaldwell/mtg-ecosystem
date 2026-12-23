@@ -861,7 +861,7 @@ fn payment_decision(
     produce: bool,
 ) -> Result<Decision<Rules>, String> {
     let use_on = payments::payment_use(txn)?;
-    let pool = txn.mana_payment_pool(player, use_on.clone())?;
+    let pool = txn.mana_payment_pool(player, &use_on);
     // CR 609.4b, 118.14, 702.51a: only mana is spent as though of another
     // kind, so taps still pay the symbols the spell owes.
     let any_mana = match &txn.state.rules.frame {

@@ -145,14 +145,7 @@ fn mana_child_output(
             // CR 106.1b, 605.4a: only the settled parent defines the
             // options. Sibling credits and mana pools are separate.
             let production = if matches!(production, ManaProduction::EventProducedType {}) {
-                let colors: Vec<_> = parent
-                    .buckets
-                    .iter()
-                    .filter(|bucket| bucket.amount > Quantity::zero())
-                    .map(|bucket| bucket.color)
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
+                let colors: Vec<_> = parent.units.by_color().into_keys().collect();
                 match colors.len() {
                     0 => return Err("missing settled mana types".into()),
                     1 => ManaProduction::Fixed { symbols: colors },
@@ -212,8 +205,17 @@ fn continue_mana_children(
                 controller: trigger.controller,
                 recipient,
             };
+            // CR 106.3: the triggered ability's own source, not the parent's.
+            let units = super::units_made(
+                txn,
+                source,
+                trigger.source_facts.as_ref(),
+                None,
+                ManaUntil::Step,
+                units,
+            )?;
             let settled = txn
-                .credit_mana_production(recipient, source, None, false, cause, units, None)?
+                .credit_mana_production(recipient, source, cause, units, None)?
                 .ok_or("immediate mana production was empty")?;
             mana.receipt.retain_production(&settled, Some(trigger.id))?;
         }
@@ -319,7 +321,7 @@ fn validate_mana_children_choice(txn: &RulesTxn, mana: &ManaChildren) -> Result<
                         production,
                     } if member.occurrence == parent.occurrence
                         && *recipient == parent.player
-                        && production.buckets == parent.buckets
+                        && production.units == parent.units
                 )
         })
         || !mana.receipt.credits[1..].iter().all(|credit| {

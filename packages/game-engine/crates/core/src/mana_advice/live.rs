@@ -4,7 +4,7 @@
 use super::{
     AbilityRows, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work,
     active_face, add_mana, definition_faces, departure_stable, granted_ability, granted_mana,
-    kept_for, no_mana_text, object_rows, possible_ability_loss,
+    kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
 };
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
@@ -200,7 +200,7 @@ fn advice(
     if !taps.is_empty() && !payment.taps_left(&mut work)? {
         return None;
     }
-    work.charge(1 + cost.colored.len() + pool.restricted.len())?;
+    work.charge(1 + cost.colored.len() + pool.0.len())?;
     if picked.is_none_or(|picked| picked.debts.is_empty())
         && let Some(spend) = pool.spend(cost)
     {
@@ -789,13 +789,7 @@ fn plan(
     proved.retain(|source| {
         (source.offer).is_none_or(|(option, _)| !unsteady.contains(&(&source.handle.0, option)))
     });
-    let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
-    for bucket in &pool.restricted {
-        scoped_mana
-            .entry(bucket.color)
-            .or_default()
-            .add(&bucket.amount);
-    }
+    let [floating, scoped_mana] = split_pool(&pool.0);
     // CR 118.3, 107.14: the seat has the energy that its staged steps don't spend.
     let mut energy = (view.players.iter())
         .find(|player| player.player == view.viewer)
@@ -819,7 +813,7 @@ fn plan(
         used,
         departed,
         counters_removed,
-        pool: pool.unrestricted.clone(),
+        pool: floating,
         scoped_mana,
         held: BTreeMap::new(),
         holds: false,

@@ -651,7 +651,7 @@ impl TriggeredAbility {
                             player,
                             production,
                             spend_restriction: None,
-                            kept_until_end_of_turn: false,
+                            until: crate::ManaUntil::Step,
                         }),
                     ..
                 },

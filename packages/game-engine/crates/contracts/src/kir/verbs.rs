@@ -368,10 +368,9 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
         /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
-        /// mana as steps and phases end." The mana empties only as a
-        /// cleanup step ends.
-        #[serde(default, skip_serializing_if = "is_false")]
-        kept_until_end_of_turn: bool,
+        /// mana as steps and phases end."
+        #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
+        until: crate::ManaUntil,
     },
     /// CR 701.23.
     Search {

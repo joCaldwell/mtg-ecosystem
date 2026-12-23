@@ -169,30 +169,20 @@ fn mana_base_sources_reversals_and_restricted_mana() {
     else {
         panic!()
     };
-    let (bucket, unit) = pool
-        .restricted
-        .iter()
-        .enumerate()
-        .find(|(_, u)| u.color == Color::C)
-        .unwrap();
-    g.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::SpendRestricted {
-                unrestricted: BTreeMap::new(),
-                restricted: vec![RestrictedSpend {
-                    bucket: bucket as u32,
-                    amount: unit.amount.clone(),
-                }],
-            },
-        },
-    );
+    let ruled = |mana: &VisibleMana| mana.rule.is_some() && mana.color == Color::C;
+    let at = pool.0.iter().position(ruled).unwrap();
+    let units = vec![GroupSpend {
+        group: at as u32,
+        amount: pool.0[at].amount.clone(),
+    }];
+    let pay = PayAnswer::Spend { units };
+    g.reply(&d, Answer::Pay { pay });
     exec(&mut g, "req; restore");
     check(&g, "mana 0=U:1,R:1");
-    assert!(
-        g.state.rules.players[0].restricted_mana.len() == 1
-            && g.state.rules.players[0].restricted_mana[0].color == Color::U
-    );
+    let ruled = g.state.rules.players[0]
+        .mana
+        .only(|kind| kind.rule.is_some());
+    assert!(ruled.len() == 1 && ruled.iter().all(|unit| unit.kind.color == Color::U));
 }
 
 /// CR 205.4g, 707.2: both the artifact and the creature copy keep snow.

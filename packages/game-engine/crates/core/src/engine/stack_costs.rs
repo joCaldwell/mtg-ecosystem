@@ -668,7 +668,6 @@ fn announce_ability(
         spending: None,
         delve: None,
         tap_payment: None,
-        spending_restricted: vec![],
         stack_id: id,
         original_object: object,
         pile_slot: None,

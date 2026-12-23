@@ -44,17 +44,12 @@ impl VerbDesc for Mana {
             player,
             production,
             spend_restriction,
-            kept_until_end_of_turn,
+            until,
         } = verb
         else {
             foreign(verb)
         };
-        walk.stack_mana_output(
-            player,
-            production,
-            spend_restriction.as_ref(),
-            *kept_until_end_of_turn,
-        )?;
+        walk.stack_mana_output(player, production, spend_restriction.as_ref(), *until)?;
         Ok(Tiers::EXECUTES)
     }
 
@@ -191,10 +186,13 @@ impl Walk<'_, '_> {
         player: &PlayerExpr,
         production: &ManaProduction,
         rule: Option<&crate::ManaUnitRule>,
-        kept: bool,
+        until: crate::ManaUntil,
     ) -> Result<(), KirError> {
         if self.env.event.is_some_and(|event| event.taps_for_mana()) {
-            return if rule.is_none() && !kept && immediate_trigger_mana_output(player, production) {
+            return if rule.is_none()
+                && until.is_step()
+                && immediate_trigger_mana_output(player, production)
+            {
                 Ok(())
             } else {
                 unaudited("mana-production:immediate-body")
@@ -209,11 +207,6 @@ impl Walk<'_, '_> {
         // other event uses the stack, even when a mana ability caused it.
         if self.env.context == Context::Triggered && self.env.event.is_none_or(mana_ability_event) {
             return unaudited("trigger mana origin");
-        }
-        // CR 106.4, 106.6: kept mana is unrestricted mana; a restricted
-        // pool empties as every step ends.
-        if kept && rule.is_some() {
-            return unaudited("kept mana unit rule");
         }
         if let Some(rule) = rule
             && (!rule.valid_production()

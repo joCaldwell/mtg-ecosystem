@@ -38,7 +38,7 @@ export function commanderDevelopmentPolicy(
   const ownPool = view.players.find(player => player.player === viewer)?.mana;
   const white = (): bigint => {
     if (ownPool === undefined) return fail();
-    const amount = quantity(ownPool.W ?? '0');
+    const amount = ownPool.reduce((n, mana) => mana.color === 'W' && !mana.rule ? n + quantity(mana.amount) : n, 0n);
     return amount < 0n ? fail() : amount;
   };
   const {shape,candidates} = request;
@@ -83,8 +83,9 @@ export function commanderDevelopmentPolicy(
     case 'spend_mana': {
       if(shape.shape!=='pay' || shape.step.step!=='spend') return fail();
       const required=whiteCost(shape.cost);
-      if(quantity(shape.pool.unrestricted.W ?? '0')<required) return fail();
-      return {answer:'pay',pay:{step:'spend',unrestricted:required===0n?{}:{W:String(required)}}};
+      const group=shape.pool.findIndex(mana=>mana.color==='W' && !mana.rule && quantity(mana.amount)>=required);
+      if(required!==0n && group<0) return fail();
+      return {answer:'pay',pay:{step:'spend',units:required===0n?[]:[{group,amount:String(required)}]}};
     }
     case 'attackers': {
       if(shape.shape!=='declare') return fail();

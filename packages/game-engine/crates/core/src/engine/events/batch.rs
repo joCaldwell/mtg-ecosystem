@@ -747,7 +747,6 @@ fn facts(
                 player,
                 life: p.life.clone(),
                 mana: p.mana.clone(),
-                restricted_mana: p.restricted_mana.clone(),
                 status: p.status,
             })
         })
@@ -1558,28 +1557,28 @@ fn apply_leaf(
         && let ProposedEvent::AddMana {
             player,
             source,
-            buckets,
+            units,
             activation: Some(evidence),
         } = proposed
     {
         // CR 614.15, 616.1f: printed self-replacement has already selected
-        // the base bundle. Every external multiplier applies once per bucket.
-        let mut buckets = buckets.clone();
+        // the base bundle. Every external multiplier applies once per kind.
+        let mut made = ManaUnits::new();
         let member = replacement::QuantityMember::Mana {
             source: *source,
             activator: evidence.activator,
             recipient: *player,
         };
-        for bucket in &mut buckets {
-            let application = txn.replace_quantity(member, &bucket.amount, false);
+        for unit in units {
+            let application = txn.replace_quantity(member, &unit.amount, false);
             let application = txn.defer_replacement(application)?;
-            bucket.amount = application.amount.clone();
+            made.add(unit.kind.clone(), &application.amount);
             txn.record_quantity(application);
         }
         Some(ProposedEvent::AddMana {
             player: *player,
             source: *source,
-            buckets,
+            units: made,
             activation: Some(evidence.clone()),
         })
     } else {

@@ -198,12 +198,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
                 }
             );
         } else {
-            assert!(matches!(
-                next,
-                Answer::Pay {
-                    pay: Spend { .. } | PayAnswer::SpendRestricted { .. }
-                }
-            ));
+            assert!(matches!(next, Answer::Pay { pay: Spend { .. } }));
         }
         answer(&mut g, &view, next);
         view = read(&mut g, 0);
@@ -892,7 +887,11 @@ fn payment_advice_pays_what_it_names() {
     // CR 107.4b, 605.4a: the lands tapped where a tap asks for a color, and
     // whether the seat is asked.
     let mut enchanted = asked.to_vec();
-    enchanted.extend([flare, record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")]);
+    enchanted.extend([
+        flare,
+        record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2"),
+        record!("8dc067bf-f78f-4ac4-b6e7-b305c42cf0bc"),
+    ]);
     let flared = [
         flare,
         record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a"),
@@ -990,30 +989,31 @@ fn payment_advice_pays_what_it_names() {
         );
     }
     // Picked by hand for generic mana, the land that asks makes the red too.
-    let board = "any; 0H Fertile Ground; 0H Mana Flare; 0B Forest*2; libs Forest*6";
-    let mut g = setup(&enchanted, board);
-    exec(&mut g, grow);
-    let view = read(&mut g, 0);
-    let mut pick = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
-    pick.pays = Some(mtg_core::CostPart::Generic);
-    let made = surely_made(&g.prepared.catalog, &view);
-    let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
-    let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
-    let Some(PaymentAdvice::Plan { activations, .. }) =
-        advice_around(&g.prepared.catalog, &view, &staging)
-    else {
-        panic!("expected plan")
-    };
-    let rest: Vec<_> = activations.into_iter().map(Into::into).collect();
-    assert_eq!(rest.len(), 1);
-    assert!(
-        staging
-            .judge(&rest, &[])
-            .unwrap()
-            .projected
-            .unwrap()
-            .covered
-    );
+    // With {C} paid by hand, whatever that land asks for pays generic.
+    let flare_board = "0H Fertile Ground; 0H Mana Flare; 0B Forest*2";
+    let reshaper = "0H Fertile Ground; 0H Matter Reshaper; 0B Forest; 0B Darksteel Citadel";
+    for (board, n, part) in [
+        (flare_board, 2, mtg_core::CostPart::Generic),
+        (reshaper, 3, mtg_core::CostPart::Color(Color::C)),
+    ] {
+        let mut g = setup(&enchanted, &format!("any; {board}; libs Forest*6"));
+        exec(&mut g, grow);
+        let view = read(&mut g, 0);
+        let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
+        pick.pays = Some(part);
+        let made = surely_made(&g.prepared.catalog, &view);
+        let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
+        let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+        let Some(PaymentAdvice::Plan { activations, .. }) =
+            advice_around(&g.prepared.catalog, &view, &staging)
+        else {
+            panic!("expected plan")
+        };
+        let rest: Vec<_> = activations.into_iter().map(Into::into).collect();
+        assert_eq!(rest.len(), 1, "{board}");
+        let judged = staging.judge(&rest, &[]).unwrap();
+        assert!(judged.projected.unwrap().covered, "{board}");
+    }
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
     let mut g = setup(&chosen_tap, board);
@@ -1580,6 +1580,7 @@ fn the_picked_restricted_mana_pays() {
     };
     run.reached(None);
     let pay = run.spend(None, cost, pool).unwrap();
+    let kinds: Vec<_> = pool.0.iter().map(|mana| mana.key.clone()).collect();
     answer(&mut g, &view, Answer::Pay { pay });
     // Each option says the key its mana then has in the pool.
     let Shape::Pay {
@@ -1591,9 +1592,7 @@ fn the_picked_restricted_mana_pays() {
     };
     let offer = source_index(&first, &plan[0].source);
     let offer = sources.iter().find(|s| Some(s.candidate) == offer).unwrap();
-    let floating = read(&mut g, 0).view.players[0].restricted_mana.clone();
-    let keys: Vec<_> = floating.iter().map(|mana| &mana.key).collect();
-    assert_eq!(keys, [&offer.options[0].buckets[&Color::G]]);
+    assert!(kinds.contains(&offer.options[0].kinds[&Color::G]));
 }
 
 /// CR 605.3a: two reserve picks for one source's own cost, the player's and
@@ -1616,8 +1615,7 @@ fn two_picks_for_one_source_pay_together() {
         pays: None,
     }];
     let mut picks = vec![mtg_core::ReservePick {
-        color: Color::B,
-        bucket: None,
+        group: 0,
         pays: mtg_core::ReserveUse::Source {
             source: source.clone(),
         },

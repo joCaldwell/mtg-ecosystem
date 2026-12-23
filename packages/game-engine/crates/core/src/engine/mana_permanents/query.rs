@@ -555,7 +555,7 @@ fn validate_mana_condition_receipt(
     source: ObjectId,
     receipt: &ManaActivationReceipt,
 ) -> Result<(), String> {
-    if !restricted_mana::valid_buckets(&receipt.spent_restricted) {
+    if !mana_units::valid(&receipt.spent) {
         return Err("invalid restricted mana receipt".into());
     }
     validate_mana_member(txn, source, &receipt.source)?;
@@ -659,24 +659,10 @@ fn validate_mana_condition_receipt(
             .len()
             != receipt.credits.len().saturating_sub(1)
         || receipt.credits.iter().any(|credit| {
-            let mut keys = BTreeSet::new();
             credit.player.0 as usize >= txn.state.rules.players.len()
                 || credit.occurrence.batch >= txn.state.rules.next_batch_id
-                || credit.buckets.is_empty()
-                || credit.buckets.iter().any(|bucket| {
-                    bucket.amount <= Quantity::zero()
-                        || !keys.insert((bucket.color, &bucket.restriction))
-                        || bucket
-                            .restriction
-                            .as_ref()
-                            .is_some_and(|rule| !rule.valid_bucket())
-                })
-                || credit.absent.iter().any(|color| {
-                    !credit
-                        .buckets
-                        .iter()
-                        .any(|b| b.color == *color && b.restriction.is_none())
-                })
+                || credit.units.is_empty()
+                || !mana_units::valid(&credit.units)
         })
         || !receipt
             .pending_triggers

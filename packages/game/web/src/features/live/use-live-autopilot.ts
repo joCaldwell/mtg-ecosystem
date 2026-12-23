@@ -216,8 +216,8 @@ export function useLiveAutopilot({
   };
   // Floating mana: the host passes only when asked, so the warning comes first.
   const floatWarn = () => manaWarning && !view.stack.length;
-  /** Mana the player would lose as this step ends (core's `emptying_mana`). */
-  const emptying = () => Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length > 0;
+  /** Mana the player would lose as this step ends (core's `emptying`). */
+  const emptying = () => (view.players.find((p) => p.player === view.viewer)?.mana ?? []).filter((mana) => mana.emptying);
   useEffect(() => {
     // A verdict by stops since changed waits for the host's next one.
     if (!hostPass || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
@@ -228,7 +228,7 @@ export function useLiveAutopilot({
   /** Passes the open decision for the player, warning first about floating mana. */
   const passNow = (confirmed = false) => {
     if (passIndex === null) return;
-    if (!confirmed && floatWarn() && emptying()) {
+    if (!confirmed && floatWarn() && emptying().length) {
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
@@ -258,7 +258,7 @@ export function useLiveAutopilot({
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
     const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full, rules.mutes);
-    if (floatWarn() && emptying()) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
+    if (floatWarn() && emptying().length) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
   const topName = topSource ?? 'This object';
@@ -284,7 +284,7 @@ export function useLiveAutopilot({
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
     topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
-    warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
+    warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
   };
 }
 

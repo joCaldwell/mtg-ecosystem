@@ -337,13 +337,12 @@ pub(super) fn cast_edict_at(p: Prepared, targets: Vec<PlayerId>) -> Game {
         act_mana_pay(&mut g, land);
     }
     ans(&mut g, finish_pay(true));
-    let unrestricted = BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]);
-    ans(
-        &mut g,
-        Answer::Pay {
-            pay: PayAnswer::Spend { unrestricted },
-        },
-    );
+    let d = g.req();
+    let Shape::Pay { pool, cost, .. } = &d.shape else {
+        panic!("no payment")
+    };
+    let pay = pool.spend(cost).unwrap();
+    ans(&mut g, Answer::Pay { pay });
     pass_round(&mut g);
     g
 }

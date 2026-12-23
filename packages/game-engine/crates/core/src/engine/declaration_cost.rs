@@ -847,21 +847,19 @@ fn declaration_payment_step(
             payment.stage = Stage::Spend;
         }
         (Answer::Pay { pay }, Stage::Spend) => {
-            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            let restricted = txn.resolve_restricted_spend(player, DECLARATION_USE, restricted)?;
+            let spending = txn.selected_mana(player, &DECLARATION_USE, pay)?;
             let cost = payment.due();
             let life = payment.life();
             // CR 800.4a: an exerted creature may have left with its owner.
             if !payment.payable(txn)? {
                 return txn.abandon_declaration_payment(&payment, true);
             }
-            txn.validate_spending(player, &cost, DECLARATION_USE, unrestricted, &restricted)?;
+            txn.validate_spending(player, &cost, &DECLARATION_USE, &spending)?;
             let mut children = vec![EventGroup::Occurrence {
                 proposed: ProposedEvent::PayManaSelected {
                     player,
                     cost,
-                    spending: unrestricted.clone(),
-                    restricted,
+                    spending,
                 },
             }];
             if life > Quantity::zero() {
