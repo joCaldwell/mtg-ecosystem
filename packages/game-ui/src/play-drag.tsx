@@ -294,7 +294,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
 
   /** Where the copy comes down: the moved card, or home. */
   function target(l: Landing) {
-    const card = l.to ? find(l.to.element, l.id) ?? find(root.current, l.id) ?? remade(l) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
+    const card = l.to ? (l.to.element.isConnected ? find(l.to.element, l.id) : null) ?? find(root.current, l.id) ?? remade(l) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
     const box = card?.getBoundingClientRect();
     return card && box!.width && box!.height ? card : null;
   }

@@ -45,8 +45,11 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
+export function useStackBeats({ scope, board, manualRevision, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
+  readonly board: string | null;
+  /** Only explicit layout or seat changes retire old departure copies. */
+  readonly manualRevision: number;
   readonly trail: readonly TrailStep[];
   /** The stack zone each committed view shows. */
   readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
@@ -125,6 +128,13 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     if (now.dropped) fx.current!.skip();
     else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
   }, [now.seen]);
+  const previousBoard = useRef({ board, manualRevision });
+  useLayoutEffect(() => {
+    if (board !== previousBoard.current.board && scope.current) {
+      fx.current!.moveBoard(scope.current, now.queue.slice(now.shown?.landed ? 1 : 0), manualRevision !== previousBoard.current.manualRevision);
+    }
+    previousBoard.current = { board, manualRevision };
+  }, [board, manualRevision]);
   const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] })); }).current;
   // Instant chosen mid-queue: to now.
   useEffect(() => { if (speed === 'instant') toNow(true); }, [speed]);
@@ -324,7 +334,19 @@ class Effects {
     this.hand = new Set([...root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')].map((card) => card.dataset.playId!));
   }
 
-  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number) {
+  /** Automatic focus can change on the very commit that takes a card
+   * away. Keep its departure, rebinding arrivals without restarting a beat. */
+  moveBoard(scope: HTMLElement, queue: readonly StackBeat[], manual: boolean) {
+    if (manual) {
+      for (const node of scope.querySelectorAll(`[data-beat-layer] > .${styles.ghost}`)) node.remove();
+      this.captured.clear();
+    }
+    for (const node of scope.querySelectorAll(`[data-beat-layer] > .${styles.ring}`)) node.remove();
+    for (const [key, held] of this.hidden) if (!held.elements[0]?.isConnected) this.show(key);
+    this.hide(scope, queue, null);
+  }
+
+  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number | null) {
     const root = scope.querySelector<HTMLElement>('[data-play-table]');
     if (!root) return;
     const hold = (key: string, element: HTMLElement | null) => {
@@ -340,6 +362,7 @@ class Effects {
     };
     const arrivals = new Set(queue.flatMap(b => b.lands.flatMap(l => l.kind === 'appear' ? [l.id] : [])));
     for (const beat of queue) for (const landing of beat.lands) {
+      if (viewer === null && landing.kind !== 'appear') continue;
       if (landing.kind === 'left') {
         // The committed board no longer has this card. Keep its copy in
         // place from this paint until its own resolution takes it away.

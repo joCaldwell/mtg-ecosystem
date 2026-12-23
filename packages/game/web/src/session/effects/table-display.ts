@@ -11,6 +11,7 @@ type DisplayStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const PANEL_KEY = 'multiverse.game.effects-panel.v1';
 const MARKS_KEY = 'multiverse.game.effect-marks.v1';
 const SOUND_KEY = 'multiverse.game.move-sound.v1';
+const MATS_KEY = 'multiverse.game.mats';
 const ROWS_KEY = 'multiverse.game.rows.v1';
 const CARD_MARKS_KEY = 'multiverse.game.card-marks.v1';
 const TEXT_CARDS_KEY = 'multiverse.game.text-cards.v1';
@@ -51,6 +52,14 @@ export function loadRows(account: string | undefined, storage: DisplayStorage | 
 }
 export function saveRows(account: string | undefined, rows: TableRows, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && `${ROWS_KEY}:${account}`, String(rows), storage);
+}
+/** The panorama's capacity includes the viewer. Layout and seats stay local to a game. */
+export function loadMats(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): number {
+  const value = load(account && `${MATS_KEY}:${account}`, storage);
+  return value === '2' || value === '3' ? Number(value) : 4;
+}
+export function saveMats(account: string | undefined, count: number, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `${MATS_KEY}:${account}`, String(count), storage);
 }
 /** Card marks on table cards (PlaySettings.cardMarks): on by default. */
 export function loadCardMarks(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {
