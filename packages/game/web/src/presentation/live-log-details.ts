@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { playerRules, type EffectNames } from './live-effects.ts';
+import { effectDuration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -154,7 +154,7 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     const own = targets.filter((t) => t.modes.includes(i));
     return told(`m${i}`, [`Mode: ${label}`, ...(own.length ? [' → ', ...listed(own)] : [])], cardsOf(own));
   })];
-  const given = row ? rules(before, view, row) : [];
+  const made = row ? madeBy(before, view, row) : [], given = rules(made, view);
   const details = [...set, ...given.map((parts, i) => told(`g${i}`, parts)), ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
   if (!details.length) return line;
   // A card its own effect names is what dealt the damage: the line says so already.
@@ -179,17 +179,29 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     }
     if (alone) return { ...line, details: aimed.length ? trimmed : trimmed.filter((e) => e.key !== `${line.key}.t`), digest: [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
   }
-  return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
+  const change = aimed.length === targets.length ? changes(made, aimed, view) : '';
+  return { ...line, details: trimmed, digest: digest.length ? digest : change ? [...aims, `: ${change}`] : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
-/** What this stack object's effects give or forbid players, for how long, as
- * core lists them once it resolved ("You have hexproof this turn"). */
-function rules(before: View, view: View, row: StackRow): LogPart[][] {
+/** The effects this stack object made, as core lists them once it resolved. */
+function madeBy(before: View, view: View, row: StackRow): VisibleEffect[] {
   const own = row.spell ?? (row.ability ?? row.triggered)?.source?.announced, had = new Set((before.effects ?? []).map((e) => e.handle));
+  return (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
+}
+/** The names an effect's words need here. */
+function effectNames(view: View): EffectNames {
   const players = view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), nothing = () => null;
-  const names: EffectNames = { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
+  return { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
     player: (p) => (p === view.viewer ? 'You' : seatWords(view, p)), source: () => ({ name: '' }) };
-  const fresh = (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
-  return playerRules(fresh, names).map(({ players: whom, every, does, lasts }) => [
+}
+/** What these effects do to every one of its targets, for how long ("−4/−4 this turn"). */
+function changes(made: readonly VisibleEffect[], aimed: readonly VisibleObject[], view: View): string {
+  return made.filter((e) => e.kind === 'continuous' && aimed.length > 0 && aimed.every((o) => e.cards?.includes(o.handle)))
+    .map((e) => (e.duration.duration === 'indefinite' ? e.text : `${e.text} ${effectDuration(e, effectNames(view)).inline}`)).join(', ');
+}
+/** What these effects give or forbid players, for how long ("You have hexproof this turn"). */
+function rules(made: readonly VisibleEffect[], view: View): LogPart[][] {
+  const names = effectNames(view);
+  return playerRules(made, names).map(({ players: whom, every, does, lasts }) => [
     ...(every ? ['Players'] : whom.flatMap((p, i): LogPart[] => [...(i ? [i === whom.length - 1 ? ' and ' : ', '] : []), p === view.viewer ? names.player(p) : { word: names.player(p), player: p }])),
     ` ${does} ${lasts}`]);
 }
