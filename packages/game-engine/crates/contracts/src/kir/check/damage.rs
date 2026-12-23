@@ -370,7 +370,11 @@ fn capabilities(hits: &[DamageHit], out: &mut BTreeSet<Capability>) {
 
 fn part(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Capability>) {
     match to {
-        DamageTo::Ref { .. } | DamageTo::Attacked { .. } => {
+        DamageTo::Ref { .. }
+        | DamageTo::Attacked { .. }
+        | DamageTo::Objects {
+            set: SetExpr::Targets { .. },
+        } => {
             out.insert(Capability::NoncombatDamageV1);
             if amount.is_announced_x() {
                 out.insert(Capability::AnnouncedXEffectsV1);

@@ -47,7 +47,7 @@ impl SpellProgram {
     /// its own actions on that pick do nothing.
     pub fn skips_without(&self, node: &kir::Node, target: kir::TargetUse) -> bool {
         !self.whole_target_set(node)
-            && !node.places_without_target(target)
+            && !node.acts_without_target(target)
             && kir::needs_target(node, target)
     }
 
@@ -57,7 +57,7 @@ impl SpellProgram {
     pub fn survives_without(&self, node: &kir::Node, target: kir::TargetUse) -> bool {
         if !kir::target_uses(node).contains(&target)
             || self.whole_target_set(node)
-            || node.places_without_target(target)
+            || node.acts_without_target(target)
             || kir::needs_target(node, target)
         {
             return true;
@@ -65,22 +65,49 @@ impl SpellProgram {
         let survives = |node: &kir::Node| self.survives_without(node, target);
         match node.unnamed() {
             kir::Node::Seq(steps) => steps.iter().all(survives),
-            // CR 608.2h: a condition cannot read an absent target.
+            // CR 608.2h: a condition on an absent target doesn't hold, and
+            // its opposite doesn't either.
             kir::Node::If {
                 condition,
                 then,
                 otherwise,
             } => {
-                kir::target_free_condition(condition)
+                let free = kir::target_free_condition(condition);
+                (free || otherwise.is_none() && condition.fails_without(target))
                     && survives(then)
                     && otherwise.as_deref().is_none_or(survives)
             }
             kir::Node::Optional { node, .. } => survives(node),
-            kir::Node::IfPays { payment, node, .. } => {
-                matches!(payment, kir::ResolutionCost::Object { .. }) && survives(node)
+            // CR 118.12: the same payment is offered, unless it reads the
+            // target.
+            kir::Node::IfPays { node: then, .. } => {
+                !kir::target_uses(&node.bare()).contains(&target) && survives(then)
+            }
+            // CR 608.2f: the members that are there act.
+            kir::Node::ForEach { over, body, .. } => {
+                let group = matches!(
+                    over,
+                    kir::Domain::Objects {
+                        set: kir::SetExpr::Targets { .. },
+                    }
+                );
+                (group || !kir::target_uses(&node.bare()).contains(&target)) && survives(body)
             }
             _ => false,
         }
+    }
+
+    /// CR 601.2d: the group whose picks the announced division is among: the
+    /// one whose shares are read.
+    pub fn divided_group(&self) -> Option<&TargetSpec> {
+        self.division.as_ref()?;
+        let mut slot = None;
+        for Instruction::Kernel { node, .. } in &self.instructions {
+            kir::visit_verbs(node, &mut |verb| {
+                slot = slot.or_else(|| verb.divided_slot())
+            });
+        }
+        self.targets.get(slot? as usize)
     }
     /// CR 608.2: a spell that resolves by following its instructions, cast
     /// from and functioning on the stack, with no costs or targets yet.
@@ -112,6 +139,7 @@ impl SpellProgram {
                 domain: TargetDomain::BattlefieldPermanent,
                 number: TargetNumber::default(),
                 distinct_from: vec![],
+                together: None,
                 filter: Some(PermanentFilter {
                     types: vec![CardKind::Creature],
                     non_types: vec![],

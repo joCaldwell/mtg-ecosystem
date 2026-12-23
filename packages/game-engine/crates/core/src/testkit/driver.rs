@@ -85,6 +85,7 @@ impl Driver {
                     domain: TargetDomain::AnyDamageTarget,
                     number: Default::default(),
                     distinct_from: vec![],
+                    together: None,
                     filter: None,
                     mode: None,
                 }],

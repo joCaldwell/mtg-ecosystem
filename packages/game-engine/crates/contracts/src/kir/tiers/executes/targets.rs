@@ -39,33 +39,39 @@ impl TargetSpec {
     }
 }
 
-/// CR 601.2d: a fixed total of at least one divided among the sole target
-/// group of objects or any targets, which holds at most the total (each
-/// target receives at least one), its shares read by exactly one damage hit
-/// or counter part.
-pub(super) fn validate_division(p: &SpellProgram, division: &kir::Division) -> Result<(), String> {
-    let total = match &division.total {
-        kir::Amount::Fixed { value } => value.to_u32().filter(|total| *total >= 1),
-        _ => None,
-    };
-    let Some(total) = total else {
-        return cell("division", "total");
-    };
-    let [target] = p.targets.as_slice() else {
+/// CR 601.2d: a total known as the targets are announced, divided among one
+/// target group of objects or any targets, which holds at most the total
+/// (each target receives at least one), its shares read by exactly one damage
+/// hit or counter part.
+pub(super) fn validate_division(
+    p: &SpellProgram,
+    division: &kir::Division,
+    context: Context,
+    own: &[CastOption],
+) -> Result<(), String> {
+    let total = &division.total;
+    let Some(target) = p.divided_group() else {
         return cell("division", "occurrence");
     };
-    if target
-        .number
-        .fixed()
-        .is_none_or(|(_, most)| most == 0 || most > total)
-    {
+    let bounded = match total.as_fixed() {
+        Some(total) => {
+            let total = total.to_u32().filter(|total| *total >= 1);
+            (target.number.fixed())
+                .is_some_and(|(_, most)| most > 0 && total.is_some_and(|total| most <= total))
+        }
+        None if total.is_announced_x() || total.announcement_readable(context, own) => {
+            target.number == TargetNumber::computed(total.clone(), true)
+        }
+        None => return cell("division", "total"),
+    };
+    if !bounded {
         return cell("division", "occurrence");
     }
     if !matches!(target.route(), Some(Route::Entity | Route::Object)) {
         return cell("division", "route");
     }
     let share = kir::Amount::Var {
-        of: kir::Ref::DividedShare { slot: 0 },
+        of: kir::Ref::DividedShare { slot: target.slot },
     };
     let mut read = 0;
     for Instruction::Kernel { node, .. } in &p.instructions {
@@ -149,6 +155,36 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
     };
     if !valid {
         return cell("target", "number");
+    }
+    Ok(())
+}
+
+/// CR 601.2c, 608.2b: a condition on the whole of a group of objects that may
+/// be left empty, so its choices never run out. A total is summed over every
+/// pick of the announcement, so its group is the only one.
+fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String> {
+    let Some(together) = &target.together else {
+        return Ok(());
+    };
+    let battlefield = target.domain.is_battlefield_permanent();
+    if !target.number.is_optional()
+        || target.number.each.is_some()
+        || !(battlefield || target.domain.is_graveyard())
+    {
+        return cell("target", "together:group");
+    }
+    let valid = match together {
+        Together::Same { by } | Together::Different { by } => match by {
+            Compared::Owner => target.domain.is_graveyard(),
+            Compared::Controller => battlefield,
+            Compared::Name | Compared::Power | Compared::ManaValue => true,
+        },
+        Together::TotalAtMost { amount, .. } => {
+            p.targets.len() == 1 && (amount.as_fixed().is_some() || amount.is_announced_x())
+        }
+    };
+    if !valid {
+        return cell("target", "together:condition");
     }
     Ok(())
 }
@@ -323,6 +359,9 @@ pub(super) fn validate_program_targets(
         return cell("target", "mode_outside_modal_selection");
     }
     p.targets.iter().try_for_each(validate_number)?;
+    p.targets
+        .iter()
+        .try_for_each(|target| validate_together(p, target))?;
     validate_absent_targets(p)?;
     // CR 109.2, 201.5: "another" excludes the ability's own source; one that
     // names an earlier target is that slot's `distinct_from`.

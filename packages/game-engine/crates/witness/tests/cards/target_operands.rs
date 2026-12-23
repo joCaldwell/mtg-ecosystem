@@ -5,6 +5,7 @@ use mtg_witness::{record, run_cases};
 
 mod descriptions;
 mod graveyard;
+mod own_numbers;
 mod resolution_selections;
 mod target_groups;
 

@@ -63,8 +63,8 @@ pub(crate) use target_filter::{lower_target_filter, zone_change_history};
 use targets::cross_zone_arms;
 pub(crate) use targets::{
     ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
-    bind_graveyard_target, bind_optional_target_group, bind_printed_target, bind_target,
-    chosen_cards, object_target_occurrence, optional_targets, target_occurrence, target_zone,
+    bind_graveyard_target, bind_printed_target, bind_target, chosen_cards, target_number,
+    target_occurrence, target_zone,
 };
 pub(crate) use tokens::lower_token_recipe;
 

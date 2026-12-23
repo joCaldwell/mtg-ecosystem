@@ -12,19 +12,16 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
             object: Ref::Source,
         }]));
     }
-    crate::operands::optional_targets(
+    let slot = crate::operands::bind_target(
         cx.program,
         cx.slots,
         "support",
-        count,
         TargetDomain::BattlefieldPermanent,
-        filter,
     )?;
-    let on = if count == 1 {
-        SetExpr::target(0)
-    } else {
-        SetExpr::group(0)
-    };
+    let target = &mut cx.program.targets[slot as usize];
+    target.filter = Some(filter);
+    target.number = TargetNumber::up_to(count);
+    let on = targets::announced_set(cx, slot);
     Ok(cx.act(Verb::put_counters(
         on,
         kir::CounterKind::PlusOnePlusOne,

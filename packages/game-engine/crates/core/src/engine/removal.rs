@@ -72,6 +72,8 @@ impl TargetFacts {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TargetBinding<'a> {
     pub(crate) entry: Option<&'a StackInstance>,
+    /// The owner of a spell copy that has no identity yet.
+    pub(crate) owner: Option<PlayerId>,
     pub(crate) pick: Option<PlayerId>,
 }
 
@@ -347,9 +349,11 @@ fn permanent_spec_matches(
                         object: mtg_contracts::kir::Ref::Source,
                     },
             } => {
-                let source = source.ok_or("a target owner without its source")?;
                 let owner = |id: ObjectId| txn.state.rules.cards.get(&id.card).map(|c| c.owner);
-                Ok(Some((owner(object) == owner(source)).into()))
+                let spell = (binding.owner)
+                    .or_else(|| owner(source?))
+                    .ok_or("a target owner without its source")?;
+                Ok(Some((owner(object) == Some(spell)).into()))
             }
             // CR 301.5, 303.4: "other than enchanted creature".
             mtg_contracts::kir::Atom::IsNot {

@@ -684,6 +684,18 @@ impl Verb {
         target_slots(&changes_only).is_empty().then_some(what)
     }
 
+    /// CR 601.2d: the group whose picks this damage or placement gives their
+    /// shares.
+    pub fn divided_slot(&self) -> Option<u32> {
+        match self {
+            Self::Damage { hits, .. } => hits.iter().find_map(|hit| hit.amount.divided_share()),
+            Self::PutCounters { parts } => {
+                parts.iter().find_map(|part| part.amount.divided_share())
+            }
+            _ => None,
+        }
+    }
+
     /// CR 115.3, 608.2b: the verb acts once on every pick of the target
     /// groups it names, as one set.
     pub fn batches_targets(&self) -> bool {
@@ -700,10 +712,7 @@ impl Verb {
             | Self::ChangeFace { what }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
-            | Self::Destroy {
-                what,
-                regeneration_forbidden: false,
-            }
+            | Self::Destroy { what, .. }
             | Self::Move {
                 what,
                 to:
@@ -739,14 +748,7 @@ impl Verb {
             } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
-            Self::Damage {
-                source:
-                    source @ (Ref::Source
-                    | Ref::EventObject {
-                        role: EventObjectRole::Entered,
-                    }),
-                hits,
-            } if matches!(hits.as_slice(), [DamageHit { to, .. }]
+            Self::Damage { source, hits } if matches!(hits.as_slice(), [DamageHit { to, .. }]
                 if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
             {
                 let reads = Node::Do(Self::damage(

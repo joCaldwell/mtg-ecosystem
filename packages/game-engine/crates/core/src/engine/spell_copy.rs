@@ -364,6 +364,8 @@ impl Copies<'_> {
             controller: self.copier,
             characteristics: Some(std::borrow::Cow::Borrowed(self.characteristics())),
             source: entry.and_then(|entry| entry.source),
+            // CR 707.10: whoever puts a copy of a spell on the stack owns it.
+            owner: entry.is_none().then_some(self.copier),
             entry,
             itself: None,
             x: XBound::Entry(self.announcement.declaration.x.as_ref()),

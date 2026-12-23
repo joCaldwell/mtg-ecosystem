@@ -30,13 +30,19 @@ impl RulesTxn {
     }
 }
 
-/// CR 601.2d: the program's fixed divided total.
-fn divided_total(program: &SpellProgram) -> Result<Option<Quantity>, String> {
-    match program.division.as_ref().map(|division| &division.total) {
-        None => Ok(None),
-        Some(mtg_contracts::kir::Amount::Fixed { value }) => Ok(Some(value.clone())),
-        Some(_) => Err("divided total is not fixed".into()),
-    }
+/// CR 601.2d: the total `entry` divides, as it is announced, and the group
+/// it is divided among.
+fn divided<'a>(
+    txn: &RulesTxn,
+    program: &'a SpellProgram,
+    entry: &StackInstance,
+) -> Result<Option<(&'a TargetSpec, Quantity)>, String> {
+    let Some(division) = &program.division else {
+        return Ok(None);
+    };
+    let group = program.divided_group().ok_or("missing divided group")?;
+    let total = txn.announcement_amount(entry, &division.total)?;
+    Ok(Some((group, total)))
 }
 
 /// CR 601.2d: save the only possible division, or report that the
@@ -44,22 +50,24 @@ fn divided_total(program: &SpellProgram) -> Result<Option<Quantity>, String> {
 /// as many targets as the total.
 fn begin_division(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, String> {
     let entry = txn.entry(stack_id)?;
-    let Some(total) = divided_total(txn.program_for(entry)?)? else {
+    let Some((group, total)) = divided(txn, txn.program_for(entry)?, entry)? else {
         return Ok(false);
     };
-    let shares = match entry.targets.count() {
-        0 => vec![],
+    let slot = group.slot;
+    let shares = match entry.targets.group(slot).len() {
+        0 => return Ok(false),
         1 => vec![total],
         count if total == Quantity::from(count as i64) => vec![Quantity::from(1); count],
         _ => return Ok(true),
     };
-    store_division(txn, stack_id, shares)?;
+    store_division(txn, stack_id, slot, shares)?;
     Ok(false)
 }
 
 fn store_division(
     txn: &mut RulesTxn,
     stack_id: StackId,
+    slot: u32,
     shares: Vec<Quantity>,
 ) -> Result<(), String> {
     let entry = txn
@@ -68,15 +76,15 @@ fn store_division(
         .iter_mut()
         .rfind(|entry| entry.id == stack_id)
         .ok_or("missing divided invocation")?;
-    entry.targets.set_shares(shares);
+    entry.targets.set_shares(slot, shares);
     Ok(())
 }
 
 /// CR 601.2d: each bound target receives at least one.
 fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
-    let total = divided_total(txn.program_for(entry)?)?.ok_or("missing division")?;
-    let candidates = (entry.targets.iter())
+    let (group, total) = divided(txn, txn.program_for(entry)?, entry)?.ok_or("missing division")?;
+    let candidates = (entry.targets.group(group.slot).iter())
         .map(|pick| pick.target.candidate())
         .collect();
     Ok(txn.divide_among(entry.controller, candidates, total, Quantity::from(1)))
@@ -133,28 +141,34 @@ fn bind_division(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
         .ok_or("missing division input")?;
     txn.validate_pending(&input)?;
     let entry = txn.entry(stack_id)?;
+    let slot = (txn.program_for(entry)?.divided_group())
+        .ok_or("missing divided group")?
+        .slot;
     let allocations = input.allocations()?;
-    let divided = (allocations.iter()).map(|(candidate, _)| (*candidate).clone());
-    if !divided.eq(entry.targets.iter().map(|pick| pick.target.candidate())) {
+    let named = (allocations.iter()).map(|(candidate, _)| (*candidate).clone());
+    if !named.eq((entry.targets.group(slot).iter()).map(|pick| pick.target.candidate())) {
         return Err("divided candidate is not a target".into());
     }
     let shares = allocations.into_iter().map(|(_, share)| share).collect();
-    store_division(txn, stack_id, shares)
+    store_division(txn, stack_id, slot, shares)
 }
 
 /// CR 601.2d: a saved division gives each bound target at least one and
 /// sums to the total; an undivided program saves none, and a divided one
-/// saves none only until its targets are announced and divided.
+/// saves none only until its targets are announced and divided. A total read
+/// from the game may have changed since, so only a printed or announced one is
+/// compared.
 fn division_valid(
     txn: &RulesTxn,
     program: &SpellProgram,
     entry: &StackInstance,
 ) -> Result<bool, String> {
     let shares = entry.targets.shares();
-    let Some(total) = divided_total(program)? else {
+    let Some(division) = &program.division else {
         return Ok(shares.is_empty());
     };
-    let count = entry.targets.count();
+    let group = program.divided_group().ok_or("missing divided group")?;
+    let count = entry.targets.group(group.slot).len();
     if shares.is_empty() {
         let dividing = match &txn.state.rules.frame {
             Frame::Divide { cast } => cast.stack_id == entry.id,
@@ -168,5 +182,10 @@ fn division_valid(
     for share in &shares {
         sum.add(share);
     }
-    Ok(shares.len() == count && shares.iter().all(|share| *share >= one) && sum == total)
+    let total = &division.total;
+    let exact = total.as_fixed().is_some() || total.is_announced_x();
+    Ok(shares.len() == count
+        && (entry.targets.group(group.slot).iter()).all(|pick| pick.share.is_some())
+        && shares.iter().all(|share| *share >= one)
+        && (!exact || sum == txn.announcement_amount(entry, total)?))
 }

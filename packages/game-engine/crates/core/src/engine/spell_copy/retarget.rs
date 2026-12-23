@@ -156,11 +156,12 @@ fn retarget_request(
     if mode == RetargetMode::ChangeAll && original.len() != 1 {
         return Err("retarget needs exactly one announced target".into());
     }
-    let options = alternatives(txn, &Targeting::entry(txn, entry), program, &original)?;
+    let by = Targeting::entry(txn, entry);
+    let options = alternatives(txn, &by, program, &original)?;
     if !can_change_targets(program, &original, &options) {
         return Ok(None);
     }
-    tuple_offer(txn, chooser, program, &original, options, mode).map(Some)
+    tuple_offer(txn, chooser, &by, program, &original, options, mode)
 }
 
 /// The old tuple is a valid assignment for the distinct edges. Try each

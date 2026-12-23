@@ -29,28 +29,27 @@ pub(super) fn target_group(
         return Ok(None);
     };
     let selection = match referent(&resolved) {
-        Ok(ResolvedRef::Target(target)) if cx.floor.targets == 0 => {
-            references::selection_of(target.slot)
-        }
+        Ok(ResolvedRef::Target(target)) => references::selection_of(target.slot),
         Ok(ResolvedRef::SpellTarget(target)) if target.plural => Some(target.selection.clone()),
         _ => return Ok(None),
     };
-    let (Some(selection), [target]) = (selection, cx.program.targets.as_slice()) else {
+    // An earlier paragraph's slots are out of this block's slot map.
+    let Some(target) =
+        (cx.program.targets.iter()).find(|target| selection.as_ref() == Some(&target.selection_id))
+    else {
         return Ok(None);
     };
-    if !target.number.is_several() || target.number.each.is_some() {
+    let slot = target.slot;
+    if !target.number.is_several() {
         return Ok(None);
-    }
-    if target.selection_id != selection {
-        return Err(operand("object", "target:unbound"));
     }
     if !battlefield(&target.domain) {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
-    if moved(cx, Ref::target(0)) {
+    if moved(cx, Ref::target(slot)) {
         return Err(operand("object", "pronoun:moved_target"));
     }
-    Ok(Some(SetExpr::group(0)))
+    Ok(Some(SetExpr::group(slot)))
 }
 
 /// CR 603.2c, 608.2c: the members of the grouped event named by the account.
@@ -391,9 +390,6 @@ pub(super) fn acted_on(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Set
     if let Some(group) = target_group(cx, what)? {
         return Ok(group);
     }
-    if let Some(group) = cx.bind_optional_target_group(what)? {
-        return Ok(group);
-    }
     match pronoun(cx, what)? {
         Some(pronoun) => Ok(pronoun),
         None => printed_set(cx, what, TargetRequirement::Permanent),
@@ -455,6 +451,9 @@ pub(super) fn pronoun(
         return Ok(Some(set));
     }
     if let Some(set) = named::live(cx, object)? {
+        return Ok(Some(set));
+    }
+    if let Some(set) = target_group(cx, object)? {
         return Ok(Some(set));
     }
     match object {

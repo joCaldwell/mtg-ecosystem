@@ -7,35 +7,16 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! Child modules:
-//! - `counted`: fixed and divided groups, and acting on a whole group.
-//! - `variable`: variable-count ("X", "any number", paid-count) and per-player occurrences.
+//! - `counted`: any number of targets, divided or not, and acting on a whole group.
+//! - `per_player`: one target for each player.
 
 mod counted;
-mod variable;
+mod per_player;
 
 pub(super) use counted::lower;
-pub(super) use variable::{computed_count, per_player};
+pub(super) use per_player::per_player;
 
 use super::*;
-
-/// The largest counted occurrence the reviewed group decision announces.
-const MAX_GROUP: u32 = 7;
-
-struct Group {
-    count: u32,
-    required: u32,
-    selection: String,
-}
-
-impl Group {
-    fn code(&self) -> &'static str {
-        match self.required {
-            0 => "up_to",
-            r if r == self.count => "count",
-            _ => "minimum",
-        }
-    }
-}
 
 /// The one object operand of a step that may hold a counted occurrence.
 /// Up-to tap and untap bind their exact filter in the tap lowerer.
@@ -92,16 +73,11 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     })
 }
 
-fn fixed(amount: &ast::Amount) -> Option<u32> {
-    match amount {
-        ast::Amount::Fixed(count) => u32::try_from(count.value).ok(),
-        _ => None,
-    }
-}
-
 /// An operand's printed target count, its "up to" and its selection
 /// identity. CR 115.4: "N targets" announces N any-target occurrences.
-fn printed_count(field: &ast::ObjectRef) -> Option<(&ast::Amount, Option<bool>, &Option<String>)> {
+pub(super) fn printed_count(
+    field: &ast::ObjectRef,
+) -> Option<(&ast::Amount, Option<bool>, &Option<String>)> {
     match field {
         ast::ObjectRef::Target(target) => {
             Some((&*target.count, target.up_to, &target.selection_id))
@@ -118,53 +94,17 @@ fn printed_count(field: &ast::ObjectRef) -> Option<(&ast::Amount, Option<bool>, 
     }
 }
 
-/// The counted occurrence an operand announces. `total` is a divided
-/// amount's fixed total (CR 601.2d): each chosen target receives at least
-/// one, so the occurrence names at most `total` targets, and "any number of
-/// targets" is up to `total` of them. "Up to" and "any number of" allow zero
-/// (CR 115.6); a printed minimum ("one, two, or three") stays.
-fn group(field: &ast::ObjectRef, total: Option<u32>) -> Option<Group> {
-    let (count, up_to, selection) = printed_count(field)?;
-    // CR 601.2c: "one or two target creatures" announces one or two.
-    let (count, required) = match (count, up_to) {
-        (ast::Amount::Chosen(chosen), None) => {
-            let count = match chosen.maximum.as_deref() {
-                Some(maximum) => fixed(maximum)?,
-                None => total?,
-            };
-            let required = u32::try_from(chosen.minimum).ok()?;
-            (count, required)
-        }
-        (count, up_to) => {
-            let count = fixed(count)?;
-            (count, if up_to == Some(true) { 0 } else { count })
-        }
-    };
-    let (count, required) = match total {
-        // CR 601.2d binds each chosen target to at least one, not the count;
-        // with zero chosen (CR 115.6) there is nothing to divide.
-        Some(total) => (count.min(total), required),
-        None => (count, required),
-    };
-    (count >= 2 && required <= count).then_some(Group {
-        count,
-        required,
-        selection: selection.clone()?,
-    })
-}
-
-/// CR 601.2d: the fixed total a "divided as you choose" damage step or a
-/// counter distribution divides, `Some(None)` for a total that is not fixed, `None` for a step
-/// that divides nothing.
-fn divided_total(step: &ast::Effect) -> Option<Option<u32>> {
+/// CR 601.2d: the total a "divided as you choose" damage step or a counter
+/// distribution divides.
+fn divided_total(step: &ast::Effect) -> Option<&ast::Amount> {
     match step {
         ast::Effect::Damage(damage) if matches!(&*damage.to, ast::DamageTarget::Divided(to) if to.evenly.is_none()) => {
-            Some(fixed(&damage.amount))
+            Some(&damage.amount)
         }
         ast::Effect::DistributeCounters(d)
             if plain_distribution(d) && matches!(&*d.among, ast::ObjectRef::Target(_)) =>
         {
-            Some(fixed(&d.count))
+            Some(&d.count)
         }
         _ => None,
     }
@@ -211,7 +151,10 @@ fn distributed_member(step: &mut ast::Effect) {
 
 /// CR 115.1d: a declared occurrence of a fixed number of objects.
 pub(super) fn counted(object: &ast::ObjectRef) -> bool {
-    group(object, None).is_some_and(|group| group.required == group.count)
+    printed_count(object).is_some_and(|(count, up_to, _)| {
+        crate::operands::target_number(count, up_to, None)
+            .is_ok_and(|number| number.is_several() && number.fixed().is_some_and(|(a, b)| a == b))
+    })
 }
 
 /// "The chosen cards": the contextual result of the block's declaration,
@@ -339,22 +282,19 @@ fn single_recipient(step: &mut ast::Effect) {
     };
 }
 
-/// The occurrence a step's operand announces, with the step rewritten for one
-/// of its targets. `None` leaves the step to its own lowerer.
-fn one_member(step: &ast::Effect) -> Option<(Group, crate::references::Copied<ast::Effect>)> {
+/// The step for one of its occurrence's targets.
+fn one_member(step: &ast::Effect) -> crate::references::Copied<ast::Effect> {
     let mut copy = step.clone();
-    let group = group(&*field(&mut copy)?, divided_total(step).flatten())?;
-    if group.required == 0 && matches!(step, ast::Effect::Variant105(_)) {
-        return None;
-    }
     // CR 608.2d: the choice belongs to the whole instruction.
     match &mut copy {
         ast::Effect::Destroy(action) => action.optional = None,
         ast::Effect::ExchangeControl(action) => action.optional = None,
         _ => {}
     }
-    single(field(&mut copy)?);
+    if let Some(object) = field(&mut copy) {
+        single(object);
+    }
     single_recipient(&mut copy);
     distributed_member(&mut copy);
-    Some((group, crate::references::copied(step, copy)))
+    crate::references::copied(step, copy)
 }

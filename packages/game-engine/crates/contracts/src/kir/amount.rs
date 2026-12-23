@@ -292,10 +292,11 @@ impl Amount {
         }
     }
     /// CR 601.2c, 603.3d: a number read as targets are announced, before
-    /// any target, step result, event value or vote exists: a fixed value,
-    /// counters, devotion, life or a stat of the source or its players, and
-    /// payments of a repeatable cost among `costs`: a trigger's source's, or
-    /// the spell's own, announced before its targets (CR 601.2b).
+    /// any target, step result or vote exists: a fixed value, counters,
+    /// devotion, life or a stat of the source or its players, a public count
+    /// or history, a triggered ability's own event's number, and payments of
+    /// a repeatable cost among `costs`: a trigger's source's, or the spell's
+    /// own, announced before its targets (CR 601.2b).
     pub fn announcement_readable(&self, context: Context, own: &[CastOption]) -> bool {
         let object = |r: &Ref| {
             matches!(
@@ -318,6 +319,37 @@ impl Amount {
                 context != Context::Activated && counts_repeatable(own, options)
             }
             Self::Mutations {} => context == Context::Triggered,
+            Self::Var {
+                of: Ref::EventAmount,
+            } => context == Context::Triggered,
+            Self::Count {
+                set: SetExpr::Matching { zone, .. },
+            } => {
+                let public = match zone {
+                    ZoneExpr::Battlefield | ZoneExpr::Graveyards => true,
+                    ZoneExpr::Graveyard { of } => of.is_you(),
+                    _ => false,
+                };
+                public && super::announced_read(self)
+            }
+            Self::Distinct {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                ..
+            }
+            | Self::Total {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                ..
+            }
+            | Self::History { .. } => super::announced_read(self),
+            Self::CountPlayers { players } => players.is_opponents_of_you(),
             Self::CountersOn { object: o, .. }
             | Self::StatOf { object: o, .. }
             | Self::SignedStatOf { object: o, .. } => object(o),

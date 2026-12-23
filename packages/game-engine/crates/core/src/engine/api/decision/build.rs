@@ -287,6 +287,19 @@ fn public_candidate_order(
                             slots.sort_unstable();
                             JointRule::Distinct { slots }
                         }
+                        JointRule::Keys { slots, keys, same } => {
+                            let mut ordered = keys.clone();
+                            for (old, key) in keys.into_iter().enumerate() {
+                                ordered[map[old] as usize] = key;
+                            }
+                            let mut slots: Vec<u32> = slots.iter().map(s).collect();
+                            slots.sort_unstable();
+                            JointRule::Keys {
+                                slots,
+                                keys: ordered,
+                                same,
+                            }
+                        }
                         // A slot listed twice counts twice: sort, no dedup.
                         JointRule::Filled { slots, min, max } => {
                             let mut slots: Vec<u32> = slots.iter().map(s).collect();

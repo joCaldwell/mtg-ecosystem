@@ -66,9 +66,6 @@ pub(super) fn announce<'a>(
             None
         }
     };
-    if (cx.program.targets.iter()).any(|target| target.number.is_optional()) {
-        return Err(reject());
-    }
     sentences.next();
     Ok(group)
 }

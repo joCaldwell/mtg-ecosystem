@@ -607,17 +607,18 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
 // One primitive mapping for targeted and set grants, including schema closure.
 fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgram) {
     for target in &program.targets {
-        match (target.number.is_several(), target.number.is_optional()) {
-            (false, false) => {}
-            (false, true) => {
-                set.insert(Capability::OptionalObjectTargetV1);
-            }
-            (true, true) => {
-                set.insert(Capability::OptionalTargetGroupV1);
-            }
-            (true, false) => {
-                set.insert(Capability::CountedTargetGroupV1);
-            }
+        let number = &target.number;
+        let least_of_more = number.fixed().is_some_and(|(least, most)| least < most);
+        if least_of_more {
+            set.insert(Capability::OptionalObjectTargetV1);
+        }
+        if number.is_several() {
+            let open = number.fixed().is_none() && (number.is_optional() || number.max.is_none());
+            set.insert(if least_of_more || open {
+                Capability::OptionalTargetGroupV1
+            } else {
+                Capability::CountedTargetGroupV1
+            });
         }
         if target
             .filter

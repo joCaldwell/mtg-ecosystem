@@ -260,12 +260,12 @@ impl Walk<'_, '_, '_> {
                     object: Ref::Target { slot, member },
                     filter,
                 },
-            ) => Some(resolution_target_satisfies(
+            ) => resolution_target_satisfies(
                 txn,
                 self.ctx.you(txn)?,
                 TargetUse::of(slot, member),
                 filter,
-            )?),
+            )?,
             _ => return Err("condition leaf has no reader at this site".into()),
         })
     }
@@ -549,11 +549,11 @@ fn resolution_target_satisfies(
     you: PlayerId,
     at: TargetUse,
     filter: &Pred,
-) -> Result<bool, String> {
+) -> Result<Option<bool>, String> {
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     Ok(match frame.legal_object(entry, at) {
-        Some(id) => match txn.current(id) {
+        Some(id) => Some(match txn.current(id) {
             Ok(o) => query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes,
             Err(_) => {
                 let facts = frame
@@ -569,7 +569,8 @@ fn resolution_target_satisfies(
                 };
                 query::matches_pred(&facts, you, filter) == Tri::Yes
             }
-        },
-        _ => false,
+        }),
+        // CR 608.2b: nothing is known of a target that isn't there.
+        None => None,
     })
 }

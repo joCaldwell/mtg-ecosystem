@@ -1,8 +1,8 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, CounterPart, Destination, Domain, Edges, Past, PlayerExpr,
-    Pred, Ref, SetExpr, StepRole, TargetUse, TokenPart, Verb, ZoneExpr, distributes_object_actions,
-    distributes_player_actions, target_slots, target_uses,
+    Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges, Past,
+    PlayerExpr, Pred, Ref, SetExpr, StepRole, TargetUse, TokenPart, Verb, ZoneExpr,
+    distributes_object_actions, distributes_player_actions, target_slots, target_uses,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
@@ -500,29 +500,64 @@ impl Node {
 
     /// This action on one target, said of pick `member` of the target's group.
     pub fn of_member(&self, target: u32, member: u32) -> Self {
-        fn name(value: &mut serde_json::Value, target: u32, member: u32) {
+        self.renamed(&|value| {
+            let named = value.get("ref").is_some_and(|name| name == "target")
+                && value.get("slot").is_some_and(|slot| *slot == target);
+            if named {
+                value["member"] = member.into();
+            }
+        })
+    }
+
+    /// This action on one target, done once to every pick of the target's
+    /// group. `None` when it also reads that one target for itself.
+    pub fn over_group(&self, target: u32) -> Option<Self> {
+        let json = |value| serde_json::to_value(value).expect("an operand serializes");
+        let one = Ref::Target {
+            slot: target,
+            member: Some(0),
+        };
+        let own = json(SetExpr::One { object: one });
+        let dealt = serde_json::to_value(DamageTo::Ref { who: one }).ok()?;
+        let group = json(SetExpr::group(target));
+        let dealt_group = serde_json::to_value(DamageTo::Objects {
+            set: SetExpr::group(target),
+        })
+        .ok()?;
+        let whole = self.of_member(target, 0).renamed(&|value| {
+            if *value == own {
+                value.clone_from(&group);
+            } else if *value == dealt {
+                value.clone_from(&dealt_group);
+            }
+        });
+        let uses = target_uses(&whole);
+        let read = |member| {
+            uses.contains(&TargetUse {
+                slot: target,
+                member,
+            })
+        };
+        (read(None) && !read(Some(0))).then_some(whole)
+    }
+
+    /// The node with each of its operands passed through `rename`.
+    fn renamed(&self, rename: &dyn Fn(&mut serde_json::Value)) -> Self {
+        fn walk(value: &mut serde_json::Value, rename: &dyn Fn(&mut serde_json::Value)) {
+            rename(value);
             match value {
                 serde_json::Value::Object(fields) => {
-                    let named = fields.get("ref").is_some_and(|name| name == "target")
-                        && fields.get("slot").is_some_and(|slot| *slot == target);
-                    if named {
-                        fields.insert("member".into(), member.into());
-                    }
-                    fields
-                        .values_mut()
-                        .for_each(|value| name(value, target, member));
+                    fields.values_mut().for_each(|value| walk(value, rename));
                 }
                 serde_json::Value::Array(items) => {
-                    items
-                        .iter_mut()
-                        .for_each(|value| name(value, target, member));
+                    items.iter_mut().for_each(|value| walk(value, rename));
                 }
                 _ => {}
             }
         }
         let mut value = serde_json::to_value(self).expect("a node serializes");
-        name(&mut value, target, member);
-        serde_json::from_value(value).expect("a node with a member parses")
+        walk(&mut value, rename);
+        serde_json::from_value(value).expect("a node with renamed operands parses")
     }
 
     /// CR 115.3, 608.2b: the node acts once on every pick of the target
@@ -565,27 +600,57 @@ impl Node {
         readers.next().filter(|_| readers.next().is_none())
     }
 
-    /// CR 608.2b-c: a counter placement whose every part naming `target` puts
-    /// counters on that target alone, with an amount that does not read it.
-    /// Without that target those parts have no recipient and the other
-    /// parts still place, so the instruction is not skipped.
-    pub fn places_without_target(&self, target: TargetUse) -> bool {
-        let Some(Verb::PutCounters { parts }) = self.verb() else {
-            return false;
+    /// CR 608.2b-c: one damage event or counter placement of several parts,
+    /// each naming `target` only as what it acts on, in an amount that does
+    /// not read it. Without that target those parts have no recipient and the
+    /// others still act, so the instruction is not skipped.
+    pub fn acts_without_target(&self, target: TargetUse) -> bool {
+        let reads = |verb: Verb| target_uses(&Node::Do(verb)).contains(&target);
+        let on = |set: &SetExpr| match set {
+            SetExpr::Targets { slots } => target.member.is_none() && *slots == [target.slot],
+            set => *set == target.set(),
         };
-        let reads = |part: CounterPart| {
-            target_uses(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&target)
-        };
-        let on = target.set();
-        parts.len() > 1
-            && parts.iter().all(|part| {
-                !reads(part.clone())
-                    || (part.on == on
-                        && !reads(CounterPart {
+        match self.verb() {
+            Some(Verb::PutCounters { parts }) => {
+                parts.len() > 1
+                    && parts.iter().all(|part| {
+                        let elsewhere = CounterPart {
                             on: SetExpr::source(),
                             ..part.clone()
-                        }))
-            })
+                        };
+                        let alone =
+                            |part: CounterPart| reads(Verb::PutCounters { parts: vec![part] });
+                        !alone(part.clone()) || on(&part.on) && !alone(elsewhere)
+                    })
+            }
+            Some(Verb::Damage { source, hits }) => {
+                let one = |to: DamageTo, amount: &Amount| {
+                    reads(Verb::damage(*source, to, amount.clone()))
+                };
+                hits.iter().map(|hit| hit.to.len()).sum::<usize>() > 1
+                    && hits.iter().all(|hit| {
+                        !one(DamageTo::Ref { who: Ref::Source }, &hit.amount)
+                            && hit.to.iter().all(|to| {
+                                !one(to.clone(), &Amount::fixed(1))
+                                    || match to {
+                                        DamageTo::Ref { who } => *who == target.reference(),
+                                        DamageTo::Objects { set } => on(set),
+                                        _ => false,
+                                    }
+                            })
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// This offer or iteration around nothing.
+    pub(crate) fn bare(&self) -> Self {
+        let mut bare = self.unnamed().clone();
+        if let Self::IfPays { node, .. } | Self::ForEach { body: node, .. } = &mut bare {
+            **node = Self::Seq(vec![]);
+        }
+        bare
     }
 
     /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.

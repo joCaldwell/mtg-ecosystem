@@ -835,6 +835,14 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     ..
                 },
         } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
+        // CR 603.3d: "up to that many target", as the trigger's targets are
+        // announced.
+        Amount::Var {
+            of: Ref::EventAmount,
+        } => (txn.entry(frame.stack_id)?.kind.event_binding()?)
+            .role_amount(mtg_contracts::kir::EventAmountRole::Occurrence)
+            .cloned()
+            .ok_or("missing event amount".into()),
         // CR 601.2d: what was divided; each target's own share is read where
         // it is dealt or placed.
         Amount::Var {

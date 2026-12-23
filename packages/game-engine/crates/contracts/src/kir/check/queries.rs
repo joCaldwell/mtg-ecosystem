@@ -144,6 +144,23 @@ pub fn amount_reads_past(amount: &Amount) -> bool {
         || (walk.past_reads.iter()).any(|of| of.kept_id().is_some())
 }
 
+/// CR 601.2c, 603.3d: whether an amount reads only what is known as targets
+/// are announced: the game, its source and its controller. An operand the
+/// scan cannot inspect has no such proof.
+pub(crate) fn announced_read(amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    Walk::amount(&mut walk, amount).is_ok()
+        && !walk.reads_links
+        && walk.out.target_uses.is_empty()
+        && walk.reads.iter().all(|reference| {
+            matches!(
+                reference,
+                Ref::Source | Ref::Controller { .. } | Ref::ActivePlayer
+            )
+        })
+}
+
 /// The bound variables a node reads, nested ones included, whether or not
 /// the node binds them. `None` when the scan could not inspect an operand.
 pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {

@@ -140,8 +140,40 @@ pub struct TargetSpec {
     /// Earlier groups that "other" requires to name distinct objects (CR 115.3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub distinct_from: Vec<u32>,
+    /// What the members of this group must satisfy as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<Together>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<PermanentFilter>,
+}
+
+/// CR 601.2c, 608.2b: a condition on the members of one target group as a
+/// whole. One member or none always satisfies a comparison between members.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Together {
+    /// "From a single graveyard" (CR 404.1: the owner's), "controlled by the
+    /// same player".
+    Same { by: Compared },
+    /// "With different names", "controlled by different players".
+    Different { by: Compared },
+    /// "With total mana value 8 or less".
+    TotalAtMost {
+        stat: kir::Stat,
+        amount: kir::Amount,
+    },
+}
+
+/// What two members of a group are compared by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Compared {
+    Owner,
+    Controller,
+    Name,
+    Power,
+    ManaValue,
 }
 
 /// CR 115.3, 601.2c: how many distinct members a target group announces. A
@@ -297,6 +329,7 @@ impl TargetSpec {
             domain,
             number: TargetNumber::default(),
             distinct_from: vec![],
+            together: None,
             filter,
             mode: None,
         }

@@ -173,8 +173,8 @@ impl Picks {
             .clone()
     }
 
-    pub(super) fn set_shares(&mut self, shares: Vec<Quantity>) {
-        for (pick, share) in self.0.iter_mut().flatten().zip(shares) {
+    pub(super) fn set_shares(&mut self, slot: u32, shares: Vec<Quantity>) {
+        for (pick, share) in self.0[slot as usize].iter_mut().zip(shares) {
             pick.share = Some(share);
         }
     }
@@ -242,6 +242,8 @@ pub(super) struct Targeting<'a> {
     /// they cannot be read, and then no object is a legal target.
     pub characteristics: Option<Cow<'a, Characteristics>>,
     pub source: Option<ObjectId>,
+    /// The owner of a spell copy that has no identity yet.
+    pub owner: Option<PlayerId>,
     /// The entry whose event and source facts the description reads.
     pub entry: Option<&'a StackInstance>,
     /// The stack object that cannot be its own target (CR 115.5).
@@ -255,6 +257,7 @@ impl<'a> Targeting<'a> {
             controller: entry.controller,
             characteristics: txn.targeting_characteristics(entry).ok(),
             source: entry.source,
+            owner: None,
             entry: Some(entry),
             itself: Some(entry.id),
             x: XBound::Entry(entry.declaration.x.as_ref()),
@@ -280,6 +283,7 @@ impl<'a> Targeting<'a> {
             controller: player,
             characteristics: Some(Cow::Borrowed(characteristics)),
             source,
+            owner: None,
             entry,
             itself: entry.map(|entry| entry.id),
             x: XBound::Unannounced,
@@ -336,6 +340,7 @@ impl RulesTxn {
                     by.x,
                     removal::TargetBinding {
                         entry: by.entry,
+                        owner: by.owner,
                         pick,
                     },
                 )
@@ -485,11 +490,56 @@ impl RulesTxn {
         let by = Targeting::entry(self, entry);
         (program.targets.iter().zip(entry.targets.groups()))
             .map(|(spec, group)| {
-                (group.iter())
+                let legal = (group.iter())
                     .map(|pick| self.target_legal(&by, spec, &pick.target.candidate(), pick.player))
-                    .collect()
+                    .collect::<Result<_, _>>()?;
+                self.legal_together(&by, spec, entry, legal)
             })
             .collect()
+    }
+
+    /// CR 608.2b: no pick of a group is legal once its legal ones don't
+    /// satisfy the group's own condition.
+    fn legal_together(
+        &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
+        entry: &StackInstance,
+        legal: Vec<bool>,
+    ) -> Result<Vec<bool>, String> {
+        let picks = (entry.targets.group(spec.slot).iter().zip(&legal))
+            .filter_map(|(pick, legal)| legal.then(|| pick.target.candidate()))
+            .collect::<Vec<_>>();
+        Ok(if self.holds_together(by, spec, picks)? {
+            legal
+        } else {
+            vec![false; legal.len()]
+        })
+    }
+
+    /// Whether `picks` satisfy the group's own condition.
+    pub(super) fn holds_together(
+        &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
+        picks: Vec<Candidate<Rules>>,
+    ) -> Result<bool, String> {
+        let all = (0..picks.len() as u32).collect::<Vec<_>>();
+        let rule = self.together_rule(by, spec, vec![0], &picks, &all)?;
+        Ok(rule.is_none_or(|rule| rule.holds(&[all])))
+    }
+
+    /// CR 601.2c: the group's own condition, on the picks of `slots` among
+    /// `candidates`; `members` are the candidates it is about.
+    pub(super) fn together_rule(
+        &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
+        slots: Vec<u32>,
+        candidates: &[Candidate<Rules>],
+        members: &[u32],
+    ) -> Result<Option<JointRule>, String> {
+        together_rule(self, by, spec, slots, candidates, members)
     }
 
     /// CR 601.2c, 603.3d: saves the answered picks on the top entry, with
@@ -539,6 +589,81 @@ impl RulesTxn {
     pub(super) fn validate_targets(&self, entry: &StackInstance) -> Result<(), String> {
         validate_targets(self, entry)
     }
+}
+
+fn together_rule(
+    txn: &RulesTxn,
+    by: &Targeting<'_>,
+    spec: &TargetSpec,
+    slots: Vec<u32>,
+    candidates: &[Candidate<Rules>],
+    members: &[u32],
+) -> Result<Option<JointRule>, String> {
+    let Some(together) = &spec.together else {
+        return Ok(None);
+    };
+    // A kept original may be gone; it is compared with nothing.
+    let object = |index: usize| match candidates[index] {
+        Candidate::Object { object } if members.contains(&(index as u32)) => {
+            txn.current(object).ok()
+        }
+        _ => None,
+    };
+    let stat = |object: &Object, stat| txn.total_stat([object.id], stat);
+    let (by, same) = match together {
+        Together::Same { by } => (by, true),
+        Together::Different { by } => (by, false),
+        // A cap is a floor on what is left of it.
+        Together::TotalAtMost { stat: of, amount } => {
+            let most = match (amount.as_fixed(), by.x, by.entry) {
+                (Some(fixed), ..) => fixed.clone(),
+                (None, XBound::Entry(Some(x)), _) => x.clone(),
+                (None, _, Some(entry)) => txn.announced_x(entry)?.ok_or("total without its X")?,
+                _ => return Err("total without its X".into()),
+            };
+            let less = |amount: Quantity| {
+                let mut less = Quantity::zero();
+                less.subtract(&amount);
+                less
+            };
+            let weights = (0..candidates.len())
+                .map(|index| match object(index) {
+                    Some(object) => Ok(less(stat(object, *of)?)),
+                    None => Ok(Quantity::zero()),
+                })
+                .collect::<Result<_, String>>()?;
+            return Ok(Some(JointRule::WeightAtLeast {
+                weights,
+                min: less(most),
+            }));
+        }
+    };
+    let mut seen: Vec<String> = vec![];
+    let keys = (0..candidates.len())
+        .map(|index| {
+            let key = match object(index) {
+                None => format!("none {index}"),
+                Some(object) => match by {
+                    Compared::Owner => {
+                        let card = txn.state.rules.cards.get(&object.id.card);
+                        card.ok_or("target without its card")?.owner.0.to_string()
+                    }
+                    Compared::Controller => object.controller.0.to_string(),
+                    Compared::Name => txn.object_names(object)?.join(" // "),
+                    Compared::Power => stat(object, mtg_contracts::kir::Stat::Power)?.to_string(),
+                    Compared::ManaValue => {
+                        stat(object, mtg_contracts::kir::Stat::ManaValue)?.to_string()
+                    }
+                },
+            };
+            let known = seen.iter().position(|seen| *seen == key);
+            Ok(known.unwrap_or_else(|| {
+                seen.push(key);
+                seen.len() - 1
+            }) as u32)
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Some(JointRule::Keys { slots, keys, same }))
 }
 
 /// CR 115.3: whether picks of these two groups must differ. The picks of one
@@ -726,6 +851,12 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 });
             }
         }
+    }
+    for (spec, own) in program.targets.iter().zip(&asked) {
+        let members: Vec<u32> = (own.iter())
+            .flat_map(|slot| slots[*slot as usize].allowed.iter().copied())
+            .collect();
+        rules.extend(txn.together_rule(&by, spec, own.clone(), &candidates, &members)?);
     }
     Ok(txn.decision(
         entry.controller,

@@ -11,25 +11,76 @@ pub(super) fn printed_set(
         ast::ObjectRef::Filter(selection) => Ok(SetExpr::Pool {
             pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context), false)?,
         }),
-        _ => printed_target(cx, what, requirement).map(SetExpr::target),
+        _ => {
+            let slot = printed_group(cx, what, requirement)?;
+            Ok(announced_set(cx, slot))
+        }
     }
 }
 
-/// CR 601.2c, 608.2b: a printed target, with the player its filter's
+/// The targets of `slot`, as the set an action is done to at once.
+pub(super) fn announced_set(cx: &StepCx<'_>, slot: u32) -> SetExpr {
+    if cx.program.targets[slot as usize].number.is_several() {
+        SetExpr::group(slot)
+    } else {
+        SetExpr::target(slot)
+    }
+}
+
+/// The number of targets `what` announces. A repeated mention of an
+/// occurrence names the number it announced.
+pub(super) fn target_number(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<TargetNumber, Failure> {
+    let Some((count, up_to, _)) = target_group::printed_count(what) else {
+        return Ok(TargetNumber::default());
+    };
+    let x = match count {
+        ast::Amount::X(_) => cx.bound_x(),
+        _ => None,
+    };
+    crate::operands::target_number(count, up_to, x)
+}
+
+/// [`target_number`] of an operand that holds one target.
+fn one_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<TargetNumber, Failure> {
+    let number = target_number(cx, what)?;
+    if number.is_several() {
+        let field = if number.is_optional() {
+            "up_to"
+        } else {
+            "count"
+        };
+        return Err(operand("target", field));
+    }
+    Ok(number)
+}
+
+/// CR 601.2c, 608.2b: one printed target, with the player its filter's
 /// "that player" or "defending player" resolved to.
 pub(super) fn printed_target(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
-    let controller = match crate::operands::target_occurrence(what) {
-        Ok((printed, ..)) => printed_controller(cx, printed, None)?,
-        Err(_) => None,
-    };
+    one_target(cx, what)?;
+    printed_group(cx, what, requirement)
+}
+
+/// [`printed_target`] of any number.
+fn printed_group(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<u32, Failure> {
+    let (printed, _) = crate::operands::target_occurrence(what)?;
+    let number = target_number(cx, what)?;
+    let controller = printed_controller(cx, printed, None)?;
     let controller = controller.map(|player| picked(cx, player));
-    let reads = match crate::operands::target_occurrence(what) {
-        Ok((printed, ..)) => target_reads(cx, printed, controller.as_ref()),
-        Err(_) => TargetReads::new(cx.context, cx.x.is_none()),
+    let reads = TargetReads {
+        number,
+        ..target_reads(cx, printed, controller.as_ref())
     };
     bind_printed_target(cx.program, cx.slots, what, requirement, &reads)
 }
@@ -83,6 +134,16 @@ pub(super) fn graveyard_target(
     what: &ast::ObjectRef,
     own_only: bool,
 ) -> Result<u32, Failure> {
+    one_target(cx, what)?;
+    graveyard_group(cx, what, own_only)
+}
+
+/// [`graveyard_target`] of any number.
+pub(super) fn graveyard_group(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    own_only: bool,
+) -> Result<u32, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let (printed, ..) = crate::operands::target_occurrence(what)?;
     let zone = crate::operands::target_zone(printed);
@@ -104,8 +165,10 @@ pub(super) fn owned_graveyard_target(
     owner: Option<PlayerExpr>,
 ) -> Result<u32, Failure> {
     let (printed, ..) = crate::operands::target_occurrence(what)?;
+    let number = target_number(cx, what)?;
     let owner = owner.map(|player| picked(cx, player));
     let reads = TargetReads {
+        number,
         owner: owner.as_ref(),
         ..target_reads(cx, printed, None)
     };
@@ -129,7 +192,8 @@ pub(super) fn zoned_target(
     requirement: TargetRequirement,
 ) -> Result<SetExpr, Failure> {
     if printed_target_zone(what).is_some() {
-        graveyard_target(cx, what, false).map(SetExpr::target)
+        let slot = graveyard_group(cx, what, false)?;
+        Ok(announced_set(cx, slot))
     } else {
         printed_set(cx, what, requirement)
     }

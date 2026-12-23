@@ -56,7 +56,8 @@ pub use queries::{
     reads_past, references_moved_object, target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    reads_linked_cards, requires_target, source_free_condition, target_free_condition,
+    announced_read, reads_linked_cards, requires_target, source_free_condition,
+    target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,

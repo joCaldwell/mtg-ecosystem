@@ -388,8 +388,12 @@ fn declaration(
         let mut selection = if declared.repeat
             || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1
         {
-            if chosen().any(|mode| mode.targets.iter().any(|target| !target.number.is_one())) {
-                return Err(unsupported_modal("mixed_target_groups"));
+            // CR 601.2c: a per-player group is announced alone.
+            if chosen()
+                .flat_map(|mode| &mode.targets)
+                .any(|target| target.number.each.is_some())
+            {
+                return Err(unsupported_modal("per_player_targets"));
             }
             combine(&indexes)?
         } else {

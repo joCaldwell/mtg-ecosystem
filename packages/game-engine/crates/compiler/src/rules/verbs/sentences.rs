@@ -410,15 +410,10 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
-        // A group step that reads a bound X stays on the single-target
-        // path, which rejects the counted occurrence: one printed count
-        // is never re-evaluated per member (CR 608.2h). "Up to X target"
-        // reads it once, as its computed count (CR 601.2c).
-        let computed = reads(at..at + 1) && result_x.is_none() && target_group::computed_count(s);
-        if computed {
-            cx.x = bound.clone();
-        }
-        if (!reads(at..at + 1) || computed)
+        // A number the sentence binds is read once for the whole group.
+        let group_x = reads(at..at + 1).then(|| bound.clone()).flatten();
+        cx.x = group_x;
+        if (!reads(at..at + 1) || cx.x.is_some() && result_x.is_none())
             && let Some(instructions) = target_group::lower(&mut cx, s)?
         {
             if cx.x.is_some() && !cx.x_consumed {

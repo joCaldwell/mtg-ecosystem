@@ -118,7 +118,12 @@ pub(super) fn validate_program(
     // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
     // no announcement of its own for these comparisons.
     if !announced_x || context == Context::Triggered {
-        if p.targets.iter().any(TargetSpec::has_announced_x_bound) {
+        let bound = |target: &TargetSpec| {
+            target.has_announced_x_bound()
+                || matches!(&target.together, Some(Together::TotalAtMost { amount, .. })
+                    if amount.is_announced_x() && !announced_x)
+        };
+        if p.targets.iter().any(bound) {
             return cell("target", "comparison_requires_announced_x");
         }
         reject_unannounced_search_x(p)?;
@@ -154,7 +159,7 @@ pub(super) fn validate_program(
         }
     }
     if let Some(division) = &p.division {
-        validate_division(p, division)?;
+        validate_division(p, division, context, own)?;
     }
     validate_program_targets(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
@@ -427,12 +432,13 @@ pub(super) fn modal_shape(
             || (variant.targets.len() > 1
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
-                    // CR 608.2b: one action over every target as a set
-                    // still acts on the legal ones.
-                    let whole = !ability && variant.whole_target_set(node);
-                    !whole && !survives_lost_target(node, ability)
+                    // CR 608.2b: an action still acts on the targets that
+                    // are left.
+                    let survives = kir::target_uses(node)
+                        .into_iter()
+                        .all(|target| variant.survives_without(node, target));
+                    !survives && !survives_lost_target(node, ability)
                 }))
-            || (ability && variant.targets.iter().any(|t| t.number.is_optional()))
         {
             return cell("modal", "selection_shape");
         }

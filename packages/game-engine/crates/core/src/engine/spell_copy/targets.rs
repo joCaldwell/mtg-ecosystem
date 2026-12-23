@@ -331,14 +331,8 @@ fn copy_target_request(
     if constrained(program) && n > 1 {
         let options = alternatives(txn, &by, program, &original)?;
         return if options.iter().any(|choices| !choices.is_empty()) {
-            Ok(Some(tuple_offer(
-                txn,
-                copy.copier,
-                program,
-                &original,
-                options,
-                RetargetMode::ChooseNew,
-            )?))
+            let mode = RetargetMode::ChooseNew;
+            tuple_offer(txn, copy.copier, &by, program, &original, options, mode)
         } else {
             Ok(None)
         };
@@ -350,14 +344,17 @@ fn copy_target_request(
         .then(|| txn.pick(copy.copier, Reason::ResolveEntityChoice, candidates, 0, 1)))
 }
 
+/// The joint choice of new targets, or `None` when the ones it has don't
+/// satisfy a group's own condition, so that they couldn't be kept.
 pub(super) fn tuple_offer(
     txn: &RulesTxn,
     chooser: PlayerId,
+    by: &Targeting<'_>,
     program: &SpellProgram,
     original: &[(u32, &Pick)],
     options: Vec<Vec<Candidate<Rules>>>,
     mode: RetargetMode,
-) -> Result<Decision<Rules>, String> {
+) -> Result<Option<Decision<Rules>>, String> {
     let mut candidates = Vec::new();
     let mut slots = Vec::new();
     let mut rules = Vec::new();
@@ -402,12 +399,32 @@ pub(super) fn tuple_offer(
             }
         }
     }
-    Ok(txn.decision(
+    for spec in program
+        .targets
+        .iter()
+        .filter(|spec| spec.together.is_some())
+    {
+        let own: Vec<usize> = (0..original.len())
+            .filter(|index| original[*index].0 == spec.slot)
+            .collect();
+        let kept = (own.iter())
+            .map(|index| original[*index].1.target.candidate())
+            .collect();
+        if !txn.holds_together(by, spec, kept)? {
+            return Ok(None);
+        }
+        let members: Vec<u32> = (own.iter())
+            .flat_map(|index| slots[*index].allowed.iter().copied())
+            .collect();
+        let own = own.into_iter().map(|index| index as u32).collect();
+        rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
+    }
+    Ok(Some(txn.decision(
         chooser,
         Reason::ResolveEntityChoice,
         candidates,
         Shape::Pick { slots, rules },
-    ))
+    )))
 }
 
 /// CR 115.7d, 707.10c: the legal targets each of these picks could change to.

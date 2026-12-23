@@ -102,7 +102,7 @@ use tap::choose_permanents;
 pub(crate) use tap::tap_x;
 use targets::{
     graveyard_target, owned_graveyard_target, printed_set, printed_target, printed_target_zone,
-    target_reads, zoned_target,
+    zoned_target,
 };
 
 /// What every verb lowerer reads besides its own step.
@@ -165,17 +165,6 @@ impl<'a> StepCx<'a> {
             pick_player: None,
             choice: None,
         }
-    }
-
-    fn bind_optional_target_group(
-        &mut self,
-        what: &ast::ObjectRef,
-    ) -> Result<Option<SetExpr>, Failure> {
-        let Ok((printed, ..)) = crate::operands::object_target_occurrence(what) else {
-            return Ok(None);
-        };
-        let reads = target_reads(self, printed, None);
-        bind_optional_target_group(self.program, self.slots, what, &reads)
     }
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {

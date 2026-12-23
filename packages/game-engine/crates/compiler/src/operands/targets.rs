@@ -35,37 +35,26 @@ pub(crate) fn bind_target(
     Ok(slot)
 }
 
-/// CR 115.1d, 601.2c: one printed target occurrence. The controller
-/// announces one object, or zero if the text allows up to one.
+/// CR 601.2c: one printed target occurrence, however many it names
+/// ([`target_number`]) and whatever they satisfy together
+/// ([`target_together`]).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn target_occurrence(
     what: &ast::ObjectRef,
-) -> Result<(&ast::ObjectFilter, &str, bool), Failure> {
-    let (filter, selection, count, optional) = object_target_occurrence(what)?;
-    if count != 1 {
-        return Err(operand("target", if optional { "up_to" } else { "count" }));
-    }
-    Ok((filter, selection, optional))
-}
-
-pub(crate) fn object_target_occurrence(
-    what: &ast::ObjectRef,
-) -> Result<(&ast::ObjectFilter, &str, u32, bool), Failure> {
+) -> Result<(&ast::ObjectFilter, &str), Failure> {
     let ast::ObjectRef::Target(target) = what else {
         return Err(operand("target", format!("ref_{}", variant(what))));
     };
     let ast::ObjectRefTarget {
         filter,
-        count,
-        up_to,
-        group_constraints,
+        count: _,
+        up_to: _,
+        group_constraints: _,
         random,
         chosen_by,
         selection_id,
     } = &**target;
     for (field, present) in [
-        ("up_to", *up_to == Some(false)),
-        ("group_constraints", group_constraints.is_some()),
         ("random", random.is_some()),
         ("chosen_by", chosen_by.is_some()),
     ] {
@@ -73,56 +62,107 @@ pub(crate) fn object_target_occurrence(
             return Err(operand("target", field));
         }
     }
-    let count = match &**count {
-        ast::Amount::Fixed(n) => u32::try_from(n.value).ok().filter(|n| *n > 0),
-        _ => None,
-    }
-    .ok_or_else(|| operand("target", if up_to.is_some() { "up_to" } else { "count" }))?;
     let selection = selection_id
         .as_deref()
         .ok_or_else(|| operand("target", "selection_id"))?;
-    Ok((filter, selection, count, *up_to == Some(true)))
+    Ok((filter, selection))
 }
 
-/// CR 115.3, 601.2c: one up-to occurrence with one exact filter. Slot zero
-/// keeps the archive's selection identity for resolution graph verification.
-pub(crate) fn bind_optional_target_group(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    what: &ast::ObjectRef,
-    reads: &TargetReads<'_>,
-) -> Result<Option<SetExpr>, Failure> {
-    let Ok((filter, selection, count, true)) = object_target_occurrence(what) else {
+/// CR 601.2c, 608.2b: what the targets of a printed occurrence must satisfy
+/// as a group.
+fn target_together(what: &ast::ObjectRef, announced: bool) -> Result<Option<Together>, Failure> {
+    use ast::GroupConstraintPairwiseDifferentProperty as Property;
+    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    let ast::ObjectRef::Target(target) = what else {
         return Ok(None);
     };
-    if count == 1 {
-        return Ok(None);
+    let refused = || operand("target", "group_constraints");
+    let zone = target_zone(&target.filter);
+    let one_graveyard = zone.is_some_and(|zone| {
+        zone.owner.as_deref()
+            == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::AnySingle)
+    });
+    let printed = match target.group_constraints.as_deref() {
+        None => None,
+        Some([ast::GroupConstraint::SameController(_)]) => Some(Together::Same {
+            by: Compared::Controller,
+        }),
+        Some([ast::GroupConstraint::PairwiseDifferent(different)]) => Some(Together::Different {
+            by: match different.property {
+                Property::Controller => Compared::Controller,
+                Property::Power => Compared::Power,
+                Property::ManaValue => Compared::ManaValue,
+                Property::Name => Compared::Name,
+            },
+        }),
+        Some([ast::GroupConstraint::AttributeSum(sum)])
+            if sum.comparison.op == ast::ComparisonOp::Le =>
+        {
+            Some(Together::TotalAtMost {
+                stat: match sum.attribute {
+                    Attribute::Power => kir::Stat::Power,
+                    Attribute::Toughness => kir::Stat::Toughness,
+                    Attribute::ManaValue => kir::Stat::ManaValue,
+                },
+                amount: match &*sum.comparison.value {
+                    ast::Amount::Fixed(most) => Amount::fixed(most.value),
+                    ast::Amount::X(_) if announced => Amount::announced_x(),
+                    _ => return Err(refused()),
+                },
+            })
+        }
+        Some(_) => return Err(refused()),
+    };
+    match (printed, one_graveyard) {
+        (printed, false) => Ok(printed),
+        (None, true) => Ok(Some(Together::Same {
+            by: Compared::Owner,
+        })),
+        (Some(_), true) => Err(refused()),
     }
-    if !(2..=7).contains(&count) || !program.targets.is_empty() {
-        return Err(operand("target", "up_to"));
-    }
-    let (domain, filter) = lower_target_filter(filter, reads)?;
-    optional_targets(program, slots, selection, count, domain, filter)?;
-    Ok(Some(SetExpr::group(0)))
 }
 
-/// CR 115.3: counted optional targets, whether explicit or defined by an action.
-pub(crate) fn optional_targets(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    selection: &str,
-    count: u32,
-    domain: TargetDomain,
-    filter: PermanentFilter,
-) -> Result<(), Failure> {
-    if !(1..=7).contains(&count) || !program.targets.is_empty() {
-        return Err(operand("target", "up_to"));
+/// CR 107.3, 115.6, 601.2c: the number of targets a printed count announces.
+/// `x` is the X the sentence binds, read as the targets are announced.
+pub(crate) fn target_number(
+    count: &ast::Amount,
+    up_to: Option<bool>,
+    x: Option<Amount>,
+) -> Result<TargetNumber, Failure> {
+    let refused = || operand("target", if up_to.is_some() { "up_to" } else { "count" });
+    let fixed = |amount: &ast::Amount| match amount {
+        ast::Amount::Fixed(count) => u32::try_from(count.value).ok().filter(|count| *count > 0),
+        _ => None,
+    };
+    if up_to == Some(false) {
+        return Err(refused());
     }
-    let slot = bind_target(program, slots, selection, domain)?;
-    let target = &mut program.targets[slot as usize];
-    target.filter = Some(filter);
-    target.number = TargetNumber::up_to(count);
-    Ok(())
+    let up_to = up_to.is_some();
+    Ok(match count {
+        // CR 601.2c: "one or two target creatures" announces one or two.
+        ast::Amount::Chosen(chosen) if !up_to => {
+            let least = u32::try_from(chosen.minimum).map_err(|_| refused())?;
+            match chosen.maximum.as_deref() {
+                Some(most) => {
+                    let most = fixed(most)
+                        .filter(|most| least <= *most)
+                        .ok_or_else(refused)?;
+                    TargetNumber::between(least, most)
+                }
+                None if least <= 1 => TargetNumber::at_least(least),
+                None => return Err(refused()),
+            }
+        }
+        ast::Amount::X(_) => TargetNumber::computed(x.unwrap_or_else(Amount::announced_x), up_to),
+        count => {
+            let count = fixed(count).ok_or_else(refused)?;
+            if up_to {
+                TargetNumber::up_to(count)
+            } else {
+                TargetNumber::exactly(count)
+            }
+        }
+    })
 }
 
 /// A verb's requirement on an announced object or attached host. The
@@ -164,6 +204,8 @@ pub(crate) struct TargetReads<'a> {
     pub context: Context,
     /// CR 107.3: a printed X is the announced X; no sentence binds it.
     pub announced: bool,
+    /// How many targets the occurrence announces.
+    pub number: TargetNumber,
     /// The event object's stat each printed comparison names ("that spell's
     /// mana value"), by the comparison's position.
     pub measured: Vec<Option<Amount>>,
@@ -176,6 +218,7 @@ impl TargetReads<'_> {
             owner: None,
             context,
             announced,
+            number: TargetNumber::default(),
             measured: vec![],
         }
     }
@@ -218,11 +261,13 @@ pub(crate) fn bind_printed_target(
     requirement: TargetRequirement,
     reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
-    let (printed, selection, optional) = target_occurrence(what)?;
+    let (printed, selection) = target_occurrence(what)?;
+    let grouped = target_together(what, reads.announced)?.is_some();
     if let TargetRequirement::SpellOrPermanent = requirement
+        && !grouped
         && let Some((domain, filter)) = spell_or_permanent_target(printed, reads)?
     {
-        if optional {
+        if !reads.number.is_one() {
             return Err(operand("target", "cross_zone:optional"));
         }
         let slot = bind_target(program, slots, selection, domain)?;
@@ -241,7 +286,7 @@ pub(crate) fn bind_printed_target(
     }
     // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
     if requirement == TargetRequirement::DamageRecipient
-        && !optional
+        && reads.number.is_one()
         && printed.or_player == Some(true)
         && present_fields(printed) == ["types", "or_player"]
         && matches!(printed.types.as_deref(), Some([kind]) if kind == "planeswalker")
@@ -274,12 +319,13 @@ pub(crate) fn bind_printed_target(
         }
         (domain, filter, distinct_from)
     };
-    let slot = bind_object_target(program, slots, selection, domain, optional)?;
+    let slot = bind_object_target(program, slots, selection, domain, &reads.number)?;
     let target = &mut program.targets[slot as usize];
     if target.filter.as_ref().is_some_and(|old| *old != filter) {
         return Err(operand("target_filter", "conflicting"));
     }
     target.filter = Some(filter);
+    target.together = target_together(what, reads.announced)?;
     distinguish(program, slot, distinct_from);
     Ok(slot)
 }
@@ -451,28 +497,16 @@ fn bind_object_target(
     slots: &mut BTreeMap<String, u32>,
     selection: &str,
     domain: TargetDomain,
-    optional: bool,
+    number: &TargetNumber,
 ) -> Result<u32, Failure> {
-    let existing = slots.get(selection).copied();
-    if existing.is_none()
-        && program
-            .targets
-            .iter()
-            .any(|target| target.number.is_optional())
-    {
-        return Err(operand("target", "up_to:mixed_occurrences"));
-    }
+    let existing = slots.contains_key(selection);
     let slot = bind_target(program, slots, selection, domain)?;
     let target = &mut program.targets[slot as usize];
-    let number = if optional {
-        TargetNumber::up_to(1)
-    } else {
-        TargetNumber::default()
-    };
-    if existing.is_some() && target.number != number {
+    if !existing {
+        target.number = number.clone();
+    } else if target.number != *number && target.number.each.is_none() {
         return Err(operand("target", "up_to:conflicting_occurrence"));
     }
-    target.number = number;
     Ok(slot)
 }
 
@@ -562,7 +596,7 @@ pub(crate) fn bind_graveyard_target(
     reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let (filter, selection, optional) = target_occurrence(what)?;
+    let (filter, selection) = target_occurrence(what)?;
     let invalid_filter = || operand("target", "own_graveyard_filter");
     let zone = target_zone(filter)
         .filter(|z| z.zone == ast::Zone::Graveyard && z.position.is_none() && z.depth.is_none())
@@ -584,7 +618,7 @@ pub(crate) fn bind_graveyard_target(
     }
     let foreign = match zone.owner.as_deref() {
         Some(Owner::Your) => None,
-        Some(Owner::Any) if !own_only => Some(TargetDomain::GraveyardCard {
+        Some(Owner::Any | Owner::AnySingle) if !own_only => Some(TargetDomain::GraveyardCard {
             opponents_only: false,
         }),
         Some(Owner::AnOpponent) if !own_only => Some(TargetDomain::GraveyardCard {
@@ -696,12 +730,13 @@ pub(crate) fn bind_graveyard_target(
         }),
     };
     let already_bound = slots.contains_key(selection);
-    let slot = bind_object_target(program, slots, selection, domain, optional)?;
+    let slot = bind_object_target(program, slots, selection, domain, &reads.number)?;
     let target = &mut program.targets[slot as usize];
     if already_bound && target.filter != criteria {
         return Err(operand("target_filter", "conflicting"));
     }
     target.filter = criteria;
+    target.together = target_together(what, reads.announced)?;
     distinguish(program, slot, distinct_from);
     Ok(slot)
 }

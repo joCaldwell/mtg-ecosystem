@@ -111,6 +111,7 @@ impl TargetSpec {
             domain,
             number: crate::TargetNumber::default(),
             distinct_from: vec![],
+            together: None,
             filter: None,
         }
     }
