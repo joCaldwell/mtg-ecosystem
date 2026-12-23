@@ -1,7 +1,7 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, ReportForm, useReport } from "../app/session.ts";
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
@@ -98,7 +98,10 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
 
 /** The route selects the match endpoint; imported bytes can never choose it.
  * Seat capabilities live only in this mounted grant/File and session memory. */
-export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrowserHost }) {
+export function LiveGamePage({ gameId, host, TableAppearance }: {
+  gameId: string; host: GameBrowserHost;
+  TableAppearance: ComponentType<{ deckId: number | undefined; children: ReactNode }>;
+}) {
   const { api, ApiError } = host;
   const { Button, ButtonLink, ErrorLine, ErrorPanel, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
@@ -245,7 +248,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
   const final = kept && !current?.file && game?.state === "completed";
-  return <div className={styles.page}>
+  return <TableAppearance deckId={game?.deck.deck_id}><div className={styles.page}>
     {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
@@ -279,5 +282,5 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it." : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
-  </div>;
+  </div></TableAppearance>;
 }

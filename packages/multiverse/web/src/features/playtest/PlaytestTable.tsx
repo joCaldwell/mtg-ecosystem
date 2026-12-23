@@ -601,7 +601,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       </>} />;
   })();
   return (
-    <TableAppearance own={side === 0}><GameSurface ref={surface} className={styles.page} data-toast-rail="">
+    <TableAppearance deckId={s.deck_id} own={side === 0}><GameSurface ref={surface} className={styles.page} data-toast-rail="">
       <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}

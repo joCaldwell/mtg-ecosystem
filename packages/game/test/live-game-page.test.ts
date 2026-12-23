@@ -107,7 +107,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   });
   const render = () => {
     cursor = 0;
-    const view = exported.LiveGamePage({ gameId, host: {
+    const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
       api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame }, ApiError, ...host,
       backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
     } });
@@ -115,7 +115,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   };
   if (boot) { new vm.Script(code).runInContext(context); render(); }
   return { reads, grants, render, ApiError, budget, forgotten, context, exported, flushEffects, resetCursor: () => { cursor = 0; },
-    status(state: string, outcome: unknown = null) { return { game: { id: gameId, state, outcome, pause: state === "paused" ? "human_timeout" : null } }; },
+    status(state: string, outcome: unknown = null) { return { game: { id: gameId, deck: { deck_id: 7 }, state, outcome, pause: state === "paused" ? "human_timeout" : null } }; },
     nextPoll() {
       const entry = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
       assert.ok(entry, "Expected a scheduled status read");
@@ -144,7 +144,9 @@ test("durable outcomes disable only commands; transport failure does not invent 
   const r = rig();
   try {
     r.reads[0]!.resolve(r.status("active")); r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
-    const originalFile = elements(r.render()).find(node => node.type === "GameSession")!.props.bootstrapFile;
+    const active = elements(r.render());
+    assert.equal(active.find(node => node.type === "TableAppearance")?.props.deckId, 7);
+    const originalFile = active.find(node => node.type === "GameSession")!.props.bootstrapFile;
     r.nextPoll(); r.reads[1]!.reject(new Error("network")); await flush();
     assert.doesNotMatch(text(r.render()), /Game complete|You won|draw/);
     r.nextPoll(); r.reads[2]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
@@ -173,7 +175,7 @@ test("switching the rules off opens the playtest only once the game has ended; a
   const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
   const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
-  const read = async (state: string, bots: unknown = null, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, pause, deck: { deck_id: 7 } } }); await flush(); };
+  const read = async (state: string, bots: unknown = null, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, pause } }); await flush(); };
   const keep = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
   try {
     r.grants[0]!.resolve({ bootstrap_file: "{}" }); await read("active", []);
@@ -197,7 +199,7 @@ test("keeping the board ends the game once the playtest has it: one already over
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
     r.grants[0]!.resolve({ bootstrap_file: "{}" }); const { game } = r.status("active");
-    r.reads[0]!.resolve({ game: { ...game, bots: null, deck: { deck_id: 7 } } }); await flush();
+    r.reads[0]!.resolve({ game: { ...game, bots: null } }); await flush();
     let round = 4;
     find("GameSession")!.props.back.keepBoard.ask(() => round);
     const { props } = find("KeepBoard")!;
@@ -280,7 +282,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
       api: { ...host.api, getGame() { const d = deferred(); p.reads.push(d); return d.promise; } },
       takeLaunch: () => ({ game: p.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}", presentation_descriptor: null, presentation_body: null } }),
     };
-    const renderPage = () => { p.resetCursor(); const v = p.exported.LiveGamePage({ gameId, host: pageHost }); p.flushEffects(); return v; };
+    const renderPage = () => { p.resetCursor(); const v = p.exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: pageHost }); p.flushEffects(); return v; };
     renderPage();
     assert.equal(p.reads.length, 0, "fresh stashed game skips redundant immediate GET /api/games/:id");
     assert.equal(elements(renderPage()).some(n => n.type === "GameSession"), true);
