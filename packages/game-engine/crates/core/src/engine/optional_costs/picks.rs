@@ -193,7 +193,8 @@ pub(super) fn bind_open_pick(txn: &mut RulesTxn, cast: Casting) -> Result<(), St
 /// CR 601.2b, 800.4a: a player who left can have taken a picked object along,
 /// or what gave it its value. Returns `cast` if it has to be reversed: once
 /// its price is locked it can't be paid. Before that the pick is made again,
-/// with all that is announced after it, or its value read again.
+/// with all that is announced after it, or its value read again. An open
+/// question about the options is asked again from those that remain.
 pub(in crate::engine) fn revise_after_departure(
     txn: &mut RulesTxn,
     cast: Casting,
@@ -219,9 +220,14 @@ pub(in crate::engine) fn revise_after_departure(
     for (place, pick) in revised {
         set_pick(txn, place, pick)?;
     }
+    let options = matches!(txn.state.rules.frame, Frame::AdditionalCosts { .. })
+        && cast.origin.is_spell()
+        && txn.state.rules.pending.is_none();
     if lost {
         let entry = (txn.rules_mut().stack.last_mut()).ok_or("missing announced spell")?;
         entry.unannounce_after_options();
+    }
+    if lost || options {
         let frame = txn.spell_announcement_frame(cast)?;
         let rules = txn.rules_mut();
         rules.frame = frame;

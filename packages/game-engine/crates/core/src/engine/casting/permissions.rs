@@ -569,7 +569,7 @@ pub(super) fn valid_play_scope(
                     }
                     // CR 731.2, 800.4a: the card merged into a permanent, or
                     // left the game with its owner.
-                    None => exile && !live && txn.is_rowless(*id),
+                    None => !live && txn.is_rowless(*id),
                 }
             };
             valid_incarnation

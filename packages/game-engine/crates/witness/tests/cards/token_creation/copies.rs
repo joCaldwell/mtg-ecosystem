@@ -132,7 +132,7 @@ fn copies_for_each_opponent() {
     exec(&mut g, "pickp 2; restore");
     let entry = g.req();
     assert_eq!(entry.candidates.len(), 2);
-    exec(&mut g, "pickc 1; settle_stack");
+    exec(&mut g, "pickc 1; settle_stack; leaves");
     check(&g, "tap T0=y; stack=0");
     assert!(
         g.state

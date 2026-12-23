@@ -159,7 +159,7 @@ fn move_filters_and_private_library_top_permissions() {
                 record!("2ac4aca3-d5d6-4027-9f09-8b5f20e2438b"),
             ],
             "any; 1B Wizened Snitches; 0B Future Sight; 0L Grizzly Bears; 0L Island; 1L Mountain; 0B Forest*2",
-            "cast 2; mana 5; req; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
+            "cast 2; mana 5; req; leaves; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
             "zone 2=B; lib_order 0=3; known 0=0/0:1,1:1,2:1,3:1; known 1=0/0:1,1:1,2:1,3:1",
         ),
         (

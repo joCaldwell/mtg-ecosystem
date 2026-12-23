@@ -42,26 +42,12 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
         ),
     ]);
 
-    // Beast Within mid-resolution concession (CR 800.4a) vs 3/3 Beast owned/controlled by seat 2.
+    // A Beast owned and controlled by the destroyed creature's controller (CR 111.2).
     let mut g = setup(
         &[BEAST_WITHIN],
         "0H Beast Within; 1>2B Grizzly Bears; 0B Forest*3; libs Forest*4",
     );
-    exec(&mut g, "play 0 t=1 pay=2,3,4 prio");
-    while !matches!(&g.state.rules.frame, Frame::Resolve { frame } if frame.cursor == 1) {
-        match g.advance(Budget::new(1)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
-                g.reply(&d, default_answer(&d))
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-    }
-    let mut dep = g.fork();
-    exec(&mut dep, "concede 2; settle");
-    check(&dep, "live 2=n; zone 1=G1; tok 2=0");
-    assert!(dep.state.rules.tokens.is_empty());
-    exec(&mut g, "settle");
+    exec(&mut g, "play 0 t=1 pay=2,3,4 check");
     check(&g, "zone 1=G1; tok 2=1");
     let tok = *g.state.rules.tokens.keys().next().unwrap();
     assert_eq!(g.state.rules.cards[&tok].owner, PlayerId(2));

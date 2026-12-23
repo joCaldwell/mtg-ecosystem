@@ -172,7 +172,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         .start();
     exec(
         &mut g,
-        "act 0; t 1; pass; cast 2; hyb R,R; t 0; pay 3..=7; choice; chk reason=0:OptionalEffect; chk ctrl 0=1; chk ctrl 1=2",
+        "act 0; t 1; pass; cast 2; hyb R,R; t 0; pay 3..=7; choice; chk reason=0:OptionalEffect; chk ctrl 0=1; chk ctrl 1=2; leaves",
     );
     assert!(
         g.visible_effects(PlayerId(0))

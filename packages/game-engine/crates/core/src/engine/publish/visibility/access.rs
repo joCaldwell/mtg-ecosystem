@@ -134,15 +134,18 @@ fn valid_look_tops(
 ) -> Result<bool, String> {
     // A mana cost can sacrifice the look source or a permanent suppressing
     // it. The journal authenticates the original grant in that case. Its
-    // saved boundary must still be the exact pre-announcement top.
+    // saved boundary must still be the exact pre-announcement top. CR 800.4a:
+    // a player who left can have taken the source or the library along.
+    let left = |player: PlayerId| !txn.is_live(player);
     if mana
         .iter()
         .any(|r| r.sacrificed || r.chosen_sacrifice.is_some())
+        || txn.state.rules.original_seating.iter().any(|&p| left(p))
     {
         return Ok(saved.windows(2).all(|w| w[0].0 < w[1].0)
             && saved
                 .iter()
-                .all(|&(p, id)| announcement_top(txn, p, prior) == Some(id)));
+                .all(|&(p, id)| left(p) || announcement_top(txn, p, prior) == Some(id)));
     }
     Ok(saved == txn.look_tops(prior)?)
 }
