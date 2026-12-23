@@ -462,7 +462,7 @@ impl HistoryLedger {
         let from = match producer {
             Verb::Search { .. } => Zone::Library { owner },
             Verb::Move {
-                what: SetExpr::LiveResult { .. },
+                what: SetExpr::Past { .. },
                 ..
             } => Zone::Exile,
             Verb::Move {

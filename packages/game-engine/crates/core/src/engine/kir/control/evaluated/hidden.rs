@@ -230,20 +230,21 @@ fn finish_destruction(
     }
     let link = frame.procedure.ok_or("destruction outside its step")?;
     let task = txn.procedure_task(link)?.clone();
-    super::operands::record_evaluated_result(txn, &task, result)?;
+    txn.record_result(&task, result)?;
     txn.finish_evaluated_procedure(frame, InstructionOutcome::SetMoved { movements })
 }
 
 fn result_cards(
     txn: &RulesTxn,
     task: &Task,
-    step: u32,
+    id: u32,
     filter: &Pred,
     destination: Option<&ZoneExpr>,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    let (Some(result), verb) = txn.read_result_set_by(task, step)? else {
+    let Some(result) = txn.kept_result(task, id)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
+    let verb = txn.kept_verb(task, id)?.ok_or("numeric step has no result set")?;
     // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
     // they last existed, and so does a move's whose filter names their
     // controller, which a card in its new zone no longer has. Any other
@@ -252,8 +253,8 @@ fn result_cards(
         .0
         .iter()
         .any(|atom| matches!(atom, Atom::ControlledBy { .. }));
-    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
-        || verb == EvaluatedVerb::Move && names_controller;
+    let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
+        || matches!(verb, Verb::Move { .. }) && names_controller;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,
@@ -264,8 +265,7 @@ fn result_cards(
         // CR 614.6: a member a replacement put elsewhere instead is
         // not one. A commander exiled is in exile until the next
         // state-based check (CR 903.9a), so it is one.
-        Some(ZoneExpr::Exile) => Some(Zone::Exile),
-        Some(_) => return Err("unsupported result destination".into()),
+        Some(fixed) => Some(super::operands::result_zone(fixed)?),
     };
     // CR 109.5: "you" is the resolving controller; any other controller
     // term names the players it denotes now.

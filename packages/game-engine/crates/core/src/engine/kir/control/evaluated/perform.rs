@@ -775,7 +775,7 @@ pub(super) fn perform_tokens(
             let ordinal = *members.get(index).ok_or("missing creation member")?;
             let mut member = task.clone();
             member.iterations.push(ordinal);
-            super::operands::record_evaluated_result(txn, &member, result)?;
+            txn.record_result(&member, result)?;
             result = StepResult {
                 amount: Some(Quantity::zero()),
                 ..StepResult::default()
@@ -1112,12 +1112,9 @@ fn collect_recipients(
             who:
                 who @ (Ref::Controller { .. }
                 | Ref::EventPlayer { .. }
-                | Ref::StepResult {
+                | Ref::Past {
                     role: StepRole::Player,
                     ..
-                }
-                | Ref::CostResult {
-                    role: StepRole::Player,
                 }),
         } => {
             if let Resolved::Present(players) =
@@ -2087,7 +2084,7 @@ fn finish_moves(
     }
     if let Some(members) = members {
         for (_, (task, result)) in members {
-            super::operands::record_evaluated_result(txn, &task, result)?;
+            txn.record_result(&task, result)?;
         }
         return txn.complete_evaluated(task, None, [InstructionOutcome::Effect { actual: None }]);
     }

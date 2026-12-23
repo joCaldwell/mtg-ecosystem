@@ -456,6 +456,9 @@ impl Walk<'_, '_> {
             // controller's own, whose result amount counts it
             // (`performed_producer`).
             ReflexiveWhen::Did { of } => {
+                if of.kept_id() != self.names.latest {
+                    return unaudited("reflexive trigger producer adjacency");
+                }
                 let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };

@@ -507,6 +507,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         if node.kept().is_some() || reads_past(node) {
             self.member(node, false, last)
         } else {
+            self.names.latest = None;
             self.node(node, false)
         }
     }

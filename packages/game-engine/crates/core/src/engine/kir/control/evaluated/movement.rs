@@ -237,15 +237,21 @@ fn picked_from_mill(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool,
         if let Node::Choose { var, domain, .. } = txn.node_at(&binder)?.0
             && var == id
         {
-            return Ok(matches!(
-                domain,
-                ChoiceDomain::Objects {
-                    set: SetExpr::LiveResult {
-                        zone: ResultZone::MillDestination,
+            let ChoiceDomain::Objects {
+                set:
+                    SetExpr::Past {
+                        of: Past::Kept { id },
+                        reached: None,
                         ..
                     },
-                    ..
-                }
+                ..
+            } = domain
+            else {
+                return Ok(false);
+            };
+            return Ok(matches!(
+                txn.kept_verb(&binder, *id)?,
+                Some(Verb::Mill { .. })
             ));
         }
     }
@@ -422,8 +428,8 @@ fn move_members(
         }
         return Ok(Resolved::Present(members));
     }
-    if let SetExpr::LiveResult { step, zone, filter } = what {
-        return txn.live_result(task, *step, *zone, filter);
+    if matches!(what, SetExpr::Past { .. }) {
+        return txn.evaluated_objects(task, what);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
     if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. }) {
@@ -1266,8 +1272,8 @@ fn surviving_move_members(
         .copied()
         .filter(|o| {
             (match what {
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
+                SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
                     ..
                 } => txn
                     .current(*o)
@@ -1540,10 +1546,9 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     let owners = owner_return(txn, task, what)?;
     let what = owners.as_ref().unwrap_or(what);
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let result = if let SetExpr::LiveResult { step, .. } = what {
-        txn.read_step_result(task, *step)?
-    } else {
-        None
+    let result = match what.kept_id() {
+        Some(id) => txn.kept_result(task, id)?,
+        None => None,
     };
     let captured = if matches!(what, SetExpr::Captured {}) {
         txn.resolution_capture(txn.kernel_root()?)?
@@ -1588,12 +1593,11 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         } => {
             matches!(task.bindings.get(id), Some(Binding::Objects(members)) if members.as_slice() == [*object])
         }
-        SetExpr::LiveResult { .. } => result.is_some_and(|result| {
-            result
-                .objects
-                .iter()
-                .flat_map(ResultObject::arrivals)
-                .any(|arrival| arrival.successor == *object)
+        SetExpr::Past { .. } => result.is_some_and(|result| {
+            result.objects.iter().any(|member| {
+                member.destination.is_none() && member.prior == *object
+                    || (member.arrivals()).any(|arrival| arrival.successor == *object)
+            })
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),

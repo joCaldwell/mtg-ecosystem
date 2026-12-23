@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Context, EventObjectRole, Node, PlayerCounterKind, PlayerDesignation, PlayerExpr,
+    Amount, Atom, Context, EventObjectRole, Node, Past, PlayerCounterKind, PlayerDesignation, PlayerExpr,
     Pred, Ref, SetExpr, Verb,
 };
 use std::sync::LazyLock;
@@ -52,12 +52,12 @@ impl RuleTriggeredAbility {
         static RADIATION: LazyLock<SpellProgram> = LazyLock::new(|| {
             let player = || PlayerExpr::you(Context::Triggered);
             let nonland_milled = || Amount::Count {
-                set: SetExpr::Result {
-                    step: 0,
+                set: SetExpr::Past {
+                    of: Past::Kept { id: 0 },
+                    reached: None,
                     filter: Pred(vec![Atom::NotType {
                         kind: CardKind::Land,
                     }]),
-                    destination: None,
                 },
             };
             program(Node::Seq(vec![
@@ -67,7 +67,8 @@ impl RuleTriggeredAbility {
                         player: player(),
                         counter: Some(PlayerCounterKind::Rad),
                     },
-                }),
+                })
+                .keep(0),
                 Node::Do(Verb::LoseLife {
                     player: player(),
                     amount: nonland_milled(),

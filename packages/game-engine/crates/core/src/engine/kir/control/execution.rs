@@ -292,7 +292,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 && depth == 1
                 && depth < txn.state.rules.frames.len() =>
         {
-            txn.validate_step_results(task)?;
+            txn.validate_step_results()?;
             let instruction =
                 &txn.program_for(txn.entry(root.stack_id)?)?.instructions[root.cursor as usize];
             for outcome in outcomes {
@@ -684,7 +684,7 @@ fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<b
     let [object] = objects else {
         return Ok(false);
     };
-    if matches!(from, SetExpr::LiveResult { .. }) {
+    if matches!(from, SetExpr::Past { .. }) {
         return Ok(true);
     }
     // A stale candidate (its player left) has no answer to force.
@@ -1361,7 +1361,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 won: call.map(|call| call == landed),
             };
             txn.record_coin_flip(player, flip.public())?;
-            if node.called_choice() && !task.path.is_empty() {
+            if node.called_choice() {
                 evaluated::record_number(txn, &task, flip.reading())?;
             }
             let mut child = task.child(0);
@@ -1740,12 +1740,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         // CR 608.2c, 611.2c: subsequent effects of a distributed creation
         // each read only that member's actual result, in action order.
-        _ if let Some(step) = node.verb().and_then(Verb::member_result_step)
+        _ if let Some(id) = node.verb().and_then(Verb::member_result)
             && let Some(members) = txn.player_action_members(&task)? =>
         {
             let mut actions = Vec::new();
             for (_, member) in members {
-                if !txn.step_objects(&member, step)?.is_empty() {
+                if !txn.kept_objects(&member, id)?.is_empty() {
                     actions.push(member);
                 }
             }
@@ -1781,15 +1781,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             ..
         } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
-            when: mtg_contracts::kir::ReflexiveWhen::Performed { step },
+            when:
+                mtg_contracts::kir::ReflexiveWhen::Did {
+                    of: Past::Kept { id },
+                },
             ..
         } => {
-            txn.collect_reflexive_step(&task, *step)?;
+            txn.collect_reflexive_step(&task, *id)?;
             txn.return_kernel(task.resume)?;
         }
-        Node::Delayed { .. } => {
+        Node::Delayed { .. } | Node::Reflexive { .. } => {
             return Err("unsupported kernel trigger control".into());
         }
+        Node::Keep { .. } => return Err("a kernel step is read without its name".into()),
     }
     Ok(())
 }
@@ -1839,7 +1843,8 @@ fn repeat_after(
     // Never continue on an earlier pass's win or invent a terminal loss.
     let flipper = node.repeated_flipper();
     let missing = if let Some(player) = flipper
-        && txn.read_step_result(&reader, 0)?.is_none()
+        && let Some(flip) = steps.first().and_then(Node::kept)
+        && txn.kept_result(&reader, flip)?.is_none()
     {
         if txn.chooser(&task, player)?.is_some() {
             return Err("missing called flip for a live player".into());
@@ -1849,7 +1854,7 @@ fn repeat_after(
         false
     };
     if more == Some(0) || missing || !txn.condition(&reader, again)? {
-        if flipper.is_some() && !task.path.is_empty() {
+        if flipper.is_some() {
             evaluated::record_number(txn, &task, Quantity::from_u64(iteration.into()))?;
         }
         return txn.return_kernel(task.resume);
@@ -1918,9 +1923,9 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 // A local dependent move can only become possible once the
                 // earlier step of this optional sequence has been performed.
                 if matches!(
-                    node,
-                    Node::Do(Verb::Move {
-                        what: SetExpr::LiveResult { .. },
+                    node.verb(),
+                    Some(Verb::Move {
+                        what: SetExpr::Past { .. },
                         ..
                     })
                 ) {

@@ -1172,6 +1172,19 @@ impl Node {
         }
     }
 
+    /// The step this tree saves as `id`, with its address.
+    pub fn find_kept(&self, id: u32) -> Option<(Vec<u32>, &Self)> {
+        if self.kept() == Some(id) {
+            return Some((vec![], self));
+        }
+        (0..).map_while(|index| self.written_child(index).map(|child| (index, child)))
+            .find_map(|(index, child)| {
+                let (mut path, named) = child.find_kept(id)?;
+                path.insert(0, index);
+                Some((path, named))
+            })
+    }
+
     /// The node at `path` when every node above it performs its child at
     /// most once per performance of this root: a `Seq` member, an `If`
     /// branch, or the body of an optional or paid action. The root may

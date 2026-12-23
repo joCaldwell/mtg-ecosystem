@@ -131,9 +131,9 @@ err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source"
     run_table(
         r#"
 ok|{"for_each":{"var":7,"over":{"over":"players","players":$OS},"body":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"bound_var","id":7}},"amount":{"amount":"fixed","value":"1"}}}}}
-ok|{"seq":[$G1S,{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"var","of":{"ref":"step_result","step":0,"role":"amount"}}}}]}
+ok|{"seq":[{"keep":{"id":0,"node":$G1S}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"var","of":{"ref":"past","of":{"past":"kept","id":0},"role":"amount"}}}}]}
 scope|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"bound_var","id":7}},"amount":{"amount":"fixed","value":"1"}}}
-scope|{"seq":[{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"var","of":{"ref":"step_result","step":0,"role":"amount"}}}},$G1S]}
+scope|{"seq":[{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"var","of":{"ref":"past","of":{"past":"kept","id":0},"role":"amount"}}}},{"keep":{"id":0,"node":$G1S}}]}
 ok|{"choose":{"var":0,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
 ok|{"do":{"verb":"game_result","player":$OS,"result":"loses"}}
 type|{"choose":{"var":0,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"2"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
@@ -160,11 +160,11 @@ ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":{"player":"each_player"}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"mana_value","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YT}]}}}
-ex|{"seq":[$FIND,{"do":{"verb":"untap","what":{"set":"live_result","zone":"battlefield","step":0}}}]}
-ua|{"seq":[$FIND,{"do":{"verb":"phase_out","what":{"set":"live_result","zone":"battlefield","step":0}}}]}
-ua|{"seq":[$FIND,{"do":{"verb":"put_counters","parts":[{"on":{"set":"pool","pool":{"ref":"step_result","step":0,"role":"objects"}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
-ua|{"seq":[$FIND,{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"pool","pool":{"ref":"step_result","step":0,"role":"objects"}}}}}]}
-ua|{"seq":[$FIND,{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"step_result","step":0,"role":"objects"}}]}}}]}
+ex|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"battlefield"}}}}]}
+ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"phase_out","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"battlefield"}}}}]}
+ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"put_counters","parts":[{"on":{"set":"past","of":{"past":"kept","id":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
+ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"past","of":{"past":"kept","id":0}}}}}]}
+ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}}]}
 ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
 type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
@@ -289,7 +289,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     // CR 400.7h: the live spell can receive a grant, but the move
     // executor cannot yet retire it through a step result.
     run_table(
-        r#"ua|{"seq":[{"do":{"verb":"play","what":$SRC,"action":"play","cost":{"cost":"free"}}},{"do":{"verb":"move","what":{"set":"live_result","step":0,"zone":"stack"},"to":{"to":"owner_hand"}}}]}"#,
+        r#"ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"play","what":$SRC,"action":"play","cost":{"cost":"free"}}}}},{"do":{"verb":"move","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"stack"}},"to":{"to":"owner_hand"}}}]}"#,
         &Env {
             source_zone: FZ::Exile,
             ..trig(&[], None)
@@ -303,11 +303,11 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     };
     *once_each_turn = true;
     let limited = Node::Seq(vec![
-        k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
+        k::<Node>(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#).keep(0),
         Node::Do(Verb::Continuous {
-            what: SetExpr::LiveResult {
-                step: 0,
-                zone: ResultZone::Exile,
+            what: SetExpr::Past {
+                of: Past::Kept { id: 0 },
+                reached: Some(ZoneExpr::Exile),
                 filter: Pred::default(),
             },
             changes: vec![Change::GrantAbility {
@@ -483,7 +483,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
                 .then_some(())
                 .ok_or_else(|| KirError::Unaudited("o".into()))
         }
-        fn decision(&self, _: u32) -> Result<bool, KirError> {
+        fn decision(&self, _: Past) -> Result<bool, KirError> {
             self.object(&Ref::Source, &Pred::default()).map(|()| false)
         }
         fn whole_declaration(&self) -> bool {
@@ -525,8 +525,8 @@ err|stat|{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},
 err|dur|{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":[{"atom":"controlled_by","player":$YT}]}
 err|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]}}
 ok|open|{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]}
-ok|open|{"cond":"decision","step":0,"is":"accepted"}
-err|closed,stat,ent,dur|{"cond":"decision","step":0,"is":"accepted"}
+ok|open|{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"}
+err|closed,stat,ent,dur|{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"}
 ok|open|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
 err|closed,trig,cast,act,stat,ent,dur|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
 err|open|{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":$YS}
@@ -592,7 +592,7 @@ err|open|{"cond":"all","conditions":[]}
         BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"battlefield"}},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)
@@ -603,7 +603,7 @@ err|open|{"cond":"all","conditions":[]}
     run_table(
         r#"
 ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}
-ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
+ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"battlefield"}},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
 "#,
         &env,
     );
@@ -638,7 +638,9 @@ ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"am
         source_block: 0,
     });
     let refl = Node::Reflexive {
-        when: ReflexiveWhen::Performed { step: 0 },
+        when: ReflexiveWhen::Did {
+            of: Past::Kept { id: 0 },
+        },
         program: Box::new(rprog),
     };
     for (w, raw) in lines(r#"
@@ -647,11 +649,12 @@ reflexive trigger producer|{"if_pays":{"payer":$YT,"payment":{"term":"mana","cos
 reflexive trigger performed verb|{"do":{"verb":"draw","player":$YT,"amount":{"amount":"fixed","value":"1"}}}
 reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fixed","value":"4"}}}
 "#).map(|l| l.split_once('|').unwrap()) {
-        let res = check(&Node::Seq(vec![k(raw), refl.clone()]), &env);
+        let res = check(&Node::Seq(vec![k::<Node>(raw).keep(0), refl.clone()]), &env);
         if w == "ok" { res.unwrap(); } else { assert_eq!(res.unwrap_err(), KirError::Unaudited(w.into())); }
     }
     let na = Node::Seq(vec![
-        k(r#"{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}"#),
+        k::<Node>(r#"{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}"#)
+            .keep(0),
         k("$G1T"),
         refl,
     ]);

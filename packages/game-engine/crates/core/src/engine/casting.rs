@@ -2055,7 +2055,7 @@ fn valid_play_scope(
     }
     let zone = *zone;
     let exact = match what {
-        SetExpr::LiveResult { .. } => zone == PlayZone::Exile && !objects.is_empty(),
+        SetExpr::Past { .. } => zone == PlayZone::Exile && !objects.is_empty(),
         SetExpr::One { .. } => zone == PlayZone::OwnGraveyard && objects.len() == 1,
         SetExpr::Matching {
             filter: printed, ..

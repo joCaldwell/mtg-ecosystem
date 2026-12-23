@@ -1735,7 +1735,7 @@ fn moves_one(node: &Node) -> bool {
         matches!(
             step.verb(),
             Some(Verb::Move {
-                what: SetExpr::LiveResult { step: 0, .. },
+                what: SetExpr::Past { .. },
                 ..
             })
         )

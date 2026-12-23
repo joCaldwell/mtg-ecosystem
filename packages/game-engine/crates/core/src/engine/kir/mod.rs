@@ -17,13 +17,15 @@
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, Past, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 mod control;
 mod exec;
 pub use control::Task;
-pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
+pub(super) use control::{
+    KeptSteps, NamedStep, Shown, nothing_kept, places_own_choice, result_zone, unfinished_temptations,
+};
 pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
@@ -239,6 +241,7 @@ fn announcement_amount(
         legal_targets: vec![],
         target_facts: vec![],
         outcomes: vec![],
+        kept: KeptSteps::default(),
     };
     kernel_amount(txn, &frame, amount)
 }
@@ -293,6 +296,10 @@ fn execute_kernel(
         return txn.begin_kernel_control(frame);
     }
     if !matches!(node, Node::Do(_)) {
+        return txn.begin_kernel_control(frame);
+    }
+    // CR 608.2c: only the control route reads what an earlier step did.
+    if frame.cursor > 0 && mtg_contracts::kir::reads_past(&node) {
         return txn.begin_kernel_control(frame);
     }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
@@ -1017,8 +1024,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         Amount::StatOf {
             object:
                 object @ (Ref::EventObject { .. }
-                | Ref::CostResult {
+                | Ref::Past {
+                    of: Past::Cost,
                     role: mtg_contracts::kir::StepRole::Objects,
+                    ..
                 }),
             stat,
         } => txn.measured_stat(frame, object, *stat),

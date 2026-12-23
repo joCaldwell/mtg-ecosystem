@@ -92,7 +92,7 @@ fn evaluate_procedure(
     }
 }
 fn begin_evaluated_procedure(txn: &mut RulesTxn, mut task: Task) -> Result<Resolving, String> {
-    let mut frame = txn.kernel_root()?.clone();
+    let mut frame = txn.kernel_root()?.suspended();
     task.stage = Stage::AwaitProcedure;
     frame.procedure = Some(txn.save_frame(Frame::Kernel {
         task: Box::new(task),

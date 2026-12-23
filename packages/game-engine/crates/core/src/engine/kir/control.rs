@@ -21,14 +21,15 @@ mod queries;
 mod transfer;
 use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, PaidX,
-    PaidXValue, ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
+    PaidXValue, Past, ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
 pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
-use evaluated::{StepDecisions, StepProgress, StepResults};
+use evaluated::StepProgress;
+pub(in crate::engine) use evaluated::{KeptSteps, NamedStep, nothing_kept, result_zone};
 
 /// One announced pick of an APNAP choice: the player it is for and the object.
 type Pick = (PlayerId, ObjectId);
@@ -252,7 +253,7 @@ pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, S
 /// enclosing object choice picked, and a spell's "all other" set is the
 /// set without the objects an earlier step recorded ("Create X tokens. ...
 /// destroy all other creatures"). Removes each top-level `IsNot{BoundVar}`
-/// and `IsNot{StepResult}` from `filter` and returns the objects they
+/// and `IsNot{Past}` from `filter` and returns the objects they
 /// exclude; an unperformed step excludes nothing.
 fn pool_exclusions(
     txn: &RulesTxn,
@@ -263,7 +264,12 @@ fn pool_exclusions(
     let mut pools = Vec::new();
     filter.0.retain(|atom| match atom {
         Atom::IsNot {
-            object: pool @ (Ref::BoundVar { .. } | Ref::StepResult { .. }),
+            object:
+                pool @ (Ref::BoundVar { .. }
+                | Ref::Past {
+                    of: Past::Kept { .. },
+                    ..
+                }),
         } => {
             pools.push(*pool);
             false
@@ -279,11 +285,8 @@ fn pool_exclusions(
                 excluded.extend(objects.iter().copied());
             }
             pool => {
-                if let Resolved::Present(objects) =
-                    txn.evaluated_objects(task, &SetExpr::Pool { pool })?
-                {
-                    excluded.extend(objects);
-                }
+                let id = pool.kept_id().ok_or("invalid excluded pool")?;
+                excluded.extend(txn.kept_objects(task, id)?);
             }
         }
     }
@@ -307,11 +310,6 @@ enum Stage {
     },
     Complete {
         outcomes: Vec<InstructionOutcome>,
-        results: StepResults,
-        /// CR 118.12: each decision step's record, for a later sibling's
-        /// "if you do/don't" (`decide`).
-        #[serde(default, skip_serializing_if = "StepDecisions::is_empty")]
-        decisions: StepDecisions,
         first_batch: u64,
     },
     Step(StepProgress),
@@ -767,20 +765,36 @@ impl Task {
 
     /// CR 118.12: the next instruction, only if it follows this step not being accepted.
     pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
-        let (&index, parent) = self.path().split_last()?;
-        let Node::Seq(steps) = queries::node_at_path(txn, parent).ok()?.0 else {
-            return None;
+        let frame = txn.kernel_root().ok()?;
+        let program = txn.program_for(txn.entry(frame.stack_id).ok()?).ok()?;
+        let Instruction::Kernel { node, .. } = program.instructions.get(frame.cursor as usize)?;
+        let id = node.kept_at(self.path())?;
+        let next = match self.path().split_last() {
+            None => {
+                let Instruction::Kernel { node, .. } =
+                    program.instructions.get(frame.cursor as usize + 1)?;
+                node
+            }
+            Some((&index, parent)) => {
+                let Node::Seq(steps) = node.at(parent)? else {
+                    return None;
+                };
+                steps.get(index as usize + 1)?
+            }
         };
         let Node::If {
             condition: Cond::Not { condition },
             then,
             otherwise: None,
-        } = steps.get(index as usize + 1)?
+        } = next.unnamed()
         else {
             return None;
         };
-        matches!(condition.as_ref(), Cond::Decision { step, is: StepDecision::Accepted } if *step == index)
-            .then_some(then.as_ref())
+        let accepted = Cond::Past {
+            of: Past::Kept { id },
+            is: StepDecision::Accepted,
+        };
+        (**condition == accepted).then_some(then.as_ref())
     }
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
@@ -798,8 +812,9 @@ impl Task {
                 Node::Seq(children) => {
                     let (before, rest) = children.split_at_checked(index as usize)?;
                     let (current, after) = rest.split_first()?;
-                    let chosen = before.iter().rev().take_while(|n| *n == current).count();
-                    let remaining = after.iter().take_while(|n| *n == current).count();
+                    let same = |step: &&Node| step.unnamed() == current.unnamed();
+                    let chosen = before.iter().rev().take_while(same).count();
+                    let remaining = after.iter().take_while(same).count();
                     if chosen + remaining > 0 {
                         return Some(DecisionProgress {
                             chosen: chosen.try_into().ok()?,

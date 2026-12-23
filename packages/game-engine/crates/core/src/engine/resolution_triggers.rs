@@ -2214,7 +2214,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 }
             }
             Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::Performed { step },
+                when: mtg_contracts::kir::ReflexiveWhen::Did { of },
                 ..
             } => {
                 let Some(Firing {
@@ -2226,24 +2226,15 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     return Err("reflexive trigger is missing performed evidence".into());
                 };
                 use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
-                let Node::Seq(nodes) = txn.resolution_trigger_root(row)? else {
-                    return Err("reflexive trigger without its sequence".into());
-                };
                 // CR 603.12: the producer is the step just before the
                 // trigger, so its last batch is the one just before the
                 // trigger's registration.
-                let adjacent = nodes.get(*step as usize + 1).is_some_and(|node| {
-                    matches!(node, Node::Reflexive {
-                        when: mtg_contracts::kir::ReflexiveWhen::Performed { step: read },
-                        ..
-                    } if read == step)
-                });
-                let verb = nodes
-                    .get(*step as usize)
-                    .filter(|_| adjacent)
+                let program = creator_program(txn, row)?;
+                let verb = (of.kept_id())
+                    .and_then(|id| super::kir::NamedStep::find(program, row.cursor, id))
                     .ok_or("reflexive trigger without its producer")
-                    .and_then(|node| {
-                        mtg_contracts::kir::performed_producer(node)
+                    .and_then(|step| {
+                        mtg_contracts::kir::performed_producer(step.node)
                             .map_err(|rejection| rejection.detail())
                     })?;
                 if row.capture.is_some()
@@ -2264,8 +2255,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 else {
                     return Err("reflexive movement without its producer".into());
                 };
-                let expected = RulesTxn::result_zone(
-                    kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+                let expected = super::kir::result_zone(
+                    &kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
                 )?;
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,

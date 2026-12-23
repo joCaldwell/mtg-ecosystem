@@ -11,6 +11,8 @@ pub struct Names {
     kept: Vec<KeptStep>,
     /// Every name given, in scope or not. A name is given once.
     pub(super) given: BTreeSet<u32>,
+    /// CR 603.12: the name of the step just before the reader.
+    pub(super) latest: Option<u32>,
 }
 
 /// What one named step saves.
@@ -379,6 +381,7 @@ impl Walk<'_, '_> {
                 until: own_until.cloned(),
             });
         }
+        self.names.latest = kept;
         Ok(())
     }
 }

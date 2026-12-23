@@ -289,8 +289,6 @@ fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), Stri
         bindings: BTreeMap::new(),
         stage: Stage::Complete {
             outcomes: Vec::new(),
-            results: StepResults::default(),
-            decisions: StepDecisions::default(),
             first_batch,
         },
     };
@@ -423,6 +421,7 @@ fn validate_procedure_owner(txn: &RulesTxn, frame: &Resolving) -> Result<(), Str
         || frame.legal_targets != root.legal_targets
         || frame.outcomes != root.outcomes
         || frame.condition_check != root.condition_check
+        || !frame.kept.is_empty()
     {
         return Err("snapshot procedure invocation invariant".into());
     }
@@ -552,28 +551,8 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             filter,
             except,
         } => txn.revealed_objects(task, *var, filter, *except)?,
-        SetExpr::Result {
-            step,
-            filter,
-            destination,
-        } => match txn.result_cards(task, *step, filter, destination.as_ref())? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => vec![],
-        },
-        SetExpr::LiveResult { step, zone, filter } => {
-            match txn.live_result(task, *step, *zone, filter)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            }
-        }
-        // CR 608.2c: what an earlier step of the same sequence acted on.
-        SetExpr::Pool {
-            pool:
-                Ref::StepResult {
-                    role: mtg_contracts::kir::StepRole::Objects,
-                    ..
-                },
-        } => match txn.evaluated_objects(task, set)? {
+        // CR 608.2c: what an earlier step of the same resolution acted on.
+        SetExpr::Past { .. } => match txn.evaluated_objects(task, set)? {
             Resolved::Present(objects) => objects,
             Resolved::Absent(_) => vec![],
         },
@@ -919,7 +898,7 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         | Amount::Var {
             of:
                 Ref::EventAmount
-                | Ref::StepResult {
+                | Ref::Past {
                     role: mtg_contracts::kir::StepRole::Amount,
                     ..
                 },
@@ -941,7 +920,10 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         Amount::Var {
             of: Ref::BoundVar { id },
         } => bound_number(task, *id),
-        Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
+        Amount::Count { set } => Ok(match txn.counted_objects(task, set)? {
+            Resolved::Present(objects) => Quantity::from(objects.len() as i64),
+            Resolved::Absent(_) => Quantity::zero(),
+        }),
         // CR 608.2h: a player filter's member reads its own history.
         Amount::History { query } => {
             use mtg_contracts::kir::HistoryPlayer as P;

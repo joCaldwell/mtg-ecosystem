@@ -5,6 +5,7 @@ use super::{
     RulesTxn,
     combat::{Attacker, DamageRecipient},
     events::ObjectBefore,
+    frame::Frame,
     state::{ObjectId, PaidPermanent, RulesTables},
     triggers::{self, AttackDestination, DeclaredAttacker, TriggerEventWitness},
 };
@@ -55,14 +56,16 @@ fn declared_attackers(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
         .map(|row| row.attacker.object)
 }
 
-/// Whether pooled trigger mana, a convoked spell or a declaration still
-/// names `object`.
+/// Whether pooled trigger mana, a convoked spell, a declaration or a named
+/// step of an unfinished resolution still names `object`.
 pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
     triggers::pools_mana_from(rules, object)
         || convoked_lists(rules)
             .flatten()
             .any(|row| row.object == object)
         || declared_attackers(rules).any(|attacker| attacker == object)
+        || (rules.frames.iter().chain([&rules.frame]))
+            .any(|frame| matches!(frame, Frame::Resolve { frame } if frame.keeps(object)))
 }
 
 /// CR 506.4, 608.2h: whom a declared creature is attacking: its live combat

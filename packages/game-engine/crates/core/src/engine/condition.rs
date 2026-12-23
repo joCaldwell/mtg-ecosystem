@@ -387,7 +387,7 @@ impl Walk<'_, '_, '_> {
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
             | Cond::Designated { .. }
-            | Cond::Decision { .. } => self
+            | Cond::Past { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
@@ -777,7 +777,8 @@ impl Walk<'_, '_, '_> {
                 Some(txn.static_count(source, set, *types)? > 0)
             }
             (CondCtx::Resolution { task }, Cond::Exists { set }) => {
-                Some(!txn.control_objects(task, set)?.is_empty())
+                let counted = txn.counted_objects(task, set)?;
+                Some(matches!(counted, Resolved::Present(objects) if !objects.is_empty()))
             }
             (CondCtx::Entry { entrant }, Cond::Exists { set }) => {
                 Some(txn.entry_count(entrant, set)? > 0)
@@ -827,14 +828,18 @@ impl Walk<'_, '_, '_> {
                     .into_iter()
                     .any(|holder| txn.holds_designation(holder, *designation)),
             ),
-            // CR 118.12: an earlier sibling's does / doesn't / can't.
-            (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
-                Some(txn.read_decision(task, *step)? == Some(*is))
-            }
+            // CR 118.12: an earlier step's does / doesn't / can't.
+            (
+                CondCtx::Resolution { task },
+                Cond::Past {
+                    of: mtg_contracts::kir::Past::Kept { id },
+                    is,
+                },
+            ) => Some(txn.kept_decision(task, *id)? == Some(*is)),
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
-            (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
+            (_, Cond::Past { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {
                 let denoted = self.read_players(player)?;
                 let players = self.read_players(players)?;
