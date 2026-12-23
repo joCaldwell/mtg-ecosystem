@@ -3,7 +3,7 @@ import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessing
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
+import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
@@ -284,6 +284,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
     const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
       ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${colors ? `${colors} ` : ''}${types}` : null;
+    const land = landTypeMark(object, line);
     const level = object.designations?.class_level ?? null;
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
@@ -354,8 +355,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(exerted ? [exerted] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
-        // Keywords core says it lost (CR 613.1f), struck through over its printed face.
-        ...(lost ? [LOST_ABILITIES] : (object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword))),
+        ...(land ? [land.mark] : []),
+        // Keywords core says it lost (CR 613.1f), struck through over its printed face. A replaced land type says it too (CR 305.7).
+        ...(lost ? land?.replaced ? [] : [LOST_ABILITIES] : (object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword))),
         // Protection qualities core says it lost (CR 702.16a), as one struck mark.
         ...(!lost && lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),

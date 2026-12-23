@@ -42,12 +42,18 @@ test('a combat forecast says each outcome in core\'s own numbers, before and aft
   ]);
 });
 
-test('a permanent another seat owns carries its owner and says so; one its controller owns carries none', () => {
+test('a permanent says when another seat owns it and when its basic land types changed', () => {
   const changed = structuredClone(resume), objects = changed.state.status === 'available' ? changed.state.observation.view.objects : assert.fail();
   const land = objects.find(o => o.zone.zone === 'hand' && o.characteristics?.kind === 'land')!;
   objects.push({ ...land, handle: 'stolen', zone: { zone: 'battlefield' }, owner: 1 }, { ...land, handle: 'mine', zone: { zone: 'battlefield' } });
   const cards = livePlayModel(changed, metadata)!.battlefield.flat().flatMap(lane => lane.cards), card = (id: string) => cards.find(c => c.id === id)!;
   assert.deepEqual([card('stolen').owner, card('stolen').facts, card('mine').owner], [{ seat: 'seat:1', tone: 1 }, ['Owned by Seat 2'], undefined]);
+  // CR 305.7: a Plains made another basic land type says so, in place of its lost abilities; an added type stands beside its own.
+  const typed = (subtypes: string[], printed_abilities_lost = false) => {
+    Object.assign(objects.at(-1)!, { characteristics: { ...land.characteristics!, subtypes }, printed_abilities_lost });
+    return livePlayModel(changed, metadata)!.battlefield.flat().flatMap(lane => lane.cards).find(c => c.id === 'mine')!.marks!.map(m => m.label);
+  };
+  assert.deepEqual([typed(['Mountain'], true), typed(['Plains', 'Swamp']), typed(['Plains'])], [['Now a Mountain'], ['Also a Swamp'], []]);
 });
 
 test('live table preserves exact totals, private hand image rules, and own-origin image routing', () => {
