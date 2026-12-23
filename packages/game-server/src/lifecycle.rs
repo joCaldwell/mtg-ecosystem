@@ -59,7 +59,7 @@ impl BindingStart {
             Self::Board { .. } => MAX_BOARD_REQUEST_BYTES,
         }
     }
-    fn seats(&self) -> [SeatMode; 4] {
+    pub(crate) fn seats(&self) -> [SeatMode; 4] {
         let [a, b, c] = match self {
             Self::Decks(_) => [SeatMode::Bot; 3],
             Self::Board { opponents, .. } => *opponents,
@@ -145,7 +145,7 @@ fn private_dir_with_sync(
     sync_directory(parent).map_err(err)?;
     Ok(())
 }
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let m = fs::symlink_metadata(path).map_err(err)?;
     if !m.is_file() || m.permissions().mode() & 0o777 != 0o600 || m.len() > MAX_START_BYTES as u64 {
         return Err("invalid private lifecycle file".into());

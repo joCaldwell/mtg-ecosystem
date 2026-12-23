@@ -27,9 +27,11 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+mod case;
 mod kept_board;
 mod limit_stop;
 mod rule_fault;
+pub use case::case;
 pub use kept_board::FILE as KEPT_BOARD_FILE;
 pub use limit_stop::LimitStopState;
 #[doc(hidden)]
@@ -298,6 +300,7 @@ struct Bootstrap {
     decision_clock_ns: u64,
 }
 
+type Visit<'a> = &'a mut dyn FnMut(&ReplayCursor, &DurableRecord) -> Result<(), String>;
 struct CandidateState {
     game: Game,
     host: HostState,
@@ -974,6 +977,18 @@ impl Worker {
         now: Instant,
         forced_fault: Option<String>,
     ) -> Result<Self, String> {
+        Self::replay(directory, catalog, match_id, now, forced_fault, None)
+    }
+    /// `recover`. With `visit`, which sees the state before each record, it
+    /// passes over the newest snapshot and replays every record.
+    fn replay(
+        directory: &Path,
+        catalog: Catalog,
+        match_id: &str,
+        now: Instant,
+        forced_fault: Option<String>,
+        mut visit: Option<Visit>,
+    ) -> Result<Self, String> {
         if !valid_match_id(match_id) {
             return Err("invalid worker match ID".into());
         }
@@ -1010,7 +1025,7 @@ impl Worker {
         // IPC or policy. Its expected head is NOT a verified digest cache while
         // a batch is in flight. No Worker is constructed until every actual
         // after-State hash, every ledger proof and every global check passes.
-        let (mut cursor, prior_commands) = match store.snapshot()? {
+        let (mut cursor, prior_commands) = match store.snapshot()?.filter(|_| visit.is_none()) {
             // Start at the newest snapshot: its recomputed digest must be the
             // one its step-end record bound, and that record's host state is
             // the cursor's. Only the records after it replay.
@@ -1099,6 +1114,9 @@ impl Worker {
                 // advance/event path adds four temporary Games: worst-case is
                 // eleven Game values, plus three history-free digest skeleton
                 // State clones. Actual total RSS remains capped externally.
+                if let Some(visit) = &mut visit {
+                    visit(&cursor, &record)?;
+                }
                 let (job, key) = cursor.stage_record(&store, &decoder, record)?;
                 kept_board::hold(&mut held_board, &profile, &cursor.game);
                 if let Some(job) = job {
