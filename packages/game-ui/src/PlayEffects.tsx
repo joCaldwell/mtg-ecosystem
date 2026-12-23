@@ -91,14 +91,16 @@ function bySource(effects: readonly PlayEffect[]): readonly (readonly [PlayEffec
 }
 
 /** A card's effects, for its preview: each source's art over its effects'
- * lines, what the card lacks of them now, then the source and duration. */
+ * lines, what the card lacks of them now, then the source and duration. One
+ * it holds on something else names that. */
 export function PlayEffectLines({ effects, card, className }: { effects: readonly PlayEffect[]; card: string; className?: string | undefined }) {
+  const held = (effect: PlayEffect) => !effect.cards?.includes(card) && effect.affects || '';
   return <ul className={className ? `${styles.lines} ${className}` : styles.lines} aria-label="Effects">
     {bySource(effects).map((group) => <li key={group[0].id} className={styles.line}>
       <PlayEffectArt image={group[0].source.image} />
       <span className={styles.body}>
-        {alike(group).map(({ effect, count }) => <span key={effect.id} className={styles.text}>
-          <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
+        {alike(group, held).map(({ effect, count }) => <span key={effect.id} className={styles.text}>
+          <PlayManaText text={effect.text} />{held(effect) && <>{' '}<PlayArrow />{' '}{held(effect)}</>}{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
         </span>)}
         {alike(group).map(({ effect }) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
       </span>

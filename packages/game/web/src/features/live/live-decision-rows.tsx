@@ -524,7 +524,10 @@ export function useDecisionRow({
     // Looked-at cards offered to cast: the confirm says what it does, and is
     // absent once none may be.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
-    const confirmLabel = plays ? !plays.length ? null : plays.some((action) => action.startsWith('play_land')) ? 'Play' : 'Cast'
+    // CR 502.3: whether each of these untaps. A lone one is a yes or no, so both answers are buttons.
+    const staying = asked.reason.reason === 'stay_tapped', lone = staying && pick.single && pick.options.length === 1 ? pick.options[0]! : null;
+    const kept = state.picks.flat().length;
+    const confirmLabel = lone ? explanation.submit ?? null : staying ? `Keep ${kept} tapped` : plays ? !plays.length ? null : plays.some((action) => action.startsWith('play_land')) ? 'Play' : 'Cast'
       : (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
@@ -533,7 +536,7 @@ export function useDecisionRow({
       ...(yours ? [{ id: 'all', label: 'Choose all yours', disabled: !current || state.picks[0]?.length === yours[0]!.length, onSelect: () => draftStep({ picks: yours, focus: null, armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
-      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
+      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || (!lone && (!complete || (!!explanation.empty && empty))), onSelect: () => lone ? take([lone]) : send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));

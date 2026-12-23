@@ -82,6 +82,10 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
+  // A permanent holding an effect on another while something lasts names what it holds.
+  await page.locator('[data-play-card][data-play-id="v0-o1"]').hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toContainText('Regeneration shield → Isamaru, Hound of Konda');
+  await page.mouse.move(2, 2);
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
   await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');

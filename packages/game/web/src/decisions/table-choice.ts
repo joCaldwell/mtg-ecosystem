@@ -156,8 +156,8 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
- * choice of player, what its line says after asking for one (Sylvan Offering asks twice); for a trigger's
- * targets, its `targetNote`. */
+ * choice of player, what its line says after asking for one (Sylvan Offering asks twice), a trigger's whole
+ * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`. */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
@@ -167,7 +167,8 @@ export function offerNote(request: Decision, context: Pick<DecisionContext, 'pro
   const aimed = targetNote(request, context);
   if (aimed) return aimed;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  return !shown && request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
+  if (shown || !request.candidates.some((c) => c.candidate === 'player')) return null;
+  return line.startsWith(asked) ? line.slice(asked.length) : context.source?.kind === 'triggered' && plain(line) !== plain(asked) && line ? line : null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */

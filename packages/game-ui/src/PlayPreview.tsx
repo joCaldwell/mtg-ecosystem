@@ -123,7 +123,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   dock: PreviewDock;
   /** Show the other face (Shift held). */
   alternate: boolean;
-  /** The table's ongoing effects: those on the shown card are listed. */
+  /** The table's ongoing effects: those on the shown card, and those it holds on others, are listed. */
   effects?: readonly PlayEffect[] | undefined;
   /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
   offers?: PlayCandidate['offers'];
@@ -141,7 +141,9 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   const face = !under && alternate && current.otherFace ? current.otherFace : shown;
   const counters = current.counters ?? [], marks = (current.marks ?? []).filter((m) => m.key !== 'cost' || current !== card || !offers?.length); // its offer names the cost
   const stats = under ? null : current.liveStats ?? current.manualStats;
+  // What it holds on others while something lasts (CR 611.2b), after what is on it.
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
+  const holds = effects?.filter((effect) => effect.ends === 'while' && effect.source.id === current.id && !on.includes(effect)) ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
@@ -218,7 +220,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
           {facts.length > 0 && <ul className={styles.facts}>
             {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
           </ul>}
-          {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
+          {on.length + holds.length > 0 && <PlayEffectLines effects={[...on, ...holds]} card={current.id} className={styles.effects} />}
           {current.otherFace && !current.faceDown && <p className={styles.hint}>{alternate && !under ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
         </div>
         {pile.length > 0 && <ul className={styles.pile} aria-label="Merged" data-play-chips="">
