@@ -2501,6 +2501,17 @@
           },
           "type": "array"
         },
+        "day_night": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DayNight"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 732.1: neither when absent."
+        },
         "lands_played": {
           "description": "By the active player, this turn.",
           "format": "uint32",
@@ -2568,6 +2579,17 @@
           },
           "type": "array"
         },
+        "day_night": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DayNight"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 732.1: neither when absent."
+        },
         "lands_played": {
           "description": "By the active player, this turn.",
           "format": "uint32",
@@ -2617,6 +2639,7 @@
         "step",
         "lands_played",
         "monarch",
+        "day_night",
         "battlefield",
         "unexplained"
       ],
@@ -3808,6 +3831,11 @@
           "type": "string"
         },
         {
+          "const": "day_night_v1",
+          "description": "CR 702.145, 732: day and night.",
+          "type": "string"
+        },
+        {
           "const": "library_exile_until_v1",
           "description": "CR 701.57a, 702.85a: exile library cards one at a time until an\nexiled card matches.",
           "type": "string"
@@ -4618,6 +4646,14 @@
           "type": "string"
         }
       ]
+    },
+    "DayNight": {
+      "description": "CR 732.1: the designation the whole game has; none until one is set.",
+      "enum": [
+        "day",
+        "night"
+      ],
+      "type": "string"
     },
     "DecimalU64Counter": {
       "maxLength": 20,
@@ -8665,7 +8701,8 @@
         "lander",
         "mutagen",
         "vibranium",
-        "heartwood"
+        "heartwood",
+        "incubator"
       ],
       "type": "string"
     },
@@ -11781,8 +11818,7 @@
         "emblem",
         "companion",
         "initiative",
-        "dungeon",
-        "day_night"
+        "dungeon"
       ],
       "type": "string"
     },
@@ -15072,6 +15108,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 732.1: it became day or night, from the other one or from neither.",
+          "properties": {
+            "kind": {
+              "const": "day_night_changed",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/DayNight"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 602.2a, 603.3: the viewer's stack identity at announcement.\nTargets and costs may still be undecided.",
           "properties": {
             "ability": {
@@ -16342,6 +16396,17 @@
             "$ref": "#/$defs/ComingTurn"
           },
           "type": "array"
+        },
+        "day_night": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DayNight"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 732.1: whether it is day or night. Absent while it is neither; once\nit is one of them, the game always has exactly one."
         },
         "extra": {
           "description": "CR 500.7: an effect added this turn.",

@@ -238,7 +238,6 @@ pub enum UnexplainedFact {
     Companion,
     Initiative,
     Dungeon,
-    DayNight,
 }
 
 /// What a permanent's controller chose as it entered, with every legal

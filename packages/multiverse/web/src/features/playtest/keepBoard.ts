@@ -108,7 +108,7 @@ const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.lege
 
 export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: { turn: string; phase: string } } {
   const f = session.frame;
-  const { seats: outSeats, active, battlefield, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
+  const { seats: outSeats, active, battlefield, day_night, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
   const rows: LostRow[] = [], made = new Map<string, TableCard>(), cards: Record<string, TableCard> = { ...read, ...session.cards };
 
@@ -368,7 +368,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     moment: { turn: `${board.active ? `Seat ${board.active + 1}'s` : "your"} turn${numbered ? ` ${turn}` : ""}`, phase },
     rows,
     action: { type: "board", made: [...made.values()], frame: {
-      objects, life, player, opponents, turn, active: now.seat,
+      objects, life, player, opponents, turn, active: now.seat, day_night: day_night ?? "neither",
       phase: (Object.keys(STEPS) as Frame["phase"][]).find((phase) => STEPS[phase] === step) ?? "main",
       zones: { library: zone("library"), hand: zone("hand"), command: zone("command"), companion: zone("companion"), graveyard: zone("graveyard"), exile, stack: [],
         battlefield: [...f.zones.battlefield.filter((id) => onField.has(id)), ...[...onField].filter((id) => !f.zones.battlefield.includes(id))] },

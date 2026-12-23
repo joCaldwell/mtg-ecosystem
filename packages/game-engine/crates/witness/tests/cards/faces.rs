@@ -170,6 +170,19 @@ fn an_incubator_turns_once_and_its_copy_is_turned_too() {
     check(&g, "zone T1=gone; pt T0=6/6");
 }
 
+/// CR 614.16, 701.53a: a doubler of both makes two Incubators, each with twice
+/// the counters.
+#[test]
+fn a_doubler_doubles_incubators_and_their_counters() {
+    let doubler = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+    let mut g = setup(
+        &[BEAST, doubler],
+        "any; empty; 0H Converter Beast; 0B Forest*4; 0B Doubling Season",
+    );
+    exec(&mut g, "cast 0; pay 1,2,3,4; settle_stack; recover");
+    check(&g, "tok 0:Incubator Token=2; ctr T0:+1=10; ctr T1:+1=10");
+}
+
 /// CR 701.53a, 800.4b: "its controller incubates X" makes that player's
 /// token with X counters, or none once they have left.
 #[test]

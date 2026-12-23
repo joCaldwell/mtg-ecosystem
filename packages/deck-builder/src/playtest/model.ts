@@ -1662,8 +1662,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       }
       delete f.lands_played;
       delete f.effects;
-      // A game runs from a kept hand, and holds no day or night.
-      Object.assign(f, action.frame, { day_night: "neither", fired: { untap: true, draw: true }, opening: { ...f.opening, stage: "playing", bottom: [] } });
+      // A game runs from a kept hand.
+      Object.assign(f, action.frame, { fired: { untap: true, draw: true }, opening: { ...f.opening, stage: "playing", bottom: [] } });
       log.push({ kind: "board" });
       break;
     }
@@ -2489,7 +2489,7 @@ export const frameSchema = z.object({
     tone: z.enum(["good", "bad", "neutral"]),
   })).min(1).max(1000).optional(),
 });
-const boardSchema = frameSchema.pick({ objects: true, zones: true, life: true, player: true, opponents: true, turn: true, active: true, phase: true, lands_played: true, effects: true });
+const boardSchema = frameSchema.pick({ objects: true, zones: true, life: true, player: true, opponents: true, turn: true, active: true, phase: true, day_night: true, lands_played: true, effects: true });
 const cardSchema = faceSchema.extend({
   oracle_id: z.string(),
   emblem: z.boolean().optional(),
