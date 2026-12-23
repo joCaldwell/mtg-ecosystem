@@ -16,7 +16,7 @@ use mtg_view::{
     CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId,
     TapPick, VisibleEffectKind, VisibleObject, Zone,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod live;
 #[cfg(feature = "testkit")]
@@ -123,11 +123,16 @@ struct Flow {
     /// The activation's own mana cost and the mana planned for it.
     paid: Option<(ManaCost, BTreeMap<Color, Quantity>)>,
     made: BTreeMap<Color, Quantity>,
+    /// The colors its source could make as it was picked.
+    colors: Vec<Color>,
     /// It makes the same mana wherever the plan puts it.
     movable: bool,
     sacrifices: bool,
     counts_departing: bool,
 }
+/// By the color a pick makes: its places in `chosen` and `plan`, a source of
+/// its object that makes another color, and that color.
+type Switches = BTreeMap<Color, ((usize, usize), usize, Color)>;
 struct Planner<'a> {
     energy: Quantity,
     catalog: &'a Catalog,
@@ -215,6 +220,26 @@ fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [
     match &source.production {
         ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => symbols,
         _ => color.as_slice(),
+    }
+}
+
+impl Source<'_> {
+    /// It is sacrificed, loses counters, or costs life or damage.
+    fn costly(&self) -> bool {
+        self.sacrifices || self.removes_counters || self.harm
+    }
+
+    /// It makes one unrestricted mana, and only the color of that can change.
+    fn switchable(&self) -> bool {
+        (match &self.production {
+            ManaProduction::Fixed { symbols } => symbols.len() == 1,
+            ManaProduction::Repeated { .. } | ManaProduction::ChooseDevotion {} => false,
+            _ => self.amount == 1.into(),
+        }) && self.energy.is_zero()
+            && self.cost.is_none()
+            && self.tap_other.is_none()
+            && !self.scoped
+            && !self.removes_counters
     }
 }
 
@@ -558,9 +583,13 @@ impl Planner<'_> {
         // A source whose own cost cannot be funded (one filter-land
         // announcement) is skipped, and its object stays free for another
         // announcement of the same ability (CR 107.4e, 605.3a). Every
-        // iteration that continues skips a candidate or uses its object.
+        // iteration that continues skips a candidate, uses its object, or
+        // switches picks, which leaves less missing or a color to do so for.
         let mut skipped = vec![false; self.sources.len()];
+        let picks = self.chosen.len();
+        let mut reopened = None;
         loop {
+            let before = work.remaining;
             work.charge(1 + cost.colored.len())?;
             if self.can_fund(cost, nested) {
                 return Some(true);
@@ -581,7 +610,8 @@ impl Planner<'_> {
                     .collect::<BTreeMap<_, _>>()
             };
             let needed = missing(&BTreeMap::new());
-            let deficit = needed.keys().next().copied();
+            let switched = (reopened.take()).filter(|color| needed.contains_key(color));
+            let deficit = switched.or_else(|| needed.keys().next().copied());
             work.charge(self.sources.len())?;
             if work.remaining.is_some() {
                 // Account for each surviving source's output probes here.
@@ -630,25 +660,24 @@ impl Planner<'_> {
             {
                 return Some(false);
             }
-            let chosen = self
-                .sources
-                .iter()
-                .enumerate()
-                .filter(|(index, source)| !self.used[source.object_index] && !skipped[*index])
-                .filter(|(_, source)| !nested || !source.scoped)
-                .filter(|(_, source)| {
+            let usable = |index: usize, source: &Source<'_>, deficit: Option<Color>| {
+                !self.used[source.object_index]
+                    && !skipped[index]
+                    && (!nested || !source.scoped)
                     // CR 702.51a: a coloured tap pays only an outstanding
                     // symbol of its colour. Generic is a separate offer.
-                    source.payer.is_none()
+                    && (source.payer.is_none()
                         || source.colors[0] == Color::C
-                        || needed.contains_key(&source.colors[0])
-                })
-                .filter(|(_, source)| source.energy <= self.energy && self.can_use(source))
-                .filter(|(_, source)| {
-                    source.tap_other.is_none() || self.tap_helper(source).is_some()
-                })
-                .filter(|(_, source)| deficit.is_none_or(|color| source.colors.contains(&color)))
-                .filter(|(_, source)| self.has_output(source, deficit))
+                        || deficit == Some(source.colors[0]))
+                    && source.energy <= self.energy
+                    && self.can_use(source)
+                    && (source.tap_other.is_none() || self.tap_helper(source).is_some())
+                    && deficit.is_none_or(|color| source.colors.contains(&color))
+                    && self.has_output(source, deficit)
+            };
+            let sources = || self.sources.iter().enumerate();
+            let chosen = sources()
+                .filter(|(index, source)| usable(*index, source, deficit))
                 .min_by_key(|(index, source)| {
                     let mut needed = after_cost.get(index).unwrap_or(&needed).clone();
                     let mut useful = Quantity::zero();
@@ -682,6 +711,29 @@ impl Planner<'_> {
                     )
                 })
                 .map(|(index, _)| index);
+            if let Some(missing) = deficit
+                && switched.is_none()
+                && self.chosen.len() > picks
+                && chosen.is_none_or(|index| self.sources[index].costly())
+            {
+                let end = |color| {
+                    let left = self.balance(&color, nested);
+                    if (required.get(&color)).is_none_or(|amount| left > *amount) {
+                        return Some(false);
+                    }
+                    let others = sources().filter(|(i, s)| usable(*i, s, Some(color)));
+                    // Paying for a source can take mana that the plan needs.
+                    let costly = others.map(|(_, s)| s.costly() || s.cost.is_some()).min()?;
+                    (chosen.is_none() || !costly).then_some(costly)
+                };
+                // The plan keeps its steps: it may already pay without a switch.
+                if let Some((found, color)) = self.recolor(missing, picks, end, Work { ..*work }) {
+                    self.switch(&found, color);
+                    work.remaining = before;
+                    reopened = Some(color);
+                    continue;
+                }
+            }
             let Some(i) = chosen else { return Some(false) };
             work.charge(self.used.len() + self.tapped.len() + self.departed.len())?;
             let saved = self.save();
@@ -754,6 +806,7 @@ impl Planner<'_> {
             self.flows.push(Flow {
                 paid: source.cost.clone().zip(paid),
                 made: if source.scoped { BTreeMap::new() } else { made },
+                colors,
                 movable: matches!(source.production, ManaProduction::Fixed { .. })
                     && !source.sacrifices
                     && !source.removes_counters
@@ -770,6 +823,83 @@ impl Planner<'_> {
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
                 hybrid: source.hybrid.clone(),
             });
+        }
+    }
+
+    /// Switches among the picks since `picks` that make the `missing` color, an
+    /// augmenting path of a matching, and the color where it ends. `end`: is
+    /// one mana less of a color costly (the last resort), `None` if impossible.
+    fn recolor(
+        &self,
+        missing: Color,
+        picks: usize,
+        end: impl Fn(Color) -> Option<bool>,
+        mut work: Work,
+    ) -> Option<(Switches, Color)> {
+        work.charge(self.chosen.len() - picks)?;
+        // CR 605.3a: a source's own cost was paid from what came before it,
+        // so only the picks after the last such source can change.
+        let free: BTreeMap<_, _> = (self.chosen.iter().enumerate().skip(picks).rev())
+            .filter(|&(_, &index)| self.sources[index].payer.is_none())
+            .zip(self.flows.iter().enumerate().rev())
+            .take_while(|(_, (_, flow))| flow.paid.is_none())
+            .filter(|&((_, &index), _)| self.sources[index].switchable())
+            .map(|((at, &index), (row, _))| (self.sources[index].object_index, (at, row)))
+            .collect();
+        let (mut found, mut last_resort) = (Switches::new(), None);
+        let mut open = VecDeque::from([missing]);
+        while let Some(to) = open.pop_front() {
+            work.charge(self.sources.len())?;
+            for (index, source) in self.sources.iter().enumerate() {
+                let Some(&at) = free.get(&source.object_index) else {
+                    continue;
+                };
+                let (picked, flow) = (self.chosen[at.0], &self.flows[at.1]);
+                let old = &self.sources[picked];
+                // What lands could produce is read as a source is picked.
+                let read = matches!(source.production, ManaProduction::LandsCouldProduce { .. });
+                let colors = if read { &flow.colors } else { &source.colors };
+                let from = *flow.made.keys().next()?;
+                if from == missing
+                    || found.contains_key(&from)
+                    || !colors.contains(&to)
+                    || !source.switchable()
+                    || (old.taps, old.sacrifices, old.harm)
+                        != (source.taps, source.sacrifices, source.harm)
+                    || !(picked == index || !read && self.can_use(source))
+                {
+                    continue;
+                }
+                found.insert(from, (at, index, to));
+                open.push_back(from);
+                work.charge(self.sources.len())?;
+                match end(from) {
+                    Some(false) => return Some((found, from)),
+                    Some(true) => last_resort = last_resort.or(Some(from)),
+                    None => {}
+                }
+            }
+        }
+        last_resort.map(|color| (found, color))
+    }
+
+    /// Makes the switches in `found` that lead from `color` to the first.
+    fn switch(&mut self, found: &Switches, mut color: Color) {
+        while let Some(&((chosen, row), index, to)) = found.get(&color) {
+            let source = &self.sources[index];
+            let fixed = matches!(source.production, ManaProduction::Fixed { .. });
+            let (flow, row) = (&mut self.flows[row], &mut self.plan[row]);
+            flow.made = BTreeMap::from([(to, 1.into())]);
+            flow.movable = fixed && !source.sacrifices;
+            flow.counts_departing = source.counts_departing;
+            row.ability.clone_from(&source.ability);
+            row.offer = source.offer;
+            row.color = (!fixed).then_some(to);
+            row.bundle = source.choose_bundle.then(|| vec![to]);
+            self.chosen[chosen] = index;
+            self.pool.entry(color).or_default().subtract(&1.into());
+            self.pool.entry(to).or_default().add(&1.into());
+            color = to;
         }
     }
 
