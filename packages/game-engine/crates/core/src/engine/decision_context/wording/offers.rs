@@ -22,7 +22,7 @@ pub(super) fn first_step(mut node: &Node) -> &Node {
         let Some(first) = steps.first() else { break };
         node = first;
     }
-    node
+    node.unnamed()
 }
 
 /// The choice's domain holds only permanents on the battlefield.
@@ -70,7 +70,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     let effect = match node {
         // CR 701.44d, 701.50c: several permanents act one at a time.
         Some(Node::ForEach { body, .. })
-            if let Node::Perform { action, .. } = &**body
+            if let Node::Perform { action, .. } = body.unnamed()
                 && let Some(prompt) = match action {
                     KeywordAction::Connive => Some("Choose the next creature to connive"),
                     KeywordAction::Explore => Some("Choose the next creature to explore"),
@@ -381,6 +381,7 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         Verb::Discard {
             player,
             amount,
+            up_to: false,
             what: None,
             random,
         } if player == payer => match amount {
@@ -395,6 +396,7 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         Verb::Sacrifice {
             player,
             count: Some(count),
+            up_to: false,
             what: SetExpr::Matching { filter, .. },
         } if player == payer => {
             payment::sacrifice(count.as_fixed()?.to_u32()?, Some(filter), false)
@@ -506,7 +508,7 @@ struct StepWords {
 pub(super) fn steps(node: &Node) -> Vec<&Node> {
     match node {
         Node::Seq(nested) => nested.iter().flat_map(steps).collect(),
-        _ => vec![node],
+        _ => vec![node.unnamed()],
     }
 }
 
@@ -712,7 +714,7 @@ fn moves_one(node: &Node) -> bool {
         matches!(
             step.verb(),
             Some(Verb::Move {
-                what: SetExpr::LiveResult { step: 0, .. },
+                what: SetExpr::Past { .. },
                 ..
             })
         )

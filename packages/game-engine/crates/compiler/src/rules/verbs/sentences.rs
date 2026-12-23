@@ -13,7 +13,7 @@ fn resolve_sentence_x<'a>(
     let bound = pilot_x_binding(cx, sentence);
     // CR 608.2c, 608.2h: an X that counts an earlier step's result
     // ("where X is the number of creatures destroyed this way") is
-    // read by each later step that prints it, which joins that step.
+    // read by each later step that prints it.
     let (bound, result_x) = match bound {
         Ok(bound) => (bound, None),
         Err(failure) => match (
@@ -28,8 +28,10 @@ fn resolve_sentence_x<'a>(
     let fixed_x = bound.is_none() && result_x.is_none() && counter_x;
     let bound = bound.or_else(|| {
         fixed_x.then_some(Amount::Var {
-            of: Ref::CostResult {
+            of: Ref::Past {
+                of: kir::Past::Cost,
                 role: kir::StepRole::Amount,
+                side: None,
             },
         })
     });
@@ -63,7 +65,7 @@ fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount
     let targets = cx.program.targets.len();
     let mut lower = |amount: &ast::Amount| {
         let lowered = pilot_amount(cx, amount)?;
-        if cx.result_from.is_some() {
+        if kir::amount_reads_past(&lowered) {
             return Err(operand("payment_x", "linked_result_lifetime"));
         }
         if contains_x(&lowered) || cx.program.targets.len() != targets {
@@ -193,41 +195,13 @@ fn push_step_instruction(
     program: &mut SpellProgram,
     s: &ast::Effect,
     instruction: Instruction,
-    result_from: Option<usize>,
     context: Context,
 ) -> Result<(), Failure> {
-    if let Some(from) = result_from
+    let Instruction::Kernel { node, .. } = &instruction;
+    if kir::reads_past(node)
         && matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some())
     {
-        continuous::on_entry(program, from, instruction, context)?;
-    } else if let Some(from) = result_from {
-        // A replacement effect and a delayed trigger may be created in
-        // either order: the trigger stays an instruction of its own.
-        let ends = match instruction.verb() {
-            Some(kir::Verb::InstallReplacement { .. }) => (program.instructions.iter())
-                .rposition(|i| {
-                    !matches!(
-                        i,
-                        Instruction::Kernel {
-                            node: kir::Node::Delayed { .. },
-                            ..
-                        }
-                    )
-                })
-                .map_or(from, |last| last.max(from) + 1),
-            _ => program.instructions.len(),
-        };
-        let delayed = program.instructions.split_off(ends);
-        card_result::join_instructions(program, from, instruction);
-        program.instructions.extend(delayed);
-        crate::references::joined(from, ends);
-        if let Some(Instruction::Kernel {
-            node: kir::Node::Seq(nodes),
-            ..
-        }) = program.instructions.get(from)
-        {
-            crate::references::joined_reader(s, from, nodes.len() - 1);
-        }
+        continuous::on_entry(program, instruction, context)?;
     } else {
         program.instructions.push(instruction);
         crate::references::lowered(s, program.instructions.len() - 1);
@@ -372,6 +346,7 @@ fn lower_sentence_steps<'a>(
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
+            let _names = vars.names.scope();
             let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
@@ -388,6 +363,7 @@ fn lower_sentence_steps<'a>(
             }
             let rest = &effects[effects.len() - sentences.len()..];
             sentences.by_ref().for_each(drop);
+            let _names = vars.names.scope();
             let instruction = vote::lower(&mut cx, s, rest, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
@@ -403,6 +379,7 @@ fn lower_sentence_steps<'a>(
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
+            let _names = vars.names.scope();
             let instruction = random::table(&mut cx, s, last, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
@@ -470,19 +447,18 @@ fn lower_sentence_steps<'a>(
         if reads(at..at + 1) {
             cx.x = match &result_x {
                 Some((value, original)) => {
-                    // Deferring only admits a binding that joins a result.
+                    // Deferring only admits a binding that reads a result.
                     let targets = cx.program.targets.len();
                     match pilot_amount(&mut cx, value) {
                         Ok(amount)
-                            if cx.result_from.is_some()
+                            if kir::amount_reads_past(&amount)
                                 && !contains_x(&amount)
                                 && cx.program.targets.len() == targets =>
                         {
                             Some(amount)
                         }
                         Err(_)
-                            if cx.result_from.is_none()
-                                && cx.program.targets.len() == targets
+                            if cx.program.targets.len() == targets
                                 && let Some((named, amount)) = own_target_stat(&cx, s, value) =>
                         {
                             target_x = Some((named, targets));
@@ -561,32 +537,38 @@ fn lower_sentence_steps<'a>(
         // The step announced exactly the target its X was read from.
         if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
             && (cx.program.targets.len() != slot + 1
-                || referent::resolve(&cx, named).ok()
+                || referent::resolve(&mut cx, named).ok()
                     != u32::try_from(slot).ok().map(|slot| Ref::Target { slot }))
         {
             return Err(original.clone());
         }
-        let result_from = cx.result_from;
-        push_step_instruction(program, s, instruction, result_from, context)?;
+        let Instruction::Kernel { node, .. } = &instruction;
+        let read = kir::past_reads(node).unwrap_or_default();
+        push_step_instruction(program, s, instruction, context)?;
         if let Some((range, _)) = &member_sequence
             && at == *range.end()
         {
             let (players, member, start) = members.take().expect("started member sequence");
-            if program.instructions.len() != start + 1 || result_from != Some(start) {
+            // Its amount is what this member did, no earlier step's.
+            let made: Vec<_> = (program.instructions[start..].iter())
+                .filter_map(|Instruction::Kernel { node, .. }| node.kept())
+                .collect();
+            if read.is_empty()
+                || !read
+                    .iter()
+                    .all(|of| of.kept_id().is_some_and(|id| made.contains(&id)))
+            {
                 return Err(operand("amount", "quantity_member_scope"));
             }
-            let Some(Instruction::Kernel {
-                node: node @ kir::Node::Seq(_),
-                source_block,
-            }) = program.instructions.pop()
-            else {
-                return Err(operand("amount", "quantity_member_scope"));
-            };
+            let nodes = (program.instructions.drain(start..))
+                .map(|Instruction::Kernel { node, .. }| node)
+                .collect();
+            crate::references::enclosed(start);
             program.instructions.push(Instruction::Kernel {
                 node: kir::Node::ForEach {
                     var: member.id(),
                     over: kir::Domain::Players { players },
-                    body: Box::new(node),
+                    body: Box::new(kir::Node::Seq(nodes)),
                 },
                 source_block,
             });

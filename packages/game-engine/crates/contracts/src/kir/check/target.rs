@@ -95,6 +95,11 @@ pub(in crate::kir) fn audit_target_predicate(
         {
             Ok(())
         }
+        // CR 601.2c: an ability of a graveyard card that names another one
+        // chooses it while its source is still there.
+        Atom::IsNot {
+            object: Ref::Source,
+        } if graveyard => Ok(()),
         // CR 601.2c, 603.3d: the player whose graveyard it is: the one a
         // per-player pick is for, or the one the trigger's event froze.
         Atom::OwnedBy {
@@ -201,8 +206,11 @@ pub(super) fn battlefield_target_atom(
             unaudited("target compared object")
         }
         Atom::IsNot {
-            object: Ref::Source,
+            object: Ref::Source | Ref::AttachedTo,
         } if top => Ok(()),
+        Atom::IsNot {
+            object: Ref::EventObject { role },
+        } if top && event.is_some_and(|event| event.supplies_battlefield_object(*role)) => Ok(()),
         // CR 603.3d, 608.2b: the trigger's binding freezes the player, so
         // announcement and the resolution recheck read the same one.
         Atom::ControlledBy {

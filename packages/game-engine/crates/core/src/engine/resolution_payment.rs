@@ -155,7 +155,7 @@ fn begin_kernel_payment(
     if cost.generic.is_negative() {
         return Err("negative kernel mana payment".into());
     }
-    let frame = txn.kernel_root()?.clone();
+    let frame = txn.kernel_root()?.suspended();
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
@@ -379,7 +379,7 @@ fn validate_resolution_payment(
                 .as_fixed()
                 .is_none_or(|value| *value == payment.cost.generic)
     };
-    if frame != txn.kernel_root()?
+    if *frame != txn.kernel_root()?.suspended()
         || payment.cost.generic.is_negative()
         || !cost_matches
         || payment.payer.0 >= 4

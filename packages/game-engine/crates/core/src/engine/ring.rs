@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
     Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
     Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node,
     ObjectDesignation, Open, PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule,
-    Supertype, Verb, ZoneExpr,
+    Supertype, Take, TakeFrom, Verb, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -121,6 +121,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 Node::Do(Verb::Discard {
                     player: you.clone(),
                     amount: Some(Amount::fixed(1)),
+                    up_to: false,
                     random: false,
                     what: None,
                 }),
@@ -135,13 +136,17 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
             },
             vec![Node::Delayed {
                 event: DelayedEvent::step(BeginningStep::EndOfCombat, PlayerExpr::EachPlayer, None),
-                capture_from: None,
-                capture_event_object: Some(EventObjectRole::CombatCounterpart),
-                capture_target: None,
+                take: vec![Take {
+                    id: 0,
+                    from: TakeFrom::Event {
+                        role: EventObjectRole::CombatCounterpart,
+                    },
+                }],
                 program: Box::new(program(vec![Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::EachPlayer,
                     count: None,
-                    what: SetExpr::Captured {},
+                    up_to: false,
+                    what: SetExpr::kept(0),
                 })])),
             }],
         ),

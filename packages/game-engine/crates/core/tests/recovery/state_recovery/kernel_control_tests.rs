@@ -23,7 +23,7 @@ pub(crate) fn suspended_control() -> Game {
 }
 
 pub(super) fn suspended_counted_draw() -> Game {
-    let raw = r#"{"op":"kernel","node":{"seq":[{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"2"}}}}},{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"0"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"0"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"var","of":{"ref":"step_result","step":0,"role":"amount"}}}}]},"source_block":0}"#;
+    let raw = r#"{"op":"kernel","node":{"seq":[{"keep":{"id":0,"node":{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"2"}}}}}}},{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"0"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"0"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"var","of":{"ref":"past","of":{"past":"kept","id":0},"role":"amount"}}}}]},"source_block":0}"#;
     let prep = edict_prep(|_, p| {
         (p.targets[0].domain, p.instructions) = (TargetDomain::AnyPlayer, vec![j(raw)]);
     });

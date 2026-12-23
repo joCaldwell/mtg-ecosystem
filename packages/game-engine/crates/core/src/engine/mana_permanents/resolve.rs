@@ -367,8 +367,10 @@ fn read_immediate_mana_count(
         }
         Amount::Var {
             of:
-                Ref::CostResult {
+                Ref::Past {
+                    of: mtg_contracts::kir::Past::Cost,
                     role: mtg_contracts::kir::StepRole::Amount,
+                    ..
                 },
         } => match source {
             ManaCountSource::Settled(receipt) => receipt.counter_removal.as_ref(),
@@ -1100,6 +1102,9 @@ fn apply_mana_reversal(
     }
     if let Some(paid) = &r.chosen_sacrifice {
         paid.restore_departure(txn, r)?;
+    }
+    if let Some(object) = r.sacrificed_object() {
+        last_known::forget_undone(txn.rules_mut(), object);
     }
     if let Some(handles) = &r.sacrifice_handles
         && let Some(object) = r.sacrificed_object()

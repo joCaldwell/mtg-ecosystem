@@ -234,10 +234,21 @@ fn commit_draw(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         .ok_or("missing settled draw count")?;
     let original = progress.children.is_empty();
     let actual = progress.attempt(txn, player, cause)?;
-    // CR 121.6c: only the original contributes to the instruction's
-    // result. A child can still be the first card drawn this turn.
+    // CR 121.6c: only the original's card is one the instruction's later
+    // text acts on. A child can still be the first card drawn this turn.
     if original {
         record_draw(&mut task, Some(&actual), controller_before)?;
+    } else if matches!(
+        actual.facet(FacetKind::Draw),
+        Some(Facet::Draw {
+            status: DrawStatus::Completed,
+            ..
+        })
+    ) && let Stage::Step(StepProgress::Sequence { result, .. }) = &mut task.stage
+    {
+        // CR 608.2c, 614.6: "that many" is how many were really drawn.
+        let amount = result.amount.as_mut().expect("draw projection");
+        amount.add(&Quantity::from(1));
     }
     // CR 702.94a: a card revealed as it is drawn is offered before the
     // next attempt.

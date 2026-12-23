@@ -201,6 +201,9 @@ fn complete_stack_payment(
     payment: &BoundPayment,
     order: &[u8],
 ) -> Result<AnnouncementPayment, String> {
+    if payment.answered_unpayable(txn, order) {
+        return Ok(AnnouncementPayment::Unpayable);
+    }
     let stack = txn.top()?.clone();
     let riders = txn.cast_spending_riders(&stack, cast)?;
     let payment = &payment.bound_in(txn, order)?;

@@ -280,13 +280,12 @@ pub(in crate::kir) fn held_trigger_supported(
                 && matches!(
                     a.program.instructions.as_slice(),
                     [crate::Instruction::Kernel {
-                        node: Node::Delayed {
-                            capture_event_object: Some(EventObjectRole::CombatCounterpart),
-                            capture_from: None,
-                            ..
-                        },
+                        node: Node::Delayed { take, .. },
                         ..
-                    }]
+                    }] if matches!(take.as_slice(), [Take {
+                        from: TakeFrom::Event { role: EventObjectRole::CombatCounterpart },
+                        ..
+                    }])
                 )
                 && event.supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
         && a.chapter.is_none()
@@ -321,8 +320,8 @@ pub fn granted_program_creates_trigger(program: &crate::SpellProgram) -> bool {
 
 /// CR 603.7c, 603.7e, 603.12: a trigger a granted creator cannot make. Its
 /// delayed trigger takes the granted ability's source and controller and may
-/// capture only the tokens this program creates; a reflexive trigger, a
-/// trigger inside a created trigger and every other capture are refused.
+/// take only the tokens this program creates; a reflexive trigger, a
+/// trigger inside a created trigger and every other take are refused.
 pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
     program
         .instructions
@@ -331,20 +330,20 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
             node.any_along(Edges::RESOLUTION, &mut |node| match node {
                 Node::Reflexive { .. } => true,
                 Node::Delayed {
-                    capture_from,
-                    capture_event_object,
-                    capture_target,
+                    take,
                     program: created,
                     ..
                 } => {
-                    capture_event_object.is_some()
-                        || capture_target.is_some()
-                        || granted_program_creates_trigger(created)
-                        || capture_from.is_some_and(|producer| {
-                            program
-                                .instructions
-                                .get(producer as usize)
-                                .is_none_or(|i| i.controller_creation().is_none())
+                    granted_program_creates_trigger(created)
+                        || take.iter().any(|take| {
+                            !take.kept().is_some_and(|(_, of)| {
+                                program.instructions.iter().any(
+                                    |crate::Instruction::Kernel { node, .. }| {
+                                        node.kept() == Some(of)
+                                            && node.controller_creation().is_some()
+                                    },
+                                )
+                            })
                         })
                 }
                 _ => false,

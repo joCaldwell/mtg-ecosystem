@@ -110,7 +110,8 @@ impl Walk<'_, '_> {
                 role:
                     role @ (EventObjectRole::Entered
                     | EventObjectRole::Attacked
-                    | EventObjectRole::DealtDamage),
+                    | EventObjectRole::DealtDamage
+                    | EventObjectRole::Subject),
             } => {
                 self.scan
                     || self

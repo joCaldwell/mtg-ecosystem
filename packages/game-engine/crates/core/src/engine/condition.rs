@@ -389,7 +389,7 @@ impl Walk<'_, '_, '_> {
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
             | Cond::Designated { .. }
-            | Cond::Decision { .. }
+            | Cond::Past { .. }
             | Cond::DayNight { .. }
             | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
@@ -783,7 +783,8 @@ impl Walk<'_, '_, '_> {
                 Some(txn.static_count(source, set, *types)? > 0)
             }
             (CondCtx::Resolution { task }, Cond::Exists { set }) => {
-                Some(!txn.control_objects(task, set)?.is_empty())
+                let counted = txn.counted_objects(task, set)?;
+                Some(matches!(counted, Resolved::Present(objects) if !objects.is_empty()))
             }
             (CondCtx::Entry { entrant }, Cond::Exists { set }) => {
                 Some(txn.entry_count(entrant, set)? > 0)
@@ -833,16 +834,20 @@ impl Walk<'_, '_, '_> {
                     .into_iter()
                     .any(|holder| txn.holds_designation(holder, *designation)),
             ),
-            // CR 118.12: an earlier sibling's does / doesn't / can't.
-            (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
-                Some(txn.read_decision(task, *step)? == Some(*is))
-            }
+            // CR 118.12: an earlier step's does / doesn't / can't.
+            (
+                CondCtx::Resolution { task },
+                Cond::Past {
+                    of: mtg_contracts::kir::Past::Kept { id },
+                    is,
+                },
+            ) => Some(txn.kept_decision(task, *id)? == Some(*is)),
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
             (_, Cond::DayNight { is }) => Some(txn.state.rules.day_night == Some(*is)),
             (_, Cond::CurrentPhase { phase, ordinal }) => Some(txn.in_phase(*phase, *ordinal)),
-            (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
+            (_, Cond::Past { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {
                 let denoted = self.read_players(player)?;
                 let players = self.read_players(players)?;
@@ -982,8 +987,8 @@ impl Walk<'_, '_, '_> {
                 },
             ) => {
                 let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-                let facts = entry.kind.event_binding()?.measured_object(txn, *role)?;
-                facts
+                let binding = entry.kind.event_binding()?;
+                (binding.measured_objects(txn, *role))
                     .filter(|facts| {
                         facts.exiled_face_down.is_none()
                             && !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
@@ -995,6 +1000,7 @@ impl Walk<'_, '_, '_> {
                             filter,
                         ) == Tri::Yes
                     })
+                    .reduce(|any, holds| any || holds)
             }
             // CR 301.5, 303.4, 608.2h: the source's host as it is now; no
             // host is unsatisfied.
@@ -1297,6 +1303,11 @@ impl Walk<'_, '_, '_> {
             Ref::Source => source,
             // CR 301.5a: a battlefield rule names the current host only.
             Ref::AttachedTo => txn.current(source?).ok()?.attached_to?.object(),
+            // CR 603.4: the object the trigger's event named.
+            Ref::EventObject { role } => match self.ctx {
+                CondCtx::Trigger(read) => read.binding.named_object(*role),
+                _ => None,
+            },
             _ => None,
         };
         Ok(txn
@@ -1400,10 +1411,19 @@ impl Walk<'_, '_, '_> {
                 .libraries
                 .get(&self.one_player(of)?)
                 .map_or(0, Vec::len),
-            // CR 607.2a, 400.7: the cards linked to the activation's source.
-            SetExpr::LinkedExile { .. } if matches!(self.ctx, CondCtx::Activation { .. }) => txn
-                .linked_cards(self.source().ok_or("linked exile read has no source")?)
-                .len(),
+            // CR 607.2a, 400.7: the cards linked to the ability's source.
+            SetExpr::LinkedExile { filter } => {
+                let you = self.ctx.you(txn)?;
+                let mut cards =
+                    txn.linked_cards(self.source().ok_or("linked exile read has no source")?);
+                cards.retain(|id| {
+                    filter.is_empty()
+                        || txn.current(*id).is_ok_and(|card| {
+                            query::matches_pred(&txn.object_facts(card), you, filter) == Tri::Yes
+                        })
+                });
+                cards.len()
+            }
             _ => return Err("condition set has no current-state reader".into()),
         })
     }

@@ -62,10 +62,13 @@
 //!    group's member only within its own instruction. A mention or anaphor
 //!    the printed evidence does not locate rejects as `ref:unplaced`.
 
+mod noun;
 mod position;
 
 use super::*;
-use position::{acts_on, instruction, mode_step, next_sentence, order, sentence_of};
+pub(super) use position::mode_step;
+pub(super) use position::sentence_of;
+use position::{acts_on, instruction, next_sentence, order};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Named {
@@ -333,10 +336,35 @@ impl Walker<'_> {
             return Ok(attacked);
         }
         match candidates.as_slice() {
-            [] => Err(no("ref:unbound")),
+            [] => self
+                .returned_owner(anaphor)
+                .ok_or_else(|| no("ref:unbound")),
             [only] => (*only).clone().map_err(no),
             _ => Err(no("ref:ambiguous")),
         }
+    }
+
+    /// CR 608.2c, 608.2h: "Return target permanent to its owner's hand. Then
+    /// that player discards a card": with no other player named, the owner
+    /// the return named.
+    fn returned_owner(&self, anaphor: &PlayerAnaphor) -> Option<Candidate> {
+        let path = anaphor.path.as_str();
+        let returned = |(named, at): &(Named, String)| {
+            let Named::Target(slot) = named else {
+                return None;
+            };
+            let step = at.strip_suffix("/what")?;
+            let ast::Effect::ReturnToHand(back) = self.paths.effect(step)? else {
+                return None;
+            };
+            (back.to == ast::EffectReturnToHandTo::Owner
+                && self.one_object(at)
+                && self.before(at, path) == Some(true))
+            .then(|| Candidate::Related(PlayerRelation::Owner, target_ref(*slot)))
+        };
+        let mut owners = self.named.iter().filter_map(returned);
+        let owner = owners.next()?;
+        (anaphor.pronoun == Pronoun::Demonstrative && owners.next().is_none()).then_some(owner)
     }
 
     /// CR 508.3e, 608.2c: a trigger names the attacking player and the
@@ -505,6 +533,11 @@ impl Walker<'_> {
         anaphor: &Anaphor<'_>,
     ) -> Proof<(ResolvedRef, Option<String>)> {
         let path = anaphor.path;
+        if let Some((entry, at)) = self.dealt_by(anaphor) {
+            self.live(path, &entry)?;
+            super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&at), vec![]));
+            return Ok((entry, Some(at)));
+        }
         // CR 603.7c–e: a delayed body's event is independent of the
         // registering ability. Run the same antecedent proof with its own
         // printed event roles. Its registration header was read separately.
@@ -530,7 +563,7 @@ impl Walker<'_> {
         // An elided subject names what it named where it was printed, never
         // an object its own sentence has since acted on.
         let elided = self.elided_subject(path);
-        for (named, at) in named {
+        for (named, at) in self.before_acting(path, named) {
             if elided
                 .as_ref()
                 .is_some_and(|subject| sentence_of(at) == sentence_of(path) && !within(subject, at))
@@ -571,6 +604,14 @@ impl Walker<'_> {
         // What may restate the replaced half's object names only the
         // "instead" half's own mention, never an earlier object in its place.
         let restated = self.restated(anaphor, trigger);
+        if local.is_none()
+            && restated.is_none()
+            && let Some((entry, at)) = self.stack_subject(anaphor, candidates.is_empty())
+        {
+            self.live(path, &entry)?;
+            super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(at), vec![]));
+            return Ok((entry, Some(at.to_owned())));
+        }
         if restated.is_some() && candidates.is_empty() {
             return Err(no("ref:evaluated"));
         }
@@ -578,8 +619,10 @@ impl Walker<'_> {
             && let Some(entry) = self.group_or_earlier_target(anaphor)?
         {
             self.live(path, &entry)?;
+            super::super::meanings::note(|| self.meaning(anaphor, &entry, None, vec![]));
             return Ok((entry, None));
         }
+        let places: Vec<String> = candidates.iter().map(|c| c.at.clone()).collect();
         let pick = self.salient(anaphor, candidates, &agreement)?;
         if restated.is_some_and(|base| !within(&format!("{base}/instead"), &pick.at)) {
             return Err(no("ref:evaluated"));
@@ -600,7 +643,118 @@ impl Walker<'_> {
             entry = source();
         }
         self.live(path, &entry)?;
+        super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&pick.at), places));
         Ok((entry, Some(pick.at)))
+    }
+
+    /// The mentions `path` can name, in printed order. CR 608.2c: a condition
+    /// printed after its own instruction ("Exile target creature if its power
+    /// is 3 or less") is tested before that instruction acts, so there the
+    /// instruction's operands are still the objects it names.
+    fn before_acting<'n>(
+        &self,
+        path: &str,
+        named: &'n [(Named, String)],
+    ) -> Vec<(&'n Named, &'n String)> {
+        let sentence = sentence_of(path);
+        let trailing = within(&format!("{sentence}/condition"), path)
+            && (self.paths.sentence(&sentence))
+                .is_some_and(|sentence| sentence.condition_position.is_some());
+        named
+            .iter()
+            .flat_map(|(entry, at)| match entry {
+                Named::Produced { moved, .. } if trailing && within(&sentence, at) => {
+                    self.before_acting(path, moved)
+                }
+                _ => vec![(entry, at)],
+            })
+            .collect()
+    }
+
+    /// CR 112.1, 603.2, 702.21a: the spell or ability that did the targeting
+    /// ("counter that spell or ability unless its controller pays {2}") or,
+    /// with nothing else to name (`alone`), the spell the trigger saw cast
+    /// ("if at least four mana was spent to cast it").
+    fn stack_subject(
+        &self,
+        anaphor: &Anaphor<'_>,
+        alone: bool,
+    ) -> Option<(ResolvedRef, &'static str)> {
+        use ast::ObjectFilterCls::Spell;
+        let targeting = match self.trigger? {
+            ast::Trigger::Cast(_) if anaphor.it && alone => {
+                let entry = event_object(EventObjectRole::CastSpell);
+                return Some((entry, "/trigger/what"));
+            }
+            ast::Trigger::BecomesTarget(event) => &event.of,
+            _ => return None,
+        };
+        let noun = !anaphor.it
+            && anaphor.one
+            && anaphor.types.is_empty()
+            && match anaphor.cls {
+                Some(cls) => cls == Spell && targeting.cls == Some(Spell),
+                None => anaphor.described && targeting.all_of.is_some(),
+            };
+        let countered = || {
+            let sentence = sentence_of(anaphor.path);
+            within(&format!("{sentence}/condition"), anaphor.path)
+                && matches!(
+                    self.paths.effect(&format!("{sentence}/steps/0")),
+                    Some(ast::Effect::Counter(_))
+                )
+        };
+        (noun || anaphor.it && countered()).then(|| {
+            let object = Box::new(resolution::vocabulary::ResolvedRefEventStackObject {});
+            (ResolvedRef::EventStackObject(object), "/trigger/of")
+        })
+    }
+
+    /// The dump's line for `anaphor` ([`super::super::meanings`]).
+    fn meaning(
+        &self,
+        anaphor: &Anaphor<'_>,
+        entry: &ResolvedRef,
+        at: Option<&str>,
+        candidates: Vec<String>,
+    ) -> super::super::meanings::Meaning {
+        let path = anaphor.path;
+        let (scope, _) = instruction_scope(path);
+        let nearest = (self.named.iter())
+            .filter(|(named, other)| {
+                let (mode, _) = instruction_scope(other);
+                order(other) < order(path)
+                    && (mode.is_empty() || mode == scope)
+                    && !path.starts_with(&format!("{other}/"))
+                    && self.agrees(anaphor, named, other, self.trigger)
+            })
+            .max_by_key(|(_, other)| order(other))
+            .map(|(_, other)| other.clone());
+        let noun = match (anaphor.cls, anaphor.types) {
+            (_, types @ [_, ..]) => types.join(" "),
+            (Some(cls), []) => format!("{cls:?}"),
+            (None, []) => String::new(),
+        };
+        let word = match (anaphor.it, anaphor.one) {
+            (true, _) => "it".to_owned(),
+            (false, true) => format!("that {noun}"),
+            (false, false) if anaphor.described => format!("those {noun}"),
+            (false, false) => "them".to_owned(),
+        };
+        super::super::meanings::Meaning {
+            face: 0,
+            block: None,
+            path: path.to_owned(),
+            word,
+            answer: entry.clone(),
+            at: at.map(str::to_owned),
+            step: at
+                .and_then(mode_step)
+                .and_then(|step| self.paths.effect(step))
+                .map(crate::operands::variant),
+            nearest,
+            candidates,
+        }
     }
 
     /// Recency within a noun class: of `Acted` candidates printed in
@@ -766,6 +920,22 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
+        // CR 608.2c: a leading condition is read before the instructions of
+        // its sentence print the source ("If it has three or more counters on
+        // it, sacrifice this Aura").
+        if matches!(named, Named::Source)
+            && within(&format!("{}/condition", sentence_of(path)), path)
+            && mode_step(at).is_some_and(|step| sentence_of(step) == sentence_of(path))
+            && self
+                .paths
+                .sentence(&sentence_of(path))
+                .is_some_and(|sentence| {
+                    sentence.condition_position.is_none()
+                        && sentence.condition_kind != Some(ast::SentenceConditionKind::Unless)
+                })
+        {
+            return Ok(false);
+        }
         if matches!(named, Named::Selection) {
             // CR 608.2c: an instruction printed after the anaphor ("if that
             // creature was green, its controller discards a card") has not
@@ -817,9 +987,19 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
+        // CR 608.2c: under "if you don't put the card [there]", the card is
+        // still the one the earlier instruction named, not one it moved.
+        if matches!(named, Named::Produced { .. }) && self.undone(at, path) {
+            return Ok(false);
+        }
         // CR 608.2c: an instruction's objects exist only for the
         // instructions after it, not its own sentence's definitions.
         if matches!(named, Named::Produced { .. }) && !after(at, path) {
+            return Ok(false);
+        }
+        if matches!(named, Named::Produced { .. } | Named::Selection)
+            && self.gone_from_play(at.strip_suffix("/what").unwrap_or(at), path)
+        {
             return Ok(false);
         }
         // CR 608.2c: objects an instruction inside a step introduces exist
@@ -873,6 +1053,15 @@ impl Walker<'_> {
             {
                 return Ok(false);
             }
+            // CR 608.2c, 701.20a: "reveal up to two creature cards from
+            // among them and put them into your hand": those just revealed.
+            if !pool(anaphor)
+                && let Some(before) = path.strip_suffix("/what").and_then(previous_step)
+                && matches!(self.paths.effect(&before), Some(ast::Effect::Reveal(_)))
+                && (self.picks(at).iter()).any(|pick| pick.strip_suffix("/what") == Some(&before))
+            {
+                return Ok(false);
+            }
             // CR 608.2c-d: a later pick is drawn from the same cards.
             if picks_again(anaphor) && self.library_pool(at) {
                 return Ok(true);
@@ -902,7 +1091,7 @@ impl Walker<'_> {
 
     /// CR 608.2c-d: the objects picked so far from the instruction at
     /// `pool`, read from the references that name it as their pool.
-    fn picks(&self, pool: &str) -> Vec<&str> {
+    pub(super) fn picks(&self, pool: &str) -> Vec<&str> {
         self.out
             .iter()
             .filter_map(|entry| match entry {
@@ -912,6 +1101,7 @@ impl Walker<'_> {
                 {
                     let path = entry_path(entry);
                     path.strip_suffix("/filter/fromAmong")
+                        .or_else(|| path.strip_suffix("/source/pool"))
                         .or_else(|| path.strip_suffix("/pool"))
                         .or_else(|| {
                             matches!(self.paths.object(path), Some(ast::ObjectRef::All(_)))
@@ -958,6 +1148,17 @@ impl Walker<'_> {
         {
             return anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
         }
+        // CR 201.5: nor is an event's object that the trigger prints as
+        // "this <type>" or by the source's name.
+        if matches!(
+            named,
+            Named::TriggerRole { .. } | Named::UnprovedTriggerObject
+        ) && !anaphor.it
+            && anaphor.described
+            && self.prints_source(at)
+        {
+            return false;
+        }
         let card = anaphor.cls == Some(ast::ObjectFilterCls::Card);
         let types = anaphor.types;
         // CR 109.2, 400.7: "that card" names a card, not a targeted
@@ -965,6 +1166,14 @@ impl Walker<'_> {
         // nor the permanent a battlefield event's object is.
         if card {
             if matches!(named, Named::Target(slot) if self.permanent_targets.contains(slot)) {
+                return false;
+            }
+            // CR 109.2, 301.5, 303.4: nor is what an Aura or Equipment is
+            // attached to, or a permanent an instruction left in place.
+            if !within("/trigger", at)
+                && matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_)))
+                || matches!(named, Named::Selection) && self.permanent_in_place(at)
+            {
                 return false;
             }
             // CR 111.1: a token is not a card.
@@ -999,8 +1208,11 @@ impl Walker<'_> {
                 Named::Target(_) | Named::Selection | Named::UnprovedTriggerObject => self
                     .paths
                     .filter(&format!("{at}/filter"))
-                    .and_then(|filter| filter.cls)
-                    .is_none_or(|cls| cls == ast::ObjectFilterCls::Spell),
+                    .is_none_or(|filter| match filter.cls {
+                        Some(cls) => cls == ast::ObjectFilterCls::Spell,
+                        // CR 109.2: "a creature you control" is a permanent.
+                        None => matches!(named, Named::Target(_)),
+                    }),
                 Named::Produced { .. } | Named::Attached | Named::Player => false,
             };
             if !stack {
@@ -1096,6 +1308,13 @@ impl Walker<'_> {
         match self.paths.effect(step)? {
             ast::Effect::Draw(draw) if draw.for_each.is_none() => Some(count(&draw.amount)),
             ast::Effect::Mill(mill) if mill.for_each.is_none() => Some(count(&mill.amount)),
+            // CR 608.2c: every pass of a loop made its own.
+            ast::Effect::ForEach(_) => Some(false),
+            ast::Effect::ManifestDread(dread) => Some(dread.times.is_none()),
+            ast::Effect::Variant27(manifest) => match manifest.what.as_ref() {
+                ast::ObjectRef::LibraryCards(cards) => Some(count(&cards.count)),
+                object => printed_number(object),
+            },
             ast::Effect::Exile(_) | ast::Effect::MoveZone(_) => {
                 match self.paths.object(&format!("{step}/what"))? {
                     ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(true),
@@ -1316,7 +1535,9 @@ impl Walker<'_> {
                     && (earlier_step
                         || (sentence(at) != sentence(path)
                             && !path.starts_with(&format!("{}/", sentence(at)))));
-                let named = if self.left {
+                // CR 113.7a, 608.2h: a source that left is still read, and
+                // still deals damage, by its last known information.
+                let named = if self.left && super::acts_on(path) {
                     Err("ref:moved")
                 } else {
                     Ok(source())
@@ -1358,7 +1579,7 @@ impl Walker<'_> {
                 _ if self.exiled_read(at, path) => {
                     referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted)
                 }
-                _ => referent(Err("ref:moved"), Tier::Acted),
+                _ => referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted),
             },
             Named::Produced {
                 onto_battlefield, ..
@@ -1617,6 +1838,7 @@ impl Walker<'_> {
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
         }
+        self.set_aside(anaphor, &mut candidates);
         // CR 701.23a: "search their library for a card, put that card (it)
         // onto the battlefield": the pronoun names the card the sentence's
         // search found, over objects an earlier sentence named; an object a
@@ -1641,9 +1863,23 @@ impl Walker<'_> {
                 .enumerate()
                 .filter_map(|(later, c)| {
                     let (from, card) = c.produced_from.as_ref()?;
-                    let earlier = candidates
-                        .iter()
-                        .position(|e| e.named.as_ref() == Ok(from))?;
+                    // "Exile target creature, then return that card": each
+                    // instruction's object replaced the one before.
+                    let earlier = std::iter::successors(Some(from.clone()), |from| match from {
+                        ResolvedRef::StepResult(result) => {
+                            self.acted_on(&result.step).filter(|next| {
+                                !matches!(next, ResolvedRef::StepResult(before)
+                                    if order(&before.step) >= order(&result.step))
+                            })
+                        }
+                        _ => None,
+                    })
+                    .find_map(|from| {
+                        candidates
+                            .iter()
+                            .position(|e| e.named.as_ref() == Ok(&from))
+                    })
+                    .filter(|earlier| *earlier != later)?;
                     Some((later, earlier, *card))
                 })
                 .collect();
@@ -1710,14 +1946,14 @@ impl Walker<'_> {
                     _ => member.as_ref(),
                 })
         });
-        // A player recipient cannot compete with the dying permanent in a
-        // characteristic read of that event (CR 109.1, 603.10a, 608.2h).
-        let reads_dead_object = matches!(pick.named.as_ref(), Ok(ResolvedRef::EventObject(event))
-            if crate::resolution::object_role(&event.role) == Some(EventObjectRole::Died));
         if path.contains("/amount")
             && subject != pick.named.as_ref().ok()
             && self.named.iter().any(|(named, at)| {
-                !(reads_dead_object && matches!(named, Named::Player))
+                // CR 109.1: a player is no object, nor is what the pick names
+                // another one.
+                !matches!(named, Named::Player)
+                    && !matches!(named, Named::Target(slot)
+                        if pick.named.as_ref() == Ok(&target_ref(*slot)))
                     // CR 201.5: the source names itself "this creature", so
                     // "that creature" never competes with it ("this
                     // creature deals damage equal to that creature's power").
@@ -1729,6 +1965,61 @@ impl Walker<'_> {
             return Err(no("ref:ambiguous"));
         }
         Ok(pick)
+    }
+
+    /// Candidates that are the same object as another, or that the anaphor's
+    /// place in its instruction rules out.
+    fn set_aside(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
+        let path = anaphor.path;
+        // CR 608.2c: in the instructions of "for each creature token you
+        // control", "it" is the token they are being done for, whatever an
+        // earlier sentence made.
+        let each = candidates
+            .iter()
+            .filter(|c| matches!(c.named, Ok(ResolvedRef::BoundVar(_))))
+            .filter_map(|c| c.at.strip_suffix("/each"))
+            .max_by_key(|step| step.len())
+            .map(str::to_owned);
+        if let Some(step) = each {
+            candidates.retain(|c| within(&step, &c.at));
+        }
+        // CR 111.1, 608.2c: "those tokens", and "them" after a loop, are what
+        // it made, not the group it was performed for.
+        if anaphor.types.is_empty() {
+            let made: Vec<_> = (candidates.iter())
+                .filter(|c| matches!(self.paths.effect(&c.at), Some(ast::Effect::ForEach(_))))
+                .map(|c| format!("{}/each", c.at))
+                .collect();
+            candidates.retain(|c| !made.contains(&c.at));
+        }
+        // CR 701.3a: what is attached is not what it is attached to.
+        if let Some(step) = path.strip_suffix("/to")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
+            && let Some(attached) = self.acted_on(step)
+            && candidates.len() > 1
+        {
+            candidates.retain(|c| c.named.as_ref() != Ok(&attached));
+        }
+        // CR 201.5: an event about the source and the source are one object.
+        if candidates.len() > 1 && candidates.iter().all(|c| self.prints_source(&c.at)) {
+            let event = candidates
+                .iter()
+                .position(|c| self.left && matches!(c.named, Ok(ResolvedRef::EventObject(_))));
+            let kept = candidates.swap_remove(event.unwrap_or(candidates.len() - 1));
+            *candidates = vec![kept];
+        }
+        // "Creatures you control get +1/+1 and gain lifelink": the later
+        // instructions of a sentence repeat its one printed subject.
+        if let [first, rest @ ..] = candidates.as_slice()
+            && !rest.is_empty()
+            && let Some(subject @ ast::ObjectRef::All(_)) = self.paths.object(&first.at)
+            && rest.iter().all(|c| {
+                sentence_of(&c.at) == sentence_of(&first.at)
+                    && self.paths.object(&c.at) == Some(subject)
+            })
+        {
+            candidates.truncate(1);
+        }
     }
 
     /// Stage 6: CR 400.7, 608.2h: whether an intervening move leaves the
@@ -1746,6 +2037,7 @@ impl Walker<'_> {
         // are fixed as it is performed.
         let reaches = |at: &&String| {
             in_scope(at, path)
+                && !self.undone(at, path)
                 && after(at, path)
                 && path != at.as_str()
                 && !path.starts_with(&format!("{at}/"))
@@ -1780,6 +2072,20 @@ impl Walker<'_> {
             return Err(no("ref:moved"));
         }
         Ok(())
+    }
+
+    /// Whether `path`'s sentence is performed only if the sentence before
+    /// it, which holds the move at `at`, did not put its card anywhere ("If
+    /// you don't put the card onto the battlefield, ...").
+    fn undone(&self, at: &str, path: &str) -> bool {
+        let own = sentence_of(path);
+        super::antecedents::prior_sentence(&own).is_some_and(|prior| within(&prior, at))
+            && matches!(
+                self.paths.sentence(&own).and_then(|sentence| sentence.condition.as_deref()),
+                Some(ast::Condition::Not(not)) if matches!(&*not.of,
+                    ast::Condition::PutActionHistory(put)
+                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual)
+            )
     }
 
     /// Whether the move at `moved` may have moved what `entry` names.
@@ -1834,6 +2140,24 @@ impl Walker<'_> {
     /// CR 115.3: "another target" can exclude an earlier target occurrence.
     /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        match self.proved_other(parent, path) {
+            Err(unproved) => {
+                let excluded = self.excluded(parent, path).map_err(|_| unproved)?;
+                self.refer(path.to_owned(), excluded);
+                Ok(())
+            }
+            proved => proved,
+        }
+    }
+
+    fn proved_other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        if let Some(object) = parent.strip_suffix("/filter")
+            && self.host_opponent(object).is_some()
+        {
+            let host = ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {}));
+            self.refer(path.to_owned(), host);
+            return Ok(());
+        }
         if parent.ends_with("/forEach")
             && matches!(
                 self.paths.trigger("/trigger"),
@@ -1980,13 +2304,17 @@ impl Walker<'_> {
             // antecedent.
             if self.kind == "spell"
                 && let Some((object, filter)) = set
-                && let Ok(named) = self.antecedent(&Anaphor {
-                    path,
-                    it: false,
-                    one: false,
-                    cls: filter.cls,
-                    types: filter.types.as_deref().unwrap_or_default(),
-                    described: false,
+                // "Other" follows one object or several.
+                && let Some(named) = [false, true].into_iter().find_map(|one| {
+                    self.antecedent(&Anaphor {
+                        path,
+                        it: false,
+                        one,
+                        cls: filter.cls,
+                        types: filter.types.as_deref().unwrap_or_default(),
+                        described: false,
+                    })
+                    .ok()
                 })
                 && match &named {
                     ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) => true,
@@ -2178,7 +2506,7 @@ fn recipient_filter(object: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
 
 /// One referent per entity, at its most salient mention.
 /// `inner` is `outer` or lies within it.
-fn within(outer: &str, inner: &str) -> bool {
+pub(super) fn within(outer: &str, inner: &str) -> bool {
     inner == outer || inner.starts_with(&format!("{outer}/"))
 }
 
@@ -2204,14 +2532,14 @@ struct Agreement {
     near: bool,
     /// A candidate's description restates the noun's types.
     agree: bool,
-    /// Candidates whose descriptions name other card types than the noun.
-    disagree: Vec<ResolvedRef>,
+    /// Candidates whose descriptions name another noun.
+    disagree: Vec<Referent>,
     /// Selections a later instruction put onto the battlefield, known
     /// afterwards only as that permanent (CR 400.7).
     superseded: Vec<ResolvedRef>,
     /// Candidates whose printed number is not the anaphor's ("all
     /// creatures ... it", "a land ... them").
-    miscounted: Vec<ResolvedRef>,
+    miscounted: Vec<Referent>,
 }
 
 impl Agreement {
@@ -2224,9 +2552,6 @@ impl Agreement {
         candidate: &Referent,
     ) {
         let path = anaphor.path;
-        let Ok(referent) = &candidate.named else {
-            return;
-        };
         if matches!(
             named,
             Named::Produced {
@@ -2246,32 +2571,24 @@ impl Agreement {
         }
         if anaphor.one
             && matches!(named, Named::Selection)
+            && let Ok(referent) = &candidate.named
             && (at.ends_with("/for")
                 && sentence_of(at) == sentence_of(path)
                 && after(mode_step(at).unwrap_or_default(), path)
                 || at.ends_with("/until") && next_sentence(at) == Some(sentence_of(path)))
         {
             self.found.push(referent.clone());
-        } else if sentence_of(at) == sentence_of(path) {
+        } else if candidate.named.is_ok() && sentence_of(at) == sentence_of(path) {
             self.near = true;
         }
-        // "Discard a card" describes no card type, so does not restate
-        // "that creature".
-        if !anaphor.types.is_empty()
-            && let Some(filter) = walker.paths.filter(&format!("{at}/filter"))
-        {
-            match filter.types.as_deref() {
-                Some(described) if anaphor.types.iter().all(|t| described.contains(t)) => {
-                    self.agree = true;
-                }
-                Some(_) => self.disagree.push(referent.clone()),
-                None if filter.cls == Some(ast::ObjectFilterCls::Card) => {
-                    self.disagree.push(referent.clone());
-                }
-                None => {}
-            }
+        match walker.restates(path, at) {
+            Some(true) => self.agree = true,
+            Some(false) => self.disagree.push(candidate.clone()),
+            None => {}
         }
-        if matches!(named, Named::Selection)
+        // CR 608.2c: "from it" and "from among them" pick from several cards.
+        let one = anaphor.one && !pool(anaphor);
+        if matches!(named, Named::Selection | Named::Target(_))
             && let Some(number) = walker
                 .paths
                 .object(at)
@@ -2282,25 +2599,27 @@ impl Agreement {
                     let scan = at.strip_suffix("/until")?;
                     until_count(walker.paths.effect(scan)).filter(|one| *one)
                 })
-            && number != anaphor.one
+            && number != one
         {
-            self.miscounted.push(referent.clone());
+            self.miscounted.push(candidate.clone());
         }
     }
 
     fn filter(&self, candidates: &mut Vec<Referent>) {
-        let named =
-            |c: &Referent, list: &[ResolvedRef]| c.named.as_ref().is_ok_and(|r| list.contains(r));
         // "Put a counter on target creature. That creature gains flying":
         // the noun restates an antecedent's described type.
         if self.agree {
-            candidates.retain(|c| !named(c, &self.disagree));
+            candidates.retain(|c| !self.disagree.contains(c));
         }
-        candidates.retain(|c| !named(c, &self.superseded));
+        candidates.retain(|c| {
+            !c.named
+                .as_ref()
+                .is_ok_and(|named| self.superseded.contains(named))
+        });
         // CR 608.2c: "destroy all creatures, then return a creature card
         // ... It's a black Zombie": a singular pronoun cannot name a group
         // an instruction printed, nor a plural one a single object.
-        candidates.retain(|c| !named(c, &self.miscounted));
+        candidates.retain(|c| !self.miscounted.contains(c));
     }
 }
 
@@ -2330,9 +2649,12 @@ fn library_cards(effect: &ast::Effect) -> Option<(&ast::Amount, bool)> {
 
 /// CR 608.2c-d: whether `anaphor` is the "them" a pick is drawn from.
 fn picks_again(anaphor: &Anaphor<'_>) -> bool {
-    !anaphor.one
-        && !anaphor.described
-        && (anaphor.path.ends_with("/fromAmong") || anaphor.path.ends_with("/pool"))
+    !anaphor.one && !anaphor.described && pool(anaphor)
+}
+
+/// Whether `anaphor` names what a pick is drawn from.
+fn pool(anaphor: &Anaphor<'_>) -> bool {
+    anaphor.path.ends_with("/fromAmong") || anaphor.path.ends_with("/pool")
 }
 
 /// CR 701.20a: whether a reveal "until" stops at one card; `None` for any

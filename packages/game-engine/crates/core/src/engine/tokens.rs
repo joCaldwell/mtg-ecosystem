@@ -375,39 +375,17 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
 
 /// See [`RulesTxn::token_copy_view`].
 fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, String> {
-    let (transforms, face_down, copy) = if txn.is_battlefield_object(original) {
-        let live = txn.current(original)?;
-        let copy = txn.effective_copy(live).cloned();
-        (live.transforms, live.face_down, copy)
-    } else if let entry = txn.entry(txn.kernel_root()?.stack_id)?
-        && entry.source_id()? == original
-    {
-        // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
-        // original's last appearance on the battlefield, never the object it
-        // became (CR 400.7).
-        let facts = txn.source_facts(entry)?;
-        if facts.object != original {
-            return Err("token copy source facts name another object".into());
-        }
-        (facts.transforms, facts.face_down, facts.copy)
-    } else {
-        let last = txn
-            .state
-            .rules
-            .history
-            .departed_object(original)
-            .ok_or("token copy original has no last known battlefield facts")?;
-        (last.transforms, last.face_down, last.copy.clone())
+    let facts = match txn.current(original) {
+        Ok(live) => CopiedOriginal {
+            object: original,
+            transforms: live.transforms,
+            face_down: live.face_down,
+            copy: txn.effective_copy(live).cloned(),
+        },
+        Err(_) => departed_original(txn, original)?,
     };
-    let values = CopiableView::Fact {
-        source: original,
-        transforms,
-        face_down,
-        copy: copy.as_ref(),
-        // CR 709.5b: a token copy of a Room has both doors.
-        lock: None,
-    };
-    let kept = (copy.as_ref())
+    let values = facts.view();
+    let kept = (facts.copy.as_ref())
         .map(|copy| txn.frozen_copy(values, copy))
         .transpose()?;
     let values = txn.copiable_values(values)?;
@@ -415,8 +393,54 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         copied_oracle_id: txn.copied_oracle_id(&values)?,
         definition: values.changed_definition(),
         face: values.face,
-        face_down,
+        face_down: facts.face_down,
         copy: kept,
+    })
+}
+
+/// A copy's original, as it is or as it last was.
+pub(super) struct CopiedOriginal {
+    object: ObjectId,
+    transforms: u32,
+    pub(super) face_down: Option<FaceDown>,
+    pub(super) copy: Option<CopiedValues>,
+}
+
+impl CopiedOriginal {
+    pub(super) fn view(&self) -> CopiableView<'_> {
+        CopiableView::Fact {
+            source: self.object,
+            transforms: self.transforms,
+            face_down: self.face_down,
+            copy: self.copy.as_ref(),
+            // CR 709.5b: a copy of a Room has both doors.
+            lock: None,
+        }
+    }
+}
+
+/// CR 608.2h, 603.10a: the original's last appearance on the battlefield, or
+/// for a resolving source that has none, its kept facts; never the object it
+/// became (CR 400.7).
+pub(super) fn departed_original(
+    txn: &RulesTxn,
+    original: ObjectId,
+) -> Result<CopiedOriginal, String> {
+    let last = txn.state.rules.history.departed_object(original);
+    let (transforms, face_down, copy) = if let Some(last) = last {
+        (last.transforms, last.face_down, last.copy.clone())
+    } else {
+        let facts = txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?;
+        if facts.object != original {
+            return Err("copied original has no last known facts".into());
+        }
+        (facts.transforms, facts.face_down, facts.copy)
+    };
+    Ok(CopiedOriginal {
+        object: original,
+        transforms,
+        face_down,
+        copy,
     })
 }
 
@@ -453,8 +477,8 @@ pub(super) fn creator_program_holds(
 }
 impl RulesTxn {
     /// CR 707.2, 608.2b, 608.2h, 400.7: what a token copy's original is
-    /// read as, and whether it was face down. A present battlefield
-    /// permanent is read as it is now. A departed resolving source is read
+    /// read as, and whether it was face down. A present object, a card in a
+    /// graveyard or exile included, is read as it is now. A departed resolving source is read
     /// from the facts its stack entry keeps, and any other departed original
     /// as it last existed on the battlefield: a departure, phasing out or a
     /// new incarnation leaves those facts, never a later object.

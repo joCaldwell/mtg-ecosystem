@@ -10,13 +10,6 @@ pub(crate) struct Scope {
     /// CR 603.7d: a delayed trigger created by a spell has that spell as its source.
     pub(crate) spell_source: bool,
     pub(crate) floor: Floor,
-    /// CR 603.7c: the enclosing instruction whose result this ability captured.
-    pub(crate) captured_result: Option<u32>,
-    /// CR 603.7c: the enclosing event role captured by this delayed ability.
-    pub(crate) captured_event_object: Option<kir::EventObjectRole>,
-    /// CR 603.7c: the account's slot of the creator's target this delayed
-    /// ability captured (`Node::Delayed::capture_target`).
-    pub(crate) captured_target: Option<i64>,
     /// CR 113.6m: the ability functions from its card's graveyard or hand.
     pub(crate) own_zone_source: bool,
     /// CR 107.3a, 602.2b: the activation's X is the number of counters its
@@ -30,12 +23,12 @@ pub(crate) struct Scope {
 /// that "that player" is the event's player, or the controller of its
 /// object, and a lowerer reads the role here only to spell the account's
 /// answer in KIR.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EventRoles {
-    players: u16,
-    objects: u16,
-    battlefield_objects: u16,
-    source_objects: u16,
+    players: u32,
+    objects: u32,
+    battlefield_objects: u32,
+    source_objects: u32,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
     /// CR 607.2d: the event's mana is of the color the source chose.
@@ -48,12 +41,12 @@ impl EventRoles {
         let players = kir::EventPlayerRole::ALL
             .into_iter()
             .filter(|&role| pattern.supplies_player(role))
-            .fold(0, |bits, role| bits | (1 << role as u16));
+            .fold(0, |bits, role| bits | (1 << role as u32));
         let mut objects = 0;
         let mut battlefield_objects = 0;
         let mut source_objects = 0;
         for role in kir::EventObjectRole::ALL {
-            let bit = 1 << role as u16;
+            let bit = 1 << role as u32;
             if pattern.supplies_battlefield_object(role) {
                 battlefield_objects |= bit;
             }
@@ -92,15 +85,15 @@ impl EventRoles {
     }
 
     pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {
-        self.objects & (1 << role as u16) != 0
+        self.objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
-        self.battlefield_objects & (1 << role as u16) != 0
+        self.battlefield_objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
-        self.source_objects & (1 << role as u16) != 0
+        self.source_objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn your_dead(self) -> bool {
@@ -116,7 +109,7 @@ impl EventRoles {
     }
 
     pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {
-        self.players & (1 << role as u16) != 0
+        self.players & (1 << role as u32) != 0
     }
 }
 
@@ -156,8 +149,8 @@ pub(crate) struct ChosenObjects {
     /// The archive path of the choice, by which the block account names
     /// the chosen objects ("those creatures", "that card").
     pub(crate) step: Option<String>,
-    /// The step of the choice's body that put counters on the chosen
-    /// objects, read by "that had counters put on it this way".
+    /// The name of the step of the choice's body that put counters on the
+    /// chosen objects, read by "that had counters put on it this way".
     pub(crate) placed: Option<u32>,
 }
 
@@ -375,6 +368,13 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
     let Some(ast::ObjectRelation::CountersPut(relation)) = filter.relation.as_deref() else {
         return None;
     };
+    // A named kind belongs to a step before the choice, if any.
+    if matches!(
+        &*relation.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(_)
+    ) {
+        return None;
+    }
     let reject = || Some(Err(operand("filter", "relation:counters-put")));
     // The body's placement is on creatures, as the checker proves.
     if relation.period.is_some()
@@ -391,18 +391,13 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
     let Some((
         _,
         Chosen::Objects(ChosenObjects {
-            placed: Some(step), ..
+            placed: Some(id), ..
         }),
     )) = read_chosen(|kind| matches!(kind, Chosen::Objects(chosen) if chosen.placed.is_some()))
     else {
         return reject();
     };
-    Some(Ok(SetExpr::Pool {
-        pool: Ref::StepResult {
-            step,
-            role: kir::StepRole::Objects,
-        },
-    }))
+    Some(Ok(SetExpr::kept(id)))
 }
 
 /// Whether `what` names what the enclosing choice of objects binds: the

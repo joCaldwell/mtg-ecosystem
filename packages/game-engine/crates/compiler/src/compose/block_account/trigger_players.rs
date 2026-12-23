@@ -59,6 +59,14 @@ pub(super) fn trigger_player_mentions(
         Trigger::Activate(activated) if named(&activated.who) => {
             Some(("who", Role::ActivatingPlayer))
         }
+        Trigger::Discards(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::Cycle(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::Sacrifices(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::CoinFlip(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::Variant50(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::Mills(event) if event.who.as_deref().is_some_and(named) => {
+            Some(("who", Role::ActingPlayer))
+        }
         // CR 115.1: "an opponent controls" names the targeting player.
         Trigger::BecomesTarget(targeted)
             if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
@@ -90,7 +98,8 @@ pub(super) fn trigger_player_mentions(
             if matches!(
                 &*phase.whose,
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
-            ) || matches!(&*phase.whose, TriggerVariant37Whose::PlayerRef(who) if matches!(**who, PlayerRef::EnchantedPlayer(_))) =>
+            ) || matches!(&*phase.whose, TriggerVariant37Whose::PlayerRef(who)
+                if matches!(**who, PlayerRef::EnchantedPlayer(_)) || events::host_of(who).is_some()) =>
         {
             Some(("whose", Role::ActivePlayer))
         }

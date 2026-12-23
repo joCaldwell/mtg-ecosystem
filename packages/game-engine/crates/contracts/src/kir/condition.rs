@@ -51,10 +51,10 @@ pub trait ResolutionScope {
     fn set(&self, set: &SetExpr) -> Result<(), KirError>;
     /// Whether the frame reads `filter` on the object `object` names.
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
-    /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
-    /// decision step whose record the resolving frame keeps; `Ok(true)` when
-    /// an `If` guards that decision ([`super::decided_step`]).
-    fn decision(&self, step: u32) -> Result<bool, KirError>;
+    /// CR 118.12: whether `of` is an earlier step whose decision the
+    /// resolving frame keeps; `Ok(true)` when an `If` guards that decision
+    /// ([`super::decided_step`]).
+    fn decision(&self, of: Past) -> Result<bool, KirError>;
     /// Whether the frame can read both sides of a player membership test.
     fn membership(
         &self,
@@ -200,7 +200,7 @@ impl Checker<'_> {
                 if !matches!(self.site, CondSite::Resolution { .. })
                     && let Some((query, value)) = committed_cast(left, *cmp, right)
                 {
-                    return self.committed_cast(query, value, negated);
+                    return self.committed_cast(query, *cmp, value, negated);
                 }
                 for amount in [left, right] {
                     let absent = self.amount(amount)?;
@@ -297,9 +297,9 @@ impl Checker<'_> {
             // CR 118.12 nor 608.2c says what "doesn't" or "can't" means
             // then. Only "does" is read through a guarded decision: a
             // negated, declined or unable read of one is refused.
-            Cond::Decision { step, is } => match self.site {
+            Cond::Past { of, is } => match self.site {
                 CondSite::Resolution { scope } => {
-                    let guarded = scope.decision(*step)?;
+                    let guarded = scope.decision(*of)?;
                     require(
                         !guarded || (!negated && *is == StepDecision::Accepted),
                         "guarded_decision_negative",
@@ -642,12 +642,16 @@ impl Checker<'_> {
                     require(filter.0.is_empty(), "hidden_zone")
                 }
                 // CR 607.2a, 406.3: the cards in exile linked to the source
-                // of a mana ability; a face-down card is counted, unseen.
+                // of the ability; a face-down card is counted, unseen.
                 SetExpr::LinkedExile { filter }
-                    if filter.is_empty()
-                        && matches!(self.site, CondSite::Activation { source: true }) =>
+                    if matches!(
+                        self.site,
+                        CondSite::Activation { source: true }
+                            | CondSite::Trigger { .. }
+                            | CondSite::Rule { source: true }
+                    ) =>
                 {
-                    Ok(())
+                    require(card_pred(filter), "linked_exile_filter")
                 }
                 _ => Err(unread("set")),
             },
@@ -670,6 +674,20 @@ impl Checker<'_> {
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
+        for atom in &filter.0 {
+            let Atom::IsNot { object } = atom else {
+                continue;
+            };
+            let bound = match (self.site, object) {
+                (_, Ref::Source)
+                | (CondSite::Static | CondSite::Trigger { .. }, Ref::AttachedTo) => true,
+                (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
+                    pattern.supplies_object(*role)
+                }
+                _ => false,
+            };
+            require(bound, "excluded_object")?;
+        }
         // CR 608.2h: a comparison with the greatest stat among permanents
         // is measured once, before the set is read.
         if subject == Subject::Board {
@@ -912,6 +930,7 @@ impl Checker<'_> {
     fn committed_cast(
         &self,
         query: &HistoryQuery,
+        cmp: Cmp,
         value: &Quantity,
         negated: bool,
     ) -> Result<(), KirError> {
@@ -930,12 +949,14 @@ impl Checker<'_> {
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || query.entry_mana_test(Cmp::AtLeast, value));
+                || query.entry_mana_test(cmp, value));
         let own_paid = paid
             && (pattern.reads_own_payment() || matches!(pattern, EventPattern::StepBegins { .. }));
-        let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
+        let cast = matches!(pattern, EventPattern::Cast { .. });
+        // CR 601.2h: the mana paid for the event's spell, against any bound.
+        let event_mana = cast && !negated && !value.is_negative() && query.event_mana_test();
         require(
-            *value == Quantity::from(1) && (own_entry || own_paid || event_paid),
+            event_mana || *value == Quantity::from(1) && (own_entry || own_paid || cast && paid),
             "committed_cast",
         )?;
         query.check_at(super::HistoryReader::Trigger)
@@ -976,7 +997,7 @@ impl Cond {
     }
 }
 
-/// A committed-cast comparison, the only form a committed-cast query has.
+/// A committed-cast comparison: at least one, or mana against any bound.
 fn committed_cast<'a>(
     left: &'a Amount,
     cmp: Cmp,
@@ -984,7 +1005,8 @@ fn committed_cast<'a>(
 ) -> Option<(&'a HistoryQuery, &'a Quantity)> {
     match (left, right) {
         (Amount::History { query }, Amount::Fixed { value })
-            if query.window == HistoryWindow::CommittedCast && cmp == Cmp::AtLeast =>
+            if query.window == HistoryWindow::CommittedCast
+                && (cmp == Cmp::AtLeast || query.event_mana_test()) =>
         {
             Some((query, value))
         }
@@ -1204,8 +1226,12 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // player.
             Atom::CommanderOf { player } => player.is_you() || designation_domain(player),
             // "another": a count never names the source itself, which
-            // `Cond::Satisfies` reads.
-            Atom::IsNot { object } => subject != Subject::Source && *object == Ref::Source,
+            // `Cond::Satisfies` reads. Another object is bound by
+            // `Checker::board`.
+            Atom::IsNot { object } => {
+                subject != Subject::Source
+                    && (*object == Ref::Source || (depth == 0 && subject == Subject::Board))
+            }
             // CR 611.2b, 400.7: a duration's set may be the source
             // incarnation itself, "for as long as this remains on the
             // battlefield".

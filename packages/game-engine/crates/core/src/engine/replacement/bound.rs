@@ -3,8 +3,8 @@
 //! players however the state changes later (CR 400.7).
 use super::*;
 use mtg_contracts::kir::{
-    PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, ResultZone, SetExpr,
-    StepRole, ZoneExpr,
+    Past, PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr, StepRole,
+    ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,22 +168,23 @@ pub(in crate::engine) fn bind(
     let mut bound = vec![];
     for of in named {
         let entity = match of {
-            Ref::StepResult {
-                step,
+            Ref::Past {
+                of: Past::Kept { id },
                 role: StepRole::Objects,
+                ..
             } => {
                 // CR 120.8, 400.7: what the instruction did after every
                 // replacement, never what it intended or a later incarnation.
                 let task = task.ok_or("missing instruction sequence")?;
                 let objects = if departs {
-                    let permanents = SetExpr::LiveResult {
-                        step,
-                        zone: ResultZone::Battlefield,
+                    let permanents = SetExpr::Past {
+                        of: Past::Kept { id },
+                        reached: Some(ZoneExpr::Battlefield),
                         filter: Pred::default(),
                     };
                     txn.control_objects(task, &permanents)?
                 } else {
-                    txn.step_objects(task, step)?
+                    txn.kept_objects(task, id)?
                 };
                 if objects.is_empty() {
                     return Ok(None);

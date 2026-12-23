@@ -474,12 +474,11 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
                         pattern: kir::EventPattern::StepBegins { .. },
                         turn: None,
                     },
-                    capture_from: None,
-                    capture_event_object: None,
+                    take,
                     ..
                 },
                 ..
-            }]
+            }] if take.is_empty()
         );
         if !delayed_step || !p.targets.is_empty() {
             return cell("opening_hand", "reveal_program");

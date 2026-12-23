@@ -1,6 +1,4 @@
-use crate::{
-    FunctioningZone, Quantity, StaticEffect, TargetDomain, TargetSpec, TriggeredAbility, fixed, kir,
-};
+use crate::{FunctioningZone, Quantity, StaticEffect, TriggeredAbility, fixed, kernel, kir};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -17,27 +15,30 @@ pub enum Instruction {
 
 impl Instruction {
     /// CR 400.7j, 603.7c: the delayed body follows one battlefield
-    /// move and any effects created on the way, joined or separate.
+    /// move and any effects created on the way.
     pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
-        use kir::{Node, Verb};
-        let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
+        use kir::Verb;
+        let Some((first, later)) = range.split_first() else {
             return false;
         };
-        let lasting =
-            |verb: &Verb| matches!(verb, Verb::Continuous(_) | Verb::InstallReplacement { .. });
-        let nodes = match node {
-            Node::Seq(nodes) => nodes.as_slice(),
-            _ => std::slice::from_ref(node),
-        };
-        let Some((Node::Do(verb @ Verb::Move { .. }), rest)) = nodes.split_first() else {
-            return false;
-        };
-        *source_block == block
-            && kir::battlefield_producer(verb, &[])
-            && rest
-                .iter()
-                .all(|node| matches!(node, Node::Do(verb) if lasting(verb)))
-            && (later.iter()).all(|i| i.source_block() == block && i.verb().is_some_and(lasting))
+        let Self::Kernel { node, .. } = first;
+        first.source_block() == block
+            && matches!(first.verb(), Some(Verb::Move { .. }))
+            && kir::supplies(node, kir::Singles::NONE)
+                .is_some_and(|supply| supply.one && supply.enters())
+            && later.iter().all(|i| {
+                i.source_block() == block
+                    && matches!(
+                        i.verb(),
+                        Some(Verb::Continuous(_) | Verb::InstallReplacement { .. })
+                    )
+            })
+    }
+
+    /// The entry this instruction saves, when it is named.
+    pub fn kept(&self) -> Option<u32> {
+        let Self::Kernel { node, .. } = self;
+        node.kept()
     }
 
     /// CR 500.7, 603.7c: this adds one turn, the controller's, so "that
@@ -51,37 +52,13 @@ impl Instruction {
     /// under an object choice such as populate (CR 701.36a).
     pub fn token_parts_at(&self, path: &[u32]) -> Option<&[kir::TokenPart]> {
         let Self::Kernel { node, .. } = self;
-        let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node.at(path)? else {
+        let kir::Verb::CreateTokens { parts, .. } = node.at(path)?.verb()? else {
             return None;
         };
         (kir::TokenPart::sole_copy(parts).is_some()
             || node.performed_once_at(path).is_some()
             || node.repeated_recipe_at(path).is_some())
         .then_some(parts)
-    }
-
-    /// CR 111.1, 603.7c: the unique creation by the controller in this
-    /// action, including a single batch distributed over a player set.
-    pub fn controller_creation(&self) -> Option<(&[u32], &[kir::TokenPart])> {
-        use kir::Node;
-        let Self::Kernel { node, .. } = self;
-        let path: &[u32] = match node {
-            Node::Do(_) => &[],
-            _ if node.distributes_selection() => &[0, 0],
-            Node::ForEach {
-                over: kir::Domain::Players { .. },
-                body,
-                ..
-            } if matches!(**body, Node::Seq(_)) => &[0, 0],
-            _ if node.distributes_tokens() => &[0],
-            _ => return None,
-        };
-        match node.performed_once_at(path)? {
-            Node::Do(kir::Verb::CreateTokens {
-                controller, parts, ..
-            }) if controller.is_you() => Some((path, parts)),
-            _ => None,
-        }
     }
 
     /// One kernel verb as an instruction.
@@ -137,25 +114,20 @@ impl Instruction {
 
     /// The set, power and toughness of a kernel end-of-turn pump.
     pub fn pumped(&self) -> Option<(&kir::SetExpr, &Quantity, &Quantity, u32)> {
-        match self {
-            Self::Kernel {
-                node:
-                    kir::Node::Do(kir::Verb::Continuous(kir::Lasting {
-                        hold:
-                            kir::Fixed {
-                                what,
-                                until: kir::Until::EndOfTurn,
-                            },
-                        changes,
-                    })),
-                source_block: block,
-            } => match changes.as_slice() {
+        match self.verb() {
+            kernel!(Continuous(kir::Lasting {
+                hold: kir::Fixed {
+                    what,
+                    until: kir::Until::EndOfTurn,
+                },
+                changes,
+            })) => match changes.as_slice() {
                 [
                     kir::Change::PowerToughness {
                         power: fixed!(power),
                         toughness: fixed!(toughness),
                     },
-                ] => Some((what, power, toughness, *block)),
+                ] => Some((what, power, toughness, self.source_block())),
                 _ => None,
             },
             _ => None,
@@ -178,7 +150,7 @@ impl Instruction {
     /// of one announced target.
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
-        let (body, optional) = match node {
+        let (body, optional) = match node.unnamed() {
             kir::Node::Optional {
                 chooser,
                 up_to: false,
@@ -208,40 +180,6 @@ impl Instruction {
             },
             source_block,
         )
-    }
-
-    /// CR 400.7j, 603.7c: this instruction exiles battlefield objects
-    /// whose actual successors a later delayed return reads: an announced
-    /// target (also "up to one"), several announced targets, or every
-    /// battlefield match. Its outcome identifies the successors.
-    pub fn battlefield_exile_set(&self, targets: &[TargetSpec]) -> bool {
-        let Some(kir::Verb::Move {
-            what,
-            to: kir::Destination::Exile { .. },
-        }) = self.verb()
-        else {
-            return false;
-        };
-        let battlefield = |slot: &u32| {
-            targets.get(*slot as usize).is_some_and(|target| {
-                matches!(
-                    target.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                )
-            })
-        };
-        match what {
-            kir::SetExpr::One {
-                object: kir::Ref::Target { slot },
-            } => battlefield(slot),
-            kir::SetExpr::Targets { slots } => !slots.is_empty() && slots.iter().all(battlefield),
-            kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield,
-                ..
-            } => true,
-            _ => false,
-        }
     }
 
     /// CR 701.26a: tap the target of `slot`.

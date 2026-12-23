@@ -59,6 +59,9 @@ pub(super) struct Walker<'a> {
     /// The block's typed choices, chosen-value carriers and `{X}` symbols.
     pub(super) evidence: &'a ScalarEvidence<'a>,
     pub(super) permanent: bool,
+    /// The face's type line; `None` for a quoted ability, whose source is
+    /// whatever gains it.
+    pub(super) line: Option<&'a str>,
     /// The block's X is announced with it.
     pub(super) x_announced: bool,
     /// CR 107.3a, 602.2b: the activation cost "Remove X counters" whose
@@ -135,7 +138,7 @@ pub(super) fn refs(
     tree: &Tree<'_>,
     starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
-    aura: bool,
+    line: Option<&str>,
     x_cost: bool,
     printed: bool,
     linked: &[Choice],
@@ -280,6 +283,7 @@ pub(super) fn refs(
         choices: vec![],
         evidence: &evidence,
         permanent,
+        line,
         x_announced,
         result_x,
         bound_x: None,
@@ -288,7 +292,7 @@ pub(super) fn refs(
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
-        host_left: aura && trigger.is_some_and(object_evidence::host_departure),
+        host_left: line.is_some_and(aura) && trigger.is_some_and(object_evidence::host_departure),
         named,
         event_objects,
         selections: vec![],
@@ -581,15 +585,13 @@ impl<'a> Walker<'a> {
             self.paths.effect(&object.path),
             Some(ast::Effect::PutCounters(_))
         );
-        // CR 601.2c, 608.2c: "[this spell] costs {N} less ... if it targets":
-        // the trailing condition's "it" is the spell its effect printed
-        // first. Only a targets condition is reordered; any other
-        // effect-first condition keeps its walk, so its "it" never rebinds.
+        // CR 601.2c, 608.2c: "[this spell] costs {N} less ... if it targets",
+        // "Enchanted creature gets +1/+2 as long as it's white": the
+        // trailing condition's "it" is what the effect printed first.
         let trailing = tree.nodes(&object.path).any(|node| {
             matches!(
                 node,
-                ast::AbilityNode::StaticEffect(ast::StaticEffect::Conditional(c))
-                    if matches!(&*c.condition, ast::Condition::Targets(_))
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Conditional(_))
             )
         }) && matches!(
             (

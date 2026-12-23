@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 pub(crate) fn bind_target(
     program: &mut SpellProgram,
@@ -285,7 +286,7 @@ pub(crate) fn bind_printed_target(
         return Err(operand("target_filter", "conflicting"));
     }
     target.filter = Some(filter);
-    target.announcement.distinct_from = distinct_from.into_iter().collect();
+    distinguish(program, slot, distinct_from);
     Ok(slot)
 }
 
@@ -388,21 +389,67 @@ pub(super) fn cross_zone_arms(
 
 /// CR 115.3: "other target" can name a distinct occurrence already introduced
 /// in this block. Without one, "another" keeps its source restriction.
-fn other_target_filter(
+fn other_target_filter<'f>(
     what: &ast::ObjectRef,
     slots: &BTreeMap<String, u32>,
-    filter: &ast::ObjectFilter,
-) -> Result<(ast::ObjectFilter, Option<u32>), Failure> {
-    let mut filter = filter.clone();
-    if let Some(prior) = crate::references::distinct_target(what) {
-        let slot = slots
-            .get(&prior)
-            .copied()
-            .ok_or_else(|| operand("target_filter", "other:unbound_target"))?;
-        filter.other = None;
-        return Ok((filter, Some(slot)));
+    filter: &'f ast::ObjectFilter,
+) -> Result<(Cow<'f, ast::ObjectFilter>, Option<u32>), Failure> {
+    let mut filter = Cow::Borrowed(filter);
+    let prior = distinct_slot(what, slots)?;
+    if prior.is_some() {
+        filter.to_mut().other = None;
     }
-    Ok((filter, None))
+    Ok((filter, prior))
+}
+
+/// The slot of the earlier target `what`'s "other" names.
+fn distinct_slot(
+    what: &ast::ObjectRef,
+    slots: &BTreeMap<String, u32>,
+) -> Result<Option<u32>, Failure> {
+    crate::references::distinct_target(what)
+        .map(|prior| {
+            (slots.get(&prior).copied())
+                .ok_or_else(|| operand("target_filter", "other:unbound_target"))
+        })
+        .transpose()
+}
+
+/// CR 115.3: the target of `slot` differs from the one of `prior` and from
+/// every target `prior` differs from: "one other target ... and a third".
+fn distinguish(program: &mut SpellProgram, slot: u32, prior: Option<u32>) {
+    let mut distinct = BTreeSet::from_iter(prior);
+    if let Some(prior) = prior {
+        distinct.extend(&program.targets[prior as usize].announcement.distinct_from);
+    }
+    program.targets[slot as usize].announcement.distinct_from = distinct.into_iter().collect();
+}
+
+/// CR 115.4: "any target" or "any other target" as one damage recipient.
+pub(crate) fn bind_any_target(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    what: &ast::ObjectRef,
+) -> Result<u32, Failure> {
+    let ast::ObjectRef::AnyTarget(target) = what else {
+        return Err(operand("target", variant(what)));
+    };
+    if target.count.is_some()
+        || target.up_to.is_some()
+        || target.random.is_some()
+        || target.chosen_by.is_some()
+        || target.excluding.is_some()
+    {
+        return Err(operand("target", "any_target:qualified"));
+    }
+    let prior = distinct_slot(what, slots)?;
+    if target.other.is_some() && prior.is_none() {
+        return Err(operand("target", "any_target:other"));
+    }
+    let selection = target.selection_id.as_deref().unwrap_or("");
+    let slot = bind_target(program, slots, selection, TargetDomain::AnyDamageTarget)?;
+    distinguish(program, slot, prior);
+    Ok(slot)
 }
 
 fn bind_object_target(
@@ -516,7 +563,8 @@ pub(crate) fn bind_graveyard_target(
     let zone = target_zone(filter)
         .filter(|z| z.zone == ast::Zone::Graveyard && z.position.is_none() && z.depth.is_none())
         .ok_or_else(invalid_filter)?;
-    let mut printed = filter.clone();
+    let (printed, distinct_from) = other_target_filter(what, slots, filter)?;
+    let mut printed = printed.into_owned();
     // Alternatives that each print "card" and the one zone share both.
     if printed.zone.take().is_none() {
         for alternative in printed.any_of.iter_mut().flatten() {
@@ -565,15 +613,16 @@ pub(crate) fn bind_graveyard_target(
         }
         _ => None,
     };
-    // CR 400.7e: only the account's proved successor can be excluded
-    // here. A grant has a separate source scope (CR 113.10).
-    let successor = kir::EventObjectRole::ZoneChangeSuccessor;
-    let exclude_successor = printed.other == Some(true)
-        && !crate::references::in_quoted()
-        && crate::references::other(filter).and_then(|r| r.event_object_role()) == Some(successor);
-    if exclude_successor {
-        printed.other = None;
-    }
+    // CR 400.7e, 601.2c: a card the trigger's event named, or this card,
+    // whose ability is activated from the graveyard. A grant has a separate
+    // source scope (CR 113.10).
+    let excluded = match printed.other.take() {
+        None => None,
+        Some(_) if crate::references::in_quoted() => {
+            return Err(operand("target_filter", "other:quoted"));
+        }
+        Some(_) => excluded_object(filter)?,
+    };
     let permanent = printed.permanent.take();
     let requires_multicolored = printed.multicolored.take();
     // CR 601.2c, 608.2b: the comparisons a permanent target takes. A fixed
@@ -593,11 +642,9 @@ pub(crate) fn bind_graveyard_target(
         }
     }
     let mut predicate = lower_linked_card_filter(&printed)?;
-    if exclude_successor {
-        predicate.0.push(Atom::IsNot {
-            object: Ref::EventObject { role: successor },
-        });
-    }
+    predicate
+        .0
+        .extend(excluded.map(|object| Atom::IsNot { object }));
     predicate.0.extend(dynamic);
     if let Some(required) = requires_multicolored {
         if !required {
@@ -651,5 +698,6 @@ pub(crate) fn bind_graveyard_target(
         return Err(operand("target_filter", "conflicting"));
     }
     target.filter = criteria;
+    distinguish(program, slot, distinct_from);
     Ok(slot)
 }
