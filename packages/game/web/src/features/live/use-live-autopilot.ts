@@ -13,6 +13,9 @@ import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
 import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
+/** How long presses on the stops pause before the host gets them. */
+const STOPS_PAUSE_MS = 700;
+
 export interface LiveAutopilotInput {
   readonly view: View;
   readonly request: DecisionRequest | null;
@@ -57,14 +60,25 @@ export function useLiveAutopilot({
   const [fullTurn, setFullTurn] = useState<number | null>(held?.fullTurn ?? null);
   useEffect(() => { onHeldChange?.({ yields, fullTurn }); }, [yields, fullTurn, onHeldChange]);
   const full = ctrl || fullTurn === view.turn.number;
-  const hostStops = hostPassStops(stops, yields, ruleList, full, rules.mutes);
+  // A press on a step can pass through "no stop" on its way to the state the
+  // player wants, and the host would pass by it. So the host gets changed
+  // stops only once the presses pause, or before the player's next command
+  // (`flushStops`), and every exchange until then carries the settled ones.
+  const stopsText = JSON.stringify(stops);
+  const [settled, setSettled] = useState(stops);
+  const waiting = !!pilot && JSON.stringify(settled) !== stopsText;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setSettled(stops), STOPS_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [stopsText, waiting]);
+  const hostStops = hostPassStops(settled, yields, ruleList, full, rules.mutes);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
   // decision stays the player's until they answer it.
-  const stopsText = JSON.stringify(stops);
   const stopsAt = useRef({ key: requestKey, stops: stopsText });
   if (stopsAt.current.stops !== stopsText && stopsAt.current.key === requestKey && requestKey) latched.current.add(requestKey);
   stopsAt.current = { key: requestKey, stops: stopsText };
@@ -111,6 +125,31 @@ export function useLiveAutopilot({
       }
       return result;
     });
+  };
+  /** The stops on their way to the host: a command sent meanwhile waits for them. */
+  const stopsOut = useRef<Promise<unknown> | null>(null);
+  const pushStops = (next: PassStops) => {
+    const key = JSON.stringify(next);
+    hostSent.current = key;
+    const run: Promise<unknown> = exchange({ stops: next }).then((result) => {
+      if (!result) stopsFailed(key);
+      if (stopsOut.current === run) stopsOut.current = null;
+    });
+    stopsOut.current = run;
+  };
+  /** Settles the stops still waiting out the pause, for an ask that carries them itself. */
+  const settleStops = () => {
+    setSettled(stops);
+    return hostPassStops(stops, yields, ruleList, full, rules.mutes);
+  };
+  /** Set while the host runs an auto-pay, which new stops would end. */
+  const paying = useRef(false);
+  /** Before a player's command: sends the waiting stops, so the host judges
+   * nothing after it by old ones. The command goes once this resolves; null
+   * with nothing to wait for. */
+  const flushStops = (): Promise<unknown> | null => {
+    if (waiting && !unchecked && !paying.current) pushStops(settleStops());
+    return stopsOut.current;
   };
   const stackIds = view.stack.map((e) => e.handle ?? e.spell ?? null);
   // Each decision, turn and stack reads the host's status.
@@ -181,7 +220,8 @@ export function useLiveAutopilot({
   /** Mana the player would lose as this step ends (core's `emptying_mana`). */
   const emptying = () => Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length > 0;
   useEffect(() => {
-    if (!hostPass || !request || askState || inFlight || move) return;
+    // A verdict by stops since changed waits for the host's next one.
+    if (!hostPass || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
     const token = request.token, key = requestKey;
     if (hostPass.floating && floatWarn()) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
     answerBy(token, key);
@@ -199,7 +239,7 @@ export function useLiveAutopilot({
     if (passed && asked) onPassed(asked.token);
   };
   useEffect(() => {
-    if (step !== 'send' || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
+    if (step !== 'send' || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
     sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
@@ -215,6 +255,7 @@ export function useLiveAutopilot({
   const takeYield = (y: PriorityYield) => {
     const next = addYield(yields, { ...y, at: asked?.token ?? null });
     setYields(next);
+    setSettled(stops);
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
     const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full, rules.mutes);
@@ -241,7 +282,7 @@ export function useLiveAutopilot({
   const canYield = passIndex !== null && !passing;
 
   return {
-    yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, stopsFailed, exchange,
+    yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
     topEntry, topId, topCard, topSource, passes, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
@@ -253,8 +294,8 @@ export type LiveAutopilot = ReturnType<typeof useLiveAutopilot>;
 /** Pushes updated stops to the host once any auto-pay run ends. */
 export function useSyncHostStops(pilot: Pilot | undefined, autopilot: LiveAutopilot, running: boolean) {
   useEffect(() => {
+    autopilot.paying.current = running;
     if (!pilot || running || autopilot.unchecked || autopilot.hostSent.current === autopilot.hostKey) return;
-    autopilot.hostSent.current = autopilot.hostKey;
-    void autopilot.exchange({ stops: autopilot.hostStops }).then((result) => { if (!result) autopilot.stopsFailed(autopilot.hostKey); });
+    autopilot.pushStops(autopilot.hostStops);
   }, [autopilot.hostKey, running, autopilot.unchecked, autopilot.resend]);
 }

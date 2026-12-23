@@ -281,6 +281,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
     played: moved?.to === 'lands' ? moved.id : '' });
 
+  // Sends the stops still waiting, set below by the autopilot.
+  const flushStops = useRef<() => Promise<unknown> | null>(() => null);
   function send(picks: TableDraft): boolean {
     if (!asked || !tableDraftComplete(asked, picks)) return false;
     return respond(tableAnswer(asked, picks));
@@ -291,7 +293,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
     const pass = sendingPass.current;
     setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
-    onIntent(intent);
+    // A second answer sent while the stops go out finds the first on its way, and the session drops it.
+    const stopsOut = flushStops.current();
+    if (stopsOut) void stopsOut.then(() => onIntent(intent));
+    else onIntent(intent);
   }
   function respond(response: DecisionCompletion['response']): boolean {
     if (!current || !draft || !binding) return false;
@@ -331,6 +336,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     requestKey, passKey, inFlight, move, send, respond, sendingPass,
     onPassed: (token) => setMoved({ token, to: 'pass', id: '' }),
   });
+  flushStops.current = autopilot.flushStops;
 
   const payment = useLivePayment({
     view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
