@@ -27,10 +27,13 @@ pub(super) fn enters_turned(txn: &RulesTxn, card: CardId) -> Result<bool, String
     Ok(txn.card_index.data.has_day_night
         && txn.state.rules.day_night == Some(DayNight::Night)
         && !txn.state.rules.tokens.contains_key(&card)
-        && txn
-            .physical_definition(card)?
-            .keywords
-            .contains(&KeywordAbility::Daybound))
+        && may_enter_turned(txn.physical_definition(card)?))
+}
+
+/// Whether `card` enters with its back face up at night, although it was cast
+/// as its front.
+pub(super) fn may_enter_turned(card: &Definition) -> bool {
+    card.keywords.contains(&KeywordAbility::Daybound)
 }
 
 /// CR 732.1: it becomes day or night. Nothing happens if it already is.

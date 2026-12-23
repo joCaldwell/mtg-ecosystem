@@ -8,9 +8,6 @@ use mtg_contracts::kir::{Amount, CounterKind, Scope};
 #[serde(deny_unknown_fields)]
 pub struct PendingEntry {
     object: ObjectId,
-    /// CR 712.9: the face it enters with, as chosen when it was played.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    face: CardFace,
     controller: PlayerId,
     cause: BatchCause,
     pub(super) resume: FrameLink,
@@ -31,7 +28,7 @@ impl PendingEntry {
     /// CR 614.12: the entrant's card, read as the face it enters with.
     fn entrant(&self) -> ObjectId {
         ObjectId {
-            face: self.face,
+            face: named_face(self.object, &self.cause),
             ..self.object
         }
     }
@@ -1093,7 +1090,6 @@ fn begin_battlefield_entry(
         txn.rules_mut().frame = Frame::BattlefieldEntry {
             entry: Box::new(PendingEntry {
                 object,
-                face,
                 controller,
                 cause,
                 resume,
@@ -1377,9 +1373,6 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
         // A future resolving caller must validate its own saved continuation.
         BatchCause::Fixture if fixture_entry_allowed() => {}
         _ => return Err("invalid suspended battlefield entry cause".into()),
-    }
-    if entry.face != named_face(entry.object, &entry.cause) {
-        return Err("invalid suspended battlefield entry face".into());
     }
     if let Ok(object) = txn.current(entry.object) {
         if object.zone == Zone::Battlefield

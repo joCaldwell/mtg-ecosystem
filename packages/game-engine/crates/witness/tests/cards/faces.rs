@@ -25,6 +25,8 @@ const VANDAL: &str = record!("7af23925-6d32-407d-9a99-a57b2ebb63ac");
 const CELESTUS: &str = record!("c0ad2b5f-066b-424b-bddf-d3014731e599");
 const PHOENIX: &str = record!("94f14f42-ea66-4432-81cc-667ad62a4497");
 const LAWBRINGER: &str = record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b");
+const SUNFALL: &str = record!("fb3f5097-0da0-458c-8508-60823567e2da");
+const WOODREADERS: &str = record!("a4555bd2-be42-442a-8ead-3398318e91c5");
 const RUBINIA: &str = record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c");
 
 /// CR 506.4, 712.3, 712.15: a modal card's attacker that turns into an
@@ -219,6 +221,45 @@ fn a_rule_holds_one_of_two_turned_permanents() {
     );
     exec(&mut g, "cast 5; pay 8,9; settle_stack; to_main 1");
     check(&g, "transforms 0=1; transforms 1=2; tok 0=1");
+}
+
+/// CR 109.2: "creatures exiled this way" counts what they were on the
+/// battlefield, also when the card's front face is no creature.
+#[test]
+fn a_turned_token_counts_as_the_creature_it_was() {
+    let mut g = setup(
+        &[BEAST, SUNFALL],
+        "any; empty; 0H Converter Beast; 0H Sunfall; 0B Forest*6; 0B Plains*5",
+    );
+    exec(
+        &mut g,
+        "cast 0; pay 2,3,4,5; settle_stack; act T0; pay 6,7; settle_stack; cast 1; pay 8,9,10,11,12; settle_stack; recover",
+    );
+    check(&g, "tok 0:Incubator Token=1; ctr T1:+1=2");
+}
+
+/// CR 400.7d, 702.145b: a werewolf cast as its front with an option paid
+/// enters turned at night and keeps the receipt.
+#[test]
+fn a_kicked_werewolf_enters_turned_at_night() {
+    let (mut front, werewolf) = (mtg_witness::lower(WOODREADERS), mtg_witness::lower(RUFFIAN));
+    front.keywords = werewolf.keywords;
+    let card = crate::pair_faces(
+        FaceLayout::Transforming,
+        front,
+        *werewolf.back_face.unwrap(),
+    );
+    let mut g = mtg_witness::board_defs([card, mtg_witness::lower(CELESTUS)])
+        .battlefield(0, "The Celestus")
+        .hand(0, "Citanul Woodreaders")
+        .battlefield_n(0, "Forest", 9)
+        .libraries("Forest", 9)
+        .start();
+    exec(
+        &mut g,
+        "act 0; pay 2,3,4; settle_stack; cast 1; add_cost 0; pay 5,6,7,8,9,10; settle_stack; recover",
+    );
+    check(&g, "pt 1=6/5");
 }
 
 /// CR 306.5b, 704.5i: loyalty counters come with entering, so a creature that
