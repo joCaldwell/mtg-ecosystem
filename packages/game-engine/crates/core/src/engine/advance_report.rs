@@ -95,10 +95,10 @@ impl StepInputCapture {
                 player: pending.player,
             })
         });
-        // The core step first removes this queued front and applies departure.
+        // A departure step removes this queued front and applies departure.
         // Every player can concede at most once; original journal order is
         // retained even when several concessions share a decision/boundary.
-        let front = game.state.rules.pending_concessions.first().copied();
+        let front = game.departs_next();
         let concession = front.and_then(|player| {
             Some(CoreInputIdentity::Concession {
                 concession_ordinal: u64::try_from(

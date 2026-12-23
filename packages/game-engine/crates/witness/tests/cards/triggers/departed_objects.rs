@@ -22,6 +22,8 @@ const RIVER_KELPIE: &str = record!("ef5c93ae-91e0-4edb-b8a3-1171a3694bb8");
 const GOD_ETERNAL_OKETRA: &str = record!("3b03358d-f87e-4939-afc9-5ee3f044146a");
 const MURDEROUS_RIDER: &str = record!("1080c5b5-6651-4c6a-93e6-099fbe389e26");
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+const BANISHING_LIGHT: &str = record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
+const TRAGIC_ARROGANCE: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
 const DREAMTAIL_HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 
 #[test]
@@ -311,4 +313,27 @@ fn a_trigger_names_the_creature_that_left() {
         "settle; cast_down 22; pay 23,24,25; settle; to_turn 1; to_turn 0; atk 22->1; req; chk reads 1=attacked:22; pass; \
          play 26 t=22 pay=27 prio; pass 4; req; chk reads 1=attacked:Willbender 2/2; restore; chk reads 0=attacked:Willbender 2/2; settle",
     );
+}
+
+/// CR 104.3a, 800.4a: a player who concedes after another's answer was accepted leaves once
+/// that answer has been followed, so it isn't asked again and nothing returns while it waits.
+#[test]
+fn an_accepted_answer_stands_when_another_player_leaves() {
+    run_cases(&[
+        (
+            "a declared attack",
+            &[],
+            "any; 0B Grizzly Bears; libs Island*8",
+            "atk 0->1; concede 2; recover; to PostcombatMain",
+            "life 1=38; tap 0=y",
+        ),
+        (
+            "a choice, as a permanent returns the card it exiled",
+            &[BANISHING_LIGHT, TRAGIC_ARROGANCE],
+            "any; 3H Banishing Light; 3B Plains*3; 1B Colossal Dreadmaw; 1B Grizzly Bears*2; 2H Tragic Arrogance; 2B Plains*5; libs Island*8",
+            "to_main 3; play 0 pay=1,2,3 prio; to_choice; t 4; settle; chk zone 4=E; to_main 2; play 7 pay=8,9,10,11,12 prio; pass 4; req; chk offer_objs=5,6; \
+             pickc 6; concede 3; recover; settle",
+            "zone 4=G1; zone 5=G1; zone 6=B",
+        ),
+    ]);
 }

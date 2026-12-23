@@ -25,7 +25,7 @@ impl RulesTxn {
 fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
     txn.check_history_capacity()?;
     txn.refresh_removal_target_facts()?;
-    if let Some(player) = txn.state.rules.pending_concessions.first().copied() {
+    if let Some(player) = txn.departs_next() {
         txn.rules_mut().pending_concessions.remove(0);
         txn.apply_departure(player)?;
     } else if txn

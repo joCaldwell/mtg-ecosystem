@@ -70,7 +70,7 @@ fn exile_by_named_player() {
                 record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb"),
             ],
             "any; 0H Banishing Light; 0B Plains*3; 1B Bane of Bala Ged; 2B Grizzly Bears; 0>2B Forest*2; 2B Island; libs Forest*6",
-            "cast 0; pay 1,2,3; choice; pickc 5; settle; to_main 1; atk 4->2; choice; chk offer_count=3; pickc 6,7; concede 0; choice; chk zone 5=B; chk offer_objs=8; chk offer_slot 0=1..1; recover; pickc 8; settle",
+            "cast 0; pay 1,2,3; choice; pickc 5; settle; to_main 1; atk 4->2; choice; chk offer_count=3; concede 0; choice; chk zone 5=B; chk offer_objs=8; chk offer_slot 0=1..1; recover; pickc 8; settle",
             "zone 5=B; zone 8=E",
         ),
     ]);
@@ -121,7 +121,7 @@ fn bounce_land_resolution_forged_offers_and_departure() {
     check(&g, "tap 0=y; mana 0=G:1,U:1");
     g.checked_recoverable();
 
-    // Chooser departure clears trigger; forged saved offers & stale offers after owner departure fail.
+    // Chooser departure clears trigger; forged saved offers fail.
     let mut g = setup(
         &[SIMIC_GROWTH_CHAMBER],
         "empty; 0H Simic Growth Chamber; 1>0B Forest; 0B Plains; 2B Island; 0H Mountain",
@@ -137,8 +137,9 @@ fn bounce_land_resolution_forged_offers_and_departure() {
     check(&departed, "stack=0");
     departed.checked_recoverable();
 
-    exec(&mut g, "pickc 1; restore");
-    let valid = g.snapshot().unwrap();
+    let mut picked = g.fork();
+    exec(&mut picked, "pickc 1; restore");
+    let valid = picked.snapshot().unwrap();
     let mut bad_frame: serde_json::Value = strict_read(&valid).unwrap();
     bad_frame["state"]["rules"]["frame"]["choice"]["candidates"] = serde_json::json!([borrowed]);
     assert!(strict_read::<Snapshot>(&serde_json::to_string(&bad_frame).unwrap()).is_err());
@@ -157,7 +158,7 @@ fn bounce_land_resolution_forged_offers_and_departure() {
             .decision
             .candidates[idx] = Candidate::Object { object: obj };
         forged.state_sha256 = digest(&forged.state).unwrap();
-        let mut s = g.fork();
+        let mut s = picked.fork();
         s.state = forged.state.clone();
         assert_eq!(
             s.validate_state().unwrap_err(),
@@ -172,23 +173,10 @@ fn bounce_land_resolution_forged_offers_and_departure() {
         );
     }
 
-    // Owner (seat 1) concedes -> borrowed land gone -> fresh offer without borrowed; stale snapshot rejected.
+    // Owner (seat 1) concedes -> borrowed land gone -> fresh offer without borrowed.
     exec(&mut g, "concede 1");
     let revised = land_choice(&mut g);
     assert!(revised.id != d.id && !revised.objects_offered().contains(&borrowed));
-    let old: Snapshot = strict_read(&valid).unwrap();
-    let mut stale: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-    stale.state.rules.pending = old.state.rules.pending.clone();
-    stale.state_sha256 = digest(&stale.state).unwrap();
-    assert!(
-        Game::restore(
-            g.prepared.as_ref().clone(),
-            &serde_json::to_string(&stale).unwrap()
-        )
-        .err()
-        .unwrap()
-        .contains("resolution object choice offer changed")
-    );
     exec(&mut g, "pickc 2; settle");
     check(&g, "zone 2=H0");
 }
