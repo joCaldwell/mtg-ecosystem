@@ -754,7 +754,7 @@ fn validate_activation(
     {
         return Err("activation restriction is not met".into());
     }
-    txn.check_activation_source_terms(player, object, &ability.cost)?;
+    activation_life::check_offered_terms(txn, player, object, ability)?;
     if let Some(cost) = ability.cost.chosen() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,

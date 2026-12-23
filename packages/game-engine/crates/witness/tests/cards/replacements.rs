@@ -78,6 +78,8 @@ fn printed_life_and_draw_replacements() {
 #[test]
 fn replacements_that_do_something_else_instead() {
     const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
+    const ECLIPSE: &str = record!("5beb8d6e-d3c1-46a5-8516-d6bf66413cff");
+    const STRIDER: &str = record!("3adbd963-e85d-4569-963a-4472594f06f9");
     const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
     const COLOSSUS: &str = record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1");
     const THIEF: &str = record!("f8dab16e-1d50-443e-9431-8b6f1cf61c9c");
@@ -161,6 +163,20 @@ fn replacements_that_do_something_else_instead() {
             "any; 0H Fling; 2>0B Grizzly Bears; 0B Wand of the Worldsoul; 0B Mountain; 0B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
             "act 2; settle; cast 0; t p1; reserve 1; mana 3; finish; pickc 4; req; chk reason=0:Replacement; concede 2; recover; reserve 4; finish; pickc 4; pick 0; settle",
             "zone 0=E; zone 4=E; life 1=38",
+        ),
+        (
+            "what a cost was paid with stays recorded when a player leaves, whoever the effect that exiled it spoke of",
+            &[FLING, ALTAR, LEYLINE],
+            "any; 0H Fling; 0B Mountain; 0B Phyrexian Altar; 2>0B Grizzly Bears*2; 1B Leyline of the Void; libs Swamp*8",
+            "cast 0; t p1; mana 2; pickc 3; req; col R; leaves; mana 1; pay -; pickc 4; req; leaves; concede 2; recover; settle",
+            "zone 0=E; stack=0; life 1=38",
+        ),
+        (
+            "and when the payer leaves, whose creature an effect of the turn exiled",
+            &[ECLIPSE, STRIDER],
+            "any; 0H Malicious Eclipse; 0B Swamp*3; 1B Woe Strider; 1B Colossal Dreadmaw*2; 1B Glorious Anthem; libs Island*10",
+            "play 0 pay=1..=3; pass; act 4; pickc 5; req; chk zone 5=E; choice; leaves; concede 1; req; recover; settle",
+            "live 1=n; stack=0",
         ),
         (
             "a permanent returned during a payment still enters when the payer leaves",

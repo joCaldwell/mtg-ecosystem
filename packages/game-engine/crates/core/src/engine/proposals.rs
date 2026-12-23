@@ -388,9 +388,6 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     for option in proposal.needs.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
     }
-    if !casting::route_life_payable(txn, cast)? {
-        return Err("insufficient life for this cast".into());
-    }
     // CR 702.103b: priced as the spell the option makes it.
     let bestowed = proposal.makes_aura(txn.proposal_definition(source, cast.face_down)?);
     let price = |txn: &RulesTxn| {
@@ -410,6 +407,9 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     } else {
         price(txn)?
     };
+    if !casting::route_life_payable(txn, cast, total != zero_mana_cost())? {
+        return Err("insufficient life for this cast".into());
+    }
     Ok(total)
 }
 
@@ -521,7 +521,7 @@ pub(super) fn legal_prices(
     let payer = if prices == Prices::Own {
         SpellPayer::new(player, spell, definition, &[])
     } else {
-        proposed_payer(txn, cast, definition)
+        SpellPayer::proposed(txn, cast, definition)
     };
     let unpayable = !payer.pays_owed(txn)? || !pays_a_branch(txn, &payer, definition)?;
     let obstacle = |program: &SpellProgram, values: &Characteristics| {
@@ -643,7 +643,7 @@ fn pays_a_branch(
 fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>, String> {
     let cast = &way.cast;
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
-    let payer = proposed_payer(txn, cast, definition);
+    let payer = SpellPayer::proposed(txn, cast, definition);
     let mut payable = vec![];
     for (key, option) in definition.keyed_cast_options() {
         if option.branch() && payer.pays(txn, option, true)? {
@@ -651,12 +651,6 @@ fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>
         }
     }
     Ok(payable)
-}
-
-/// The payer of a cast from where its card is.
-fn proposed_payer(txn: &RulesTxn, cast: &SpellAnnouncement, definition: &Definition) -> SpellPayer {
-    let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
-    SpellPayer::new(cast.player, cast.original_object, definition, &route)
 }
 
 fn spell_proposal_obstacle(

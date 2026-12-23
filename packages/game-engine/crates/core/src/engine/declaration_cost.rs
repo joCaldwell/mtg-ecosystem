@@ -819,7 +819,9 @@ fn declaration_payment_step(
         (_, Stage::Hybrid) => {
             payment.hybrid = input.hybrid_colors(&payment.cost.hybrid_mana)?;
             stack_costs::validate_hybrid_choice(&payment.cost.hybrid_mana, &payment.hybrid)?;
-            if !txn.can_pay_life(player, &payment.life())? {
+            // CR 508.1i, 509.1e: mana abilities come before the payment.
+            let asks_mana = payment.due() != zero_mana_cost();
+            if !chosen_cost::life_in_reach(txn, player, &payment.life(), asks_mana)? {
                 return txn.abandon_declaration_payment(&payment, true);
             }
             payment.stage = Stage::Mana;
