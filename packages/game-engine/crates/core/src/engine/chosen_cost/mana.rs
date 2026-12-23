@@ -232,16 +232,10 @@ pub(super) fn board_interference(
     proof: bool,
     counters_move: bool,
 ) -> Result<Option<BoardProduction<'_>>, String> {
-    use crate::engine::ResolvedChange;
     use crate::query::production::{
-        Holder, damage_moves_counters, holds_mana_back, mana_reads_pt, production_reads_pt,
-        static_interference,
+        Holder, damage_moves_counters, mana_reads_pt, production_reads_pt, static_interference,
     };
-    use effects::ResolvedEffectKind;
-    use mtg_contracts::{
-        ManaReplacementCondition,
-        kir::{Change, GrantedAbility, StaticEffect, Until},
-    };
+    use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
 
     let static_reads = |effect: &StaticEffect, board: &mut BoardReads| {
         board.counters_move |= damage_moves_counters(effect);
@@ -259,45 +253,9 @@ pub(super) fn board_interference(
     // CR 611.2c: resolved characteristic and control changes already
     // have fixed recipients, but a condition can end the effect mid-payment.
     // That is judged once the battlefield says what production reads.
-    let mut may_end: Vec<&ResolvedChange> = vec![];
-    for effect in txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .chain(&txn.state.rules.pending_effects)
-    {
-        match &effect.kind {
-            ResolvedEffectKind::Continuous {
-                targets, changes, ..
-            } => {
-                if matches!(effect.duration.until, Until::AsLongAs { .. })
-                    && targets
-                        .iter()
-                        .any(|&target| txn.is_battlefield_object(target))
-                {
-                    may_end.extend(changes);
-                }
-                // A resolved grant is opaque here: it may read P/T.
-                board.reads_pt |= changes
-                    .iter()
-                    .any(|change| matches!(change, ResolvedChange::GrantAbility { .. }));
-            }
-            ResolvedEffectKind::Replacement { replacement, .. } => {
-                if proof
-                    && matches!(
-                        replacement.event,
-                        mtg_contracts::kir::ReplacedEvent::Move { .. }
-                    )
-                {
-                    return Ok(None);
-                }
-                // CR 615.5: a replacement's follow-up can put counters.
-                board.counters_move |= replacement.then.is_some();
-            }
-            _ => {}
-        }
-    }
+    let Some(may_end) = scan_resolved_effects(txn, proof, &mut board) else {
+        return Ok(None);
+    };
     // Read the rules-visible battlefield once. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
     // One pass collects what the board reads, the next what may change it.
@@ -368,6 +326,78 @@ pub(super) fn board_interference(
     }) {
         return Ok(None);
     }
+    check_battlefield_interference(
+        txn,
+        proof,
+        board,
+        lands_read_pt,
+        places_counters,
+        battlefield,
+    )
+}
+
+fn scan_resolved_effects<'a>(
+    txn: &'a RulesTxn,
+    proof: bool,
+    board: &mut BoardReads,
+) -> Option<Vec<&'a crate::engine::ResolvedChange>> {
+    use crate::engine::ResolvedChange;
+    use effects::ResolvedEffectKind;
+    use mtg_contracts::kir::Until;
+
+    let mut may_end: Vec<&ResolvedChange> = vec![];
+    for effect in txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .chain(&txn.state.rules.pending_effects)
+    {
+        match &effect.kind {
+            ResolvedEffectKind::Continuous {
+                targets, changes, ..
+            } => {
+                if matches!(effect.duration.until, Until::AsLongAs { .. })
+                    && targets
+                        .iter()
+                        .any(|&target| txn.is_battlefield_object(target))
+                {
+                    may_end.extend(changes);
+                }
+                // A resolved grant is opaque here: it may read P/T.
+                board.reads_pt |= changes
+                    .iter()
+                    .any(|change| matches!(change, ResolvedChange::GrantAbility { .. }));
+            }
+            ResolvedEffectKind::Replacement { replacement, .. } => {
+                if proof
+                    && matches!(
+                        replacement.event,
+                        mtg_contracts::kir::ReplacedEvent::Move { .. }
+                    )
+                {
+                    return None;
+                }
+                // CR 615.5: a replacement's follow-up can put counters.
+                board.counters_move |= replacement.then.is_some();
+            }
+            _ => {}
+        }
+    }
+    Some(may_end)
+}
+
+fn check_battlefield_interference<'a>(
+    txn: &'a RulesTxn,
+    proof: bool,
+    board: BoardReads,
+    lands_read_pt: bool,
+    places_counters: bool,
+    battlefield: Vec<(&'a Object, &'a Definition, Vec<&'a ManaAbility>)>,
+) -> Result<Option<BoardProduction<'a>>, String> {
+    use crate::query::production::{Holder, holds_mana_back, static_interference};
+    use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
+
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
     let mut triggers = vec![];
