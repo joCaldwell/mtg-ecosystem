@@ -167,6 +167,22 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, None) => {
             format!("{name} {count}")
         }
+        // CR 702.54b: its own X.
+        (Some(ast::KeywordInstanceAmount::X), None, None, None) if name == "bloodthirst" => {
+            format!("{name} X")
+        }
+        // CR 702.82c: "devour [quality] N", for one type or subtype.
+        (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, Some(filter), None)
+            if name == "devour" =>
+        {
+            let (types, subtypes) = (strings(&filter.types), strings(&filter.subtypes));
+            match (fields, types, subtypes) {
+                (Some(["types"]), [quality], _) | (Some(["subtypes"]), _, [quality]) => {
+                    format!("{name} {quality} {count}")
+                }
+                _ => return None,
+            }
+        }
         // CR 702.77a: "Reinforce 3—{3}{G}".
         (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, Some(mana))
             if name == "reinforce" =>

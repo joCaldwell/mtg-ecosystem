@@ -188,11 +188,13 @@ keywords! {
     Afterlife "afterlife" made();
     Annihilator "annihilator" made();
     BattleCry "battle cry" made();
+    Bloodthirst "bloodthirst" made();
     Bushido "bushido" made();
     Crew "crew" made();
     /// CR 702.29f: typecycling abilities are cycling abilities.
     Cycling "cycling" made();
     Dethrone "dethrone" made();
+    Devour "devour" made();
     Echo "echo" made();
     Embalm "embalm" made();
     Encore "encore" made();
@@ -219,6 +221,7 @@ keywords! {
     Rampage "rampage" made();
     Ravenous "ravenous" made();
     Reinforce "reinforce" made();
+    Riot "riot" made();
     /// Named beside crew by what helps pay; no saddle ability is made.
     Saddle "saddle" made();
     Scavenge "scavenge" made();
@@ -229,6 +232,7 @@ keywords! {
     Typecycling "typecycling" made();
     UmbraArmor "umbra armor" made();
     Undying "undying" made();
+    Unleash "unleash" made();
     Unearth "unearth" made();
     Vanishing "vanishing" made();
     Ward "ward" made();

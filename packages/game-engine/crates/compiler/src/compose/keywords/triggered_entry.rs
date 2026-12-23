@@ -11,8 +11,109 @@ pub(super) fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbili
             kind,
             amount,
             condition: None,
+            otherwise: None,
         },
     }
+}
+
+/// Whether its printed number is "X".
+pub(super) fn is_x(keyword: &ast::KeywordInstance) -> bool {
+    matches!(
+        keyword.amount.as_deref(),
+        Some(ast::KeywordInstanceAmount::X)
+    )
+}
+
+/// CR 702.54a-b: "If an opponent was dealt damage this turn, this permanent
+/// enters with N +1/+1 counters on it"; with X, as many as that damage.
+pub(super) fn bloodthirst(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{HistoryAggregate, HistoryQuery};
+    let fixed = |n: u32| Amount::fixed(i64::from(n));
+    let total = HistoryAggregate::Sum {
+        field: kir::HistoryField::Amount {},
+    };
+    let (n, when) = match is_x(i.keyword) {
+        true => (HistoryQuery::damage_to_opponents(total).amount(), None),
+        false => {
+            let damaged = HistoryQuery::damage_to_opponents(HistoryAggregate::Exists {});
+            (
+                fixed(i.n()?),
+                Some(damaged.compare(kir::Cmp::AtLeast, 1.into())),
+            )
+        }
+    };
+    let mut entry = enters_with(kir::CounterKind::PlusOnePlusOne, n);
+    if let kir::StaticEffect::EntersWithCounters { condition, .. } = &mut entry.effect {
+        *condition = when;
+    }
+    Ok(vec![Piece::Static(entry)])
+}
+
+/// CR 702.136a: "You may have this permanent enter with an additional +1/+1
+/// counter on it. If you don't, it gains haste." CR 702.98a: the first half
+/// alone, and "this permanent can't block as long as it has a +1/+1 counter
+/// on it."
+pub(super) fn counters_or(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{CombatAct, CombatRule, Cond, CounterKind::PlusOnePlusOne, Ref, StaticEffect};
+    let riot = i.keyword.keyword == "riot";
+    let mut entry = enters_with(PlusOnePlusOne, Amount::fixed(1));
+    if let StaticEffect::EntersWithCounters { otherwise, .. } = &mut entry.effect {
+        *otherwise = Some(match riot {
+            true => vec![KeywordAbility::Haste.into()],
+            false => vec![],
+        });
+    }
+    let mut pieces = vec![Piece::Static(entry)];
+    if !riot {
+        let grown = Cond::Compare {
+            left: Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(PlusOnePlusOne),
+            },
+            cmp: kir::Cmp::AtLeast,
+            right: Amount::fixed(1),
+        };
+        pieces.push(Piece::Static(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: StaticEffect::Rule {
+                rule: kir::StaticRule::Combat {
+                    affects: kir::Scope::Source,
+                    rules: vec![CombatRule::cant(CombatAct::Block)],
+                },
+                condition: Some(grown),
+            },
+        }));
+    }
+    Ok(pieces)
+}
+
+/// CR 702.82a, c: "As this object enters, you may sacrifice any number of
+/// creatures. This permanent enters with N +1/+1 counters on it for each
+/// creature sacrificed this way", or of permanents with its quality.
+pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let filter = match i.keyword.filter.as_deref() {
+        None => Pred::creatures(),
+        Some(filter) => crate::operands::lower_card_filter(filter)?,
+    };
+    let cost = ChosenObjectCost {
+        action: ChosenCostAction::Sacrifice,
+        filter,
+        count: CostQuantity::AnyNumber,
+        random: false,
+        minimum_power: None,
+        another: false,
+    };
+    Ok(vec![Piece::Static(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: kir::StaticEffect::GiveToEnter {
+            cost,
+            optional: false,
+            each: Some(kir::EntryCounter {
+                counter: kir::CounterKind::PlusOnePlusOne,
+                amount: Amount::fixed(i64::from(i.n()?)),
+            }),
+        },
+    })])
 }
 
 /// CR 702.44a: a counter for each color of mana spent to cast this, +1/+1

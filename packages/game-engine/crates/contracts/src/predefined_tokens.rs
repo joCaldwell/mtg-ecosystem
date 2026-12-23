@@ -343,14 +343,21 @@ impl TokenRecipe {
     /// CR 111.4, 604.3a: battlefield continuous effects and rules, and at
     /// most one characteristic-defining power and toughness, which
     /// functions in every zone. The checker validates each as a printed
-    /// static (`kir::check` tokens); entry statics have no recipe.
+    /// static (`kir::check` tokens). It can have counters of its own as it
+    /// enters.
     fn statics_reviewed(&self) -> bool {
         let mut defining = 0;
         self.abilities.static_abilities.iter().all(|ability| {
             match (ability.functioning_zone, &ability.effect) {
                 (
                     FunctioningZone::Battlefield,
-                    StaticEffect::Continuous(_) | StaticEffect::Rule { .. },
+                    StaticEffect::Continuous(_)
+                    | StaticEffect::Rule { .. }
+                    | StaticEffect::GiveToEnter { each: Some(_), .. }
+                    | StaticEffect::EntersWithCounters {
+                        affects: kir::Scope::Source,
+                        ..
+                    },
                 ) => true,
                 (FunctioningZone::Any, StaticEffect::DefinePowerToughness { .. }) => {
                     defining += 1;

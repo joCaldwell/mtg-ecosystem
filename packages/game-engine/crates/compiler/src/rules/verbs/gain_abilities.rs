@@ -27,7 +27,7 @@ pub(super) fn quoted_grant(ability: &ast::Ability, verb: &str) -> Result<kir::Ch
         QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
         QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
         QuotedAbility::Mana(a) => kir::GrantedAbility::Mana(a),
-        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(&statics)
+        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(statics)
             .ok_or_else(|| step(verb, "quoted:static"))?,
     };
     Ok(kir::Change::GrantAbility { ability })

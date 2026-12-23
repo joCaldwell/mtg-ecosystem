@@ -88,7 +88,13 @@ impl Recipe {
             .map(|piece| match piece {
                 Piece::Triggered(a) => Ok(kir::GrantedAbility::Triggered(a)),
                 Piece::Activated(a) => Ok(kir::GrantedAbility::Activated(a)),
-                Piece::Static(_) => Err(gap(&self.keywords, "static")),
+                Piece::Static(a) => match a.effect {
+                    // CR 614.12: read as its holder enters.
+                    kir::StaticEffect::EntersWithCounters { .. } => {
+                        Ok(kir::GrantedAbility::Static(a))
+                    }
+                    _ => Err(gap(&self.keywords, "static")),
+                },
             })
             .collect::<Result<_, _>>()?;
         Ok((self.keywords, pieces))
@@ -274,6 +280,12 @@ fn row(name: K) -> Option<Row> {
         K::Afterlife | K::Modular | K::Soulshift => permanent(NUMBER, death_trigger),
         K::Persist | K::Undying => permanent(NONE, death_trigger),
         K::Fabricate | K::Graft => permanent(NUMBER, entry_trigger),
+        K::Bloodthirst => permanent(NUMBER, bloodthirst),
+        K::Devour => permanent(
+            &[&["amount"], &["filter", "amount"], &["amount", "filter"]],
+            devour,
+        ),
+        K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Evolve | K::Ravenous => permanent(NONE, entry_trigger),
         K::ForMirrodin | K::JobSelect | K::LivingWeapon => permanent(NONE, token_equipment),
         K::Hideaway => Row {
@@ -512,8 +524,9 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         let field = unread.unwrap_or(&"missing_parameter");
         return Err(instance.refuse(&format!("field:{field}")));
     }
-    // A fixed positive N; "X" and other amounts are not read.
-    if keyword.amount.is_some() {
+    // A fixed positive N; other amounts are not read. "X" is what
+    // bloodthirst defines it as.
+    if keyword.amount.is_some() && !(name == K::Bloodthirst && is_x(keyword)) {
         instance.n()?;
     }
     let holds = match row.holder {

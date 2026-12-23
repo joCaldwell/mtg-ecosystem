@@ -282,8 +282,9 @@ fn abilities_modifier(
                     QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
                     QuotedAbility::Activated(ability) => GrantedAbility::Activated(ability),
                     QuotedAbility::Triggered(ability) => GrantedAbility::Triggered(ability),
-                    QuotedAbility::Static(statics) => held_keywords(&statics)
-                        .ok_or_else(|| gap("modifier:grant:quoted:static"))?,
+                    QuotedAbility::Static(statics) => {
+                        held_keywords(statics).ok_or_else(|| gap("modifier:grant:quoted:static"))?
+                    }
                 });
             }
             // CR 113.10, 607.2a: every activated ability of the linked cards.

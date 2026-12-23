@@ -219,6 +219,7 @@ pub(super) fn enters_with_counters(
             kind,
             amount,
             condition,
+            otherwise: None,
         },
     ))
 }

@@ -527,21 +527,6 @@ pub(super) fn keyword(
     Ok(terms)
 }
 
-/// A keyword or graveyard activation cannot announce X or hybrid symbols.
-pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost<kir::Amount>, Failure> {
-    match announced_terms(costs)? {
-        (cost, ..) if cost.computed_life().is_some() => Err(unsupported(
-            "compose.cost",
-            "computed life cost on a keyword or zone activation",
-        )),
-        (cost, hybrid, 0) if hybrid.is_empty() => Ok(cost),
-        _ => Err(unsupported(
-            "source.mana_cost",
-            "variable/hybrid/Phyrexian/special mana is not supported",
-        )),
-    }
-}
-
 /// CR 701.67a: the costs with the mana of a waterbend cost as plain mana, if
 /// there is one. Other costs stay as they are: their references are looked up
 /// by the printed node.

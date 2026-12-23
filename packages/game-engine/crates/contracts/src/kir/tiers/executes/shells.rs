@@ -598,6 +598,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
             affects: kir::Scope::Source,
             amount,
             condition: None,
+            otherwise: None,
         } = &ability.effect
         {
             let Some(count) = amount.as_fixed() else {

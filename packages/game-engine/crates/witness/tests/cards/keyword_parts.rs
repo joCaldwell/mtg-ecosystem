@@ -17,6 +17,15 @@ const STRIKER: &str = record!(witness_only "b4ed24b2-ba4f-492d-8b8d-44a5b21e4b33
 const LEGIONS: &str = record!(witness_only "70b69803-1870-4441-954b-dba5b433fcb2");
 const SLAUGHTER: &str = record!(witness_only "37de575d-15d4-42a2-a3d2-3855fb6ab110");
 const SNOW_SWAMP: &str = record!(witness_only "d8239a86-7184-4005-ba1e-2dddcd756c47");
+const RHYTHM: &str = record!(witness_only "acfa77fd-3610-4f12-9c3c-bd860ce91700");
+const GOBLIN: &str = record!(witness_only "1003304f-af01-4235-af82-6ef901bd00bf");
+const CARNAGE: &str = record!(witness_only "007161cb-a44b-4443-a53a-dfaacc6cfb86");
+const WOOD_KIN: &str = record!(witness_only "3bc9649c-4350-4c6a-8441-dc76a5f833af");
+const CACKLER: &str = record!(witness_only "763a2d27-52a8-43d9-b649-0f6c0cf87a07");
+const MYCOLOTH: &str = record!(witness_only "d7fd16ce-282d-49cd-b2b4-0d25935e7a72");
+const GORGER: &str = record!(witness_only "f2126eb9-892c-4788-95cc-6f3e59f0375d");
+const BROODMOTHER: &str = record!(witness_only "a9a6c2ba-30ba-4e45-9ea0-ea9833342069");
+const TWILIGHT: &str = record!(witness_only "ae0a1d9c-19cb-42ee-97c3-464e38e84615");
 
 const TOXIC: &str = "any; unstarted; 0B Pestilent Syphoner; 0H Necrogen Communion; 0H Aspirant's Ascent; 0H Tainted Strike; 0B Swamp*3; 0B Island; libs Forest*3";
 
@@ -112,6 +121,54 @@ fn any_cost_and_any_quality() {
             "any; 0H Slaughter; 0B Swamp*4; 1B Grizzly Bears; libs Island*9",
             "cast 0; add_cost buyback; t 5; pay 1..=4; settle",
             "zone 0=H0; zone 5=G1; life 0=36",
+        ),
+    ]);
+}
+
+#[test]
+fn entering_with_a_choice() {
+    run_cases(&[
+        (
+            "CR 702.136a-b, 614.12: riot printed and given is two choices",
+            &[RHYTHM, GOBLIN],
+            "any; 0B Rhythm of the Wild; 0H Zhur-Taa Goblin; 0B Mountain; 0B Forest; libs Forest*3",
+            "play 1 pay=2,3 prio; to_choice; restore; opt y; opt n; settle",
+            "pt 1=3/3; kw 1=haste,riot",
+        ),
+        (
+            "CR 702.136a: haste with no end, and a creature already here gets nothing",
+            &[RHYTHM],
+            "any; 0B Rhythm of the Wild; 0B Llanowar Elves; 0H Grizzly Bears; 0B Forest*2; libs Forest*9",
+            "play 2 pay=3,4 prio; to_choice; opt n; settle; restore; atk 2->1; to_turn 0",
+            "pt 2=2/2; has_kw 2=haste; no_kw 1=haste; life 1=38",
+        ),
+        (
+            "CR 702.54a-b: bloodthirst after three damage",
+            &[CARNAGE, WOOD_KIN],
+            "any; 0H Lightning Bolt; 0H Carnage Wurm; 0H Petrified Wood-Kin; 0B Mountain; 0B Forest*14; libs Forest*3",
+            "play 0 t=p1 pay=3; play 1 pay=4..=10; play 2 pay=11..=17; settle",
+            "ctr 1:+1=3; ctr 2:+1=3; pt 1=9/9",
+        ),
+        (
+            "CR 702.98a: unleash with its counter can't block, without it can",
+            &[CACKLER],
+            "any; 0H Rakdos Cackler*2; 1B Grizzly Bears; 0B Swamp*2; libs Forest*9",
+            "cast 0; hyb B; pay 3; to_choice; opt y; settle; cast 1; hyb B; pay 4; to_choice; opt n; settle; to_turn 1; atk 2->0; refuse 0->2; blk 1->2; to Main2",
+            "pt 0=2/2; zone 1=G0",
+        ),
+        (
+            "CR 614.13a, 702.82a: two devourers at once can't share a creature",
+            &[MYCOLOTH, GORGER, TWILIGHT],
+            "any; 0G Mycoloth; 0G Gorger Wurm; 0B Grizzly Bears*2; 0H Twilight's Call; 0B Swamp*6; libs Forest*3",
+            "play 4 pay=5..=10 prio; to_choice; chk offer_objs=2,3; restore; pickc 2; to_choice; chk offer_objs=3; pickc 3; settle",
+            "ctr 0:+1=2; ctr 1:+1=1; zone 2=G0; zone 3=G0",
+        ),
+        (
+            "CR 111.3, 702.82a: a token's own devour, and giving nothing",
+            &[BROODMOTHER],
+            "0B Dragon Broodmother; 0B Grizzly Bears; libs Forest*9",
+            "to_choice; pickc 1; settle_stack; to_choice; chk offer_objs=T0,0; pickc -; settle_stack",
+            "zone 1=G0; ctr T0:+1=2; pt T1=1/1; kw T1=devour,flying",
         ),
     ]);
 }

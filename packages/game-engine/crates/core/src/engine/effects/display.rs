@@ -112,7 +112,7 @@ fn list(items: &[String]) -> String {
     }
 }
 
-fn capital(text: &str) -> String {
+pub(in crate::engine) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         None => String::new(),
@@ -2372,7 +2372,8 @@ pub(in crate::engine) fn granted_ability_meta(
             false,
             crate::query::production::triggers_on_mana_tap(t, |_| Some(())).unwrap_or(true),
         ),
-        // While its condition holds it is shown as the keywords it gives.
-        G::Keywords(_) => return None,
+        // It is shown as the keywords it gives while its condition holds, or
+        // by the name it came with.
+        G::Static(_) => return None,
     })
 }

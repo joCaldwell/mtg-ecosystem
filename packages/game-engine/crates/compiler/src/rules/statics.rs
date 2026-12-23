@@ -82,31 +82,11 @@ pub(crate) enum QuotedAbility {
 
 /// CR 113.10a, 604.1: the one quoted static another object can have: a
 /// keyword of its own, under a condition.
-pub(crate) fn held_keywords(statics: &[StaticAbility]) -> Option<GrantedAbility> {
-    let [
-        StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect:
-                kir::StaticEffect::Continuous(kir::Lasting {
-                    hold:
-                        kir::Open {
-                            scope: Scope::Source,
-                            condition: Some(condition),
-                        },
-                    changes,
-                }),
-        },
-    ] = statics
-    else {
-        return None;
-    };
-    let [Change::AddKeywords { keywords }] = changes.as_slice() else {
-        return None;
-    };
-    Some(GrantedAbility::Keywords(kir::HeldKeywords {
-        keywords: keywords.clone(),
-        condition: condition.clone(),
-    }))
+pub(crate) fn held_keywords(statics: Vec<StaticAbility>) -> Option<GrantedAbility> {
+    match <[_; 1]>::try_from(statics) {
+        Ok([ability]) if ability.held_keywords().is_some() => Some(GrantedAbility::Static(ability)),
+        _ => None,
+    }
 }
 
 /// Lowers a granted keyword for the recipients of a scope.
@@ -231,6 +211,7 @@ fn lower_conditional(
                     crate::compose::turn_facts::own_paid(CastKeyword::Kicker)
                         .compare(kir::Cmp::AtLeast, 1.into()),
                 ),
+                otherwise: None,
             },
         )]);
     }
@@ -451,7 +432,14 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::MoveZone(event) => match entry_gift(&x.replacement) {
                 Some((cost, optional)) => {
                     let cost = crate::compose::costs::chosen::lower(&cost)?;
-                    ability(Battlefield, StaticEffect::GiveToEnter { cost, optional })
+                    ability(
+                        Battlefield,
+                        StaticEffect::GiveToEnter {
+                            cost,
+                            optional,
+                            each: None,
+                        },
+                    )
                 }
                 None => move_replacement(&x.replacement, event, site)?,
             },

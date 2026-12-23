@@ -76,7 +76,8 @@ use triggered_combat::combat_trigger;
 use triggered_death::{death_trigger, echo};
 pub(super) use triggered_entry::paid_tokens;
 use triggered_entry::{
-    enters_with, entry_trigger, partner_with, sunburst, token_equipment, umbra_armor, vanishing,
+    bloodthirst, counters_or, devour, enters_with, entry_trigger, is_x, partner_with, sunburst,
+    token_equipment, umbra_armor, vanishing,
 };
 pub(crate) use ward_grants::Holder;
 use ward_grants::ward;

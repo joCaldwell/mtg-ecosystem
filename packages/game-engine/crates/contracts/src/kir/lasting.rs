@@ -312,19 +312,25 @@ impl Change {
                         && granted_triggered_supported(a)
                 }
                 // CR 613.7a: a layer-6 effect of the holder's own.
-                GrantedAbility::Keywords(held) => {
+                GrantedAbility::Static(a)
+                    if let Some((keywords, condition)) = a.held_keywords() =>
+                {
                     let own = Self::AddKeywords {
-                        keywords: held.keywords.clone(),
+                        keywords: keywords.to_vec(),
                     };
                     let holder = Holders {
                         holder: H::Source,
                         scope: &Scope::Source,
-                        condition: Some(&held.condition),
+                        condition: Some(condition),
                         ..*to
                     };
                     at(&[H::Attached, H::Set, H::Captured])
-                        && check_cond(CondSite::Static, &held.condition).is_ok()
+                        && check_cond(CondSite::Static, condition).is_ok()
                         && own.admitted(std::slice::from_ref(&own), &holder)
+                }
+                GrantedAbility::Static(a) => {
+                    at(&[H::Attached, H::Set, H::Captured])
+                        && super::statics::granted_entry_supported(a)
                 }
             },
             Self::AbilitiesOf { of } => {

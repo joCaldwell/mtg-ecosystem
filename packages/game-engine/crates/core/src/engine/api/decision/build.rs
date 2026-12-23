@@ -70,6 +70,19 @@ impl RulesTxn {
         pick_objects(self, player, reason, objects, count)
     }
 
+    /// Any number of `objects`, or none.
+    pub(in crate::engine) fn pick_up_to(
+        &self,
+        player: PlayerId,
+        reason: Reason<Rules>,
+        objects: Vec<ObjectId>,
+    ) -> Decision<Rules> {
+        let most = objects.len() as u32;
+        let objects = objects.into_iter();
+        let objects = objects.map(|object| Candidate::Object { object }).collect();
+        self.pick(player, reason, objects, 0, most)
+    }
+
     #[inline]
     pub(in crate::engine) fn order(
         &self,

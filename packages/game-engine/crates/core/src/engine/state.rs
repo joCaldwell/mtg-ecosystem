@@ -273,6 +273,8 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_color: bool,
     pub layer_ability: bool,
     pub grant_ability: bool,
+    /// CR 614.12: a static gives others an ability read as they enter.
+    pub grants_entry: bool,
     pub layer_pt_set: bool,
     pub layer_pt_mod: bool,
     pub layer_control: bool,

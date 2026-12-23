@@ -109,8 +109,11 @@ pub(crate) fn static_interference(
                         }
                         GrantedAbility::Activated(_) => false,
                         // CR 611.3a: a tap can end the holder's own condition.
-                        GrantedAbility::Keywords(held) => {
-                            board.haste_matters && held.keywords.has(KeywordAbility::Haste)
+                        GrantedAbility::Static(given) => {
+                            board.haste_matters
+                                && given
+                                    .held_keywords()
+                                    .is_some_and(|(held, _)| held.has(KeywordAbility::Haste))
                         }
                     },
                     // CR 607.2a: no payment changes the linked cards, so only

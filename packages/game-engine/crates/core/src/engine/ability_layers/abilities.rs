@@ -478,8 +478,8 @@ pub(super) fn ability_rows<'a>(
     let mut held = vec![];
     for (place, row) in &rows {
         match row {
-            AbilityRow::GrantAbility(_, GrantedRef::Keywords(ability)) => {
-                held.push((*place, *ability))
+            AbilityRow::GrantAbility(_, GrantedRef::Static(ability)) => {
+                held.extend(ability.held_keywords().map(|held| (*place, held)))
             }
             AbilityRow::RemoveAll => held.clear(),
             _ => {}
@@ -491,9 +491,9 @@ pub(super) fn ability_rows<'a>(
         let source = StaticSource::Object(object);
         let timestamp = o.keyword_timestamp.ok_or("missing holder timestamp")?;
         let own = (timestamp, 0, txn.source_rank(source), Some(source), true);
-        for (place, ability) in held {
-            if txn.condition_holds(o, Some(&ability.condition))? {
-                rows.push((place.max(own), AbilityRow::Grant(&ability.keywords)));
+        for (place, (keywords, condition)) in held {
+            if txn.condition_holds(o, Some(condition))? {
+                rows.push((place.max(own), AbilityRow::Grant(keywords)));
             }
         }
         rows.sort_by_key(|(order, _)| *order);

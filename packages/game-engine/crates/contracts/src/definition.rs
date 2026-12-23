@@ -402,7 +402,7 @@ impl Definition {
             .chain(self.static_granted().flat_map(|ability| match ability {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
-                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => vec![],
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .chain(self.permission_gains())
@@ -432,7 +432,7 @@ impl Definition {
                         | StepAbility::SpellTrigger(a)
                         | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
                         StepAbility::Granted(
-                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_),
+                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_),
                         ) => {}
                     }
                 }
