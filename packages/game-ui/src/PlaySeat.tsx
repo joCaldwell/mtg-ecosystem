@@ -8,7 +8,7 @@ import { amountIsZero, commanderShort, type PlayBadge, type PlaySeat } from './p
 import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayAttachedMark, PlayAttachedRows } from './PlayAttached.tsx';
 import { float } from './FloatPanel.tsx';
-import { PlayBadgeView } from './PlayCard.tsx';
+import { PlayBadgeView } from './PlayCardBadges.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
