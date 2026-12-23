@@ -121,18 +121,19 @@ function stopsOn(state: StopState, conditions: readonly (string | null)[] = []):
 
 function buildTurnSteps(stops: PriorityStops, options: {
   at: number; combat: boolean; combatLabel: string; combatMenu: Omit<TableStepMenu, 'label'>;
-  firstStrike: boolean; toCome: PhasesToCome; disabled?: boolean;
+  firstStrike: boolean; toCome: PhasesToCome; without?: readonly string[] | undefined; disabled?: boolean;
 }): TableStep[] {
+  const gone = (part: string) => options.without?.includes(part), skipped = (part: string) => gone(part) ? ' (skipped this turn)' : '';
   const now = options.at < 0 ? null : TURN[options.at]!;
   const phase = now === null || now === 'untap' ? 'beginning' : now === 'cleanup' ? 'ending' : phaseOf(now);
   const passed = (s: StopStep) => now !== null && (phaseOf(s) === phase ? TURN.indexOf(s) < options.at : !options.toCome.has(phaseOf(s)));
   const item = (s: StopStep): TableStep => {
-    const state = stopState(stops, s), words = `${stepName(s)}: ${stopsOn(state, stopConditions(stops, s))}. Press for ${PRESS_LABELS[NEXT_STOP[state]]}.`;
-    return { id: s, label: LABELS[s], name: words, title: words, current: TURN.indexOf(s) === options.at, passed: passed(s),
+    const state = stopState(stops, s), words = `${stepName(s)}${skipped(s)}: ${stopsOn(state, stopConditions(stops, s))}. Press for ${PRESS_LABELS[NEXT_STOP[state]]}.`;
+    return { id: s, label: LABELS[s], name: words, title: words, current: TURN.indexOf(s) === options.at, passed: passed(s), skipped: gone(s),
       disabled: options.disabled, marker: stopDots(state) };
   };
   const combatState = stopState(stops, ...COMBAT_STEPS);
-  const combatMenu = { label: `${options.combatLabel}: ${stopsOn(combatState)}. Press to set each step.`, ...options.combatMenu };
+  const combatMenu = { label: `${options.combatLabel}${skipped('combat')}: ${stopsOn(combatState)}. Press to set each step.`, ...options.combatMenu };
   return [
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
     // Combat keeps the room of its widest label and of all its steps, so
@@ -142,7 +143,7 @@ function buildTurnSteps(stops: PriorityStops, options: {
       ...options.combat
         ? { partsLabel: options.combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !options.firstStrike && options.at > TURN.indexOf(s)
           ? { ...item(s), skipped: true } : item(s)) }
-        : { passed: passed('end_combat'), marker: stopDots(combatState) } },
+        : { passed: passed('end_combat'), skipped: gone('combat'), marker: stopDots(combatState) } },
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
   ];
 }
@@ -189,7 +190,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * others', a press going to the next state, and Combat ▾ with combat's; the
  * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
@@ -198,7 +199,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
    * or "'s 2nd combat": a long name shortens, the words after it never do.
    * `title` says it all, such as "Seat 3's extra turn, 2nd combat". */
   readonly owner: { readonly name: string; readonly turn: string; readonly title: string };
-  /** Who takes the next turn, when the turns don't just go around the table;
+  /** Who takes the next turn, when it is an extra one or passes a seat over;
    * `title` lists every coming turn. */
   readonly next?: { readonly name: string; readonly title: string } | null | undefined;
   readonly step: TurnStep;
@@ -212,6 +213,8 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** Which of the turn's combats the Combat step names; added ones follow the first (CR 500.8). */
   readonly combatNumber: number;
   readonly toCome: PhasesToCome;
+  /** The parts this turn goes without, as core lists them: struck through. */
+  readonly without?: readonly string[] | undefined;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
   /** The trigger rules, listed and edited in the stops dialog. */
@@ -272,7 +275,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const [editing, setEditing] = useState(false);
   const combatStops = useTableMenu();
   const combatLabel = combatNumber > 1 ? `Combat ${combatNumber}` : 'Combat';
-  const steps = buildTurnSteps(stops, { at, combat, combatLabel, combatMenu: combatStops.trigger, firstStrike, toCome });
+  const steps = buildTurnSteps(stops, { at, combat, combatLabel, combatMenu: combatStops.trigger, firstStrike, toCome, without });
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(cycleStop(stops, id as StopStep)); };
   const settings = useTableMenu();
   const more = useTableMenu();
@@ -397,7 +400,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           </TableBarChip>}
           {chip}
         </span>
-        <TableBarLabel><span className={styles.turn} title={owner.title}>
+        <TableBarLabel><span className={styles.turn} role="group" title={owner.title}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
           <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
         </span></TableBarLabel>

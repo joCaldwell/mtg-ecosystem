@@ -37,7 +37,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   hides such marks on table cards (the preview keeps them).
 - **Layout.** Seat bar at top: one black band with an uneven amber lower edge, one
   equal chip per player (life total, menu, then one tag line: hand count always
-  first, cards attached to the player, the rest, and a "+N" opening the counters
+  first, cards attached to the player, the rest with skips to come after poison and crowns, and a "+N" opening the counters
   panel for what does not fit), yours first then
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under

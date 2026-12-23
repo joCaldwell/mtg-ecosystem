@@ -335,6 +335,8 @@ export interface PlayPlayer {
   readonly hint?: string;
   /** This player takes the current turn. */
   readonly active?: boolean;
+  /** What the viewer is still to skip, as `PlaySeat.skips`. */
+  readonly skips?: readonly string[];
   /** What combat damage will do to the viewer, as `PlaySeat.forecast`. */
   readonly forecast?: PlayForecast | null;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
@@ -401,6 +403,9 @@ export interface PlaySeat {
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
   readonly active?: boolean;
+  /** What this player is still to skip, each in the host's words, such as
+   * "Skips next turn": a tag each, after their poison and crowns. */
+  readonly skips?: readonly string[];
   /** The table waits on this player now, such as for a priority answer:
    * the chip carries an Acting tag in its colour at the end of its
    * counters' line, which moves nothing else on the chip. */

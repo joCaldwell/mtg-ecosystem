@@ -76,6 +76,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
     ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+  const skips = (player: number) => {
+    const words = (view.turn.skips ?? []).filter((skip) => skip.player === player).map(skipWords);
+    return words.length ? { skips: words } : {};
+  };
   const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
@@ -88,7 +92,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
       ...(player.player !== view.viewer && inZone('hand', player.player).length ? { revealed: inZone('hand', player.player).map(card) } : {}),
-      ...out(player),
+      ...skips(player.player), ...out(player),
     };
   });
   const stack = buildStack({ view, cursor: read.next, byHandle, printed, images, tones, name, card });
@@ -103,7 +107,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
-      ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
+      ...skips(view.viewer), ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
     opponents: seats.map((seat, i) => ({ ...seat, ...pool(ordered[i]!), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
@@ -168,6 +172,18 @@ function playerDesignations(player: View['players'][number]) {
     ...(player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : []),
     ...(player.citys_blessing ? [citysBlessingBadge(true)] : []),
   ];
+}
+
+type Skip = NonNullable<View['turn']['skips']>[number];
+const SKIPPED: Record<Skip['what'], string> = { turn: 'turn', extra_turn: 'extra turn', combat: 'combat', untap: 'untap', upkeep: 'upkeep', draw: 'draw' };
+
+/** A skip still waiting for its player (CR 614.10): "Skips next 2 turns", or
+ * "Skips combat next turn" where only that turn's are skipped. */
+function skipWords({ what, times, during }: Skip): string {
+  const part = SKIPPED[what];
+  if (times.kind === 'all') return `Skips ${part} next turn`;
+  const counted = times.count === 1 ? part : `${times.count} ${part}s`;
+  return during === 'next_turn' ? `Skips first ${counted} next turn` : `Skips next ${counted}`;
 }
 
 /** Core supplies each graveyard bottom to top; validate against visible objects. */
