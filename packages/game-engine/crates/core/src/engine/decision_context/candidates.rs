@@ -605,7 +605,7 @@ pub(super) fn candidate_label(
         } => {
             return CandidateLabel {
                 text: label.clone(),
-                mana: mana.clone(),
+                mana: wording::alternative_total(txn, *option).or_else(|| mana.clone()),
                 source: wording::given_option_source(txn, viewer, *option),
                 ..Default::default()
             };

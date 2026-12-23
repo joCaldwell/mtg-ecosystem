@@ -8,8 +8,8 @@ use crate::engine::{
     Action, Candidate, CandidateLabel, CardFace, ChosenCostAction, Decision, DecisionContext,
     DecisionSource, DecisionSourceKind, DeclaredOption, Frame, Instruction, ManaCost, ObjectCost,
     ObjectHandle, ObjectId, PlayerId, Quantity, Reason, RulesTxn, Slot, SpellProgram,
-    StackInstance, Viewer, Zone, casting as engine_casting, kir, optional_costs, proposals,
-    zero_mana_cost,
+    StackInstance, Viewer, Zone, cast::ChosenOption, casting as engine_casting, costs::OpenCut,
+    kir, optional_costs, proposals, zero_mana_cost,
 };
 use mtg_contracts::{
     CastKeyword, CastOption, CostTerm,
@@ -88,6 +88,38 @@ pub(super) fn describe(
         direction: None,
         place: None,
     }
+}
+
+/// CR 118.9a, 601.2f: all the mana the spell being cast costs now with this
+/// alternative cost alone; none for another option, whose own mana no tax
+/// changes, for no mana at all, and while a choice may still change it.
+pub(in crate::engine::decision_context) fn alternative_total(
+    txn: &RulesTxn,
+    option: u32,
+) -> Option<ManaCost> {
+    let Frame::AdditionalCosts { .. } = txn.state.rules.frame else {
+        return None;
+    };
+    let entry = txn.top().ok()?;
+    let mut offered = txn.optional_cost_declarations(entry).ok()?;
+    let (key, cost) = offered.drain(..).nth(option as usize)?;
+    if !cost.alternative()
+        || cost.announces_mana()
+        || cost.less.is_some()
+        || txn
+            .stack_definition(entry)
+            .ok()?
+            .required_costs_announce_x()
+    {
+        return None;
+    }
+    let (total, open) = txn
+        .quote_declared(entry, |declared| {
+            declared.options = Some(vec![ChosenOption::once(key)]);
+        })
+        .ok()?;
+    let shown = cost.mana.is_some() || total != zero_mana_cost();
+    (shown && open == OpenCut::None).then_some(total)
 }
 
 /// The permanent and the line that give a spell being cast one of its options.
@@ -547,6 +579,7 @@ pub(in crate::engine::decision_context) fn activation(
     holder: impl FnOnce() -> Option<String>,
     source: Option<&DecisionSource>,
 ) -> String {
+    const PRINTED_LINE_LIMIT: usize = 56;
     const ACTIVATION_LABEL_LIMIT: usize = 64;
 
     if let Some(name) = &ability.name {
@@ -554,7 +587,7 @@ pub(in crate::engine::decision_context) fn activation(
     }
     if let Some(text) = source.map(|s| s.text.trim_end_matches('.'))
         && !text.is_empty()
-        && text.chars().count() <= ACTIVATION_LABEL_LIMIT
+        && text.chars().count() <= PRINTED_LINE_LIMIT
     {
         return text.into();
     }
