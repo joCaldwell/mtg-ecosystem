@@ -199,7 +199,7 @@ test('another seat\'s extra turn and its 2nd combat show their whole label', asy
   // The main phase between two combats names the next one.
   Object.assign(next.view.turn, { step: 'postcombat_main', schedule: { begun: [phase('combat'), phase('postcombat_main')], to_come: [phase('combat')] } });
   await says("Seat 3's extra turn", 'Seat 3', "'s extra turn");
-  await expect(page.getByRole('button', { name: /^Combat stops/ }).getByText('Combat 2').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Combat 2: / })).toBeVisible();
   Object.assign(next.view.turn, { step: 'declare_attackers', schedule: { begun: [phase('combat'), phase('postcombat_main'), phase('combat')], to_come: [] } });
   await says("Seat 3's extra turn, 2nd combat", 'Seat 3', "'s 2nd combat");
 });

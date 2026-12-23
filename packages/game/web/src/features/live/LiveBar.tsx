@@ -126,7 +126,7 @@ function buildTurnSteps(stops: PriorityStops, options: {
       disabled: options.disabled, marker: stopDots(state) };
   };
   const combatState = stopState(stops, ...COMBAT_STEPS);
-  const combatMenu = { label: `Combat: ${stopsOn(combatState)}. Press to set each step.`, ...options.combatMenu };
+  const combatMenu = { label: `${options.combatLabel}: ${stopsOn(combatState)}. Press to set each step.`, ...options.combatMenu };
   return [
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
     // Combat keeps the room of its widest label and of all its steps, so
