@@ -32,7 +32,7 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
 
 /** CR 707.5: what a permanent that enters as a copy copied. One an effect made a copy since has a line for that. */
 export const copying = (to: VisibleObject | undefined, events: readonly VisibleTableEvent[]): LogPart[] => (to?.copied_oracle_id && to.oracle_id && !to.token && !to.face_down
-  && !events.some((e) => e.kind === 'became_copy' && e.object === to.handle) ? [' as a copy of ', { oracle_id: to.copied_oracle_id }] : []);
+  && !events.some((e) => e.kind === 'became_copy' && e.object === to.handle) ? [' as a copy of ', { oracle_id: to.copied_oracle_id, ...(to.names ? { shows: to.names } : {}) }] : []);
 
 /** A row's name from the one view it was in. */
 export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
@@ -49,7 +49,7 @@ const reads = (entry: StackIdentity, view: View, find?: (handle: string) => Visi
   const oracle = was ? was.oracle_id : seen?.oracle_id;
   // The card its own source became as it died has another handle (CR 400.7), and is not the card it was a copy of.
   const itself = read.role === 'zone_change_successor' && oracle === (find?.(source?.announced ?? '')?.oracle_id || entry.triggered?.oracle_id);
-  const object = was ? was.oracle_id ? { oracle_id: was.oracle_id } : was.name : seen && { object: seen };
+  const object = was ? was.oracle_id ? { oracle_id: was.oracle_id, shows: [was.name] } : was.name : seen && { object: seen };
   return object && !itself ? [`\u00a0· ${read.label}: `, object, ...read.was && lastSize(read.was) ? [lastSize(read.was)] : []] : [];
 });
 
@@ -111,15 +111,20 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
 export function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
   const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry), ...chosenCosts(entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry), ...chosenCosts(lines, entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
 }
 
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
 const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [`\u00a0· X = ${entry.x}`] : []);
 
-/** CR 601.2b: the mana costs a spell was cast for, such as kicker or overload, once each with how often; what others took reads under the line. */
-function chosenCosts(entry: StackIdentity): LogPart[] {
-  return ('declared' in entry ? entry.declared ?? [] : []).filter(({ mana }) => mana).map(({ label, times }) => `\u00a0· ${label}${times > 1 ? ` ×${times}` : ''}`);
+/** CR 601.2b: what a spell was cast for, such as kicker or overload, once each with how often, and whom a gift was promised
+ * (CR 702.174a). What a cost took reads under the line, so one with no mana goes by its name, and with no name has only that. */
+function chosenCosts(lines: Lines, entry: StackIdentity): LogPart[] {
+  return ('declared' in entry ? entry.declared ?? [] : []).flatMap(({ label, times, mana, player }): LogPart[] => {
+    if (player != null) return ['\u00a0· promised ', lines.seat(player), ` ${label.replace(/^Gift /, '')}`];
+    const [name, took] = mana || label.includes('{') ? [label, ''] : label.split(' — ');
+    return mana || label.includes('{') || took ? [`\u00a0· ${name}${times > 1 ? ` ×${times}` : ''}`] : [];
+  });
 }
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */

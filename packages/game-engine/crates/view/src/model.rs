@@ -79,6 +79,11 @@ pub enum ManaHint {
     /// spell's costs, its options.
     ShortCasts {
         candidates: Vec<u32>,
+        /// Only while announcing a spell's costs: choosing none of the options
+        /// is legal and provably can't be paid either. `candidates` can then
+        /// be empty.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        none_short: bool,
     },
     /// A cost announcement's outcomes by candidate index: `short` provably
     /// can't be paid; `only`, the one outcome left, pays no life and may be

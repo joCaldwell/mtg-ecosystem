@@ -106,7 +106,7 @@ async function gzipBytes(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<Arr
  * oldest steps if needed. Quiet: failures degrade gracefully without toasts. */
 export async function postGzipReplay<T>(
   path: string,
-  pack: (startIndex?: number) => { readonly steps: readonly unknown[]; readonly pool: readonly unknown[] } | null,
+  pack: (startIndex?: number) => { readonly steps: readonly unknown[]; readonly pools: Record<string, readonly unknown[]> } | null,
   limits: { compressed: number; expanded: number; pool: number },
 ): Promise<{ status: number; data: T | null }> {
   const first = pack(0);
@@ -120,7 +120,8 @@ export async function postGzipReplay<T>(
     const candidate = attempt === 0 ? first : pack(start);
     if (!candidate || candidate.steps.length < 2) return { status: 0, data: null };
     const raw = encoder.encode(JSON.stringify(candidate));
-    let ratio = Math.min(limits.expanded / raw.length, limits.pool / candidate.pool.length);
+    const largest = Math.max(...Object.values(candidate.pools).map(rows => rows.length));
+    let ratio = Math.min(limits.expanded / raw.length, limits.pool / largest);
     if (ratio >= 1) {
       const gz = await gzipBytes(raw);
       const chosen = gz ?? raw;

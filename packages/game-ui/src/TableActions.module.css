@@ -404,7 +404,7 @@ button.choice[data-locked] { cursor: default; }
 .choice[data-short] { color: var(--game-muted); }
 .choiceText { flex: 1; min-inline-size: 0; }
 .choiceCost { flex: none; display: inline-flex; gap: .375rem; }
-.choiceCost s { opacity: .6; }
+.choiceCost s { margin-inline-start: 0; }
 .choiceBox {
   flex: none;
   display: inline-grid;

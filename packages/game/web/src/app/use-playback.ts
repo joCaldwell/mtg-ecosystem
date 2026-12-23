@@ -14,8 +14,8 @@ const bareFelt = ({ target }: Event) => !!((target as Element).matches?.('[data-
   && !document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing]), [data-play-overlay]');
 
 /** The viewer's open question: none, one the host answers itself, one it has
- * not judged yet, or one the viewer answers. */
-export type Question = 'none' | 'host' | 'unjudged' | 'viewer';
+ * not judged yet, one the viewer answers, or the pause at a limit. */
+export type Question = 'none' | 'host' | 'unjudged' | 'viewer' | 'limit';
 
 /** Shows what the bots did once and in order (`live-playback.ts`). Polling,
  * journal settlement and the host's own answers continue on the current
@@ -30,7 +30,7 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   let now = state;
   if (halted || speed === 'instant') { if (state.seen !== seen || state.moments.length) now = live(seen); }
   else if (seen !== state.seen) now = advance(state, trail, pacing());
-  if (now.skips && question === 'viewer') now = { ...now, skips: false };
+  if (now.skips && (question === 'viewer' || question === 'limit')) now = { ...now, skips: false };
   if (now !== state) setState(now);
   const head = now.moments[0], top = seen?.observation.view.stack.at(-1), topId = top?.handle ?? top?.spell;
   if (question === 'viewer' && !head && topId) opened.current.add(topId);
@@ -56,7 +56,7 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   useSkipBeats(!!head || acting, onSkip);
   // A press belongs to what was on screen when it began, also if that ends before the release.
   const waits = useRef(false), plays = useRef(false), pressed = useRef<PointerEvent | null>(null);
-  waits.current = !!head && (question === 'viewer' || question === 'unjudged');
+  waits.current = !!head && (question === 'viewer' || question === 'unjudged' || question === 'limit');
   plays.current = !!head || acting;
   useEffect(() => {
     const skips = (e: Event) => waits.current && !(e.target as Element).closest?.(CONTROLS);
