@@ -1,4 +1,4 @@
-import { blockedBadge, castCostMark, commanderShort, exertedBadge } from '@multiverse/game-ui/badges';
+import { blockedBadge, castCostMark, commanderShort, costCutMark, exertedBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -160,9 +160,9 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
       at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
       if (exerted.includes(subject)) at(subject).marks.push(exertedBadge(['you']));
     } else {
-      // A copy's number ("Saproling · 2") stays where the name does not fit.
-      const [name = '', copy] = partner.label.split(' · ');
-      at(subject).marks.push({ key: `pair:${partner.index}`, short: pairing.role === 'block' ? 'Blocks' : '→', named: commanderShort(name), ...(copy ? { value: `· ${copy}` } : {}),
+      // A copy's number ("Saproling · 2") is nowhere on the table: only the label has it.
+      const [name = ''] = partner.label.split(' · ');
+      at(subject).marks.push({ key: `pair:${partner.index}`, short: pairing.role === 'block' ? 'Blocks' : '→', named: commanderShort(name),
         label: `${pairing.role === 'block' ? 'Will block' : 'Chose'} ${partner.label}`, tone: 'accent' });
     }
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
@@ -317,6 +317,11 @@ export function withCosts(model: PlayTableModel, costs: ReadonlyMap<string, stri
   const card = (c: PlayCard): PlayCard => { const cost = costs.get(c.id); return cost ? { ...c, marks: [castCostMark(cost), ...c.marks ?? []] } : c; };
   return { ...model, hand: { ...model.hand, cards: model.hand.cards.map(card) },
     player: { ...model.player, zones: model.player.zones.map((zone) => ({ ...zone, cards: zone.cards.map(card) })) } };
+}
+
+/** The table with what each pick takes off the price, for those `cuts` names (`costCuts`). */
+export function withCuts(model: PlayTableModel, cuts: ReadonlyMap<string, string>): PlayTableModel {
+  return cuts.size ? mapCards(model, (c) => { const less = cuts.get(c.id); return less === undefined ? c : { ...c, marks: [costCutMark(less), ...c.marks ?? []] }; }) : model;
 }
 
 /** Every card in play and in hand, opponents' included, through `card`. */

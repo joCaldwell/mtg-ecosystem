@@ -221,6 +221,7 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
     let mut store = MatchStore::open(
         &directory,
         &json!({"structural_codec_fixture":1}),
+        0,
         &"0".repeat(64),
     )
     .unwrap();

@@ -69,6 +69,11 @@ export function PlayManaText({ text }: { text: string }) {
   </span>;
 }
 
+/** The price another one, written before it, stands in for: struck through, symbols and all. */
+export function PlayReplacedCost({ cost }: { cost: string }) {
+  return <><span className={styles.said}>instead of {spokenMana(cost)}</span><s className={styles.replaced} aria-hidden="true"><PlayManaText text={cost} /></s></>;
+}
+
 /** A colour indicator (CR 204.1): a disc per colour, as printed beside the
  * type line. `hidden` when a text face beside it already says so. */
 export function PlayColorIndicator({ colors, className, hidden = false }: { colors: readonly PlayManaColor[]; className?: string | undefined; hidden?: boolean }) {

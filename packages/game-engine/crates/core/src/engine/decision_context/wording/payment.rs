@@ -1,6 +1,6 @@
 //! Payment, mana, chosen-object cost, sacrifice, and mana-ability decision wording.
 
-use super::nouns::{Noun, article, object_noun};
+use super::nouns::{Noun, article, cost_noun, object_noun};
 use super::{
     PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, offers, pending_node,
     replacement, source_name,
@@ -496,7 +496,7 @@ pub(in crate::engine::decision_context) fn payment_order(
     Some(labels.join(", then "))
 }
 
-/// CR 701.21a: "Sacrifice another permanent", "Sacrifice 2 other creatures".
+/// CR 701.21a: "Sacrifice another permanent", "Sacrifice two other creatures".
 /// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
     let noun = filter.map_or_else(
@@ -506,7 +506,7 @@ pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String 
                 .unwrap_or_else(|| Noun::plain(&choices::noun(p, "permanent", n == 1)))
         },
     );
-    format!("Sacrifice {}", noun.counted(Some(n), another))
+    format!("Sacrifice {}", noun.spelled(Some(n), another))
 }
 
 pub(super) fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
@@ -549,8 +549,10 @@ fn all_words(cost: &ChosenObjectCost) -> String {
     } else {
         ("card", "in your hand")
     };
-    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(base));
-    format!("all {} {whose}", noun.plural())
+    format!(
+        "all {}",
+        cost_noun(&cost.filter, base, base, whose).plural()
+    )
 }
 
 pub(super) fn object_cost_detail(
@@ -567,8 +569,8 @@ pub(super) fn object_cost_detail(
     } else {
         "card"
     };
-    let words = |filter: &Pred, item: &str| {
-        let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
+    let words = |filter: &Pred, item: &str, whose: &str| {
+        let noun = cost_noun(filter, base, item, whose);
         let what = match count {
             None if cost.picked_count() => match cost.count {
                 CostQuantity::UpTo(most) => noun.between(0, most),
@@ -577,22 +579,22 @@ pub(super) fn object_cost_detail(
                     format!("any number of {other}{}", noun.plural())
                 }
             },
-            _ => noun.counted(count, cost.another),
+            _ => noun.spelled(count, cost.another),
         };
         let at_random = if cost.random { " at random" } else { "" };
         format!("{verb} {what}{at_random}")
     };
     if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
-        return words(&cost.filter, &item);
+        return words(&cost.filter, &item, "");
     }
     // CR 107.5, 701.26a: only an untapped permanent its payer controls.
     let mut filter = cost.filter.clone();
     filter.0.insert(0, mtg_contracts::kir::Atom::Untapped);
-    let untapped = words(&filter, &format!("untapped {item}"));
-    match detail {
-        Detail::Controlled => format!("{untapped} you control"),
-        _ => untapped,
-    }
+    let whose = match detail {
+        Detail::Controlled => "you control",
+        _ => "",
+    };
+    words(&filter, &format!("untapped {item}"), whose)
 }
 
 pub(super) fn object_cost_name(cost: &ChosenObjectCost) -> String {

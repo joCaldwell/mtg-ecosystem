@@ -12,7 +12,8 @@ import { importName, hasImportChanges } from "../../domain/import.ts";
 import styles from "./ImportDialog.module.css";
 
 /** Both entry points share the preview and apply steps (§12). */
-export function ImportDialog({ folder, deckId = null, onClose, onApplied }: {
+export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCreated }: {
+  onCreated?: (id: number) => void;
   folder?: string; deckId?: number | null; onClose: () => void; onApplied?: (result: Envelope) => void;
 }) {
   const { toast } = useToast();
@@ -59,7 +60,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied }: {
       const id = result.state.deck.id;
       if (deckId === null) await destination.file(id);
       onApplied?.(result); onClose();
-      if (deckId === null) navigate({ page: "deck", deckId: id });
+      if (deckId === null) { if (onCreated) onCreated(id); else navigate({ page: "deck", deckId: id }); }
       const { applied, log_id } = result.import;
       toast(`Imported: ${applied.added} added, ${applied.cut} cut.`, {
         duration: 12000,

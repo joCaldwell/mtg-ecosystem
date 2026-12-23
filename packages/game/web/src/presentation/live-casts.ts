@@ -28,22 +28,30 @@ interface Cast {
   readonly failed?: { readonly as: 'countered' | 'fizzled'; readonly at: string } | undefined;
 }
 interface Trigger { readonly id: string; readonly step: LogStep; readonly entry: Entry }
-/** What other players cast and what triggered since the viewer's last answer. */
+/** What other players cast and what triggered since the viewer's last turn. */
 export interface CastFeed {
   readonly scope: string | null;
   readonly last: LogStep | null;
+  /** Where the viewer's last turn ended: older casts leave the list there. */
+  readonly end: string | null;
   readonly casts: readonly Cast[];
   readonly triggers: readonly Trigger[];
 }
 
+const endsTurn = (before: View, view: View) => before.turn_owner === view.viewer && view.turn_owner !== view.viewer;
+
 /** Adds the steps after the feed's last. A first view, or a gap (no events), brings nothing. */
-export function observeCasts(feed: CastFeed | null, scope: string | null, trail: readonly LogStep[]): CastFeed {
-  let next: CastFeed = feed && feed.scope === scope ? feed : { scope, last: null, casts: [], triggers: [] };
+export function observeCasts(feed: CastFeed | null, scope: string | null, trail: readonly LogStep[], replay = false): CastFeed {
+  let next: CastFeed = feed && feed.scope === scope ? feed : { scope, last: null, end: null, casts: [], triggers: [] };
   const from = next.last ? trail.findLastIndex((s) => s.cursor === next.last!.cursor) + 1 : 0;
   for (const step of trail.slice(from)) {
     const before = next.last?.observation.view, { view } = step.observation;
-    let { casts, triggers } = next;
-    if (before && step.events && !view.players.some((p) => p.player === view.viewer && p.status === 'left')) {
+    let { casts, triggers, end } = next;
+    if (before && endsTurn(before, view)) {
+      const kept = ({ step: { cursor } }: Cast | Trigger) => end === null || BigInt(cursor) >= BigInt(end);
+      [casts, triggers, end] = [casts.filter(kept), triggers.filter(kept), step.cursor];
+    }
+    if (before && step.events && (replay || !view.players.some((p) => p.player === view.viewer && p.status === 'left'))) {
       const added = newCasts(before, view), known = new Set(before.stack.map(stackId));
       const triggered = view.turn_owner === view.viewer ? [] : view.stack.filter((e) => e.triggered && !known.has(stackId(e)));
       if (added.length) casts = [...casts, ...added.map((entry) => ({ id: stackId(entry), step, entry }))];
@@ -55,14 +63,14 @@ export function observeCasts(feed: CastFeed | null, scope: string | null, trail:
           : { ...c, made: e.successor ?? undefined, ...(result === 'countered' || result === 'fizzled' ? { failed: { as: result, at: step.cursor } } : {}) });
       }
     }
-    next = { ...next, last: step, casts, triggers };
+    next = { ...next, last: step, end, casts, triggers };
   }
   return next;
 }
 /** The row on the table: from its first cast to the last one known, by cursor. */
 export interface CastRow { readonly from: string; readonly to: string }
 
-/** The viewer answered, or put the list away: what the table shows from the
+/** The viewer acted on their own turn, or put the list away: what the table shows from the
  * row (`from`), or after the step on screen (`at`), is still to come. */
 export function clearCasts(feed: CastFeed, at: string | null, from: string | undefined): CastFeed {
   const later = ({ step: { cursor } }: Cast | Trigger) => (at !== null && BigInt(cursor) > BigInt(at)) || (from !== undefined && BigInt(cursor) >= BigInt(from));
@@ -72,12 +80,13 @@ export function clearCasts(feed: CastFeed, at: string | null, from: string | und
 /** The row and the list as of the step on screen (`at`, else the latest):
  * the same card of one player's is one entry with its count, a trigger
  * counts on the card that made it, and the row names the rest. */
-export function castsAt(feed: CastFeed, at: string | null, row: CastRow | null, cardsAt: (step: LogStep) => readonly PlayCard[] | null): Pick<PlayCasts, 'row' | 'groups'> {
+export function castsAt({ end, ...feed }: CastFeed, at: string | null, row: CastRow | null, cardsAt: (step: LogStep) => readonly PlayCard[] | null): Pick<PlayCasts, 'row' | 'groups'> {
   const view = feed.last?.observation.view;
   if (!view || !feed.casts.length) return { row: null, groups: [] };
-  // Out of the game, the viewer has no answer left to clear it: the next turn does.
+  // Out of the game, the viewer has no turn left to clear it: the next turn does.
   if (at === null && view.players.some((p) => p.player === view.viewer && p.status === 'left') && feed.casts.at(-1)!.step.observation.view.turn.number !== view.turn.number) return { row: null, groups: [] };
-  const by = (cursor: string, end: string | null) => end === null || BigInt(cursor) <= BigInt(end);
+  const by = (cursor: string, to: string | null) => to === null || BigInt(cursor) <= BigInt(to);
+  if (end !== null && by(end, at)) feed = { ...feed, casts: feed.casts.filter((c) => by(end, c.step.cursor)) };
   const inRow = (cursor: string) => row !== null && BigInt(cursor) >= BigInt(row.from);
   const tones = seatTones(view), seat = (player: number) => ({ name: `Seat ${player + 1}`, tone: tones.get(player) ?? 1 });
   const cardOf = ({ id, step }: Cast | Trigger) => cardsAt(step)?.find((card) => card.id === id);
@@ -116,4 +125,23 @@ export function castsAt(feed: CastFeed, at: string | null, row: CastRow | null, 
   const abilities = lined.filter((c) => !c.entry.spell).length;
   return { groups, row: { key: row.from, ...seat(owner), did: !abilities ? 'cast' : abilities === lined.length ? 'used' : 'cast and used',
     casts: entries(lined).map(({ player, ...cast }) => player === owner ? cast : { ...cast, by: seat(player) }), also: [...also.values()] } };
+}
+
+/** Rebuild only the visible stretch, so seeking backwards cannot reveal a
+ * later cast or its outcome. A viewer who is out can still watch the bots. */
+export function replayCasts(steps: readonly LogStep[], index: number, decisions: readonly number[], dismissed: number,
+  cardsAt: Parameters<typeof castsAt>[3]): Pick<PlayCasts, 'row' | 'groups'> {
+  const step = steps[index]!, { cursor } = step;
+  const { turn: { round }, players, viewer } = step.observation.view, viewAt = (i: number) => steps[i]!.observation.view;
+  const out = players.some((p) => p.player === viewer && p.status === 'left');
+  let start = Math.max(decisions.findLast((i) => i < index && viewAt(i).turn_owner === viewer) ?? 0, dismissed <= index ? dismissed : 0);
+  for (let i = index; i > start; i--) {
+    if (!steps[i]!.events || endsTurn(viewAt(i - 1), viewAt(i)) || (out && viewAt(i - 1).turn.round !== round)) {
+      // The prior view establishes which spells are new.
+      start = steps[i]!.events ? i - 1 : i;
+      break;
+    }
+  }
+  const feed = observeCasts(null, 'replay', steps.slice(start, index + 1), true);
+  return castsAt(feed, cursor, { from: cursor, to: cursor }, cardsAt);
 }

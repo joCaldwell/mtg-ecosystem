@@ -57,9 +57,12 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Destroy target creature with power or toughness 4 or greater.", ([a]) => assert.ok(a.kind === "spell")],
     ["Destroy all creatures of the creature type of your choice.", ([a]) => assert.ok(a.kind === "spell")],
     ["Return all permanents of the color of your choice to their owners' hands.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Whenever you cast a Vehicle or artifact creature spell, draw a card.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Vehicle"\]},{"types":\["artifact","creature"\]}\]}\],"cls":"spell"/)],
+    ["Destroy target Elf or Goblin creature.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Elf"\]},{"subtypes":\["Goblin"\]}\]}\],"types":\["creature"\]/)],
   ]);
   runRejects([
     ["Destroy target artifact or enchantment creature."],
+    ["Destroy target Elf or artifact creature."],
     ["Destroy each permanent that isn't an artifact creature."],
     ["Each opponent sacrifices an artifact or creature of their choice with flying."],
     ["Destroy target creature. If a creature card is put into a graveyard, return it to the battlefield under your control."],

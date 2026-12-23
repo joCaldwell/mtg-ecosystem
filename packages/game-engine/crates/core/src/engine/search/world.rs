@@ -768,7 +768,7 @@ impl RootHandleMap {
         sampled.candidates.clone_from(&captured.candidates);
         // The hint names sampled candidate positions; restate them in the
         // captured order the candidates were just restored to.
-        if let Some(ManaHint::ShortCasts { candidates }) = &mut sampled.mana_hint {
+        if let Some(ManaHint::ShortCasts { candidates, .. }) = &mut sampled.mana_hint {
             for c in candidates.iter_mut() {
                 *c = map
                     .indices

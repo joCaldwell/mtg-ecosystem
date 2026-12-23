@@ -27,15 +27,17 @@ export function useTextFace(image?: string | null) {
 
 /** Prioritise the hand and preview over the board and defer offscreen grid cards. */
 /** `onText`: whether the art's text stands in, told as that changes. */
-export function PlayFaceView({ face, textOnly = false, className, priority = 'auto', onFail, onText }: {
+export function PlayFaceView({ face, textOnly = false, className, priority = 'auto', textFirst, onFail, onText }: {
   face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority; onFail?: ((src: string) => void) | undefined;
+  /** The text shows from the first paint until the art is there, for a card too brief to wait blank. */
+  textFirst?: boolean | undefined;
   onText?: ((text: boolean) => void) | undefined;
 }) {
   const { renderText } = usePlay();
   const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   // Over art, the indicator sits where the print has one, at the type line.
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} onFail={onFail} onText={onText}>{text}
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} textFirst={textFirst} onFail={onFail} onText={onText}>{text}
     {face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.artIndicator} hidden /> : null}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
@@ -50,8 +52,8 @@ type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
  * answers "busy" in bursts. */
 export const ART_RETRY_MS = [1000, 3000, 8000];
 
-function ArtFace({ src, className, children, priority, onFail, onText }: { src: string; className: string; children: ReactNode; priority: ArtPriority; onFail?: ((src: string) => void) | undefined; onText?: ((text: boolean) => void) | undefined }) {
-  const [phase, setPhase] = useState<ArtPhase>('wait');
+function ArtFace({ src, className, children, priority, textFirst, onFail, onText }: { src: string; className: string; children: ReactNode; priority: ArtPriority; textFirst?: boolean | undefined; onFail?: ((src: string) => void) | undefined; onText?: ((text: boolean) => void) | undefined }) {
+  const [phase, setPhase] = useState<ArtPhase>(textFirst ? 'text' : 'wait');
   const [attempt, setAttempt] = useState(0);
   const [refused, setRefused] = useState(false);
   const img = useRef<HTMLImageElement>(null);

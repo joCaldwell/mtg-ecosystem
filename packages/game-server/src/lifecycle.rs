@@ -153,7 +153,7 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Str
     let bytes = fs::read_to_string(path).map_err(err)?;
     mtg_contracts::strict_read(&bytes).map_err(|_| "invalid lifecycle data".into())
 }
-fn create(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn create(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -204,6 +204,21 @@ fn project(path: &Path, value: &impl Serialize, last: &mut Option<String>) -> Re
     *last = Some(bytes);
     Ok(())
 }
+pub(crate) fn valid_human_origin(origin: &str) -> Result<(), String> {
+    let address = origin
+        .strip_prefix("http://")
+        .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
+        .ok_or("invalid human origin")?;
+    if address.port() == 0
+        || address.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+            && address.ip() != std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        || origin != format!("http://{address}")
+    {
+        return Err("invalid human origin".into());
+    }
+    Ok(())
+}
+
 #[doc(hidden)]
 pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     if binding.version != 1
@@ -218,18 +233,7 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     {
         return Err("lifecycle identity differs".into());
     }
-    let address = binding
-        .human_origin
-        .strip_prefix("http://")
-        .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
-        .ok_or("invalid human origin")?;
-    if address.port() == 0
-        || address.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
-            && address.ip() != std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
-        || binding.human_origin != format!("http://{address}")
-    {
-        return Err("invalid human origin".into());
-    }
+    valid_human_origin(&binding.human_origin)?;
     let mut seed = [0; 32];
     getrandom::fill(&mut seed).map_err(err)?;
     let dynamic = binding.profile == mtg_core::HOSTED_DYNAMIC_PROFILE;
@@ -303,6 +307,27 @@ fn saved_start(root: &Path, binding: &Binding, proposed: MatchStart) -> Result<M
     }
     Ok(saved)
 }
+/// Reads one bounded strict `BranchRequest` line from stdin and initializes an
+/// isolated branched practice match in `target_root` from finished `source_root`.
+pub fn branch(source_root: &Path, target_root: &Path) -> Result<(), String> {
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    let mut line = String::new();
+    let read_bytes = input
+        .by_ref()
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_line(&mut line)
+        .map_err(err)?;
+    if read_bytes == 0 || read_bytes > MAX_REQUEST_BYTES {
+        return Err("invalid branch request".into());
+    }
+    let request: crate::worker::BranchRequest =
+        mtg_contracts::strict_read(&line).map_err(|_| "invalid branch request")?;
+    let output = crate::worker::branch(source_root, target_root, request)?;
+    println!("{}", mtg_contracts::canonical(&output)?);
+    std::io::stdout().flush().map_err(err)?;
+    Ok(())
+}
+
 /// Each stop advances the durable generation before waiting for the owner.
 /// A delayed ensure carries its original generation and cannot cross this fence.
 /// A later explicit recovery can own the next generation of the SAME match.

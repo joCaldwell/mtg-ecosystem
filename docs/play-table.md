@@ -70,10 +70,10 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
 - **Bots' turns (Josh, 2026-12-23).** What a bot casts on its turn lines up as readable
-  cards, then flies to a list left of the hand that stays until your first answer or a
-  click on it. A crowded round shortens every card alike to about 3 s in all and drops
-  none; an attack on you keeps its own time. Your own turn, and answers to your spells,
-  play on the stack.
+  cards, then flies to a list left of the hand that stays until your first
+  action on your own turn or a click on it. A crowded round shortens every card alike to
+  about 3 s in all and drops none; an attack on you keeps its own time. Your own turn, and
+  answers to your spells, play on the stack.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
   stacked attachments or a reveal can take that growth back. Through another player's whole
@@ -98,8 +98,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.
    Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
-   by clicking it again; a pile's menu picks all it still can, or a count, as one
-   step; Clear only when max ≥ 3. Esc undoes in the order things were done, another
+   by clicking it again; a stack of alike permanents carries the
+   number chosen from it, and one click takes what an exact count still needs, else
+   one; Clear only when max ≥ 3. Esc undoes in the order things were done, another
    seat's board opened since the last pick included; Space never declines while a
    creature waits for its partner, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.

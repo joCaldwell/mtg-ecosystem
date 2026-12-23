@@ -49,6 +49,7 @@ import { insideEmblem } from "./emblem-scope.ts";
 import { parseKeywordName, parseLandwalkName } from "./keywords.ts";
 import { parseEachOtherPlayer, parseOrThatObjectsController, parseOrThatPlayer, parseRelationalPlayer } from "./player-refs.ts";
 import { parseNegatedPredicate } from "./negated-predicates.ts";
+import { characteristicSubtypeFamily } from "./characteristics.ts";
 import { parseChosenColorRef, parseChosenNameQualifier, parseThatChoiceQualifier, parseValueOfChoiceQualifier } from "./choices.ts";
 import { parseColorSetPredicate } from "./color-predicates.ts";
 import { parseComparativeAttribute, parseSameController } from "./implicit-comparisons.ts";
@@ -723,6 +724,25 @@ function nominalOrScope(c: Cursor, previous: { cls: NominalClass; word: string }
   return "shared";
 }
 
+/** Whose noun is the card type after a list's closing member? It reaches back
+ * only to subtypes of that type (CR 205.3c): "Elf or Goblin creature" shares
+ * it. A Vehicle or Saga is no kind of creature (CR 205.3g-h, 301.7), so in
+ * "Vehicle or artifact creature" it belongs to the last member alone. A list
+ * that allows both readings ("Elf or artifact creature") is ambiguous. */
+function typeHeadScope(earlier: { cls: NominalClass; word: string }[], last: { cls: NominalClass }, types: string[]): "shared" | "last" | "ambiguous" {
+  const head = types.at(-1);
+  if (!head) return "shared";
+  const reached = earlier.filter(noun => noun.cls !== "subtype" || subtypeBelongsTo(noun.word, head)).length;
+  if (reached === 0) return "last";
+  return reached === earlier.length && last.cls === "subtype" && types.length === 1 ? "shared" : "ambiguous";
+}
+
+/** CR 205.3k, 205.3m: instants and sorceries share their subtypes, as do creatures and kindreds. */
+function subtypeBelongsTo(subtype: string, type: string): boolean {
+  const family = characteristicSubtypeFamily(subtype);
+  return family === "spell" ? type === "instant" || type === "sorcery" : family === type || (family === "creature" && type === "kindred");
+}
+
 function hasFilterScope(filter: ObjectFilter, key: "zone" | "control" | "controlledBy" | "own" | "cast" | "fromAmong" | "relation" | "attachedTo" | "blocking" | "blockedBy" | "abilitySource"): boolean {
   return filter[key] !== undefined || (filter.allOf ?? []).some(term => hasFilterScope(term, key))
     || (filter.anyOf ?? []).some(term => hasFilterScope(term, key));
@@ -1252,7 +1272,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
             f.cls = n.word as ObjectFilter["cls"];
           }
         };
-        const alternatives = [nominal];
+        const alternatives: (typeof nominal & { heads?: string[] })[] = [nominal];
         const positions = [nominalStart];
         const memberStatus: (NonNullable<ObjectFilter["status"]>[number] | null)[] = [null];
         let ambiguousAlternative = false;
@@ -1303,9 +1323,19 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
             if (!sharedHead && !plural && !singularUnion) return null;
           }
           if (status && n2.cls === "player") return null;
+          const heads: string[] = [];
+          while (join) {
+            const noun = c.peek(n2.width + heads.length);
+            const head = noun?.kind === "word" && !noun.possessive ? classifyNominal(noun.value, noun.raw) : null;
+            if (head?.cls !== "type") break;
+            heads.push(head.word);
+          }
+          const reach = typeHeadScope(alternatives, n2, heads);
+          if (reach === "ambiguous") { ambiguousAlternative = true; return null; }
+          const member = reach === "last" ? { ...n2, width: n2.width + heads.length, heads } : n2;
           positions.push(memberStart);
-          c.pos += n2.width;
-          alternatives.push(n2);
+          c.pos += member.width;
+          alternatives.push(member);
           memberStatus.push(status);
           memberAt.push(before);
           if (join) { listJoined = true; lastJoin = join; }
@@ -1346,7 +1376,8 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         } else {
           const branches = alternatives.map((n, index): ObjectFilter => c.mark({
             ...(memberStatus[index] ? { status: [memberStatus[index]] } : {}),
-            ...(n.cls === "type" ? { types: [n.word] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] } : { subtypes: [n.word] }),
+            ...(n.cls === "type" ? { types: [n.word, ...n.heads ?? []] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] }
+              : { subtypes: [n.word], ...(n.heads ? { types: n.heads } : {}) }),
           }, positions[index], positions[index] + n.width + (memberStatus[index] ? 1 : 0)));
           (f.allOf ??= []).push(c.hull({ anyOf: branches }, nominalStart));
           // "artifact, enchantment, or creature with flying": a keyword or

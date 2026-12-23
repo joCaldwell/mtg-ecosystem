@@ -77,7 +77,7 @@ export function finishStartingLaunchOnConflict(): void {
 // the live table synchronously instead of triggering Suspense's 300 ms fallback
 // throttle on a chunk that is already cached or prefetched.
 export interface LiveGameModule {
-  LiveGamePage: ComponentType<{ gameId: string }>;
+  LiveGamePage: ComponentType<{ gameId: string; replay?: string | number }>;
   LiveGameStarting: ComponentType<{ launch: StartingLaunch }>;
 }
 let liveGameModule: LiveGameModule | null = null;
@@ -103,10 +103,10 @@ export function preloadLiveGameModule(): Promise<LiveGameModule | null> {
   return liveGamePreload;
 }
 
-async function launchGameWithPause(seats: SeatChoice[], requestId: string, server?: string) {
+async function launchGameWithPause(seats: SeatChoice[], requestId: string, server?: string, title?: string) {
   const release = pauseDeckImagePrefetch();
   try {
-    const result = await api.launchGame(seats, requestId, server);
+    const result = await api.launchGame(seats, requestId, server, title);
     if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
     return result;
   } finally {
@@ -114,7 +114,7 @@ async function launchGameWithPause(seats: SeatChoice[], requestId: string, serve
   }
 }
 
-function beginLaunch(seats: SeatChoice[], requestId: string, server?: string): boolean {
+function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
   markStartingCancelled?.();
   const id = ++startingSeq;
@@ -122,14 +122,18 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string): b
   let cancelled = false;
   markStartingCancelled = () => { cancelled = true; };
   void preloadLiveGameModule();
-  const promise = launchGameWithPause(seats, requestId, server);
+  const promise = launchGameWithPause(seats, requestId, server, title);
   // If the user leaves the starting shell before launch completes, refresh
   // Saved games once the server settles so any created open game surfaces.
   void promise.then(
-    result => { if (cancelled && gen === sessionGen && result.game) bumpSavedGames(); },
+    result => {
+      if (gen !== sessionGen || !result.game) return;
+      onCreated?.();
+      if (cancelled) bumpSavedGames();
+    },
     () => {},
   );
-  setStartingLaunch({ id, seats, server, requestId, promise });
+  setStartingLaunch({ id, seats, server, title, onCreated, requestId, promise });
   return true;
 }
 
@@ -138,6 +142,18 @@ function useErrorToast(durationMs?: number) {
   return useCallback((message: ReactNode, action?: { label: string; onAction(): void }) => {
     toast(message, { tone: "error", ...(action ? { action } : {}), ...(durationMs === undefined ? {} : { duration: durationMs }) });
   }, [toast, durationMs]);
+}
+
+export function navigateReplay(gameId: string, round?: number): void {
+  cancelDeckImagePrefetch();
+  clearPendingLaunches();
+  markStartingCancelled = null;
+  const go = () => navigate({ page: "live-game", gameId, replay: round ?? "start" });
+  if (!liveGameModule && liveGameLoader) {
+    void preloadLiveGameModule().finally(go);
+    return;
+  }
+  go();
 }
 
 const keepBoardModule = () => import("../features/playtest/KeepBoard.tsx");
@@ -181,6 +197,7 @@ export const gameBrowserHost: GameBrowserHost = {
   takeLaunch,
   navigateBack: () => navigate({ page: "play" }),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
+  navigateReplay: (gameId, cursor) => navigate({ page: "live-game", gameId, replay: cursor }),
   keepBoard: { notNow: async (gameId, fault) => (await keepBoardModule()).notNow(gameId, fault), kept: async (gameId, deckId) => (await keepBoardModule()).kept(gameId, deckId), Dialog: lazy(keepBoardModule) },
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);

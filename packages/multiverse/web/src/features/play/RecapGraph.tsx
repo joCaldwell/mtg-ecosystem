@@ -90,7 +90,7 @@ export function RecapGraph({ rounds, seats, replay }: {
         <IconButton label="Previous round" disabled={roundIndex <= 0} onClick={() => stepRound(-1)}><Icon name="back" /></IconButton>
         <output>{label(round)}</output>
         <IconButton label="Next round" disabled={roundIndex >= sampleRounds.length - 1} onClick={() => stepRound(1)}><Icon className={styles.up} name="back" /></IconButton>
-        {replay && <Button size="sm" disabled={!replayable} title={!replayable ? "Not included in this tab's recording" : undefined} onClick={() => replay.watch(round)}>
+        {replay && <Button size="sm" disabled={!replayable} title={!replayable ? "Not included in this recording" : undefined} onClick={() => replay.watch(round)}>
           <Icon name="play" />{round ? `Watch round ${round}` : "Watch opening"}
         </Button>}
       </div>

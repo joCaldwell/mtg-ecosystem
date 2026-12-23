@@ -29,6 +29,11 @@ export function castCostMark(cost: string): PlayBadge {
   return { key: 'cost', short: cost, label: cost === '{0}' ? 'Free to cast now' : `Costs ${spokenMana(cost)} to cast now`, tone: 'accent' };
 }
 
+/** What picking a card takes off the price of the spell being cast (CR 601.2f). */
+export function costCutMark(less: string): PlayBadge {
+  return { key: 'less', short: `{${less}} less`, label: `Takes {${less}} off the cost`, tone: 'accent', choice: true };
+}
+
 /** Commander damage one commander dealt a player (CR 903.10a), named by the
  * part of its name before a comma; it reads bad from 15 on, 21 being lethal. */
 export function commanderDamageBadge(key: string, name: string, value: PlayAmount, adjustable = false): PlayBadge {

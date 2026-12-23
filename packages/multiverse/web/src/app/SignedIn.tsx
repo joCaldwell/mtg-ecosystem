@@ -75,7 +75,7 @@ function screen(route: Route): ReactNode {
     case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
     case "live-game": {
       const Loaded = loadedLiveGameModule()?.LiveGamePage;
-      return Loaded ? <Loaded gameId={route.gameId} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} key={route.gameId} />;
+      return Loaded ? <Loaded gameId={route.gameId} replay={route.replay} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} replay={route.replay} key={route.gameId} />;
     }
     case "server-connect": return <ConnectServerPage deckId={route.deckId} server={route.server} />;
     case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;

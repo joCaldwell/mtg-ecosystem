@@ -10,7 +10,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
   let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -53,7 +53,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       shape:{...pick,slots:[0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},subject:i,allowed:[2+2*i,3+2*i],min:0}))}}
     : mode === 'target' ? {...base,reason:{reason:'targets',specs:[]},candidates:[{candidate:'object',object:hand[1]!.handle}],
       shape:{...pick,slots:[{...pick.slots[0]!,role:{role:'target',spec:0}}]}}
-    : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:options.modes ? [0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},allowed:[i]})) : [{...pick.slots[0]!,role:{role:'target' as const,spec:0},allowed:options.unmet ? [] : [0,1]}]}}
+    : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:options.modes ? [0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},allowed:[i]})) : [{...pick.slots[0]!,role:{role:'target' as const,spec:0},...(options.was ? {min:0} : {}),allowed:options.unmet ? [] : [0,1]}]}}
     // Which of two permanents' replacement effects applies first (CR 616.1).
     : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'effect' as const,effect:`e-${object.handle}`,source:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'stay' ? {...base,reason:{reason:'stay_tapped'},candidates:hand.slice(1,1+options.many!).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1].slice(0,options.many),min:0,max:options.many!}]}}
@@ -116,7 +116,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}), ...(options.declared ? { production: { activate: 'Activate', finish: 'Redeclare', exit: true } } : {}), ...(mode === 'triggers' ? { direction: 'resolves_last_first' as const } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : mode === 'stay' ? { empty: options.many === 1 ? 'Untap' : 'Untap all' } : {}),
-    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : options.modes ? { slots: options.modes.map((mode, i) => ({ name: `Card ${i + 1}`, mode })) } : {}),
+    ...(options.was ? { empty: 'Keep target', slots: [{ name: 'Card 1', empty: 'Keep target', original: { name: 'Card 2' } }] } : mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : options.modes ? { slots: options.modes.map((mode, i) => ({ name: `Card ${i + 1}`, mode })) } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : mode === 'sacrifice' ? 'Sacrifice' : 'Choose',
@@ -954,6 +954,16 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
 });
+
+test('after a menu choice made with the mouse, Space sends the attack the bar offers', async ({ page }) => {
+  const proof = await host(page, 'attack');
+  await page.getByRole('button', { name: /^Seat 3: actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Attack with every creature that can', exact: true }).click();
+  await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeEnabled();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[3], [3]] }]);
+});
 test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
   const proof = await host(page, 'block');
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
@@ -1018,22 +1028,26 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a pile gives a pick several cards from its menu, all it still takes or a count, and one Esc takes the lot back', async ({ page }) => {
+test('one click on a stack takes the number asked, the number on it takes some back, and only the bar sends them', async ({ page }) => {
   const proof = await host(page, 'sacrifice');
   const done = page.getByRole('button', { name: 'Sacrifice', exact: true });
-  const fromPile = async (item: string) => {
-    await page.getByRole('button', { name: /^Choosable: Sacrifice/ }).last().click({ button: 'right' });
-    await page.getByRole('menuitem', { name: item, exact: true }).click();
-  };
-  await fromPile('Sacrifice 5');
+  const stack = page.getByRole('button', { name: /^(Choosable|Chosen): Sacrifice, 6 × / }), number = page.getByRole('spinbutton', { name: /^Sacrifice: / });
+  await expect(number).toHaveText('Choose 5');
+  await stack.click();
   await expect(done).toBeEnabled();
-  await page.keyboard.press('Escape');
+  await number.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(number).toHaveAttribute('aria-valuetext', '4 chosen, 1 more needed');
   await expect(done).toBeDisabled();
-  await fromPile('Choose how many…');
-  await page.getByRole('spinbutton').fill('2');
+  await page.keyboard.press('Escape');
+  await expect(done).toBeEnabled();
+  await number.click();
+  await page.getByRole('dialog').getByRole('spinbutton').fill('3');
   await page.keyboard.press('Enter');
-  await fromPile('Sacrifice 3');
-  await done.click();
+  await expect(number).toHaveText('3');
+  await stack.click();
+  expect(proof.commands).toEqual([]);
+  await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[5, 4, 3, 2, 1]] }]);
 });
 
@@ -1100,6 +1114,13 @@ test('a target only on the stack is chosen on the stage, never opening the stack
   await page.locator('[data-stage-card]').first().getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
   await expect(stack).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Space keeps the target a copy has, though another is on the stage', async ({ page }) => {
+  const proof = await host(page, 'aim', { was: true });
+  await expect(page.locator('[data-stage-card]').first()).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[]] }]);
 });
 
 test('a target that nothing can be says so', async ({ page }) => {

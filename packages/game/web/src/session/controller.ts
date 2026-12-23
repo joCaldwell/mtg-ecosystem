@@ -242,7 +242,10 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
           await run.commands?.read();
           if (!this.#current(run)) return;
-          if (read.outcome) return;
+          if (read.outcome) {
+            await run.commands?.awaitInFlight(3_000);
+            return;
+          }
           // Long poll is bounded at 20s in the adapter. An empty page (the
           // bound elapsed, or a host that answers at once) waits 100ms first;
           // a page with news goes straight back to the open poll.

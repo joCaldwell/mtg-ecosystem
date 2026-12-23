@@ -32,6 +32,28 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
             "play 2 pay=3,4 prio; to_choice; recover; opt y; settle",
             "zone 5=E; hand 0=1",
         ),
+        (
+            // CR 702.29c: from whatever zone the card winds up in.
+            "a cycled card exiled by rest in peace triggers from exile",
+            &[
+                record!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+                record!("21f507fd-6a26-455c-879a-f838e0aa2a43"),
+            ],
+            "any; 0B Rest in Peace; 0H Grixis Sojourners; 0B Swamp*3; 1G Forest; libs Island*6",
+            "act 1; pay 2..=4; to_choice; chk zone 1=E; chk hand 0=0; restore; t 5; to_choice; restore; opt y; settle",
+            "zone 5=E; hand 0=1",
+        ),
+        (
+            "a discarded card exiled by rest in peace triggers for its owner",
+            &[
+                record!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+                record!("2f807301-37df-4724-871a-08e3512b07b3"),
+                record!("510bccb1-61cd-49f1-a54a-80352653d1e3"),
+            ],
+            "any; 0B Rest in Peace; 0H Burglar Rat; 0B Swamp*2; 1H Titanbones, Towering Heart; libs Island*6",
+            "play 1 pay=2,3; settle",
+            "zone 4=E; life 1=43",
+        ),
     ]);
 
     // Cycling another Fox triggers own Fox (+1/+1) and opp Stoic Champion (+2/+2), not cycled Fox in GY.
@@ -102,6 +124,16 @@ fn spell_card_triggers_after_cycling_or_from_the_graveyard() {
             "any; 0G Spit Flame; 0H Dragon Hatchling; 0B Mountain*3",
             "cast 1; pay 2,3; to_choice; opt y; pay 4; settle",
             "zone 0=H0; tap 4=y",
+        ),
+        (
+            "silent in exile",
+            &[
+                record!("f63278e0-3c67-421d-87ce-67725e5e74df"),
+                record!("3f48f6a7-906d-4287-8440-06bfabc93b89"),
+            ],
+            "any; 0E Spit Flame; 0H Dragon Hatchling; 0B Mountain*3",
+            "play 1 pay=2,3",
+            "zone 1=B; stack=0; triggers=0",
         ),
         (
             "return without payment",

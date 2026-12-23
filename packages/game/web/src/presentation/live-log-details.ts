@@ -36,7 +36,11 @@ export interface LogStepViews {
   readonly causes: readonly (Under | null)[];
   /** A stack row's name, from the objects of the view it was in. */
   readonly name: (row: StackRow, view: View) => LogPart | undefined;
+  /** What the stack's targets were when last seen. */
+  readonly aimed: Aimed;
 }
+/** Each target of what is on the stack, by its announced handle, as the last view that showed it did: whose it was, then its name. */
+export type Aimed = ReadonlyMap<string, readonly [whose: readonly LogPart[], name: LogPart]>;
 /** One stack object's resolution as these events show it: from its `resolving`
  * (-1: earlier) to its `departed` (null: still open). */
 interface Span { readonly from: number; readonly to: number | null; readonly open: OpenResolution }
@@ -156,7 +160,7 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   // A permanent entering is the change (CR 608.3).
   if (!caused.length && departed.outcome.result === 'resolved' && departed.destination?.zone !== 'battlefield' && open.silent && quiet(events.slice(from + 1, to!))
     && unchanged(before, view, [departed.handle, row?.spell, departed.successor])) return { ...line, digest: ['no visible change'] };
-  const targets = row ? targeted(row, step, before) : [];
+  const fizzled = departed.outcome.result === 'fizzled', targets = row ? targeted(row, step, before, fizzled) : [];
   const told = (key: string, parts: LogPart[], cards: readonly Card[] = []): LogEntry => ({ key: `${line.key}.${key}`, turn: line.turn, player: line.player, parts, did: { what: 'targeted', cards } });
   const modes = (row?.chosen_mode_labels ?? []).map((label) => label.replace(/\.$/, ''));
   // Targets, modes and X as it went on the stack (CR 601.2b-c), each mode with its own targets (CR 700.2c); X alone already reads on its Cast line.
@@ -173,6 +177,12 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   const own = line.parts[0], mine = (p: LogPart | undefined) => typeof p === 'object' && typeof own === 'object' && idOf(p) !== null && idOf(p) === idOf(own);
   const trimmed = details.map((e) => (e.did?.hits && mine(e.parts[0]) && e.parts[1] === ' dealt' ? { ...e, parts: ['Dealt', ...e.parts.slice(2)] } : e));
   const digest = outcome(caused, line.player, view);
+  // CR 608.2b: with every target gone, that is why it did nothing.
+  if (fizzled && !digest.length && targets.length && targets.every((t) => t.gone)) {
+    const names = targets.flatMap((t) => (t.gone!.length ? [t.gone!] : []));
+    return { ...line, details: trimmed, digest: [`its ${targets.length === 1 ? 'target' : 'targets'}`,
+      ...(names.length === targets.length ? [', ', ...names.flatMap((name, i): LogPart[] => [...(i ? [i === names.length - 1 ? ' and ' : ', '] : []), ...name]), ','] : []), targets.length === 1 ? ' is gone' : ' are gone'] };
+  }
   // What it gave players, alone, reads on its own line and opens to nothing more.
   if (!digest.length && given[0]) {
     const [who, ...does] = given[0], said = [typeof who === 'string' ? lower(who) : who!, ...does];
@@ -221,24 +231,51 @@ function rules(made: readonly VisibleEffect[], view: View): LogPart[][] {
 }
 const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.object.oracle_id ?? null : 'oracle_id' in p ? p.oracle_id : null);
 
+const whoseIs = (view: View, player: number): LogPart[] => (player === view.viewer ? ['your '] : [{ word: seatOwns(view, player), player }, ' ']);
+/** What these rows' targets are in this view, or were when `last` seen. */
+export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews['name'], last: Aimed): Aimed {
+  const aims = new Map<string, readonly [readonly LogPart[], LogPart]>();
+  const keep = ({ announced }: StackRow['targets'][number], now: readonly [readonly LogPart[], LogPart] | undefined) => {
+    const aim = now ?? last.get(announced);
+    if (aim) aims.set(announced, aim);
+  };
+  for (const row of rows) {
+    for (const t of [...row.targets, ...(row.entity_targets ?? []).flatMap((e) => (e.entity === 'player' ? [] : [e.object]))]) {
+      const o = t.current ? view.objects.find((x) => x.handle === t.current) : undefined;
+      keep(t, o && [whoseIs(view, o.zone.zone === 'battlefield' ? o.controller : o.owner), { object: o }]);
+    }
+    for (const t of row.stack_targets ?? []) {
+      const at = t.current ? view.stack.find((r) => r.handle === t.current) : undefined;
+      keep(t, at && [whoseIs(view, at.controller), name(at, view) ?? 'ability']);
+    }
+  }
+  return aims;
+}
+
 /** A stack row's targets in order with their shares of a divided amount
  * (CR 601.2d) and the chosen modes each is for, as the table words them
  * (live-stack `targetsOf`, `modesOf`). */
-function targeted(row: StackRow, { name }: LogStepViews, before: View): { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly modes: readonly number[] }[] {
-  const owner = (player: number): LogPart[] => (player === before.viewer ? ['your '] : [{ word: seatOwns(before, player), player }, ' ']);
-  const note = (t: StackRow['targets'][number]) => (t.legal === false ? [' (illegal)'] : []);
+function targeted(row: StackRow, { name, aimed, view }: LogStepViews, before: View, fizzled: boolean): { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[]; readonly modes: readonly number[] }[] {
+  const seenAt = aimsOf([row], before, name, aimed), note = (t: StackRow['targets'][number]) => (t.legal === false ? [' (illegal)'] : []);
+  // What it was, for one that left before this resolved, or as it did (CR 608.2b).
+  const left = (t: StackRow['targets'][number], unseen: string) => {
+    const [whose, what] = seenAt.get(t.announced) ?? [];
+    return { parts: what ? [...whose!, what, ' (gone)'] : [unseen], gone: what ? [what] : [] };
+  };
   const object = (t: StackRow['targets'][number]) => {
     const o = t.current ? before.objects.find((x) => x.handle === t.current) : undefined;
-    return o ? { parts: [...owner(o.zone.zone === 'battlefield' ? o.controller : o.owner), { object: o }, ...note(t)], object: o } : { parts: ['a target that is gone'] };
+    if (!o || (fizzled && !view.objects.some((x) => x.handle === o.handle))) return left(t, 'a target that is gone');
+    return { parts: [...whoseIs(before, o.zone.zone === 'battlefield' ? o.controller : o.owner), { object: o }, ...note(t)], object: o };
   };
   const player = (p: number) => ({ parts: [seatWords(before, p)] });
   const onStack = (t: StackRow['targets'][number]) => {
     const target = t.current ? before.stack.find((r) => r.handle === t.current) : undefined;
-    return { parts: target ? [...owner(target.controller), name(target, before) ?? 'ability', ...note(t)] : ['a stack target that is gone'] };
+    if (!target || (fizzled && !view.stack.some((r) => r.handle === target.handle))) return left(t, 'a stack target that is gone');
+    return { parts: [...whoseIs(before, target.controller), name(target, before) ?? 'ability', ...note(t)] };
   };
   const lists = { targets: row.targets.map(object), player_targets: (row.player_targets ?? []).map(player), stack_targets: (row.stack_targets ?? []).map(onStack),
     entity_targets: (row.entity_targets ?? []).map((t) => (t.entity === 'player' ? player(t.player) : object(t.object))) };
-  return (['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const).flatMap((list) => lists[list].map((t, index) => ({ ...t,
+  return (['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const).flatMap((list) => lists[list].map((t: { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[] }, index) => ({ ...t,
     modes: (row.mode_targets ?? []).flatMap((refs, mode) => (refs.some((ref) => ref.list === list && ref.index === index) ? [mode] : [])) })))
     .map((t, i) => (row.divided?.[i] ? { ...t, parts: [...t.parts, ` (${row.divided[i]})`] } : t));
 }

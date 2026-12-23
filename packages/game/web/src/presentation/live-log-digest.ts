@@ -2,7 +2,11 @@ import type { View } from './live-printings.ts';
 import { cardPart, changeWords, isType, lower, plural, sameCard, seatWords, seen, type Card, type Did, type LogEntry, type LogPart } from './log-lines.ts';
 
 export type Phrase = readonly LogPart[];
-export const phrases = (all: readonly Phrase[]): LogPart[] => all.slice(0, 2).flatMap((p, i) => [...(i ? [', '] : []), ...p]);
+/** Phrases as one line. Past three it names two and counts the rest, so nothing goes missing unsaid. */
+export const phrases = (all: readonly Phrase[]): LogPart[] => {
+  const told = all.length > 3 ? 2 : 3;
+  return [...all.slice(0, told).flatMap((p, i) => [...(i ? [', '] : []), ...p]), ...(all.length > 3 ? [` and ${all.length - told} more changes`] : [])];
+};
 
 /** The words after `n` cards that lead a line, from one card's. */
 export const led = ([first, ...rest]: readonly LogPart[], n: number, each: boolean): LogPart[] =>
@@ -89,7 +93,7 @@ function zoneMovePhrase(group: readonly LogEntry[], did: Did, cards: readonly Ca
       return ['put ', some(noun(cards, 'card')), deep ? ` ${deep}` : ' into the library'];
     }
     // One that enters as a copy keeps its own name here (CR 707.5).
-    case 'battlefield': return did.words && cards.length === 1 && seen(cards[0]!) ? ['put ', { oracle_id: cards[0].oracle_id! }, ' onto the battlefield', ...did.words]
+    case 'battlefield': return did.words && cards.length === 1 && seen(cards[0]!) ? ['put ', { oracle_id: cards[0].oracle_id!, shows: 'front' }, ' onto the battlefield', ...did.words]
       : ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     default: return null;

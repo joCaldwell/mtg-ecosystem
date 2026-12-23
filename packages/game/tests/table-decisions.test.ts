@@ -4,7 +4,7 @@ import type { Decision, DecisionContext, Observation } from '@multiverse/game-se
 import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -231,6 +231,10 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   let cDraft = chooseTablePick(costReq, emptyTableDraft(costReq), [costPick.options[1]!])!;
   cDraft = chooseTablePick(costReq, cDraft, [costPick.options[0]!])!;
   assert.deepEqual(tableAnswer(costReq, cDraft), { answer: 'pick', picks: [[1, 0]] });
+  // One core takes only along with the other says which: alone it can't be sent.
+  const tied: Decision = { ...costReq, shape: { ...costReq.shape, rules: [{ rule: 'weight_at_least', weights: ['1', '-1'], min: '0' }] } as Decision['shape'] };
+  assert.deepEqual([[[1]], [[0]], [[1, 0]]].map((draft) => tableDraftComplete(tied, draft)), [false, true, true]);
+  assert.deepEqual([tiedTo(tied, 1), tiedTo(tied, 0)], [[0], []]);
 
   // Attack & block pairings
   type Declare = Extract<Decision['shape'], { shape: 'declare' }>;
@@ -297,6 +301,17 @@ test('a cost core words at length is asked in those words', () => {
   const cost = (reason: string) => ({ reason: { reason } }) as unknown as Decision;
   const prompt = 'Choose what pays the cost', detail = 'Tap creatures with total power 10 or greater';
   assert.deepEqual([askedPrompt(cost('chosen_object_cost'), { prompt, detail }), askedPrompt(cost('priority'), { prompt, detail })], [detail, prompt]);
+  // Casualty; and a cost that fits, whose detail says something else.
+  const casualty = 'Sacrifice a creature with power 3 or greater', short = 'Sacrifice a creature';
+  assert.equal(askedPrompt(cost('sacrifice_cost'), { prompt: 'Choose cards', detail: casualty }), casualty);
+  assert.equal(askedPrompt(cost('sacrifice_cost'), { prompt: short, detail: 'At most one may be one the spell still needs' }), short);
+  // Scapeshift, Sylvan Scrying's kin: core words a range by its most.
+  const asks = (min: number, max: number, prompt = 'Sacrifice three lands') => {
+    const asked = { ...cost('resolution'), shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min, max, repeat: false }], rules: [] } } as unknown as Decision;
+    return [askedPrompt(asked, { prompt }), pickProgress(asked, [[]], askedPrompt(asked, { prompt }))];
+  };
+  assert.deepEqual([asks(0, 3), asks(1, 3), asks(3, 3)].map(([asked]) => asked), ['Sacrifice any number of lands', 'Sacrifice one or more lands', 'Sacrifice three lands']);
+  assert.match(asks(0, 2, 'Choose creatures')[1]!, /up to 2/);
 });
 
 test('an offer, a choice of player or a trigger\'s target shows what it does unless that repeats its question, and no name its question already says', () => {
@@ -422,6 +437,15 @@ test('a card shows what casting it costs now only where core says so, once', () 
   const asked = { reason: { reason: 'priority' }, candidates: [cast('cut'), cast('free'), cast('printed'), cast('two'), cast('two'), cast('cut', 'cast_back_face')] } as unknown as Decision;
   const context = { candidates: [mana('1', 'G'), mana('0'), {}, mana('1'), mana('2'), mana('5')] } as never;
   assert.deepEqual([...castCosts(asked, context)], [['cut', '{1}{G}'], ['free', '{0}']]);
+});
+
+test('a lone pick that may stay empty has a button for none, named as its question; each creature says what it takes off', () => {
+  const asked = (min: number) => ({ player: 0, token: 'tap', reason: { reason: 'chosen_object_cost', action: 'tap' }, candidates: [{ candidate: 'object', object: 'giant' }, { candidate: 'object', object: 'wurm' }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min, max: 1, repeat: false }], rules: [] } }) as unknown as Decision;
+  const words = { name: 'Harmonize', prompt: 'Tap up to one untapped creature', candidates: [{ text: 'Hill Giant', less: '3' }, { text: 'Craw Wurm', less: '6' }] } as never;
+  const none = (min: number, prompt: string) => noneLabel(asked(min), { prompt }, tablePick(asked(min), labels, words)!);
+  assert.deepEqual([none(0, 'Tap up to one untapped creature'), none(0, 'Choose up to one card'), none(1, 'Sacrifice a creature')], ['Tap none', 'None', null]);
+  assert.deepEqual([...costCuts(asked(0), words)], [['giant', '3'], ['wurm', '6']]);
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {

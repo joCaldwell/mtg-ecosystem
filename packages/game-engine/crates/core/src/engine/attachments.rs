@@ -208,12 +208,17 @@ pub(super) fn bestowed(txn: &RulesTxn, object: &Object) -> bool {
             .find(|entry| entry.kind.is_spell() && entry.source == Some(object.id))?;
         let chosen = entry.declaration.chosen();
         let definition = (!chosen.is_empty()).then(|| txn.stack_definition(entry).ok())??;
-        let makes_aura = |row: &cast::ChosenOption| {
-            (row.option.resolve(definition)).is_some_and(CastOption::makes_aura)
-        };
-        Some(chosen.iter().any(makes_aura))
+        Some(chooses_aura(definition, chosen))
     };
     object.bestowed || object.zone == Zone::Stack && spell() == Some(true)
+}
+
+/// CR 702.103b: whether an option among `chosen` makes the spell an Aura.
+pub(super) fn chooses_aura(definition: &Definition, chosen: &[cast::ChosenOption]) -> bool {
+    let makes_aura = |row: &cast::ChosenOption| {
+        (row.option.resolve(definition)).is_some_and(CastOption::makes_aura)
+    };
+    chosen.iter().any(makes_aura)
 }
 
 /// CR 702.103b, d: `object` as it would be cast with the option that makes it
