@@ -1,7 +1,7 @@
 //! Resolution-created delayed and reflexive triggers.
 //! CR 110.2a, 117.3b, 118.12, 400.7, 513.2, 603.3b/d, 603.7, 603.12, 608.2f, 701.21a.
 use super::*;
-use mtg_witness::{check, exec, record, run, run_cases, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const LIBERATE: &str = record!("f17e6c85-4813-4b0f-a0e9-d295822e9bb5");
 const SPARKTONGUE_DRAGON: &str = record!("1817acd5-5ed0-47b8-8e56-4715a488867e");
@@ -41,6 +41,13 @@ fn delayed_and_reflexive_resolution_triggers() {
             "0H Ruthless Lawbringer; 0B Plains; 0B Swamp*2; 1B Sol Ring; 0G Beloved Beggar; 0B Plains*6; libs Island*6",
             "cast_back 5; pay 6..=11; settle; play 0 pay=1..=3 prio; to_choice; recover; pickc 5; req; chk zone 5=E; recover; t 4; recover; settle",
             "zone 4=G1",
+        ),
+        (
+            "ziatora reads sacrificed creature's last known power",
+            &[ZIATORA],
+            "0B Ziatora, the Incinerator; 0B Grizzly Bears; libs Island*6",
+            "to End; to_choice; recover; pickc 1; recover; t p1; settle",
+            "zone 1=G0; life 1=38; tok 0:Treasure Token=3",
         ),
         (
             "rampage of the clans counts redirected destruction but not indestructible",
@@ -149,14 +156,28 @@ fn delayed_and_reflexive_resolution_triggers() {
         ),
     ]);
 
-    // Ziatora reads the sacrificed creature's last known power, and its Treasures name it.
-    let g = run(
-        &[ZIATORA],
-        "0B Ziatora, the Incinerator; 0B Grizzly Bears; libs Island*6",
-        "to End; to_choice; recover; pickc 1; recover; t p1; settle",
-        "zone 1=G0; life 1=38; tok 0:Treasure Token=3",
+    // CR 113.7a: Ziatora printed the trigger that made the Treasures, though Dimir Doppelganger has
+    // become a copy of Grizzly Bears since.
+    let mut g = setup(
+        &[ZIATORA, record!("1916f120-4418-404a-aed5-b95ebf60d3a3")],
+        "any; 0B Dimir Doppelganger; 0B Grizzly Bears; 0G Ziatora, the Incinerator; 0G Grizzly Bears; 0B Island*2; 0B Swamp*4; libs Island*6",
     );
-    super::super::token_creation::check_creator(&g, "Treasure Token", 0);
+    exec(
+        &mut g,
+        "act 0; t 2; pay 4,6,7; settle; to Main2; to_pending; req",
+    );
+    let ability = ActivatedAbilityIdentity::Gained { index: 0 };
+    let object = g.obj(0);
+    Driver::action(&mut g, Action::ActivateAbility { object, ability });
+    exec(
+        &mut g,
+        "t 3; pay 5,8,9; to_choice; recover; pickc 1; recover; t p1; settle; recover",
+    );
+    check(
+        &g,
+        "zone 1=G0; subtypes 0=Bear; life 1=38; tok 0:Treasure Token=3",
+    );
+    super::super::token_creation::check_creator(&g, "Treasure Token", 2);
 
     // Eerie Interlude returns every exiled member under its owner, and a returned Clone's copy choice goes to its owner.
     let mut g = setup(

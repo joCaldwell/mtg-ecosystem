@@ -339,7 +339,7 @@ fn create_evaluated_tokens(
     // that created it, including members a replacement added.
     let origin = TokenOrigin {
         stack_id,
-        key: txn.entry(stack_id)?.program_key()?,
+        key: txn.printed_key(txn.entry(stack_id)?)?,
         instruction: cursor,
         path: task.path().to_vec(),
     };

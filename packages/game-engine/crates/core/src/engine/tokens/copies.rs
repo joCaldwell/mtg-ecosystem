@@ -1,7 +1,7 @@
 //! Token copy views, origin recipes, copy exceptions, and departed original facts.
 
 use mtg_contracts::{
-    CardFace, Definition, Instruction, OpeningHandAction, SpellProgram,
+    CardFace, Definition, SpellProgram,
     kir::{CopyException, Node, TokenPart, TokenSpec},
 };
 
@@ -238,31 +238,17 @@ pub(in crate::engine) fn creator_program_holds(
         return Ok(false);
     };
     let face = txn.face_definition(origin.key)?;
-    let (programs, bodies) = (face.face_programs(), face.replacement_bodies());
-    if programs.iter().any(|program| holds(program))
-        || (bodies.iter()).any(|body| holds(&SpellProgram::body((*body).clone(), 0)))
+    if face.face_programs().into_iter().any(&mut *holds)
+        || (face.replacement_bodies().into_iter())
+            .any(|body| holds(&SpellProgram::body(body.clone(), 0)))
     {
         return Ok(true);
     }
-    let opening = face
-        .opening_hand_action
-        .iter()
-        .filter_map(|action| match action {
-            OpeningHandAction::Reveal { program } => Some(program),
-            _ => None,
-        });
-    let steps = programs
-        .into_iter()
-        .chain(opening)
-        .flat_map(|program| &program.instructions);
-    let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
     let mut created = vec![];
-    for node in nodes.chain(&face.rebound).chain(bodies) {
-        node.each_node(&mut |node| {
-            if let Node::Delayed { program, .. } | Node::Reflexive { program, .. } = node {
-                created.push(&**program);
-            }
-        });
-    }
+    face.each_text_node(&mut |node| {
+        if let Node::Delayed { program, .. } | Node::Reflexive { program, .. } = node {
+            created.push(&**program);
+        }
+    });
     Ok(created.into_iter().any(holds))
 }
