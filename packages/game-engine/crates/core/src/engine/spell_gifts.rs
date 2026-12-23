@@ -345,10 +345,14 @@ impl GivenOptions {
     }
 
     /// Those either is given, each once.
-    pub(super) fn either<'a>(self) -> impl Iterator<Item = KeyedOption<'a>> {
-        let Self { card, mut aura } = self;
-        aura.retain(|(key, _)| !card.iter().any(|(other, _)| other == key));
-        (card.into_iter().chain(aura)).map(|(key, option)| -> KeyedOption<'a> { (key, option) })
+    pub(super) fn either<'a>(self) -> Vec<KeyedOption<'a>> {
+        let mut given: Vec<KeyedOption<'a>> = self.card;
+        for option in self.aura {
+            if !given.iter().any(|(key, _)| *key == option.0) {
+                given.push(option);
+            }
+        }
+        given
     }
 }
 
