@@ -2758,6 +2758,16 @@ mod worker {
                 }
                 assert_eq!(host.answer(&changed), None);
                 assert!(host.pay.is_none());
+                // CR 605.4a: a color question is the seat's; then the run goes on.
+                let pay = mtg_server::autopilot::plan(&worker.catalog, &observation, None);
+                host.pay = Some(pay.unwrap());
+                changed.decision = Some(decision.clone());
+                changed.decision.as_mut().unwrap().reason = Reason::ManaColor {
+                    source: None,
+                    amount: None,
+                };
+                assert_eq!(host.answer(&changed), None);
+                assert!(host.answer(&observation).is_some());
                 let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
                 let (next, paying) = pilot(
                     &mut worker,
