@@ -406,6 +406,8 @@ pub enum DropKind {
     CopiedValues,
     Emblem,
     AddedPhase,
+    /// The turns after this one don't just go around the table.
+    TurnOrder,
     /// Mana with a limit on its use, or that a step's end doesn't empty.
     ManaRule,
     /// CR 613.7: its keywords or granted abilities depend on when a keyword

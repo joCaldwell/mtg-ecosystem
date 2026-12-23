@@ -475,8 +475,7 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
                 node: kir::Node::Delayed {
                     event: kir::DelayedEvent {
                         pattern: kir::EventPattern::StepBegins { .. },
-                        next_turn_only: false,
-                        this_turn: false,
+                        turn: None,
                     },
                     capture_from: None,
                     capture_event_object: None,

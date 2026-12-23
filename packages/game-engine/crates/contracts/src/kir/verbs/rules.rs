@@ -5,19 +5,29 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub struct DelayedEvent {
     pub pattern: EventPattern,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub next_turn_only: bool,
-    /// CR 603.7b: register through the end of the current turn.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub this_turn: bool,
+    /// The one turn it watches; without one, it waits until its event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<NamedTurn>,
+}
+
+/// CR 603.7b: the turn a [`DelayedEvent`] names. It ends with that turn, or
+/// when that turn turns out not to happen (CR 500.7, 614.10a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NamedTurn {
+    /// The turn it is created in.
+    This,
+    /// The turn that begins next.
+    Next,
+    /// "That turn": the one turn the instruction just before added.
+    That,
 }
 
 impl DelayedEvent {
-    pub fn step(step: crate::BeginningStep, active: PlayerExpr, next_turn_only: bool) -> Self {
+    pub fn step(step: crate::BeginningStep, active: PlayerExpr, turn: Option<NamedTurn>) -> Self {
         Self {
             pattern: EventPattern::StepBegins { step, active },
-            next_turn_only,
-            this_turn: false,
+            turn,
         }
     }
 
@@ -29,14 +39,13 @@ impl DelayedEvent {
                     object: Ref::Target { slot },
                 }]),
             },
-            next_turn_only: false,
-            this_turn: true,
+            turn: Some(NamedTurn::This),
         }
     }
 
     pub fn watched_target(&self) -> Option<u32> {
         match &self.pattern {
-            EventPattern::Dies { object } if self.this_turn && !self.next_turn_only => {
+            EventPattern::Dies { object } if self.turn == Some(NamedTurn::This) => {
                 match object.0.as_slice() {
                     [
                         Atom::Is {

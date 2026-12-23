@@ -390,6 +390,7 @@ pub(crate) fn lower_static(
                 destruction_replacement(&x.replacement, event)?
             }
             ast::ReplacementEvent::Discard(event) => discard_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::BeginTime(event) => extra_turn_skip(&x.replacement, event)?,
             _ => {
                 let mut by = site;
                 let replacement = stated_replacement(&x.replacement, &mut by)?;

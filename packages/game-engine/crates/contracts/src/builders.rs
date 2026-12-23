@@ -376,7 +376,7 @@ impl kir::Node {
             event: kir::DelayedEvent::step(
                 crate::BeginningStep::Upkeep,
                 kir::PlayerExpr::you(kir::Context::Triggered),
-                false,
+                None,
             ),
             capture_from: None,
             capture_event_object: None,
@@ -777,11 +777,7 @@ impl ActivatedAbility {
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
-            kir::DelayedEvent::step(
-                crate::BeginningStep::End,
-                kir::PlayerExpr::EachPlayer,
-                false,
-            ),
+            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None),
             kir::Destination::exile(),
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
@@ -1024,7 +1020,7 @@ impl TriggeredAbility {
             event: kir::DelayedEvent::step(
                 BeginningStep::EndOfCombat,
                 kir::PlayerExpr::EachPlayer,
-                false,
+                None,
             ),
             capture_event_object: Some(kir::EventObjectRole::Attacked),
             capture_from: None,

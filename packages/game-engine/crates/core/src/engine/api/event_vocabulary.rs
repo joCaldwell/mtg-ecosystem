@@ -237,8 +237,7 @@ pub enum ProposedEvent {
         player: PlayerId,
     },
     TurnTransition {
-        next: TurnState,
-        owner: PlayerId,
+        advance: Box<TurnAdvance>,
     },
     Tap {
         object: ObjectId,

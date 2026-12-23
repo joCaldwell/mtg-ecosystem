@@ -163,6 +163,7 @@ impl Export<'_> {
             next_event_sequence: _,
         } = &*txn.state.rules;
         let ColdRules {
+            turn_order,
             mana_ability_uses,
             activation_uses,
             trigger_uses,
@@ -226,6 +227,10 @@ impl Export<'_> {
             step,
             lands_played,
             schedule,
+            // Only its own delayed triggers read which extra turn it is.
+            extra: _,
+            // Nobody has priority while the turn is ending.
+            ending: _,
         } = &**turn;
 
         let mut permanents: Vec<_> = objects
@@ -277,8 +282,11 @@ impl Export<'_> {
                 self.drop_fact(at, source, DropKind::UsedThisTurn);
             }
         }
-        for _ in 0..added_phases(*step, schedule) {
+        for _ in 0..lost_phases(*step, schedule) {
             self.drop_fact(At::Board, None, DropKind::AddedPhase);
+        }
+        if !turn_order.is_plain(active) {
+            self.drop_fact(At::Board, None, DropKind::TurnOrder);
         }
         Ok(BoardStart {
             seats,
@@ -302,7 +310,7 @@ impl Export<'_> {
             kept_mana,
             restricted_mana,
             // `ready` tells what it is compared with (CR 702.30a).
-            upkeeps: _,
+            steps: _,
             // The check before priority reads it (CR 704.5b).
             failed_draw: _,
             // Live, by the caller.
@@ -980,17 +988,21 @@ fn exile_status(txn: &RulesTxn, object: &Object, owner: PlayerId) -> Option<Boar
 }
 
 /// CR 702.26a, 702.26g, 702.26n: whose untap step a phased-out permanent phases
-/// in with, if any. A departed player's is the next player's.
+/// in with, if any. A departed player's is the next player's after them, and
+/// one that is due is the next to come.
 fn phases_in_with(txn: &RulesTxn, mut id: ObjectId) -> Result<Option<PlayerId>, String> {
     while let Some(PhaseReturn::Indirect { attached_to }) = txn.current(id)?.phased_out {
         id = attached_to;
     }
     Ok(match txn.current(id)?.phased_out {
+        Some(PhaseReturn::Direct { due: true, .. }) => txn.next_live(txn.state.rules.turn_owner),
         Some(PhaseReturn::Direct {
             controller_at_phase_out: player,
+            ..
         }) if !txn.is_live(player) => txn.next_live(player),
         Some(PhaseReturn::Direct {
             controller_at_phase_out,
+            ..
         }) => Some(controller_at_phase_out),
         _ => None,
     })
@@ -1058,17 +1070,10 @@ fn token_facts(
 
 /// CR 500.8: how many phases are still to come this turn that a game started
 /// from `step` won't have.
-fn added_phases(step: TurnStep, schedule: &PhaseSchedule) -> usize {
-    let after = |phase: Phase| {
-        std::iter::successors(Some(phase), |phase| Some(phase.printed_successor()))
-            .skip(1)
-            .take_while(|phase| *phase != Phase::Beginning)
-    };
-    let printed = schedule.begun.iter().rev().find(|entry| !entry.added);
+fn lost_phases(step: TurnStep, schedule: &PhaseSchedule) -> usize {
     let mut lost = schedule.to_come.clone();
-    lost.extend(printed.into_iter().flat_map(|entry| after(entry.phase)));
-    for phase in after(step.phase()) {
-        if let Some(index) = lost.iter().position(|left| *left == phase) {
+    for kept in PhaseSchedule::printed_at(step).to_come {
+        if let Some(index) = lost.iter().position(|left| left.phase == kept.phase) {
             lost.remove(index);
         }
     }
