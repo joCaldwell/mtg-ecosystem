@@ -7,6 +7,8 @@ const FLEXIBLE: &str = record!("8cf88fa8-2f47-4125-a59d-9c2b2d4765a7");
 const RESTORATION: &str = record!("285046f6-b3c4-4eb7-8712-9dffebabc762");
 const YUE: &str = record!("961f1883-2f97-4249-90f9-416279d7a9dd");
 const CONTROL: &str = record!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");
+const SCHEME: &str = record!("c4660b3c-a234-4a3e-83e7-e2fa9d556685");
+const DARKEST_HOUR: &str = record!("5667376e-e59c-4b17-b096-5d92cdfe3db1");
 const SPHERE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
 
 #[test]
@@ -32,6 +34,13 @@ fn taps_pay_a_waterbend_cost() {
             "any; 0B Flexible Waterbender; 0H Control Magic; 0B Island*4; 1B Grizzly Bears; 0B Grizzly Bears; 0B Darksteel Relic",
             "cast 1; t 6; pay 2..=5; settle; act 0; reserve 6,7,8; req; concede 1; req; recover; reserve 0,7,8; finish; settle",
             "pt 0=5/2; tap 0=y; tap 7=y; tap 8=y",
+        ),
+        (
+            "creatures stop being black with a player who left, and the taps are asked again",
+            &[SCHEME, DARKEST_HOUR],
+            "any; 0H Lethal Scheme; 0B Grizzly Bears*4; 1B Darkest Hour; 2B Grizzly Bears; 0B Swamp*2",
+            "cast 0; t 6; reserve 1,2,3,4; req; concede 1; req; recover; reserve 1,2; pay 7,8; req; recover",
+            "tap 1=y; tap 2=y; tap 3=n; tap 8=y",
         ),
     ]);
 

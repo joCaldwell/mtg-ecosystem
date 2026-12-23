@@ -612,18 +612,20 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
     Ok(mtg_contracts::mana_spend::payable(&owed, spend))
 }
 /// CR 800.4a: a permanent reserved to tap for the mana can leave with its
-/// owner. The reservations are made again, and the mana is paid after them.
+/// owner, or what let it pay can. The reservations are made again, and the
+/// mana is paid after them.
 pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let (Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::ChosenObjectCost { cast, .. }) =
-        &txn.state.rules.frame
-    else {
-        return Ok(());
+    let (cast, drawn) = match &txn.state.rules.frame {
+        Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::ChosenObjectCost { cast, .. } => {
+            (cast, false)
+        }
+        Frame::Payment {
+            cast,
+            order: Some(selection),
+        } => (cast, selection.draw.is_some()),
+        _ => return Ok(()),
     };
-    let Some(taps) = &cast.tap_payment else {
-        return Ok(());
-    };
-    let eligible = txn.tap_payment_candidates(txn.top()?)?;
-    if (taps.iter()).all(|(object, _)| eligible.iter().any(|(id, _)| id == object)) {
+    if cast.tap_payment.is_none() || txn.mana_due(txn.top()?, cast).is_ok() {
         return Ok(());
     }
     let cast = Casting {
@@ -638,6 +640,9 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
     let rules = txn.rules_mut();
     rules.pending = None;
     rules.frame = Frame::Mana { cast };
+    if drawn && let Some(state) = &mut rules.match_state {
+        state.random.open = None;
+    }
     Ok(())
 }
 /// CR 701.67a, 702.51a, 702.66a, 702.126a: the symbols left after delve and

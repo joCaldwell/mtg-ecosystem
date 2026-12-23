@@ -813,7 +813,9 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             if cast.delve.is_some() || cast.tap_payment.is_some() {
                 let valid_stage = match stage {
                     Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. } | Frame::ChosenObjectCost { .. } => true,
+                    Frame::SpendMana { .. }
+                    | Frame::ChosenObjectCost { .. }
+                    | Frame::Payment { order: Some(_), .. } => true,
                     _ => false,
                 };
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
