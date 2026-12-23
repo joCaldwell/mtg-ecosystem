@@ -921,9 +921,13 @@ impl Beat {
                 player,
                 objects: permanents(before, after, seat, ids)?,
             },
+            // CR 708.2: face-down values, its own or copied, have no name.
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,
+                name: (after.copiable_definition(id).ok())
+                    .map(|values| values.name.clone())
+                    .filter(|name| !name.is_empty()),
             },
             Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
                 creator,

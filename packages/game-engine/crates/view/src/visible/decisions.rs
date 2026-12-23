@@ -194,6 +194,9 @@ pub struct CandidateLabel {
     pub source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_reads: Vec<TriggerEventRead>,
+    /// A created trigger's `about`, as its stack row will show it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TriggerSourceRef")]
     pub trigger_source: Option<TriggerSourceRef>,
