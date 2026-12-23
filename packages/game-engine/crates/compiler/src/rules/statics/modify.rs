@@ -45,8 +45,7 @@ fn signed(n: &ast::SignedAmount) -> Result<Amount, Failure> {
 
 /// CR 608.2h, 613.4c: "+N/+M for each [filter]": each stat gains its
 /// printed bonus times the number of matching public objects, recounted
-/// whenever it is read. A bonus of zero contributes nothing. A penalty
-/// ("-1/-1 for each") has no nonnegative count form and rejects by name.
+/// whenever it is read. A bonus of zero contributes nothing.
 fn counted(n: &ast::SignedAmount, set: &SetExpr) -> Result<Amount, Failure> {
     scaled(n, Amount::Count { set: set.clone() })
 }
@@ -56,14 +55,15 @@ fn scaled(n: &ast::SignedAmount, count: Amount) -> Result<Amount, Failure> {
     if value == Quantity::zero() {
         return Ok(Amount::fixed(0));
     }
-    if matches!(&*n.sign, ast::SignedAmountSign::Minus1) {
-        return Err(gap("modifier:for-each:negative"));
-    }
-    Ok(if value == Quantity::from(1) {
+    let factor = match &*n.sign {
+        ast::SignedAmountSign::N1 => value,
+        ast::SignedAmountSign::Minus1 => negative(&value),
+    };
+    Ok(if factor == Quantity::from(1) {
         count
     } else {
         Amount::Times {
-            factor: value,
+            factor,
             of: Box::new(count),
         }
     })
@@ -202,11 +202,13 @@ fn pt_modifier(
         _ => {
             plain!(m);
             let mut stat = |n: &ast::SignedAmount| match (bound, &*n.amount, &*n.sign) {
-                (Some(bound), ast::Amount::X(_), ast::SignedAmountSign::N1) => {
+                (Some(bound), ast::Amount::X(_), sign) => {
                     *bound_read = true;
-                    Ok(bound.clone())
+                    Ok(match sign {
+                        ast::SignedAmountSign::N1 => bound.clone(),
+                        ast::SignedAmountSign::Minus1 => Amount::negated(bound.clone()),
+                    })
                 }
-                (Some(_), ast::Amount::X(_), _) => Err(gap("modifier:bound-penalty")),
                 _ => signed(n),
             };
             Ok(Change::PowerToughness {
@@ -230,9 +232,9 @@ fn base_pt_modifier(
     {
         return Err(gap("modifier:qualified"));
     }
-    let (Some(power), Some(toughness)) = (&m.power, &m.toughness) else {
-        return Err(gap("modifier:partial-base-pt"));
-    };
+    if m.power.is_none() && m.toughness.is_none() {
+        return Err(gap("modifier:missing-base-pt"));
+    }
     // "each equal to its mana value": the grammar's value scope
     // and the account's member answer must agree.
     let each = m.value_scope.is_some();
@@ -245,8 +247,8 @@ fn base_pt_modifier(
         None => Ok(Amount::fixed(fixed_value(n)?)),
     };
     let change = Change::SetPowerToughness {
-        power: Some(base(power)?),
-        toughness: Some(base(toughness)?),
+        power: m.power.as_deref().map(&mut base).transpose()?,
+        toughness: m.toughness.as_deref().map(&mut base).transpose()?,
     };
     if each && !*reads_member {
         return Err(gap("modifier:qualified"));

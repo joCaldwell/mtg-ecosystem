@@ -193,6 +193,7 @@ fn reads_announced_x(change: &Change) -> bool {
                 of: Ref::AnnouncedX,
             } => true,
             Amount::Times { of, .. } => reads(of),
+            Amount::Sum { terms } => terms.iter().any(reads),
             _ => false,
         }
     }

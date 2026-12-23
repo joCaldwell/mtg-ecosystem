@@ -227,3 +227,47 @@ fn printed_and_resolving_type_changes_share_layer_four() {
         ),
     ]);
 }
+
+/// CR 107.1b, 608.2h, 611.2d, 613.4b-c: a base power or toughness set alone or read from another
+/// object, under a pump and below zero.
+#[test]
+fn base_stats_set_alone_or_read_from_another_object() {
+    const MAHA: &str = record!("129476ae-9dab-4e04-8e8e-f249afd56ff9");
+    const GIANT_GROWTH: &str = record!("5748ebf1-24e3-499d-ab7c-c2cebd462a24");
+    const MANGLER: &str = record!("d5a4edda-fb04-43fa-8e0e-cc9f19b0776b");
+    const MUTATION: &str = record!("ab78fa13-f599-4d08-bd27-d3d8740ae58f");
+    const YEARLING: &str = record!("2d785e3e-8e19-4eea-b09f-9a30c792dba1");
+    const DREADMAW: &str = record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+    const FRACTALIZE: &str = record!("9e7bd032-8946-4d72-9910-b224823bc940");
+    run_cases(&[
+        (
+            "a base toughness set alone leaves the power and lies under a pump",
+            &[MAHA, GIANT_GROWTH],
+            "any; 0B Maha, Its Feathers Night; 1B Grizzly Bears; 0H Giant Growth; 0B Forest; libs Forest*6",
+            "chk pt 1=2/1; play 2 t=1 pay=3; settle",
+            "pt 1=5/4; pt 0=6/5",
+        ),
+        (
+            "a base power read below zero keeps its sign and stays when its source changes",
+            &[MANGLER, MUTATION, GIANT_GROWTH],
+            "any; 0B Riptide Mangler; 1B Grizzly Bears; 0H Spontaneous Mutation; 0H Giant Growth; 0B Island*3; 0B Forest; 0G Forest*5; libs Forest*6",
+            "play 2 t=1 pay=4; settle; use 0 t=1 pay=5,6; settle; chk pt 0=-3/3; play 3 t=0 pay=7; settle; chk pt 0=0/6; to_turn 1",
+            "pt 1=-4/2; pt 0=-3/3",
+        ),
+        (
+            "an optional base power reads a creature that has died as it last was",
+            &[YEARLING, DREADMAW, MURDER],
+            "any; 0B Belligerent Yearling; 0H Colossal Dreadmaw; 0H Murder; 0B Forest*6; 0B Swamp*3; libs Forest*6",
+            "play 1 pay=3..=8 prio; pass 4; req; play 2 t=1 pay=9,10,11 prio; pass 4; req; chk zone 1=G0; choice; opt y; settle",
+            "zone 1=G0; pt 0=6/2",
+        ),
+        (
+            "a base size of the announced X plus one",
+            &[FRACTALIZE],
+            "any; 0B Grizzly Bears; 0H Fractalize; 0B Island*3; libs Forest*6",
+            "play 1 x=2 t=0 pay=2,3,4; settle",
+            "pt 0=3/3; subtypes 0=Fractal; col 0=G,U",
+        ),
+    ]);
+}

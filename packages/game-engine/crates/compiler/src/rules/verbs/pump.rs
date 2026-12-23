@@ -112,8 +112,7 @@ pub(super) fn multiply(
 }
 
 /// CR 613.4d: "switch its power and toughness", over a pump's recipients.
-/// The checker admits only the source or announced permanents, until end of
-/// turn.
+/// The checker admits only a duration until end of turn.
 pub(super) fn switch(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,

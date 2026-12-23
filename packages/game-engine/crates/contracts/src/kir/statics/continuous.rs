@@ -348,7 +348,6 @@ pub(super) fn validate_define_power_toughness(
             .count()
     };
     if functioning_zone == crate::FunctioningZone::Any
-        && c.has_type(CardKind::Creature)
         && (power.is_some() || toughness.is_some())
         && defines(power, &c.power)
         && defines(toughness, &c.toughness)

@@ -336,11 +336,11 @@ fn counted_amount(amount: &Amount) -> bool {
     }
 }
 
-// CR 613.4c: scaling by a positive constant preserves the underlying read
-// and its binding. A nonpositive factor remains unsupported.
+// CR 613.4c: scaling by a constant, "-1/-1 for each" included, preserves the
+// underlying read and its binding.
 pub(super) fn pt_operand(mut amount: &Amount) -> &Amount {
     while let Amount::Times { factor, of } = amount
-        && *factor > Quantity::zero()
+        && *factor != Quantity::zero()
     {
         amount = of;
     }

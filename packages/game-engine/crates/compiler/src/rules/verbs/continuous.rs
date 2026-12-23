@@ -401,6 +401,8 @@ pub(super) fn modify(
     stated_as: Option<ast::EffectModifyCharacteristicsStatedAs>,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
+    // CR 601.2c: the recipient is announced before what its new values read.
+    let (what_set, until) = captured(cx, what, duration)?;
     // CR 608.2d: a color or type chosen as the effect is applied is bound by a
     // decided choice around the effect, held while it is lowered.
     let vars = cx.vars;
@@ -466,39 +468,18 @@ pub(super) fn modify(
                 let ast::ResolvingCharacteristicModifierVariant::Modifier(m) = &**m;
                 let ast::ResolvingCharacteristicModifierVariantModifier {
                     modifier: Some(ast::LitBasePt::BasePt),
-                    value_scope,
+                    // CR 611.2d: "each equal to" names the two stats.
+                    value_scope: _,
                     power,
                     toughness,
                 } = &**m
                 else {
                     return Err(step("modify-characteristics", "base_stat_shape"));
                 };
-                base = match (power.as_deref(), toughness.as_deref()) {
-                    (None, None) => {
-                        return Err(step("modify-characteristics", "missing_base_stats"));
-                    }
-                    // CR 611.2d, 608.2h: "an X/X" sets both stats to one
-                    // sentence binding read once, the same for each object.
-                    (Some(power @ ast::Amount::X(_)), Some(ast::Amount::X(_))) => {
-                        let shared = pilot_amount(cx, power)?;
-                        Some(Change::SetPowerToughness {
-                            power: Some(shared.clone()),
-                            toughness: Some(shared),
-                        })
-                    }
-                    _ if value_scope.is_some() => {
-                        return Err(step("modify-characteristics", "base_stat_scope"));
-                    }
-                    (power, toughness) => {
-                        let mut stats = vec![];
-                        push_base(
-                            &mut stats,
-                            power.map(fixed_stat).transpose()?,
-                            toughness.map(fixed_stat).transpose()?,
-                        );
-                        stats.pop()
-                    }
-                };
+                if power.is_none() && toughness.is_none() {
+                    return Err(step("modify-characteristics", "missing_base_stats"));
+                }
+                base = Some(base_stats(cx, power.as_deref(), toughness.as_deref())?);
             }
             M::Abilities(m)
                 if keywords.is_none() && quoted.is_empty() && !m.abilities.is_empty() =>
@@ -523,7 +504,7 @@ pub(super) fn modify(
     changes.extend(keywords);
     changes.extend(quoted);
     changes.extend(base);
-    let instruction = setter(cx, what, changes, duration)?;
+    let instruction = cx.act(effect(what_set, changes, until));
     if stated_as.is_some()
         && crate::references::objects_step(what).is_some()
         && (cx.result_from.is_none() || chosen.is_some() || duration.is_some())
@@ -666,32 +647,42 @@ pub(super) fn set_pt(
         what,
         power,
         toughness,
-        duration: Some(duration),
+        duration,
     } = action
     else {
         return Err(step("set-pt", "qualified_base_stats"));
     };
-    // CR 611.2d: one value read once sets both stats.
-    let stat = match (&**power, &**toughness) {
-        (ast::Amount::X(_), ast::Amount::X(_)) => {
-            let shared = pilot_amount(cx, power)?;
-            (shared.clone(), shared)
-        }
-        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => (
-            Amount::fixed(fixed_stat(power)?),
-            Amount::fixed(fixed_stat(toughness)?),
-        ),
-        _ => return Err(step("set-pt", "base_stat_amount")),
-    };
+    let (what, until) = captured(cx, what, duration.as_deref())?;
     let mut changes = vec![];
     if all_types {
         changes.push(Change::AllCreatureTypes);
     }
-    changes.push(Change::SetPowerToughness {
-        power: Some(stat.0),
-        toughness: Some(stat.1),
-    });
-    setter(cx, what, changes, Some(duration))
+    changes.push(base_stats(cx, Some(power), Some(toughness))?);
+    Ok(cx.act(effect(what, changes, until)))
+}
+
+/// CR 107.1b, 608.2h, 611.2d, 613.4b: base stats, each read once as the
+/// effect begins and the same for every recipient. One printed value sets
+/// both ("an X/X").
+fn base_stats(
+    cx: &mut StepCx<'_>,
+    power: Option<&ast::Amount>,
+    toughness: Option<&ast::Amount>,
+) -> Result<Change, Failure> {
+    let mut stat = |amount: &ast::Amount| match amount {
+        ast::Amount::Fixed(_) => fixed_stat(amount).map(Amount::fixed),
+        read => pilot_amount(cx, read),
+    };
+    let shared = power == toughness;
+    let power = power.map(&mut stat).transpose()?;
+    Ok(Change::SetPowerToughness {
+        toughness: if shared {
+            power.clone()
+        } else {
+            toughness.map(stat).transpose()?
+        },
+        power,
+    })
 }
 
 /// CR 611.2a-c: a setter for its printed duration; none is indefinite. The
@@ -702,6 +693,16 @@ fn setter(
     changes: Vec<Change>,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
+    let (what, until) = captured(cx, what, duration)?;
+    Ok(cx.act(effect(what, changes, until)))
+}
+
+/// CR 611.2c: the objects a setter captures and how long it lasts.
+fn captured(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    duration: Option<&ast::Duration>,
+) -> Result<(SetExpr, Until), Failure> {
     let unread = || {
         operand(
             "characteristic_duration",
@@ -710,8 +711,7 @@ fn setter(
     };
     let early = early_until(cx, duration, &unread)?;
     let what = objects(cx, what);
-    let (what, until) = late_until(cx, duration, early, what, &unread)?;
-    Ok(cx.act(effect(what, changes, until)))
+    late_until(cx, duration, early, what, &unread)
 }
 
 /// CR 113.10, 613.1f: remove all abilities or just the listed keywords.

@@ -208,20 +208,15 @@ impl Change {
                 _ => false,
             },
             Self::SetPowerToughness { power, toughness } => match to.holder {
-                // Not yet: one side alone.
                 H::Source | H::Attached | H::Set => {
                     creatures
-                        && [power, toughness].into_iter().all(|n| {
-                            n.as_ref()
-                                .is_some_and(|n| n.as_fixed().is_some() || member_read(to.scope, n))
-                        })
+                        && (power.is_some() || toughness.is_some())
+                        && (power.iter().chain(toughness))
+                            .all(|n| n.as_fixed().is_some() || member_read(to.scope, n))
                 }
-                // CR 611.2d: one value read once for both stats.
-                H::Captured | H::Entering => {
-                    (power.is_some() || toughness.is_some())
-                        && (self.fixed_amounts()
-                            || at(&[H::Captured]) && power.is_some() && power == toughness)
-                }
+                // CR 611.2d: a value is read once, as the effect begins.
+                H::Captured => power.is_some() || toughness.is_some(),
+                H::Entering => (power.is_some() || toughness.is_some()) && self.fixed_amounts(),
                 _ => false,
             },
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,

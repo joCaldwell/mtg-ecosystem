@@ -1802,7 +1802,8 @@ pub fn optional_feasible(node: &Node) -> bool {
             ..
         } => optional_feasible(then),
         // CR 608.2b/d, 611.2c: an effect on one object (the source, an
-        // announced target or the event's object), a copy included. The
+        // announced target or the event's object) or on a board set, a copy
+        // included. The
         // setter audit checks its changes, recipient and duration; core
         // offers it only while a recipient (and a copy's original) remains.
         // A creature-type addition alone is not offered: core gives it only
@@ -1813,6 +1814,10 @@ pub fn optional_feasible(node: &Node) -> bool {
                     what:
                         SetExpr::One {
                             object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+                        }
+                        | SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
                         },
                     ..
                 },

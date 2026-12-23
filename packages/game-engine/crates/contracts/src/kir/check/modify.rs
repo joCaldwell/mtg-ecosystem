@@ -227,8 +227,15 @@ impl VerbDesc for Modify {
                     {
                         Ok(())
                     }
+                    // A base stat is read as the nested step begins. An
+                    // announced X is saved only by the direct executor.
                     Verb::Continuous(Lasting { changes, .. })
-                        if !changes.iter().all(Change::fixed_amounts) =>
+                        if !changes.iter().all(|change| match change {
+                            Change::SetPowerToughness { power, toughness } => {
+                                !(power.iter().chain(toughness)).any(bound_reads_announced_x)
+                            }
+                            change => change.fixed_amounts(),
+                        }) =>
                     {
                         unaudited("nested continuous effect needs fixed amounts")
                     }
@@ -953,10 +960,10 @@ impl Walk<'_, '_> {
                     "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
                 );
             }
-            Change::SetPowerToughness {
-                power: Some(value), ..
-            } if value.as_fixed().is_none() && !value.is_announced_x() => {
-                self.audit_verb_amount(value)?;
+            Change::SetPowerToughness { power, toughness } => {
+                for value in power.iter().chain(toughness) {
+                    self.audit_base_stat(value)?;
+                }
             }
             _ => {}
         }
@@ -1647,35 +1654,60 @@ impl Walk<'_, '_> {
         if read.iter().any(|magnitude| *magnitude != x) {
             return unaudited("mixed pump counts");
         }
-        match x {
+        self.audit_size_read(x)?;
+        self.counted_pump_recipient(what)
+    }
+
+    /// CR 608.2h: a value a change to power or toughness reads once, as the
+    /// effect begins.
+    fn audit_size_read(&self, value: &Amount) -> Result<(), KirError> {
+        match value {
             Amount::StatOf {
                 object: Ref::Source,
                 ..
-            } if self.env.context != Context::Spell => {}
+            } if self.env.context != Context::Spell => Ok(()),
             Amount::StatOf {
                 object: Ref::Target { slot },
                 ..
-            } if self.target_has_facts(*slot) => {}
-            Amount::Distinct { .. } if x.counts_graveyard_types() => {}
+            } if self.target_has_facts(*slot) => Ok(()),
+            Amount::Distinct { .. } if value.counts_graveyard_types() => Ok(()),
             Amount::Var {
                 of:
                     Ref::StepResult {
                         role: StepRole::Amount,
                         ..
                     },
-            } => {}
-            _ => self.audit_verb_amount(x)?,
+            } => Ok(()),
+            _ => self.audit_verb_amount(value),
         }
-        self.counted_pump_recipient(what)
+    }
+
+    /// CR 107.1b, 107.3, 613.4b: a base stat is fixed, the announced X, one
+    /// value read as the effect begins or a sum of those, sign kept.
+    fn audit_base_stat(&self, value: &Amount) -> Result<(), KirError> {
+        match value {
+            Amount::Fixed { .. } => Ok(()),
+            value if value.is_announced_x() => Ok(()),
+            Amount::Sum { terms } => terms.iter().try_for_each(|t| self.audit_base_stat(t)),
+            value => self.audit_size_read(value),
+        }
     }
 
     /// CR 611.2c, 613.4d: a P/T switch captures the exact source of an
-    /// ability or its announced permanents.
+    /// ability, an event's permanent, its announced permanents or a board
+    /// set.
     fn audit_switch(&self, what: &SetExpr) -> Result<(), KirError> {
         let slots = match what {
             SetExpr::One {
                 object: Ref::Source,
             } if self.env.context != Context::Spell => return Ok(()),
+            SetExpr::One {
+                object: Ref::EventObject { .. },
+            }
+            | SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            } => return self.audit_continuous_objects(what),
             SetExpr::One {
                 object: Ref::Target { slot },
             } => std::slice::from_ref(slot),

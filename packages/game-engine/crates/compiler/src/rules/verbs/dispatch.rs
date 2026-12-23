@@ -696,8 +696,9 @@ fn dispatch_combat_and_counters(
             pump::multiply(cx, e)
         }
         E::SwitchPt(e) => {
-            reads_only(s, &["what", "duration"])?;
-            pump::switch(cx, &e.what, required(name, &e.duration)?)
+            reads_only(s, &["what", "duration", "optional"])?;
+            let lowered = pump::switch(cx, &e.what, required(name, &e.duration)?);
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),

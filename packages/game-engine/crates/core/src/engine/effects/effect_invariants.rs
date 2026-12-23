@@ -858,6 +858,10 @@ fn valid_resolved_changes(
                 value.multiply(factor);
                 Some(value)
             }
+            Amount::Sum { terms } => terms.iter().try_fold(Quantity::zero(), |mut sum, term| {
+                sum.add(&derived(term, x)?);
+                Some(sum)
+            }),
             _ => None,
         }
     }

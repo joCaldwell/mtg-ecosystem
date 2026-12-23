@@ -1431,6 +1431,19 @@ fn nested_continuous_kind(
                     deltas: vec![VisiblePtDelta { power, toughness }; targets.len()],
                 }
             }
+            // CR 107.1b, 611.2d, 613.4b: a base stat keeps its sign.
+            Change::SetPowerToughness { power, toughness } => {
+                let mut stats = [None, None];
+                for (stat, amount) in stats.iter_mut().zip([power, toughness]) {
+                    let Some(amount) = amount else { continue };
+                    let Resolved::Present(value) = txn.evaluated_amount(task, amount)? else {
+                        return Ok(None);
+                    };
+                    *stat = Some(value);
+                }
+                let [power, toughness] = stats;
+                ResolvedChange::SetPowerToughness { power, toughness }
+            }
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,
         });
