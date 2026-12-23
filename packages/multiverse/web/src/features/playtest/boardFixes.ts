@@ -1,9 +1,9 @@
 import { playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { dealtCards, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
-import { resolvesInto } from "./playAdapter.ts";
+import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
 
 // What the rules engine refuses of a table, in the player's words, each with
@@ -51,11 +51,11 @@ const FACE_DOWN_KINDS: readonly { kind: FaceDownKind; label: string }[] = [
   { kind: "morph", label: "Morph" }, { kind: "manifest", label: "Manifest" }, { kind: "disguise", label: "Disguise" }, { kind: "cloak", label: "Cloak" },
 ];
 const PRINTED = /^-?\d+$/;
-/** The engine's most tokens (`TOKEN_CAPACITY`), and cards one player owns (`OWNED_LIMIT`). */
+/** The most tokens a board start may hold (`BOARD_TOKENS`), and cards one player owns (`OWNED_LIMIT`). */
 const TOKENS = 256, OWNED = 100;
 
 const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);
-const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
+const leaveOut = (id: string, label = "Leave it out of this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
 const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
   return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
@@ -240,7 +240,6 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   },
   initiative: (s) => ({ reason: "The game can't use the initiative yet.", fixes: [{ label: "Clear initiative", act: { type: "designation", name: "initiative", value: false, ...seatArg(s) } }] }),
   dungeon: (s) => remove(s, "The game can't use dungeons yet."),
-  day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear day and night", act: { type: "day-night", value: "neither" } }] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
@@ -279,7 +278,13 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
   remembers_named_card: (s) => remove(s, "It depends on a card name chosen for it."),
-  remembers_effect: (s) => remove(s, "It depends on something that happened earlier."),
+  remembers_effect: (s) => {
+    const { id, obj } = s;
+    if (!id || !obj) return remove(s, "It depends on something that happened earlier.");
+    const said = effectAsked(s.view.session.frame, id);
+    return { reason: "Is something it did still going on (something it took, a card it lets you play), or was it unearthed?", question: true, ask: "Choose an answer",
+      fixes: [{ label: "No", choose: (c) => ({ ...c, noEffect: { ...c.noEffect, [id]: said } }) }, leaveOut(id)] };
+  },
   remembers_choice: (s, { ask }) => {
     const { id, obj } = s;
     if (!id || !obj) return remove(s, "It depends on a choice made as it entered.");
@@ -490,5 +495,7 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
       const exiled = exiledBy(f, choices, id);
       return exiled ? [{ id, what: exiled.length ? `Exiled ${exiled.map(name).join(", ")}` : "Exiled nothing", undo: (c: BoardChoices) => ({ ...c, exiledWith: omit(c.exiledWith, id) }) }] : [];
     }),
+    ...Object.keys(choices.noEffect).filter((id) => saidNoEffect(f, choices, id)).map((id) => ({ id, what: "Nothing it did is still going on",
+      undo: (c: BoardChoices) => ({ ...c, noEffect: omit(c.noEffect, id) }) })),
   ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, ...ownerOf(view, choices, x.id), name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
 }

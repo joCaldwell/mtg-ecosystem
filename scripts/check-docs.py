@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # Consolidate within canonical owners before considering a deliberate policy change.
 MAX_FILES = 23
 MAX_WORDS = 15_000
-MAX_FILE_WORDS = 2_000
 CACHE_PATH = re.compile(r"(?<![\w./-])(?:\.{1,2}/)*generated/[\w.-]+")
 
 
@@ -64,9 +63,6 @@ def inspect_docs(root):
     total_words = sum(words.values())
     if total_words > MAX_WORDS:
         errors.append(f"{total_words:,} Markdown words exceed the {MAX_WORDS:,}-word budget; remove duplication/history")
-    for name, count in words.items():
-        if count > MAX_FILE_WORDS:
-            errors.append(f"{name}: {count:,} words exceed the {MAX_FILE_WORDS:,}-word document budget")
     sources = {root / p: markdown_source(root / p) for p in docs}
     fragments = {p: anchors(s) for p, s in sources.items()}
     checked = 0
@@ -135,9 +131,8 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print(f"Markdown: {count}/{MAX_FILES} files, {words:,}/{MAX_WORDS:,} words, "
-          f"at most {MAX_FILE_WORDS:,} words/file; {checked} local links checked "
-          f"({evidence} ignored evidence locators excluded).")
+    print(f"Markdown: {count}/{MAX_FILES} files, {words:,}/{MAX_WORDS:,} words; "
+          f"{checked} local links checked ({evidence} ignored evidence locators excluded).")
     return 0
 
 

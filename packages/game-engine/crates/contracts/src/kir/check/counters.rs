@@ -175,6 +175,17 @@ impl VerbDesc for Counters {
                 match (designation, on) {
                     // CR 723.3a checks for a prepare spell at resolution.
                     (ObjectDesignation::Prepared, _) => {}
+                    // CR 702.170c, 702.185a: the cards an earlier step exiled.
+                    (
+                        ObjectDesignation::Exiled {
+                            designation:
+                                crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
+                        },
+                        SetExpr::Past {
+                            reached: Some(ZoneExpr::Exile),
+                            ..
+                        },
+                    ) => {}
                     (
                         ObjectDesignation::RingBearer,
                         SetExpr::Pool {
@@ -305,7 +316,9 @@ impl VerbDesc for Counters {
                 _ => false,
             } && match counter {
                 CounterSelection::Named(kind) => kind.admitted(),
-                CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
+                CounterSelection::Chosen { var } => {
+                    walk.value_choice.is_some_and(|(v, _)| v == *var)
+                }
             } =>
             {
                 Ok(Tiers::EXECUTES)

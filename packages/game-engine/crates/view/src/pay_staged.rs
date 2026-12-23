@@ -7,7 +7,9 @@ use crate::pay_split::{
     For, Lot, OwnCosts, Reach, Split, free_pool, fund, give_part, pay_own, split, take_part,
 };
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
-use crate::{CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayer, TapPick};
+use crate::{
+    CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayKind, TapPayer, TapPick,
+};
 use mtg_contracts::mana_spend::Kept;
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
 use schemars::JsonSchema;
@@ -79,7 +81,8 @@ pub enum ManaFrom {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaidMana {
-    /// Absent for a tapped permanent.
+    /// Absent for a tapped permanent, and for mana whose color the seat is
+    /// asked for as it is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
     pub amount: Quantity,
@@ -183,12 +186,21 @@ pub struct StagedPayment {
     pub uses: Vec<ManaUses>,
 }
 
+/// The mana that an activation surely makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SureMana {
+    pub symbols: Vec<Color>,
+    /// CR 107.4b, 605.4a: how much more it makes in colors that the seat is
+    /// asked for. It pays generic mana only, and none where that isn't sure.
+    pub asked: usize,
+}
+
 /// What core tells of the offered activations.
 #[derive(Clone, Debug, Default)]
 pub struct MadeMana {
     /// What an activation surely makes where that isn't just its listed
     /// output, by the source's candidate, the option and the output.
-    pub counted: BTreeMap<(u32, u32, u32), Vec<Color>>,
+    pub counted: BTreeMap<(u32, u32, u32), SureMana>,
     /// The candidates of sources whose choice of output nothing visible
     /// reads, but for the symbols that its colors pay.
     pub alike: BTreeSet<u32>,
@@ -267,6 +279,8 @@ struct Production<'a> {
     mana: &'a [Color],
     /// The mana it surely makes while every other permanent stays.
     made: &'a [Color],
+    /// As [`SureMana::asked`].
+    asked: usize,
     /// The option's own mana cost with the step's hybrid announcement.
     cost: Option<ManaCost>,
 }
@@ -280,12 +294,7 @@ impl Production<'_> {
     /// Whether it may give up a permanent other than its source, and with it
     /// a multiplier or tap trigger.
     fn gives_up_another(&self) -> bool {
-        (self.option.effects.iter()).any(|e| {
-            matches!(
-                e,
-                ManaEffect::Sacrifice { source: false } | ManaEffect::Other
-            )
-        })
+        (self.option.effects).contains(&ManaEffect::Sacrifice { source: false })
     }
 
     /// This payment may spend its mana (CR 106.6).
@@ -469,6 +478,7 @@ impl<'a> Staging<'a> {
                     sources,
                     tap_payers,
                     tapped,
+                    waterbend,
                     ..
                 },
             ..
@@ -476,6 +486,14 @@ impl<'a> Staging<'a> {
         else {
             return None;
         };
+        // CR 701.67b: no more taps than the waterbend cost has mana for.
+        let bent = |taps: &[TapPick]| {
+            let via = |tap: &&TapPick| tap.pay.is_some_and(|pay| pay.via == TapPayKind::Waterbend);
+            taps.iter().filter(via).count()
+        };
+        if bent(taps) > bent(tapped).saturating_add(waterbend.unwrap_or(0) as usize) {
+            return None;
+        }
         let offers = sources
             .iter()
             .filter_map(
@@ -522,6 +540,25 @@ impl<'a> Staging<'a> {
 
     pub fn steps(&self) -> &'a [PlannedMana] {
         self.staged
+    }
+
+    /// How many staged steps may spend something the view doesn't name.
+    pub fn others(&self) -> usize {
+        let made = self.staged.iter().filter_map(|step| self.production(step));
+        made.filter(|made| made.option.effects.contains(&ManaEffect::Other))
+            .count()
+    }
+
+    /// CR 107.14: the energy that the staged steps spend.
+    pub fn energy(&self) -> Quantity {
+        let mut spent = Quantity::zero();
+        let made = self.staged.iter().filter_map(|step| self.production(step));
+        for effect in made.flat_map(|made| &made.option.effects) {
+            if let ManaEffect::Energy { amount } = effect {
+                spent.add(amount);
+            }
+        }
+        spent
     }
 
     pub fn by_hand(&self) -> bool {
@@ -635,7 +672,7 @@ impl<'a> Staging<'a> {
                 let mut units = if production.option.restricted {
                     production.mana.to_vec()
                 } else {
-                    self.units(plan, at, &production).to_vec()
+                    self.units(plan, at, &production).0.to_vec()
                 };
                 match part {
                     CostPart::Color(_) => {
@@ -669,10 +706,16 @@ impl<'a> Staging<'a> {
         Some(picks)
     }
 
-    /// The mana `plan[at]` surely makes: its listed output alone once the
-    /// plan may have given up a permanent that adds to it, or when the kind
-    /// of the extra mana isn't known.
-    fn units(&self, plan: &[PlannedMana], at: usize, production: &Production<'a>) -> &'a [Color] {
+    /// The mana `plan[at]` surely makes, and how much more in colors the seat
+    /// is asked for: its listed output alone once the plan may have given up
+    /// a permanent that adds to it, or when the kind of the extra mana isn't
+    /// known.
+    fn units(
+        &self,
+        plan: &[PlannedMana],
+        at: usize,
+        production: &Production<'a>,
+    ) -> (&'a [Color], usize) {
         // A source that may wait for its own cost can make its mana last.
         let before = if production.cost.is_some() {
             plan.len()
@@ -681,9 +724,9 @@ impl<'a> Staging<'a> {
         };
         let gives_up = |step| (self.production(step)).is_some_and(|made| made.gives_up_another());
         if plan[..before].iter().any(gives_up) {
-            production.mana
+            (production.mana, 0)
         } else {
-            production.made
+            (production.made, production.asked)
         }
     }
 
@@ -697,7 +740,8 @@ impl<'a> Staging<'a> {
         let production = self.production(&plan[at])?;
         let option = production.option;
         let mut lots: Vec<Lot> = vec![];
-        for color in self.units(plan, at, &production) {
+        let (symbols, asked) = self.units(plan, at, &production);
+        for color in symbols {
             if let Some(lot) = lots.iter_mut().find(|lot| lot.color == *color) {
                 lot.amount.add(&1.into());
                 continue;
@@ -710,6 +754,7 @@ impl<'a> Staging<'a> {
                     .then(|| option.buckets.get(color).cloned().unwrap_or_default()),
                 spendable: !option.restricted || option.eligible,
                 color: *color,
+                asked: false,
                 amount: 1.into(),
                 pick: None,
             });
@@ -737,6 +782,20 @@ impl<'a> Staging<'a> {
                 Some(lot) => lot.amount.add(amount),
                 None => lots.push(picked),
             }
+        }
+        // No pick takes mana before its color is known.
+        if asked > 0 {
+            lots.push(Lot {
+                reserve: false,
+                source: Some(plan[at].source.clone()),
+                bucket: None,
+                key: None,
+                spendable: true,
+                color: Color::C,
+                asked: true,
+                amount: (asked as i64).into(),
+                pick: None,
+            });
         }
         Some((production, lots))
     }
@@ -968,7 +1027,7 @@ impl<'a> Staging<'a> {
                     _ => continue,
                 };
                 for part in parts {
-                    told.put(Some(share.lot), Some(lot.color), lot.from(), part, amount);
+                    told.put(Some(share.lot), lot.known_color(), lot.from(), part, amount);
                 }
             }
         }
@@ -1048,14 +1107,18 @@ impl<'a> Staging<'a> {
 
     /// What is left to plan around the picks, by each way the staged sources'
     /// own costs may be paid. None when a staged step takes a permanent that
-    /// the seat has yet to choose.
+    /// the seat has yet to choose, or steps may spend one resource twice.
     pub fn around(&self) -> Option<Vec<Around>> {
         let chooses = |step: &PlannedMana| {
             self.production(step).is_none_or(|made| {
-                made.gives_up_another() || made.option.effects.contains(&ManaEffect::TapOther)
+                made.gives_up_another()
+                    || made.option.effects.contains(&ManaEffect::TapOther)
+                    || made.mana.is_empty()
+                        && (made.option.effects.iter())
+                            .any(|e| matches!(e, ManaEffect::Energy { .. } | ManaEffect::Other))
             })
         };
-        if self.staged.iter().any(chooses) {
+        if self.staged.iter().any(chooses) || self.others() > 1 {
             return None;
         }
         (self.auto_reaches().iter())
@@ -1081,8 +1144,11 @@ impl<'a> Staging<'a> {
                         cost: unpicked(top, &run.lots),
                         made: (top.lots.iter())
                             .filter(|lot| lot.pick.is_none() && lot.spendable)
-                            .map(|lot| (lot.color, lot.amount.clone()))
-                            .collect(),
+                            .fold(BTreeMap::new(), |mut made, lot| {
+                                let sum: &mut Quantity = made.entry(lot.color).or_default();
+                                sum.add(&lot.amount);
+                                made
+                            }),
                         restricted: top.lots.iter().any(|lot| lot.key.is_some()),
                     })
                     .collect();
@@ -1187,17 +1253,18 @@ impl<'a> Staging<'a> {
         })
     }
 
-    /// What the activation surely makes, else its listed `mana`.
+    /// What the activation surely makes, else its listed `mana`; and as
+    /// [`SureMana::asked`].
     fn made(
         &self,
         offer: &ManaSource,
         option: u32,
         output: Option<u32>,
         mana: &'a [Color],
-    ) -> &'a [Color] {
+    ) -> (&'a [Color], usize) {
         output
             .and_then(|output| self.made.counted.get(&(offer.candidate, option, output)))
-            .map_or(mana, Vec::as_slice)
+            .map_or((mana, 0), |made| (&made.symbols, made.asked))
     }
 
     fn production(&self, step: &PlannedMana) -> Option<Production<'a>> {
@@ -1210,10 +1277,12 @@ impl<'a> Staging<'a> {
             Some(output) => option.outputs.get(output as usize)?.as_slice(),
             None => &[],
         };
+        let (made, asked) = self.made(offer, step.option, step.output, mana);
         Some(Production {
             option,
             mana,
-            made: self.made(offer, step.option, step.output, mana),
+            made,
+            asked,
             cost: announced(option, &step.hybrid)?,
         })
     }
@@ -1302,6 +1371,7 @@ impl<'a> Staging<'a> {
                     let unlisted = ability.outputs.is_empty().then_some((None, &[][..]));
                     let announced = mana_announcements(ability.cost.as_ref(), &ability.hybrid);
                     for (output, mana) in outputs.chain(unlisted) {
+                        let (made, asked) = self.made(offer, option, output, mana);
                         choices.extend(announced.iter().cloned().map(|(cost, hybrid)| {
                             let step = PlannedMana {
                                 source: (*object).clone(),
@@ -1313,7 +1383,8 @@ impl<'a> Staging<'a> {
                             let production = Production {
                                 option: ability,
                                 mana,
-                                made: self.made(offer, option, output, mana),
+                                made,
+                                asked,
                                 cost,
                             };
                             (step, production)
@@ -1536,7 +1607,7 @@ fn merge(rows: &mut Vec<PaidMana>, color: Option<Color>, from: ManaFrom, amount:
 }
 
 fn add_row(rows: &mut Vec<PaidMana>, lot: &Lot, amount: Quantity) {
-    merge(rows, Some(lot.color), lot.from(), amount);
+    merge(rows, lot.known_color(), lot.from(), amount);
 }
 
 /// The own cost of `waiting` less the reserve picked for it.

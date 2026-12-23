@@ -13,11 +13,11 @@ mod nouns;
 mod offers;
 use declaration::declaration_labels;
 pub use declaration::refusal_reason;
-pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_word, arranged_card, cast_route, cost_name, mode, offered_terms,
+    activation, anchor_source, anchor_word, arranged_card, cast_route, mode, offered_terms,
     payment_order,
 };
+pub(in crate::engine) use offers::{answer_words, cost_name, option_offer, plain_mana};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -89,12 +89,12 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
             controller,
             counters,
             attacking,
-            face_down,
+            face,
             ..
         } => {
             counters.is_empty()
                 && attacking.is_none()
-                && face_down.is_none()
+                && face.is_front()
                 && chooser.is_none_or(|p| p == controller)
         }
         BattlefieldWithEffects { .. } | OwnerLibraryNth { .. } => false,
@@ -617,15 +617,29 @@ pub(super) fn describe(
             // CR 704.5j: the card's name takes the heading's place.
             ("Legend rule", "Legend rule: choose one to keep".into())
         }
+        StayTapped => {
+            verb = Some("Keep tapped");
+            commit = verb;
+            empty = Some(if n > 1 { "Untap all" } else { "Untap" });
+            let prompt = match ctx.candidates.as_slice() {
+                [one] => format!("Keep {} tapped?", one.text),
+                _ => "Which of these stay tapped?".into(),
+            };
+            ("Untap step", prompt)
+        }
         UntapStep { .. } => {
             verb = Some("Untap");
             commit = verb;
-            if let Frame::UntapStep { choice } = frame
-                && choice.limits.len() > 1
-            {
+            let limits = match frame {
+                Frame::UntapStep { choice } => match &choice.question {
+                    UntapQuestion::Limits(limited) => limited.limits.as_slice(),
+                    UntapQuestion::Stay { .. } => &[],
+                },
+                _ => &[],
+            };
+            if limits.len() > 1 {
                 ctx.detail = Some(
-                    choice
-                        .limits
+                    limits
                         .iter()
                         .map(|limit| {
                             let names = limit
@@ -643,11 +657,10 @@ pub(super) fn describe(
                         .join(" · "),
                 );
             }
-            let prompt = match frame {
-                Frame::UntapStep { choice } if choice.limits.len() == 1 => {
-                    counted("Untap", n, "permanent")
-                }
-                _ => "Choose the next untap".into(),
+            let prompt = if limits.len() == 1 {
+                counted("Untap", n, "permanent")
+            } else {
+                "Choose the next untap".into()
             };
             ("Untap step", prompt)
         }
@@ -763,24 +776,29 @@ pub(super) fn describe(
             empty = Some("Find nothing");
             let mut full = None;
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
-                let detail = (n != 1
-                    && !search
-                        .filter
-                        .0
-                        .iter()
-                        .any(|a| matches!(a, Atom::Type { .. })))
-                .then(|| offers::reveal_types(&search.filter))
-                .flatten();
-                let filter = &search.filter;
-                let compound =
-                    n > 0 && !filter.0.is_empty() && offers::reveal_types(filter).is_none();
+                // CR 107.3a, 701.23a: the limit the search itself uses.
+                let measured = (txn.active_kernel_task())
+                    .and_then(|task| txn.measured_filter(task, &search.filter).ok());
+                let filter = match &measured {
+                    Some(mtg_contracts::kir::Resolved::Present(filter)) => filter,
+                    _ => &search.filter,
+                };
+                let types = offers::reveal_types(filter);
+                let compound = n > 0 && !filter.0.is_empty() && types.is_none();
+                let typed = filter.0.iter().any(|a| matches!(a, Atom::Type { .. }));
                 full = compound
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
                     .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
+                // A condition without words leaves the printed instruction.
+                let printed = (ctx.instruction.as_ref())
+                    .filter(|_| compound && full.is_none())
+                    .map(|instruction| instruction.text.clone());
                 let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
-                let detail = detail.or(long.map(|(_, label)| label));
-                ctx.detail = both(detail, caption.map(Into::into));
+                let detail = types
+                    .filter(|_| n != 1 && !typed)
+                    .or(long.map(|(_, label)| label));
+                ctx.detail = printed.or_else(|| both(detail, caption.map(Into::into)));
                 offers::noun(filter, "card", n == 1)
             } else {
                 "card".into()
@@ -881,12 +899,16 @@ pub(super) fn describe(
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice | SacrificeCost => {
-            let invocation = if matches!(frame, Frame::SacrificeCost { .. }) {
-                txn.top().ok().and_then(|e| txn.invocation_sacrifice(e))
-            } else {
-                None
+            let asked = match frame {
+                Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
+                    txn.asked_term().ok()
+                }
+                _ => None,
             };
             let cost = match (frame, node) {
+                (Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. }, _) => {
+                    asked.as_ref().and_then(CostTerm::chosen_object)
+                }
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
                 (Frame::ReplacementOrder { .. }, _) => offers::entry_gift(frame),
                 (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
@@ -894,9 +916,7 @@ pub(super) fn describe(
                 }
                 _ => None,
             };
-            let (filter, another) = if let Some((filter, _, excluded)) = &invocation {
-                (Some(filter), excluded.is_some())
-            } else if let Some(cost) = cost {
+            let (filter, another) = if let Some(cost) = cost {
                 (Some(&cost.filter), cost.another)
             } else if let Some(Node::Do(Verb::Sacrifice {
                 what: SetExpr::Matching { filter, .. },
@@ -909,7 +929,11 @@ pub(super) fn describe(
             };
             commit = Some("Sacrifice");
             name = offers::entering(txn, viewer, frame).or(name);
-            ("Sacrifice", offers::sacrifice(n, filter, another))
+            let asked = match cost {
+                Some(cost) if cost.picked_count() => offers::object_cost_words(cost, None),
+                _ => offers::sacrifice(n, filter, another),
+            };
+            ("Sacrifice", asked)
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
             commit = Some("Set targets");
@@ -1053,6 +1077,7 @@ pub(super) fn describe(
             let prompt = match kind {
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
+                ChooseValueKind::BasicLandType => "Choose a basic land type",
                 ChooseValueKind::CardType => "Choose a card type",
                 ChooseValueKind::Colors if n > 1 => {
                     commit = Some("Set colours");
@@ -1104,8 +1129,7 @@ pub(super) fn describe(
             let alternate = txn
                 .top()
                 .ok()
-                .and_then(|e| txn.offered_alternative_cost(e).ok()?)
-                .is_some();
+                .is_some_and(|entry| txn.offers_alternative(entry) == Ok(true));
             commit = Some("Set costs");
             empty = Some(if alternate {
                 "Cast normally"
@@ -1267,6 +1291,10 @@ pub(super) fn describe(
     if let Some(limit) = offers::outer_payment_limit(txn, frame, &d.shape) {
         ctx.detail = Some(limit);
     }
+    let prompt = match frame {
+        Frame::AdditionalCosts { .. } => offers::with_less(txn, prompt),
+        _ => prompt,
+    };
     ctx.name = name.unwrap_or_else(|| heading.into());
     ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt
@@ -1280,6 +1308,7 @@ pub(super) fn describe(
             CounterRemovalCost { .. } => "How many counters to remove?",
             CombatDamage { .. } => "Assign combat damage",
             UntapStep { .. } => "Choose the next untap",
+            StayTapped => "Keep it tapped?",
             ChosenObjectCost { .. } => "Choose what pays the cost",
             OptionalEffect => "Use this effect?",
             _ => "Choose cards",

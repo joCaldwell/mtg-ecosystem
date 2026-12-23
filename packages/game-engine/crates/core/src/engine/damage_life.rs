@@ -230,6 +230,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         copy: txn.effective_copy(o).cloned(),
         copy_ends: o.copy_ends.clone(),
         merged: o.merged.clone(),
+        bestowed: o.bestowed,
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,
@@ -471,7 +472,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
         lock.set_life(txn.locked_activation_life(entry)?);
         let total = costs::locked_activation_total(
-            activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
+            activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
             Some(&lock),
         )?;
         let top = txn
@@ -479,29 +480,16 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             .stack
             .last_mut()
             .ok_or("missing activation")?;
-        top.total_cost = total;
-        top.cost_lock = Some(lock);
+        top.payment.total = total;
+        top.payment.lock = Some(lock);
     }
     let entry = txn.top()?;
-    let terms = txn
-        .stack_cost_terms(entry)
-        .ok_or("missing activation terms")?;
     // CR 601.2g: only a locked cost requiring mana opens a mana window.
-    if entry.total_cost != zero_mana_cost() {
+    if entry.payment.total != zero_mana_cost() {
         txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
     } else {
         cast.spending = Some(BTreeMap::new());
-        if let Some(chosen) = terms.chosen() {
-            txn.rules_mut().frame = if chosen.action == ChosenCostAction::Sacrifice {
-                Frame::SacrificeCost { cast }
-            } else {
-                RulesTxn::chosen_cost_frame(cast)
-            };
-        } else if terms
-            .0
-            .iter()
-            .any(|term| term.chosen_counter_subject().is_some())
-        {
+        if chosen_cost::asks_objects(txn, entry)? {
             txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         } else {
             txn.rules_mut().frame = Frame::Payment { cast, order: None };

@@ -3,11 +3,11 @@ import type { ReactElement, ReactNode } from 'react';
 /** The way out of the game. `end`, `rulesOff` and `playtest` are its bar's
  * further choices: end the game, end it and return to its playtest, do that
  * with this board (`ask` gets the round being played, `notNow` says why it
- * can't be done), and the return once it is over. */
+ * can't be done, `kept` reads what a game stopped at a limit kept), and the return once it is over. */
 export interface GameWayBack {
   readonly label: string; readonly href?: string | undefined; readonly go: () => void;
   readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined;
-  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: () => number | null) => void } | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<{ readonly turn: string; readonly phase: string } | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
 }
 export interface GameSessionProps {
@@ -31,8 +31,7 @@ export interface GameSessionProps {
   readonly tokenPrintings?: string;
   /** The product account, keying browser-local preferences such as phase stops. */
   readonly account?: string;
-  /** The way out of the game: a link at the start of the table's bar, and
-   * `go` for its ⋯ menu. */
+  /** The way out of the game at the start of the table bar. */
   readonly back?: GameWayBack | undefined;
 }
 /** Real session through the host-selected authenticated game endpoint. Requires

@@ -1,7 +1,6 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::BeginningStep;
 use std::borrow::Cow;
 
 mod amounts;
@@ -10,6 +9,7 @@ mod continuous;
 mod damage;
 mod entry;
 mod grants;
+mod play;
 mod replacement;
 mod scopes;
 mod spells;
@@ -23,6 +23,7 @@ pub use combat::{
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
+pub(super) use continuous::{member_read, modifier_member};
 use damage::damage_event_valid;
 pub use damage::{
     DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
@@ -33,13 +34,16 @@ pub use entry::{
     AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
 };
 use entry::{choice_predicate_linked, validate_entry};
-use grants::{borrowed_abilities_supported, graveyard_grant};
+pub(super) use grants::borrowed_abilities_supported;
+use grants::graveyard_grant;
 pub use grants::{
     borrowed_activated_supported, borrowed_mana_supported, emblem_static_supported,
     emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
     granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
 pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
+pub use play::PermissionRider;
+use play::play_permission_admitted;
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
@@ -49,9 +53,9 @@ use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_vali
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,
-    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellRule, SpellRuleGift,
-    TapKeyword, activation_cost_change_supported, cast_spell_filter_admitted,
-    cast_trigger_admitted, program_grants_ability,
+    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellOptionGift,
+    SpellRule, SpellRuleGift, TapKeyword, activation_cost_change_supported,
+    cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
 };
 pub(crate) use spells::{cost_amount, counts_all_counter_kinds};
 
@@ -118,6 +122,9 @@ pub enum StaticEffect {
     EntersDesignated {
         designation: ObjectDesignation,
     },
+    /// CR 614.1c, 732.1: as the source enters, it becomes day if the game
+    /// has no designation.
+    DayOnEntry {},
     PayLifeOrEnterTapped {
         amount: Quantity,
     },
@@ -148,12 +155,7 @@ pub enum StaticEffect {
     EntersWithAnnouncedXCounters {
         kind: CounterKind,
     },
-    Continuous {
-        affects: Scope,
-        changes: Vec<Change>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        condition: Option<Cond>,
-    },
+    Continuous(Lasting<Open>),
     Rule {
         rule: StaticRule,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,9 +259,11 @@ pub enum StaticRule {
         action: PlayAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         use_limit: Option<TurnUseLimit>,
-        /// CR 118.9, 601.2f-h: what a graveyard cast under it pays.
+        /// CR 118.9, 601.2f-h: what a cast under it pays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<PermissionCost>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        riders: Vec<PermissionRider>,
     },
     CastAsThoughFlash {
         affects: Scope,
@@ -308,13 +312,36 @@ pub enum StaticRule {
     UntapStep {
         step: UntapStepRule,
     },
-    /// CR 614.10, 500.11: each of these players' turns proceeds past `step`
-    /// as though it didn't exist. Read only as a turn would proceed into the
-    /// step, so a step that has begun is never skipped.
-    SkipStep {
-        player: PlayerExpr,
-        step: BeginningStep,
+    /// CR 701.27a, 101.2: the affected permanents can't turn their other
+    /// printed face up; an effect that would do it skips them.
+    CantTurnOver {
+        affects: Scope,
     },
+    /// CR 614.10, 500.11: the game goes past `what` of each of these players
+    /// as though it didn't exist. Read only as it would begin, so nothing
+    /// that has begun is skipped.
+    Skip {
+        player: PlayerExpr,
+        what: TurnPart,
+    },
+}
+
+/// What a player can skip (CR 614.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnPart {
+    /// CR 500.7: a turn an effect added.
+    ExtraTurn,
+    /// Any turn, an added one too.
+    Turn,
+    /// CR 506.
+    Combat,
+    /// CR 502.
+    Untap,
+    /// CR 503.
+    Upkeep,
+    /// CR 504.
+    Draw,
 }
 
 /// The member variable of [`PlayerExpr::each_other_than`].
@@ -473,6 +500,17 @@ impl Scope {
 }
 
 impl StaticRule {
+    /// CR 611.3: "once each turn", counted by the rule's own place.
+    pub fn per_turn_uses(&self) -> bool {
+        match self {
+            Self::PlayPermission { use_limit, .. } => use_limit.is_some(),
+            Self::SpellAbility(grant) => {
+                matches!(&grant.gives, SpellRuleGift::Option(gift) if gift.limit.is_some())
+            }
+            _ => false,
+        }
+    }
+
     /// Every scope the rule names. A rule binds no member (CR 611.3a reads
     /// a member only while a continuous effect's changes apply), so the
     /// checker rejects one here; this match is exhaustive so a new scope
@@ -484,12 +522,13 @@ impl StaticRule {
             | Self::PlayPermission { affects, .. }
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Designate { affects, .. }
+            | Self::CantTurnOver { affects }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
             Self::UntapStep {
-                step: UntapStepRule::Limit { .. },
+                step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
             } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
@@ -507,7 +546,7 @@ impl StaticRule {
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
-            | Self::SkipStep { .. }
+            | Self::Skip { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
@@ -524,11 +563,13 @@ impl StaticEffect {
     }
 
     pub fn continuous(affects: Scope, changes: Vec<Change>) -> Self {
-        Self::Continuous {
-            affects,
+        Self::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition: None,
+            },
             changes,
-            condition: None,
-        }
+        })
     }
 
     /// CR 614.1c–d, 614.12: only replaces the source's own entry. A scope
@@ -538,6 +579,7 @@ impl StaticEffect {
             Self::ChooseOnEntry { .. }
             | Self::EnterAsCopy { .. }
             | Self::EntersDesignated { .. }
+            | Self::DayOnEntry {}
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
             | Self::GiveToEnter { .. }
@@ -558,7 +600,7 @@ impl StaticEffect {
                     }
                 }
             ),
-            Self::Continuous { .. } | Self::DefinePowerToughness { .. } => false,
+            Self::Continuous(_) | Self::DefinePowerToughness { .. } => false,
         }
     }
 
@@ -576,6 +618,7 @@ impl StaticEffect {
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersDesignated { .. } => Capability::PreparationV1,
+            Self::DayOnEntry {} => Capability::DayNightV1,
             Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
                 Capability::EntryCountersV1
             }
@@ -594,6 +637,14 @@ impl StaticEffect {
                     },
                 ..
             } => Capability::GraveyardPlayPermissionV1,
+            Self::Rule {
+                rule:
+                    StaticRule::PlayPermission {
+                        zone: PlayZone::Exile,
+                        ..
+                    },
+                ..
+            } => Capability::ExilePlayPermissionV1,
             Self::Rule {
                 rule:
                     StaticRule::LookPermission { .. }
@@ -621,7 +672,7 @@ impl StaticEffect {
             } if kind == CardKind::Creature && *rules == [CombatRule::cant(CombatAct::Block)] => {
                 Capability::SacrificeV1
             }
-            Self::Continuous { changes, .. }
+            Self::Continuous(Lasting { changes, .. })
                 if changes.iter().any(|c| {
                     matches!(
                         c,
@@ -634,23 +685,26 @@ impl StaticEffect {
             {
                 Capability::GrantedActivatedAbilitiesV1
             }
-            Self::Continuous { changes, .. }
+            Self::Continuous(Lasting { changes, .. })
                 if changes
                     .iter()
                     .any(|c| matches!(c, Change::GrantAbility { .. })) =>
             {
                 Capability::GrantedManaAbilitiesV1
             }
-            Self::Continuous {
-                affects:
-                    Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: ZoneExpr::Battlefield,
+            Self::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope:
+                            Scope::Matching {
+                                filter,
+                                member: None,
+                                zone: ZoneExpr::Battlefield,
+                            },
+                        condition: None,
                     },
                 changes,
-                condition: None,
-            } if matches!(kind, CardKind::Creature | CardKind::Enchantment)
+            }) if matches!(kind, CardKind::Creature | CardKind::Enchantment)
                 && *filter == controlled_creatures() =>
             {
                 if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
@@ -673,7 +727,7 @@ impl StaticEffect {
                     Capability::ContinuousStaticsV1
                 }
             }
-            Self::Continuous { .. } => Capability::ContinuousStaticsV1,
+            Self::Continuous(_) => Capability::ContinuousStaticsV1,
             Self::Rule {
                 rule: StaticRule::Replacement { replacement },
                 ..
@@ -745,6 +799,7 @@ impl crate::StaticAbility {
             | StaticEffect::EnterAsCopy { .. }
             | StaticEffect::EntersTapped { .. }
             | StaticEffect::EntersDesignated { .. }
+            | StaticEffect::DayOnEntry {}
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }
@@ -752,11 +807,14 @@ impl crate::StaticAbility {
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }
-            StaticEffect::Continuous {
-                affects,
+            StaticEffect::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope: affects,
+                        condition,
+                    },
                 changes,
-                condition,
-            } => validate_continuous(
+            }) => validate_continuous(
                 self.functioning_zone,
                 affects,
                 changes,
@@ -822,6 +880,7 @@ fn validate_rule(
         StaticRule::CostContribution { .. }
         | StaticRule::Combat { .. }
         | StaticRule::Designate { .. }
+        | StaticRule::CantTurnOver { .. }
         | StaticRule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }
@@ -843,7 +902,7 @@ fn validate_rule(
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::AdditionalLandPlays { .. }
-        | StaticRule::SkipStep { .. }
+        | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }
         | StaticRule::RevealAsDrawn
         | StaticRule::LinkedExileLook

@@ -540,6 +540,7 @@ pub(super) fn token_creations(
         parts,
         tapped,
         attacking,
+        counters,
     } = operands
     else {
         return Err("expected token creation operands".into());
@@ -555,6 +556,18 @@ pub(super) fn token_creations(
             return Ok(false);
         };
         let attack = txn.evaluated_entry_attack(reader, attacking)?;
+        let mut given = Vec::new();
+        for entry in counters {
+            // CR 107.1b, 107.2: a number below zero, or none, is zero.
+            if let Resolved::Present(amount) = txn.evaluated_amount(reader, &entry.amount)?
+                && amount > Quantity::zero()
+            {
+                given.push(CounterAmount {
+                    counter: entry.counter.clone(),
+                    amount,
+                });
+            }
+        }
         let mut recipes = Vec::new();
         for part in parts {
             let Resolved::Present(count) = txn.evaluated_amount(reader, &part.count)? else {
@@ -581,6 +594,7 @@ pub(super) fn token_creations(
                     spec: spec.clone(),
                     tapped,
                     attacking: attack,
+                    counters: given.clone(),
                 });
             }
         }

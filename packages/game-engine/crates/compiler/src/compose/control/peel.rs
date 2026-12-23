@@ -1,3 +1,4 @@
+use super::super::branched::Branch;
 use super::*;
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
@@ -100,12 +101,21 @@ pub(in super::super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Fa
     peel_at(effects, "")
 }
 
+/// [`peel`] for one of a spell's two programs: what its cost decides is
+/// printed text to keep whole or to leave out, not a condition.
+pub(in super::super) fn peel_branch(
+    effects: &[ast::Sentence],
+    branch: Option<Branch>,
+) -> Result<Peeled<'_>, Failure> {
+    peel_capped(effects, "", None, branch)
+}
+
 /// [`peel`] for a triggered ability's own sentences, whose X the block may
 /// cap (`capped_payment`).
 pub(in super::super) fn peel_triggered(
     block: &ast::AbilityTriggered,
 ) -> Result<Peeled<'_>, Failure> {
-    peel_capped(&block.effects, "", capped_payment(block))
+    peel_capped(&block.effects, "", capped_payment(block), None)
 }
 
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
@@ -114,13 +124,14 @@ pub(in super::super) fn peel_at<'e>(
     effects: &'e [ast::Sentence],
     root: &str,
 ) -> Result<Peeled<'e>, Failure> {
-    peel_capped(effects, root, None)
+    peel_capped(effects, root, None, None)
 }
 
 fn peel_capped<'e>(
     effects: &'e [ast::Sentence],
     root: &str,
     cap: Option<(usize, &'e ast::Amount)>,
+    branch: Option<Branch>,
 ) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
     if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
@@ -210,6 +221,32 @@ fn peel_capped<'e>(
             None if after_conditional.is_some() => return reject("afterConditional"),
             None => None,
         };
+        let decided = branch
+            .zip(condition.as_deref())
+            .and_then(|(branch, condition)| branch.decides(condition))
+            .map(|holds| holds != (*condition_kind == Some(ast::SentenceConditionKind::Unless)));
+        let (condition, condition_kind, condition_position, sentence_steps, otherwise, list) =
+            match (decided, otherwise) {
+                (None, _) => (
+                    condition,
+                    condition_kind,
+                    condition_position,
+                    sentence_steps,
+                    otherwise,
+                    "steps",
+                ),
+                (Some(_), _) if payment.is_some() || voted => {
+                    return reject("cost_program_shape");
+                }
+                (Some(true), _) => (&None, &None, &None, sentence_steps, &None, "steps"),
+                (Some(false), Some(other))
+                    if other.on != ast::SentenceOtherwiseOn::ConditionTrue =>
+                {
+                    (&None, &None, &None, &other.steps, &None, "otherwise/steps")
+                }
+                (Some(false), Some(_)) => return reject("otherwise:condition-true"),
+                (Some(false), None) => continue,
+            };
         let mut steps = Vec::with_capacity(sentence_steps.len());
         let peeled_wraps = wraps.len();
         // CR 118.12: a later sentence reads whether this one's required
@@ -234,11 +271,12 @@ fn peel_capped<'e>(
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
-                &format!("{root}/effects/{index}/steps/{j}"),
+                &format!("{root}/effects/{index}/{list}/{j}"),
                 core_index,
                 &mut steps,
                 &mut wraps,
                 &prefixes,
+                branch,
             )?;
         }
         if let Some(other) = otherwise {
@@ -262,6 +300,7 @@ fn peel_capped<'e>(
                     &mut steps,
                     &mut wraps,
                     &prefixes,
+                    branch,
                 )?;
             }
             // CR 608.2c: keep both printed lists intact even if one step
@@ -297,6 +336,7 @@ fn peel_capped<'e>(
                 &mut steps,
                 &mut wraps,
                 &prefixes,
+                branch,
             )?;
             wraps[may].end = steps.len();
         }
@@ -742,6 +782,7 @@ fn peel_step<'e>(
     steps: &mut Vec<(ast::Effect, &'e ast::Effect)>,
     wraps: &mut Vec<Wrap<'e>>,
     prefixes: &[String],
+    branch: Option<Branch>,
 ) -> Result<(), Failure> {
     let start = steps.len();
     match step {
@@ -776,6 +817,7 @@ fn peel_step<'e>(
                     steps,
                     wraps,
                     prefixes,
+                    branch,
                 )?;
             }
         }
@@ -819,9 +861,30 @@ fn peel_step<'e>(
                     steps,
                     wraps,
                     prefixes,
+                    branch,
                 )?;
             }
             wraps[at].end = steps.len();
+        }
+        // CR 601.2c: this program has only the side its cost chose.
+        ast::Effect::SelfReplacement(replacement)
+            if by_cost(replacement)
+                && let Some(holds) =
+                    branch.and_then(|branch| branch.decides(&replacement.condition)) =>
+        {
+            let sides = sides(replacement)?;
+            if sides.choice {
+                return reject("cost_program_shape");
+            }
+            for child in if holds {
+                sides.alternatives
+            } else {
+                sides.original
+            } {
+                let path = crate::references::step_path(child)
+                    .ok_or_else(|| unsupported("compose.control", "cost_program_shape"))?;
+                peel_step(child, &path, sentence, steps, wraps, prefixes, branch)?;
+            }
         }
         // CR 614.15: select the event before applying either alternative.
         ast::Effect::SelfReplacement(replacement) => {

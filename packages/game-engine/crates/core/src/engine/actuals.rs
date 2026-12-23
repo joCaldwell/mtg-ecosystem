@@ -329,6 +329,8 @@ pub enum Facet {
         resolving_source: Option<Box<ObjectBefore>>,
         assigned: Quantity,
         replacements: Vec<EffectKey>,
+        /// CR 120.3b,d: dealt as poison or -1/-1 counters.
+        counters: bool,
     },
     /// CR 603.11, 607.2a: `object`'s own static ability `ability` applied
     /// to it: madness exiled it (CR 702.35a).
@@ -530,6 +532,7 @@ impl Origin {
             | C::CastReversal { stack_id, .. }
             | C::SpellCompletion { stack_id, .. } => (Root::Rule, Some(*stack_id)),
             C::Setup
+            | C::DayNight
             | C::Departure { .. }
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }
@@ -877,7 +880,7 @@ fn committed_counter_changes(
         | ProposedEvent::RemoveCounters { object, .. }
         | ProposedEvent::ChangeFace {
             object,
-            change: mtg_contracts::kir::FaceChange::RevealFront,
+            change: FaceChange::RevealFront,
         }
         | ProposedEvent::Untap { object } => {
             objects.insert(*object);
@@ -1222,6 +1225,7 @@ fn occurrence_actuals(
                     hits: actual,
                     results,
                     life_gains,
+                    placements,
                     ..
                 }),
             ..
@@ -1271,6 +1275,7 @@ fn occurrence_actuals(
                     resolving_source,
                     assigned: entry.original_amount.clone(),
                     replacements: entry.applied.clone(),
+                    counters: placements.iter().any(|p| p.hits.contains(&hit.id)),
                 }]);
             }
             for result in results {
@@ -1429,7 +1434,7 @@ fn counter_placement_route(
     change: &CounterChange,
 ) -> Result<CounterPlacementRoute, String> {
     use CounterPlacementRoute as Route;
-    use mtg_contracts::kir::{CounterKind, FaceChange};
+    use mtg_contracts::kir::CounterKind;
 
     if let Some(entry) = &change.with_entry
         && let CounterHolder::Object { object, controller } = change.holder
@@ -1764,7 +1769,16 @@ fn reduce_history<'a>(
         if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
             actual.facet(FacetKind::ZoneAction)
         {
-            push(*player, HistoryFact::Discarded { cycled: *cycled });
+            let card = match actual.facet(FacetKind::Moved) {
+                Some(Facet::Moved { change, .. })
+                    if matches!(change.destination, Zone::Graveyard { .. }) =>
+                {
+                    Some(change.successor)
+                }
+                _ => None,
+            };
+            let cycled = *cycled;
+            push(*player, HistoryFact::Discarded { cycled, card });
         }
         if let Some(Facet::Draw {
             player,

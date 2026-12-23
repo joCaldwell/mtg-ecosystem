@@ -24,15 +24,21 @@ impl PendingEntry {
             _ => None,
         }
     }
+
+    /// CR 614.12: the entrant's card, read as the face it enters with.
+    fn entrant(&self) -> ObjectId {
+        ObjectId {
+            face: named_face(self.object, &self.cause),
+            ..self.object
+        }
+    }
 }
 
-fn entry_face(object: ObjectId, cause: &BatchCause) -> ObjectId {
+/// CR 712.9: the face a suspended entry's cause names.
+fn named_face(object: ObjectId, cause: &BatchCause) -> CardFace {
     match cause {
-        BatchCause::LandPlay { face, .. } => ObjectId {
-            face: *face,
-            ..object
-        },
-        _ => object,
+        BatchCause::LandPlay { face, .. } => *face,
+        _ => object.face,
     }
 }
 
@@ -65,10 +71,11 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) resolving_spell: Option<StackId>,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 708.3: apply face-down values before entry.
-    pub(super) face_down: Option<FaceDown>,
+    pub(super) face: faces::EnteringFace,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
+    /// CR 702.103b: it enters as a bestowed Aura.
+    pub(super) bestowed: bool,
 }
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
@@ -159,9 +166,9 @@ impl RulesTxn {
         token: Option<&tokens::TokenIdentity>,
         counter: &CounterKind,
         amount: &Quantity,
-        addition: Option<&Quantity>,
+        givers: &[&replacement::EntryGiver],
     ) -> Result<replacement::QuantityApplication, RuleError> {
-        entry_counters(self, previous, entrant, token, counter, amount, addition)
+        entry_counters(self, previous, entrant, token, counter, amount, givers)
     }
 
     #[inline]
@@ -359,12 +366,17 @@ fn new_zone_object(
         copy: None,
         copy_ends: None,
         merged: Vec::new(),
+        bestowed: modifiers.bestowed,
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
         battlefield_entry_turn: timestamp.map(|_| txn.state.rules.turn.number),
         battlefield_entry_timestamp: timestamp,
-        control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
+        control_upkeeps: timestamp.map(|_| {
+            txn.state.rules.players[controller.0 as usize]
+                .steps
+                .upkeeps()
+        }),
         keyword_timestamp: timestamp,
         keyword_rank: txn.apnap_rank(controller),
         exiled_face_down: None,
@@ -415,7 +427,6 @@ pub(super) fn entry_preview(
         .rules_mut()
         .objects
         .insert(entrant.id.card, entrant.clone());
-    preview.reject_simultaneous_timestamp_order()?;
     Ok(preview)
 }
 
@@ -617,9 +628,23 @@ fn apply_entry_replacements(
                 history_query::CompletedSpell::from_entry(txn, spell)?.costs,
             ));
         }
+        // CR 614.1c: what its permission says of the spell cast.
+        for rider in (spell.permission()).map_or(&[][..], |id| txn.permission_riders(id)) {
+            if let mtg_contracts::kir::PermissionRider::EntryCounters {
+                counter,
+                count,
+                spell: filter,
+            } = rider
+                && spell_gifts::SpellCast::of(txn, spell)?
+                    .is_some_and(|cast| cast.reaches(None, filter))
+            {
+                (counters.entry(counter.clone()).or_default())
+                    .add(&Quantity::from(i64::from(*count)));
+            }
+        }
         // CR 106.6a, 614.12: each rider of the mana spent to cast it is
         // read now with the entrant as Source, once per unit.
-        for row in &spell.mana_entry_counters {
+        for row in spell.cast.iter().flat_map(|cast| &cast.mana_entry_counters) {
             let mut count = match &row.amount {
                 Amount::History { query } => txn.read_history(
                     query,
@@ -648,7 +673,7 @@ fn apply_entry_replacements(
         token,
         &mut counters,
     )?;
-    if counters.is_empty() && rules.additions.is_empty() {
+    if counters.is_empty() && rules.givers.is_empty() {
         return Ok(vec![]);
     }
     let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
@@ -658,34 +683,29 @@ fn apply_entry_replacements(
         entrant,
         token,
         counters,
-        &rules.additions,
+        &rules.givers,
         timestamp,
     )
 }
 
-/// CR 122.1, 400.7: a move gives its successor one placement per kind.
+/// CR 122.1, 400.7: a move gives its successor one placement per kind, from
+/// its own amount and the `givers` of that kind.
 pub(super) fn place_entry_counters(
     txn: &RulesTxn,
     previous: ObjectId,
     entrant: &mut Object,
     token: Option<&tokens::TokenIdentity>,
     mut counters: BTreeMap<CounterKind, Quantity>,
-    additions: &BTreeMap<CounterKind, Quantity>,
+    givers: &[replacement::EntryGiver],
     timestamp: u64,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
-    for (kind, amount) in additions {
-        counters.entry(kind.clone()).or_default().add(amount);
+    for giver in givers {
+        counters.entry(giver.kind.clone()).or_default();
     }
     let mut applied = Vec::with_capacity(counters.len());
     for (kind, count) in counters {
-        let placed = txn.entry_counters(
-            previous,
-            entrant,
-            token,
-            &kind,
-            &count,
-            additions.get(&kind),
-        )?;
+        let givers: Vec<_> = givers.iter().filter(|giver| giver.kind == kind).collect();
+        let placed = txn.entry_counters(previous, entrant, token, &kind, &count, &givers)?;
         entrant.add_counters(&kind, &placed.amount, timestamp);
         applied.push(placed);
     }
@@ -802,7 +822,7 @@ fn own_entry_statics(
                     .resolving_spell
                     .map(|id| txn.entry(id))
                     .transpose()?
-                    .and_then(|spell| spell.x.clone())
+                    .and_then(|spell| spell.declaration.x.clone())
                     .unwrap_or_default();
                 (kind, count)
             }
@@ -840,7 +860,7 @@ fn entry_counters(
     token: Option<&tokens::TokenIdentity>,
     counter: &CounterKind,
     amount: &Quantity,
-    addition: Option<&Quantity>,
+    givers: &[&replacement::EntryGiver],
 ) -> Result<replacement::QuantityApplication, RuleError> {
     // CR 122.6a: the entering permanent's controller puts its counters on.
     let controller = (entrant.zone == Zone::Battlefield).then_some(entrant.controller);
@@ -854,7 +874,7 @@ fn entry_counters(
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
             && !txn.state.rules.tokens.contains_key(&o.id.card)
     });
-    replacement::replace_quantity(
+    replacement::replace_entry_quantity(
         txn,
         replacement::QuantityMember::Counters {
             holder: TargetEntity::Object { object: entrant.id },
@@ -867,7 +887,7 @@ fn entry_counters(
         },
         amount,
         true,
-        addition,
+        givers,
     )
 }
 fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>, String> {
@@ -1077,7 +1097,8 @@ fn begin_battlefield_entry(
         BatchCause::LandPlay { player, .. } => player,
         _ => txn.current(object)?.controller,
     };
-    let open = match txn.entry_choice(entry_face(object, &cause))? {
+    let face = named_face(object, &cause);
+    let open = match txn.entry_choice(ObjectId { face, ..object })? {
         Some(choice) => txn.entry_choice_open(controller, object, &choice)?,
         None => false,
     };
@@ -1109,7 +1130,7 @@ pub(super) fn entry_offer(
 ) -> Option<(EntryChoice, bool)> {
     let (face, forced) = match &txn.state.rules.frame {
         Frame::BattlefieldEntry { entry } if entry.object == object => {
-            (entry_face(object, &entry.cause), entry.force_tapped)
+            (entry.entrant(), entry.force_tapped)
         }
         _ => (object, false),
     };
@@ -1140,7 +1161,7 @@ fn battlefield_entry_payment_source(
     }
     // Bind the explanation to the card's current handle and use the
     // prospective face only for its printed name and entry cost.
-    let face = entry_face(entry.object, &entry.cause);
+    let face = entry.entrant();
     let definition = txn.proposal_definition(face, txn.is_face_down(face)).ok()?;
     let consequence = if entry.force_tapped {
         "It enters tapped either way."
@@ -1172,7 +1193,7 @@ fn battlefield_entry_request(
         return Ok(None);
     }
     let choice = txn
-        .entry_choice(entry_face(entry.object, &entry.cause))?
+        .entry_choice(entry.entrant())?
         .ok_or("missing entry choice")?;
     txn.entry_choice_decision(entry.controller, entry.object, &choice)
 }
@@ -1184,7 +1205,7 @@ fn battlefield_entry_step(txn: &mut RulesTxn, entry: PendingEntry) -> Result<(),
         return Ok(());
     }
     let choice = txn
-        .entry_choice(entry_face(entry.object, &entry.cause))?
+        .entry_choice(entry.entrant())?
         .ok_or("missing entry choice")?;
     let payment = if txn.entry_choice_open(entry.controller, entry.object, &choice)? {
         let input = input.ok_or("missing entry decision")?;
@@ -1265,10 +1286,15 @@ fn finish_battlefield_entry(
     // CR 608.2g: a land played as an instruction resolves continues that
     // resolution; no state-based action or priority comes between.
     let priority_land_play = land_play && matches!(resume, Frame::Priority);
-    if let BatchCause::LandPlay { player, .. } = &cause {
+    let mut under = None;
+    if let BatchCause::LandPlay {
+        player, permission, ..
+    } = &cause
+    {
         children.push(EventGroup::Occurrence {
             proposed: ProposedEvent::LandPlayed { player: *player },
         });
+        under = permission.map(|ability| (*player, ability));
     }
     txn.rules_mut().frame = resume;
     match payment {
@@ -1292,6 +1318,15 @@ fn finish_battlefield_entry(
             };
             txn.commit_entry_batch(cause, EventGroup::Ordered { children }, &[(object, entry)])?;
         }
+    }
+    if let Some((player, ability)) = under {
+        cast_uses::spend_one(txn, player, ability)?;
+        let land = txn.object_id(object.card).ok_or("missing played land")?;
+        // CR 611.2: an effect names what made it by a stack entry; a land
+        // play has none (CR 305.1), so it takes the next one's number.
+        let id = StackId(txn.state.rules.next_stack_id);
+        txn.rules_mut().next_stack_id = (id.0.checked_add(1)).ok_or("stack ID resource limit")?;
+        permission_riders::give(txn, ability, player, land, id)?;
     }
     if priority_land_play {
         txn.rules_mut().passes.clear();
@@ -1340,6 +1375,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             source,
             decision_id,
             face,
+            permission,
         } => {
             let live = txn.is_live(player);
             // The only intervening decision can be the optional entry choice.
@@ -1364,6 +1400,14 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             if live {
                 txn.validate_land_play_in_frame(player, source.card, face, resume)
                     .map_err(|error| format!("invalid suspended land play: {error}"))?;
+                let priority = matches!(resume, Frame::Priority);
+                let under = match priority {
+                    true => casting::land_permission(txn, player, txn.current(source)?, face)?,
+                    false => None,
+                };
+                if under != permission {
+                    return Err("invalid suspended land play permission".into());
+                }
             }
         }
         // A future resolving caller must validate its own saved continuation.
@@ -1373,9 +1417,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     if let Ok(object) = txn.current(entry.object) {
         if object.zone == Zone::Battlefield
             || entry.land_player().unwrap_or(object.controller) != entry.controller
-            || txn
-                .entry_choice(entry_face(entry.object, &entry.cause))?
-                .is_none()
+            || txn.entry_choice(entry.entrant())?.is_none()
         {
             return Err("invalid suspended battlefield entry".into());
         }

@@ -156,7 +156,7 @@ fn lower_clause(
         return Ok(cond);
     }
     let history = match site.at {
-        ReadAt::Source => turn_facts::lower(clause, site.reject)?,
+        ReadAt::Source | ReadAt::SpellAnnouncement => turn_facts::lower(clause, site.reject)?,
         ReadAt::Resolution => turn_facts::resolving(clause, || {
             site.resolved
                 .map(|resolved| resolved(&format!("{path}/who")))
@@ -165,7 +165,7 @@ fn lower_clause(
                 .map(|player| player.is_you())
                 .ok_or_else(|| unsupported("compose.control", "unbound_player"))
         })?,
-        ReadAt::Duration | ReadAt::SpellAnnouncement => None,
+        ReadAt::Duration => None,
     };
     if let Some(turn_facts::Check { query, cmp, value }) = history {
         if site.at == ReadAt::Source
@@ -219,6 +219,42 @@ fn lower_clause(
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
+        C::DayNight(now) => Cond::DayNight {
+            is: match now.state {
+                ast::ConditionDayNightState::Day => kir::DayNight::Day,
+                ast::ConditionDayNightState::Night => kir::DayNight::Night,
+                ast::ConditionDayNightState::Neither => return Err(reject("day_night")),
+            },
+        },
+        // CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
+        // [of the turn]".
+        C::CurrentPhase(now) => {
+            let ast::ConditionCurrentPhase {
+                phase,
+                whose,
+                ordinal,
+            } = now.as_ref();
+            let ordinal = ordinal
+                .map(|n| u32::try_from(n).ok().and_then(std::num::NonZeroU32::new))
+                .map(|n| n.ok_or_else(|| reject("current_phase:ordinal")))
+                .transpose()?;
+            let phase = Cond::CurrentPhase {
+                phase: crate::operands::phase_kind(*phase),
+                ordinal,
+            };
+            match whose {
+                None => phase,
+                Some(who) => Cond::All {
+                    conditions: vec![
+                        phase,
+                        Cond::Among {
+                            player: PlayerExpr::active(),
+                            players: turn_player(site, &format!("{path}/whose"), who)?,
+                        },
+                    ],
+                },
+            }
+        }
         C::Not(negated) => not(lower_part(
             site,
             &format!("{path}/of"),
@@ -445,6 +481,35 @@ fn lower_clause(
                     },
                     cmp: Cmp::AtLeast,
                     right: kir::Amount::LifeOf { player: subject },
+                })),
+            }
+        }
+        // CR 119.1, 603.4: "if [no] opponent has more life than that player":
+        // some opponent of yours has more than the event's player.
+        C::LifeTotal(life)
+            if site.at == ReadAt::Source
+                && matches!(*life.who, ast::PlayerRef::AnOpponent(_))
+                && let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
+                && matches!(*total.of, ast::PlayerRef::ThatPlayer(_)) =>
+        {
+            require(
+                site,
+                life.comparison.op == ast::ComparisonOp::Gt,
+                "comparison",
+            )?;
+            let than = event_participant(site, &total.of)?;
+            let member = site.vars.bind();
+            Cond::AnyPlayer {
+                var: member.id(),
+                players: PlayerExpr::opponents_of(site.you.clone()),
+                condition: Box::new(not(Cond::Compare {
+                    left: kir::Amount::LifeOf { player: than },
+                    cmp: Cmp::AtLeast,
+                    right: kir::Amount::LifeOf {
+                        player: PlayerExpr::Is {
+                            who: kir::Ref::BoundVar { id: member.id() },
+                        },
+                    },
                 })),
             }
         }
@@ -689,6 +754,26 @@ fn lower_clause(
                     status_atom(&status.status).ok_or_else(|| reject("status"))?,
                 ]),
             }
+        }
+        // CR 506.4: "if a white creature is attacking".
+        C::Status(status)
+            if status.time.is_none()
+                && let ast::ObjectRef::Filter(what) = &*status.what
+                && what.up_to.is_none()
+                && what.group_constraints.is_none()
+                && what.random.is_none()
+                && fixed(&what.count) == Some(1) =>
+        {
+            let mut set = (site.set)(&what.filter, None)?;
+            let kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter,
+            } = &mut set
+            else {
+                return Err(reject("status"));
+            };
+            (filter.0).push(status_atom(&status.status).ok_or_else(|| reject("status"))?);
+            Cond::Exists { set }
         }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![

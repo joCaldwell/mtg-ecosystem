@@ -194,6 +194,7 @@ pub(super) fn scan_env() -> Env<'static> {
         in_combat: false,
         // A reads scan admits nothing; definition admission decides it.
         cast_options: &[],
+        given: None,
         linked_type: true,
         aura: true,
         granted: false,

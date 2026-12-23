@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum BasicLandType {
@@ -14,6 +14,14 @@ pub enum BasicLandType {
     Forest,
 }
 impl BasicLandType {
+    /// CR 305.6, in the rule's order.
+    pub const ALL: [Self; 5] = [
+        Self::Plains,
+        Self::Island,
+        Self::Swamp,
+        Self::Mountain,
+        Self::Forest,
+    ];
     pub fn from_subtype(subtype: &str) -> Option<Self> {
         match subtype {
             "Plains" => Some(Self::Plains),

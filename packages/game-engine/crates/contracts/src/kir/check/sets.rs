@@ -147,11 +147,13 @@ impl Walk<'_, '_> {
                     return unaudited("a cost's objects as a set");
                 };
                 self.pred(filter)?;
-                self.expect(
-                    &Ref::kept(*id, StepRole::Objects),
-                    &[RefKind::Pool],
-                    "result",
-                )?;
+                if !self.exiled_from_hand(*id, reached.as_ref()) {
+                    self.expect(
+                        &Ref::kept(*id, StepRole::Objects),
+                        &[RefKind::Pool],
+                        "result",
+                    )?;
+                }
                 if self.scan {
                     return Ok(());
                 }
@@ -208,6 +210,16 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 400.7j: whether the step `id` is a hand choice whose card, exiled
+    /// face up, is public in the zone `reached`.
+    fn exiled_from_hand(&self, id: u32, reached: Option<&ZoneExpr>) -> bool {
+        !self.scan
+            && reached == Some(&ZoneExpr::Exile)
+            && self.producer(id).is_some_and(|producer| {
+                producer.verb() == Some(EvaluatedVerb::Search) && producer.finds(reached)
+            })
+    }
+
     /// CR 608.2c, 608.2h: the objects of an earlier action as it happened,
     /// for a reader that counts or tests them.
     fn counted_past(
@@ -219,6 +231,9 @@ impl Walk<'_, '_> {
         let Past::Kept { id } = of else {
             return unaudited("a cost's objects as a set");
         };
+        if filter.is_empty() && self.exiled_from_hand(id, reached) {
+            return Ok(());
+        }
         let member = std::mem::take(&mut self.member_steps);
         // A direct sequence member reads the shared result.
         // A sequence inside a player group has per-player steps.

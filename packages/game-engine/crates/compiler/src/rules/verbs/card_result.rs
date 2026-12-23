@@ -228,13 +228,16 @@ pub(super) fn linked_capture(
         && producer.source_block() < cx.source_block
         && matches!(
             producer.verb(),
-            Some(Verb::Continuous {
-                what: SetExpr::Matching {
-                    zone: kir::ZoneExpr::Battlefield,
+            Some(Verb::Continuous(kir::Lasting {
+                hold: kir::Fixed {
+                    what: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    },
                     ..
                 },
                 ..
-            })
+            }))
         );
     captured.then(|| SetExpr::kept(keep(cx, 0)))
 }

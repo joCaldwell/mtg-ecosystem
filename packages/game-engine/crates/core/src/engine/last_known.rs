@@ -35,10 +35,10 @@ fn live_witnesses(rules: &RulesTables) -> impl Iterator<Item = &TriggerEventWitn
 fn convoked_lists(rules: &RulesTables) -> impl Iterator<Item = &[PaidPermanent]> {
     let entries = rules.stack.iter().chain(rules.detached.values());
     entries
-        .map(|entry| entry.convoked_by.as_slice())
+        .map(|entry| entry.declaration.convoked_by.as_slice())
         .chain(live_witnesses(rules).filter_map(|witness| match witness {
             TriggerEventWitness::SpellCast { cast } => {
-                Some(cast.announcement.as_ref()?.convoked_by.as_slice())
+                Some((cast.announcement.as_ref()?.declaration.convoked_by).as_slice())
             }
             _ => None,
         }))

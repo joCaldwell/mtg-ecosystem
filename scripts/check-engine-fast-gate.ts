@@ -27,7 +27,7 @@
 //     Doc tests always run with the Rust phases: only rustdoc knows which
 //     doctests exist.
 //   - `review-diff`, which reads the `mtg-server` binary the test build made
-//     and counts the base and head trees' guardrails fresh.
+//     and checks mechanic-named variants and KIR/SDK diffs against the merge base.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,6 +41,7 @@ import {
   digest,
   engineCheckPlans,
   expectedTestTargets,
+  formatPhaseFailure, heartbeatIntervalMs, isVerboseEnv,
   measuredCommand,
   onCancelSignal,
   ordinaryHarnesses,
@@ -83,7 +84,7 @@ const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-compiler", "mtg-core"],
   "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],
   "mtg-env": ["mtg-core", "mtg-sim", "mtg-observe", "mtg-contracts"],
-  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id"],
+  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id", "mtg-sim"],
 };
 const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
   ["packages/game-engine/crates/core/tests/", ["mtg-core-tests"]],
@@ -258,6 +259,15 @@ function writeRustGateCache(cacheDir: string, key: string): void {
 // map (the live guards, `format`) always runs.
 const scriptsOnly = ["scripts"];
 export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
+  // Run only when the diff touches the SDK, protocol schema, wire types or consuming packages.
+  "sdk-qualification-guard": [
+    "packages/game-server/sdk",
+    "packages/game-server/src/protocol.rs",
+    "packages/game-server/tools/presentation.schema.json",
+    "packages/game-engine/crates/view",
+    "packages/game",
+    "packages/multiverse",
+  ],
   "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
   // A wire change can break the client's tsc (packages/game).
   "client-typecheck": ["packages/game-server/sdk/schema", "packages/game-server/sdk/scripts", "packages/game-server/sdk/src"],
@@ -266,12 +276,10 @@ export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
   "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
   "storage-safety": scriptsOnly,
   "frozen-input-store": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
-  "worktree-safety": scriptsOnly,
   "structure-tests": scriptsOnly,
   "cache-tests": scriptsOnly,
   "check-cached-tests": scriptsOnly,
   "deck-harness-tests": ["scripts", "packages/game-engine/tests/fixtures"],
-  "rework-sweep-tests": ["scripts", "packages/game-engine/crates", "packages/game-server/src", "packages/game-engine/tests/fixtures"],
   "review-diff-tests": scriptsOnly,
   "archive-cut-tests": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
   "stage-deck-tests": scriptsOnly,
@@ -539,10 +547,15 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
   const args = [...(separator < 0 ? testPhase.args : testPhase.args.slice(0, separator)), "--no-run", "--message-format=json-render-diagnostics"];
   const binaries: BuiltArtifact[] = [];
   const unparsed: string[] = [];
+  const quiet = !options.verbose && !isVerboseEnv(options.env);
+  let stderrOutput = "";
+  const hbMs = quiet ? heartbeatIntervalMs(options.env ?? process.env) : 0;
+  const heartbeat = hbMs > 0 ? setInterval(() => { process.stderr.write(`check:engine: workspace-tests-build running (${Math.round((performance.now() - started) / 1000)}s)...\n`); }, hbMs) : undefined;
   const result = await spawnManaged("cargo", args, {
     cwd: options.cwd,
-    env: options.env,
-    stdio: ["inherit", "pipe", "inherit"],
+    env: { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" },
+    stdio: ["inherit", "pipe", quiet ? "pipe" : "inherit"],
+    onStderr: quiet ? chunk => { stderrOutput += chunk; } : undefined,
     onStdoutLine: line => {
       if (!line.startsWith("{")) return;
       let msg: any;
@@ -562,9 +575,10 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
         manifestPath: msg.manifest_path,
       });
     },
-  });
+  }).finally(() => clearInterval(heartbeat));
   const wallSeconds = (performance.now() - started) / 1000;
   let code = result.code ?? 1;
+  if (quiet && code !== 0 && !result.cancelled && stderrOutput) process.stderr.write(formatPhaseFailure("workspace-tests-build", stderrOutput, code, result.signal));
   if (code === 0 && unparsed.length) {
     console.error(`workspace-tests-build: unrecognized Cargo package ids: ${unparsed.join(", ")}`);
     code = 1;
@@ -826,6 +840,7 @@ export async function runFastGate(
  */
 export async function runFastCheck(
   options: MeasurementOptions,
+  changed: readonly string[] | null = null,
 ): Promise<{ code: number; completed: string[]; failed: string | null }> {
   const completed: string[] = [];
   const env = options.env ?? process.env;
@@ -846,7 +861,8 @@ export async function runFastCheck(
 
     const phases = engineCheckPlans.check.phases.filter(p => p.label !== cachePreflight.label);
     const cargoPhases = phases.filter(p => p.command === "cargo");
-    const nonCargoPhases = phases.filter(p => p.command !== "cargo");
+    const nonCargoPhases = phases.filter(p =>
+      p.command !== "cargo" && (changed === null || !PHASE_AREAS[p.label] || changed.some(file => within(file, PHASE_AREAS[p.label]))));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
     const overlapped = { ...options, env, lockFd: undefined, concurrency: "overlapped:check" };
 

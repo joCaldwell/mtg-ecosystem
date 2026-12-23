@@ -4,8 +4,9 @@
 use super::*;
 use std::cell::RefCell;
 
-/// An option's place in the order [`CastOptionKey`] states, and its keyword.
-type Place = (u8, Option<CastKeyword>);
+/// An option's place in the order [`CastOptionKey`] states, its keyword, and
+/// whether it is paid to cast the spell as though it had flash.
+type Place = (u8, Option<CastKeyword>, bool);
 
 thread_local! {
     static FACE: RefCell<Vec<Place>> = const { RefCell::new(vec![]) };
@@ -30,14 +31,18 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
                 .iter()
                 .filter_map(|one| keyword_place(&one.keyword))
                 .collect(),
-            ast::Ability::AdditionalCost(cost) => vec![(u8::from(cost.optional.is_none()), None)],
-            ast::Ability::Static(printed) if printed_alternative::declared(&printed.effect) => {
-                vec![(2, None)]
-            }
+            ast::Ability::AdditionalCost(cost) => match cost.costs.as_slice() {
+                [ast::Cost::Choice(choice)] => vec![(2, None, false); choice.options.len()],
+                _ => vec![(u8::from(cost.optional.is_none()), None, false)],
+            },
+            ast::Ability::Static(printed) => printed_alternative::declared(&printed.effect)
+                .map(|flash| (if flash { 0 } else { 3 }, None, flash))
+                .into_iter()
+                .collect(),
             _ => vec![],
         })
         .collect();
-    places.sort_by_key(|(group, _)| *group);
+    places.sort_by_key(|place| place.0);
     Face(FACE.replace(places))
 }
 
@@ -49,21 +54,37 @@ fn keyword_place(name: &str) -> Option<Place> {
         "squad" => (0, K::Squad),
         "replicate" => (0, K::Replicate),
         "casualty" => (0, K::Casualty),
+        "conspire" => (0, K::Conspire),
+        "gift" => (0, K::Gift),
         "offspring" => (0, K::Offspring),
-        "evoke" => (2, K::Evoke),
-        "dash" => (2, K::Dash),
-        "overload" => (2, K::Overload),
-        "mutate" => (2, K::Mutate),
-        "spectacle" => (2, K::Spectacle),
-        "disturb" => (3, K::Disturb),
-        "flashback" => (3, K::Flashback),
-        "jump-start" => (3, K::JumpStart),
-        "retrace" => (3, K::Retrace),
-        "escape" => (3, K::Escape),
-        "foretell" => (3, K::Foretell),
+        "evoke" => (3, K::Evoke),
+        "dash" => (3, K::Dash),
+        "overload" => (3, K::Overload),
+        "mutate" => (3, K::Mutate),
+        "bestow" => (3, K::Bestow),
+        "impending" => (3, K::Impending),
+        "awaken" => (3, K::Awaken),
+        "cleave" => (3, K::Cleave),
+        "spectacle" => (3, K::Spectacle),
+        "prowl" => (3, K::Prowl),
+        "surge" => (3, K::Surge),
+        "freerunning" => (3, K::Freerunning),
+        "blitz" => (3, K::Blitz),
+        "warp" => (3, K::Warp),
+        "web-slinging" => (3, K::WebSlinging),
+        "sneak" => (3, K::Sneak),
+        "emerge" => (3, K::Emerge),
+        "mayhem" => (4, K::Mayhem),
+        "disturb" => (4, K::Disturb),
+        "flashback" => (4, K::Flashback),
+        "harmonize" => (4, K::Harmonize),
+        "jump-start" => (4, K::JumpStart),
+        "retrace" => (4, K::Retrace),
+        "escape" => (4, K::Escape),
+        "foretell" => (4, K::Foretell),
         _ => return None,
     };
-    Some((group, Some(keyword)))
+    Some((group, Some(keyword), false))
 }
 
 fn place(option: &CastOption) -> Place {
@@ -71,12 +92,15 @@ fn place(option: &CastOption) -> Place {
         0
     } else if option.required() {
         1
-    } else if option.alternative() {
+    } else if option.branch() {
         2
-    } else {
+    } else if option.alternative() {
         3
+    } else {
+        4
     };
-    (group, option.keyword)
+    let flash = option.timing == Some(mtg_contracts::CastTiming::Flash);
+    (group, option.keyword, flash)
 }
 
 fn keys(read: impl Fn(&Place) -> bool) -> Vec<CastOptionKey> {
@@ -92,12 +116,22 @@ fn keys(read: impl Fn(&Place) -> bool) -> Vec<CastOptionKey> {
 /// CR 607.2i, 702.33d-f: every option of this face with the keyword. None
 /// leaves an empty list, which the condition's check refuses.
 pub(crate) fn own(keyword: CastKeyword) -> Vec<CastOptionKey> {
-    keys(|(_, printed)| *printed == Some(keyword))
+    keys(|(_, printed, _)| *printed == Some(keyword))
 }
 
 /// CR 607.2i: this face's optional additional cost printed as a sentence.
 pub(super) fn own_sentence() -> Vec<CastOptionKey> {
-    keys(|place| *place == (0, None))
+    keys(|place| *place == (0, None, false))
+}
+
+/// CR 607.2i: this face's printed alternative cost.
+pub(super) fn own_alternative() -> Vec<CastOptionKey> {
+    keys(|place| *place == (3, None, false))
+}
+
+/// Whether `key` names one of this face's optional additional costs.
+pub(super) fn optional(key: CastOptionKey) -> bool {
+    keys(|place| place.0 == 0).contains(&key)
 }
 
 /// CR 118.9a: whether the face already has an alternative cost, which it

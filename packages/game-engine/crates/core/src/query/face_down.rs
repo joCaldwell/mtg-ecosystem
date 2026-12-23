@@ -21,6 +21,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     source_labels: None,
     cast_options: vec![],
     only_from_graveyard: false,
+    cast_restriction: None,
     opening_hand_action: None,
     hand_exile: None,
     face_down: None,

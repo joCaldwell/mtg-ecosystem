@@ -1127,7 +1127,17 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
-    if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
+    let option = options.get(usize::from(index))?.verb();
+    if let Some(verb @ Verb::Continuous(_)) = option {
+        return match txn.nested_continuous_kind(task, verb).ok()?? {
+            ResolvedEffectKind::Continuous { changes, .. } => {
+                let viewer = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?.controller;
+                crate::engine::effects::display::option_text(viewer, &changes)
+            }
+            _ => None,
+        };
+    }
+    if let Some(Verb::Move { to, .. }) = option {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
             mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),

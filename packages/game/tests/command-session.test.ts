@@ -128,6 +128,9 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
   const df = await pending();
   df.effects.transport.execution = async () => ({ command_id: 'f'.repeat(32), status: { status: 'consumed_by_rules' } });
   await df.lifecycle.reconcile(true); assert.ok(df.record()); assert.equal(df.state().failure, 'transport');
+  // The failure stays while the read still offers the decision, and goes with a later one.
+  df.position({ revision: '2', token: context.token }); await df.lifecycle.read(); assert.equal(df.state().failure, 'transport');
+  df.position({ revision: '3', token: 'v0-d1' }); await df.lifecycle.read(); assert.deepEqual([df.state().phase, df.state().failure], ['ready', null]);
 
   const cr = lifecycleRig(); cr.effects.journal.unresolved = async () => { throw new JournalFailure('corrupt'); };
   await cr.lifecycle.recover(); await cr.lifecycle.submitIntent(intent); assert.equal(cr.bodies.length, 0);

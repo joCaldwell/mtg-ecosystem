@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
-use crate::engine::kir::exchanged;
-use mtg_contracts::kir::CounterKind;
+use crate::engine::kir::{exchanged, exchanged_control};
+use mtg_contracts::kir::{CounterKind, Fixed, Lasting, Lasts};
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -38,30 +38,6 @@ impl RulesTxn {
         damage: &PreparedDamage,
     ) -> Result<ObjectBefore, String> {
         damage_source_appearance(self, damage)
-    }
-
-    // CR 500.4: as a step begins, every effect "until your next <step>"
-    // whose controller owns this turn ends; the ended effects, in creation
-    // order. CR 800.4j: the turn is its owner's even after they leave, so a
-    // departed controller's step still begins and ends it.
-    // CR 800.4m: at a turn change, if the controller left before their next
-    // turn began, an effect lasting until that turn, until the end of it,
-    // or until a step in it, ends at the boundary where their seat would
-    // have taken a turn. One whose controller leaves during that turn ends
-    // at its step or in its cleanup step instead (CR 800.4j, 514.2;
-    // `survives_cleanup`).
-    // Seat distance assumes turns pass only in seat order (`next_turn_state`
-    // via `next_live`). Extra turns (CR 500.7) would end every departed
-    // player's effect here; supporting them must first track, per
-    // controller, whether their next turn has begun. The live controller's
-    // step test does not use the distance and stays exact with extra turns.
-    #[inline]
-    pub(in crate::engine) fn expire_at_step_start(
-        &mut self,
-        previous: &TurnState,
-        previous_owner: PlayerId,
-    ) -> Vec<EffectId> {
-        expire_at_step_start(self, previous, previous_owner)
     }
 
     /// CR 500.5a, 511.2, 725.2d: as the combat phase ends, every effect
@@ -118,7 +94,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn reserve_effect_slot(&mut self) -> Result<(), String> {
+    pub(in crate::engine) fn reserve_effect_slot(&mut self) -> Result<(), String> {
         reserve_effect_slot(self)
     }
 
@@ -252,96 +228,6 @@ fn expire_end_of_combat(txn: &mut RulesTxn) -> Vec<EffectId> {
     ended
 }
 
-/// Reads the turn state after the transition: `txn.state.rules.turn` and
-/// `turn_owner` are the step that begins.
-fn expire_at_step_start(
-    txn: &mut RulesTxn,
-    previous: &TurnState,
-    previous_owner: PlayerId,
-) -> Vec<EffectId> {
-    let (next, owner) = (&txn.state.rules.turn, txn.state.rules.turn_owner);
-    let new_turn = next.number != previous.number;
-    // CR 514.3a: another cleanup step does begin, but no bound names
-    // cleanup (`BeginningStep` has none), so a repeated cleanup never ends
-    // one here.
-    let next_turn = next.clone();
-    let seats = txn.state.rules.players.len() as u8;
-    let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
-    let boundary = distance(owner);
-    // CR 701.15a, 800.4m: each dated goad ends at its own next turn,
-    // even while phased out or if that turn would have been skipped.
-    if new_turn {
-        let goaded: Vec<CardId> = txn
-            .state
-            .rules
-            .objects
-            .iter()
-            .filter_map(|(card, o)| {
-                (!o.designations.goaders.is_empty()
-                    && o.designations
-                        .goaders
-                        .iter()
-                        .any(|p| distance(*p) <= boundary))
-                .then_some(card)
-            })
-            .collect();
-        if !goaded.is_empty() {
-            let objects = &mut txn.rules_mut().objects;
-            for card in goaded {
-                if let Some(o) = objects.get_mut(&card) {
-                    o.designations.goaders.retain(|p| distance(*p) > boundary);
-                }
-            }
-        }
-    }
-    if txn.state.rules.effects.is_empty() {
-        return vec![];
-    }
-    let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
-    let expires = |effect: &ResolvedEffect| -> (bool, bool) {
-        let controller = effect.origin.controller;
-        // CR 500.4, 800.4j: the step begins in a turn its controller owns.
-        if let Until::ControllerNextStep { step: bound } = effect.duration.until
-            && owner == controller
-            && crate::engine::triggers::step_begins(bound, &next_turn)
-        {
-            return (true, true);
-        }
-        if !new_turn {
-            return (false, false);
-        }
-        let passed_over = match effect.duration.until {
-            Until::ControllerNextTurn => true,
-            // A live controller is never passed over: they take that turn,
-            // and its step or its cleanup step ends the effect, even if they
-            // leave during it (CR 800.4j, 514.2; `survives_cleanup`).
-            Until::EndOfControllerNextTurn | Until::ControllerNextStep { .. } => {
-                !live[controller.0 as usize]
-            }
-            _ => false,
-        };
-        (passed_over && distance(controller) <= boundary, false)
-    };
-    if !txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .any(|effect| expires(effect).0)
-    {
-        return vec![];
-    }
-    let mut ended = vec![];
-    txn.rules_mut().effects.retain(|effect| {
-        let (remove, record) = expires(effect);
-        if record {
-            ended.push(effect.id);
-        }
-        !remove
-    });
-    ended
-}
-
 fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     let holds = |effect: &ResolvedEffect| -> Result<Option<bool>, String> {
         let Until::AsLongAs { cond } = &effect.duration.until else {
@@ -358,12 +244,8 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     }
     let mut started = BTreeSet::new();
     for effect in &txn.state.rules.pending_effects {
-        match holds(effect)? {
-            Some(true) => {
-                started.insert(effect.id);
-            }
-            Some(false) => {}
-            None => return Err("pending effect without a bound".into()),
+        if holds(effect)? == Some(true) {
+            started.insert(effect.id);
         }
     }
     if ended.is_empty() && started.is_empty() {
@@ -371,16 +253,24 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     }
     let rules = txn.rules_mut();
     rules.effects.retain(|effect| !ended.contains(&effect.id));
+    start_pending(rules, |effect| started.contains(&effect.id));
+    Ok(true)
+}
+
+/// Start the waiting effects `starts` names. Effects stay in creation order
+/// (CR 613.7).
+pub(in crate::engine) fn start_pending(
+    rules: &mut RulesTables,
+    starts: impl Fn(&ResolvedEffect) -> bool,
+) {
     let (starting, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut rules.pending_effects)
         .into_iter()
-        .partition(|effect| started.contains(&effect.id));
+        .partition(starts);
     rules.pending_effects = waiting;
     for effect in starting {
-        // Effects stay in creation order (CR 613.7).
         let at = rules.effects.partition_point(|e| e.id < effect.id);
         rules.effects.insert(at, effect);
     }
-    Ok(true)
 }
 
 fn intrinsic_protection_keys(
@@ -685,7 +575,8 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
 }
 
 fn reserve_effect_slot(txn: &mut RulesTxn) -> Result<(), String> {
-    let requested = txn.state.rules.effects.len() + 1;
+    let rules = &txn.state.rules;
+    let requested = rules.effects.len() + rules.pending_effects.len() + 1;
     let capacity = txn.effect_limit();
     if requested > capacity {
         return Err(txn.capacity_error(RuleFault::EffectCapacityExceeded {
@@ -778,6 +669,10 @@ fn apply_effect_event(
                         false
                     }
                 }
+                (kernel!(ExchangeControl { what }), kind) => {
+                    let task = member.ok_or("exchange outside its task")?;
+                    exchanged_control(txn, task, what)?.as_ref() == Some(kind)
+                }
                 (
                     kernel!(ExchangeLife {
                         player,
@@ -788,11 +683,16 @@ fn apply_effect_event(
                 ) => exchanged(txn, frame, player, object, *stat)?
                     .is_some_and(|(exchange, _)| exchange == *kind),
                 (
-                    Some(verb),
+                    Some(
+                        verb @ Verb::Continuous(Lasting {
+                            hold: Fixed { what, until },
+                            changes,
+                        }),
+                    ),
                     kind
                     @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) if let Some(task) = member => {
-                    verb.continuous_admits_until() == Some(true)
+                    until.admits(&Lasts::Changes { what, changes })
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
@@ -803,11 +703,16 @@ fn apply_effect_event(
                     kind @ ResolvedEffectKind::Replacement { .. },
                 ) => replacement::installed(txn, frame, member, rule)?.contains(kind),
                 (
-                    Some(verb),
+                    Some(
+                        verb @ Verb::Continuous(Lasting {
+                            hold: Fixed { what, until },
+                            changes,
+                        }),
+                    ),
                     kind
                     @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) => {
-                    verb.continuous_admits_until() == Some(true)
+                    until.admits(&Lasts::Changes { what, changes })
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
                 (
@@ -859,9 +764,9 @@ fn apply_effect_event(
                     | ResolvedEffectKind::CantBeReplaced { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
-                    rule.admits_until(until)
+                    until.admits(&Lasts::Rule(rule))
                         && txn
-                            .installed_rule_kinds(frame, member, rule)?
+                            .installed_rule_kinds(frame, member, rule, until)?
                             .contains(kind)
                 }
                 _ => false,
@@ -896,8 +801,9 @@ fn apply_effect_event(
                 .ok_or("effect identity limit")?;
             txn.allocate_timestamp(common)?;
             // CR 611.2b: an "as long as" effect waits until the end of
-            // this batch reads its bound (`end_durations`).
-            if let Until::AsLongAs { .. } = effect.duration.until {
+            // this batch reads its bound (`end_durations`). One "during a
+            // player's next turn" waits for that turn to begin.
+            if let Until::AsLongAs { .. } | Until::DuringNextTurn = effect.duration.until {
                 txn.rules_mut().pending_effects.push(*effect.clone());
             } else {
                 txn.rules_mut().effects.push(*effect.clone());

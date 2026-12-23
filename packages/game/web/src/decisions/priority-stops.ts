@@ -116,7 +116,7 @@ export function stopConditionOf(side: 'own' | 'others', step: StopStep, stops: P
   if (blockOn && stops.attacked) return 'me';
   return step === 'beginning_combat' || !(COMBAT_STEPS as readonly StopStep[]).includes(step) ? null : 'attacks';
 }
-export const CONDITION_LABELS: Readonly<Record<StopCondition, string>> = { attacked: 'If I attacked', attacks: 'If attacks', me: "If I'm attacked" };
+export const CONDITION_LABELS: Readonly<Record<StopCondition, string>> = { attacked: 'If I attacked', attacks: 'If anyone attacks', me: "If I'm attacked" };
 
 /** What the client does about an automatic pass for decision `token`:
  * send it once, wait while a command is in flight, or hand the decision
@@ -203,6 +203,19 @@ export function toggleStop(stops: PriorityStops, side: 'own' | 'others', step: S
   return { ...stops, [side]: next };
 }
 
+/** Stops wherever `a` or `b` does: each step of either, under the rule that stops more. */
+export function eitherStops(a: PriorityStops, b: PriorityStops): PriorityStops {
+  const list = (side: 'own' | 'others') => STOP_STEPS.filter((s) => a[side].includes(s) || b[side].includes(s));
+  return { own: list('own'), others: list('others'), stack: a.stack === 'always' ? a.stack : b.stack,
+    attacked: a.attacked && b.attacked, idle: a.idle && b.idle };
+}
+
+/** Whose turns a step stops on; for several steps, those of any of them. */
+export type StopState = 'none' | 'own' | 'others' | 'both';
+export function stopState(stops: Pick<PriorityStops, 'own' | 'others'>, ...steps: readonly StopStep[]): StopState {
+  const own = steps.some((s) => stops.own.includes(s)), others = steps.some((s) => stops.others.includes(s));
+  return own ? others ? 'both' : 'own' : others ? 'others' : 'none';
+}
 /** A yield the safety valve paused, as its notice names it (autopilot.rs
  * `StopWhy::Valve.paused`). */
 export function pausedLabel(until: NonNullable<PassStops['yields']>[number]['until']): string {

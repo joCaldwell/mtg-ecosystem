@@ -68,6 +68,7 @@ impl Driver {
             name: None,
             functioning_zone: FunctioningZone::Battlefield,
             x_mana: 0,
+            tap_generic: false,
             hybrid_mana: vec![],
             restriction: None,
             cost: ActivationCost(vec![CostTerm::TapSource]),
@@ -238,6 +239,7 @@ fn recover_journal(
     from_concessions: usize,
     quantum: u64,
 ) {
+    game.replay_in_room(case.inputs.room).unwrap();
     let mut concessions = case.inputs.concessions[from_concessions..]
         .iter()
         .peekable();

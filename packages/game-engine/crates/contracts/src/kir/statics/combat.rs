@@ -38,6 +38,9 @@ pub enum UntapStepRule {
     /// The affected permanents don't untap during their controller's untap
     /// step. "Your untap step" on the source is that same step.
     Skip { affects: Scope },
+    /// The source's controller may choose not to untap the source during
+    /// their own untap step.
+    Optional,
     /// The affected permanents also untap during the untap step of each of
     /// `players`, whoever controls them.
     Join { affects: Scope, players: PlayerExpr },
@@ -579,24 +582,31 @@ pub(super) fn validate_combat_rule(
                 && declaration_pred_valid(filter)
         }
         StaticRule::UntapStep {
+            step: UntapStepRule::Optional,
+        } => on_battlefield,
+        StaticRule::UntapStep {
             step: step @ (UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. }),
         } => {
             let players_bound = match step {
                 UntapStepRule::Join { players, .. } => players.is_each_other_than_you(),
                 _ => true,
             };
-            on_battlefield
-                && players_bound
-                && matches!(
-                    affects,
-                    Scope::Source
-                        | Scope::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            ..
-                        }
-                )
-                && action_scope_valid(affects, definition)
+            on_battlefield && players_bound && permanents_valid(affects, definition)
+        }
+        StaticRule::CantTurnOver { affects } => {
+            on_battlefield && permanents_valid(affects, definition)
         }
         _ => unreachable!("non-combat rule passed to validate_combat_rule"),
     }
+}
+
+fn permanents_valid(affects: &Scope, definition: &crate::Definition) -> bool {
+    matches!(
+        affects,
+        Scope::Source
+            | Scope::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            }
+    ) && action_scope_valid(affects, definition)
 }

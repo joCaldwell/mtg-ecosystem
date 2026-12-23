@@ -213,7 +213,10 @@ impl Producer<'_> {
             Verb::Move { what, .. }
             | Verb::Destroy { what, .. }
             | Verb::CopyCard { what, .. }
-            | Verb::Continuous { what, .. }
+            | Verb::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                ..
+            })
             | Verb::DesignateObjects { on: what, .. }
             | Verb::RemoveCounters { from: what, .. } => Some(what),
             verb => verb.acted_set(),
@@ -337,9 +340,9 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             one: until.is_none() && !player.is_group() && fixed_one(amount),
             home: Home::Reached(ZoneExpr::Exile),
         },
-        Verb::Search { player, search } if search.battlefield_result() => Supply {
+        Verb::Search { player, search } if let Some(zone) = search.result_zone() => Supply {
             one: !player.is_group() && fixed_one(&search.maximum),
-            home: Home::Reached(ZoneExpr::Battlefield),
+            home: Home::Reached(zone),
         },
         // CR 111.1: a singular word needs exactly one printed token.
         Verb::CreateTokens { parts, .. } => Supply {
@@ -364,7 +367,10 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
                 Home::Reached(ZoneExpr::Stack)
             },
         },
-        Verb::Continuous { what, .. }
+        Verb::Continuous(Lasting {
+            hold: Fixed { what, .. },
+            ..
+        })
         | Verb::Tap { what }
         | Verb::Untap { what }
         | Verb::DesignateObjects { on: what, .. }

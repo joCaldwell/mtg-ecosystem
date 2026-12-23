@@ -20,6 +20,15 @@ pub enum TokenCreationSpec {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceChange {
+    /// CR 701.27, 712.15: expose the other printed face on the same object.
+    OtherPrintedFace,
+    /// CR 708.8: reveal the front face of a face-down permanent.
+    RevealFront,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
@@ -39,7 +48,11 @@ pub enum ProposedEvent {
     },
     ChangeFace {
         object: ObjectId,
-        change: mtg_contracts::kir::FaceChange,
+        change: FaceChange,
+    },
+    /// CR 732.1: it becomes day or night.
+    SetDayNight {
+        to: mtg_contracts::kir::DayNight,
     },
     /// CR 702.140c, 731.2: the resolving `spell` merges over or under
     /// `object`.
@@ -114,6 +127,9 @@ pub enum ProposedEvent {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<EntryAttack>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<CounterAmount>,
     },
     RemovePlayerCounters {
         player: PlayerId,
@@ -237,8 +253,7 @@ pub enum ProposedEvent {
         player: PlayerId,
     },
     TurnTransition {
-        next: TurnState,
-        owner: PlayerId,
+        advance: Box<TurnAdvance>,
     },
     Tap {
         object: ObjectId,

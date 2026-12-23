@@ -15,7 +15,7 @@
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | the activation reader for the caster, with no source | what [`CondSite::Activation`] reads without a source |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total; the current phase |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
@@ -102,15 +102,12 @@ pub enum CondSite<'a> {
     /// CR 608.2c: a resolving instruction's "if", read in its scope.
     Resolution { scope: &'a dyn ResolutionScope },
     /// CR 611.2b: the bound of an "as long as" duration, read after each
-    /// event batch with the effect's source and controller. `recipient` is
-    /// the target slot whose announced object is the effect's one captured
-    /// recipient (CR 611.2c), the only host an attachment atom names there.
-    /// `single` says the effect captures at most one recipient, which the
-    /// bound may then read as [`Ref::Recipient`].
-    Duration {
-        recipient: Option<u32>,
-        single: bool,
-    },
+    /// event batch with the effect's source and controller. `source` says
+    /// the source is a permanent's: a spell's is never on the battlefield.
+    /// `single` says each saved effect has at most one recipient
+    /// (CR 611.2c), which the bound may then read as [`Ref::Recipient`],
+    /// the only host an attachment atom names there.
+    Duration { source: bool, single: bool },
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -320,6 +317,24 @@ impl Checker<'_> {
                 };
                 require(whole && defender.filter_readable(), "declared_attackers")
             }
+            // Only an added phase is named as a beginning phase.
+            Cond::CurrentPhase { phase, .. } => require(
+                *phase != PhaseKind::Beginning
+                    && matches!(
+                        self.site,
+                        CondSite::Resolution { .. } | CondSite::Trigger { .. }
+                    ),
+                "current_phase",
+            ),
+            // The game always answers it; an entry and a duration read it
+            // from no printing.
+            Cond::DayNight { .. } => require(
+                !matches!(
+                    self.site,
+                    CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement
+                ),
+                "day_night",
+            ),
             Cond::Measured {
                 measure,
                 cmp,
@@ -655,7 +670,7 @@ impl Checker<'_> {
             }
         }
         let subject = match self.site {
-            CondSite::Duration { recipient, .. } => Subject::DurationBoard { recipient },
+            CondSite::Duration { source, single } => Subject::DurationBoard { source, single },
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
@@ -721,19 +736,10 @@ impl Checker<'_> {
             // the zone it functions in ("if this card is suspended").
             (CondSite::Trigger { pattern }, Ref::Source) => {
                 trigger_source(pattern)?;
-                let rest = Pred(
-                    filter
-                        .0
-                        .iter()
-                        .filter(|atom| {
-                            !matches!(atom, Atom::Counters { counter: Some(_), value, .. }
-                                if !value.is_negative())
-                        })
-                        .cloned()
-                        .collect(),
-                );
                 require(
-                    rest.0.is_empty() || facts_pred(&rest, 0, Subject::Source),
+                    facts_beside_counters(filter, |counter, value| {
+                        counter.is_some() && !value.is_negative()
+                    }),
                     "source_filter",
                 )?;
                 Ok(true)
@@ -763,14 +769,19 @@ impl Checker<'_> {
             }
             // CR 611.2b, 400.7: the effect's source incarnation; absent
             // once it is gone.
-            (CondSite::Duration { .. }, Ref::Source) => {
+            (CondSite::Duration { source: true, .. }, Ref::Source) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(true)
             }
             // CR 611.2b, 400.7a: "until you lose control of it": the one
             // captured recipient, the spell and then the permanent it became.
+            // CR 122.1: its counters are read too ("as long as it has a vow
+            // counter on it").
             (CondSite::Duration { single: true, .. }, Ref::Recipient) => {
-                require(facts_pred(filter, 0, Subject::Source), "recipient_filter")?;
+                require(
+                    facts_beside_counters(filter, super::pred::counter_test_valid),
+                    "recipient_filter",
+                )?;
                 Ok(true)
             }
             (
@@ -878,7 +889,17 @@ impl Checker<'_> {
                     !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
                     "history",
                 )?;
-                self.turn_history(query, super::HistoryReader::Activation)
+                let names_source = matches!(&query.event,
+                    HistoryEvent::Discard { card, .. } if !card.is_empty());
+                require(
+                    !names_source || matches!(self.site, CondSite::Activation { source: true }),
+                    "history",
+                )?;
+                let reader = match self.site {
+                    CondSite::SpellAnnouncement => super::HistoryReader::Announcement,
+                    _ => super::HistoryReader::Activation,
+                };
+                self.turn_history(query, reader)
             }
         }
     }
@@ -913,24 +934,29 @@ impl Checker<'_> {
         value: &Quantity,
         negated: bool,
     ) -> Result<(), KirError> {
-        let CondSite::Trigger { pattern } = self.site else {
-            return Err(unread("committed_cast"));
-        };
         let paid = !negated
             && query
                 .paid_options()
                 .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()));
+        let pattern = match self.site {
+            CondSite::Trigger { pattern } => pattern,
+            // CR 400.7d, 607.2i: a permanent's own static reads what the
+            // spell that became it paid.
+            CondSite::Static if paid && *value == Quantity::from(1) => return Ok(()),
+            _ => return Err(unread("committed_cast")),
+        };
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || paid
                 || query.entry_mana_test(cmp, value));
+        let own_paid = paid
+            && (pattern.reads_own_payment() || matches!(pattern, EventPattern::StepBegins { .. }));
         let cast = matches!(pattern, EventPattern::Cast { .. });
         // CR 601.2h: the mana paid for the event's spell, against any bound.
         let event_mana = cast && !negated && !value.is_negative() && query.event_mana_test();
         require(
-            event_mana || *value == Quantity::from(1) && (own_entry || cast && paid),
+            event_mana || *value == Quantity::from(1) && (own_entry || own_paid || cast && paid),
             "committed_cast",
         )?;
         query.check_at(super::HistoryReader::Trigger)
@@ -938,11 +964,16 @@ impl Checker<'_> {
 }
 
 impl Cond {
-    /// CR 122.1, 611.2b: a bound that reads only the counters on the one
-    /// object its effect captured ("for as long as it has a vow counter on
-    /// it").
-    pub fn reads_recipient_counters(&self) -> bool {
-        matches!(self, Cond::Satisfies { object: Ref::Recipient, filter } if counter_facts(filter))
+    /// CR 110.5: whether this is false once its source untaps.
+    pub fn requires_tapped_source(&self) -> bool {
+        match self {
+            Cond::All { conditions } => conditions.iter().any(Self::requires_tapped_source),
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter,
+            } => filter.0.contains(&Atom::Tapped),
+            _ => false,
+        }
     }
 
     /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
@@ -1068,7 +1099,8 @@ fn attachment_condition(set: &SetExpr, site: CondSite<'_>) -> Option<SetExpr> {
 enum Subject {
     Board,
     DurationBoard {
-        recipient: Option<u32>,
+        source: bool,
+        single: bool,
     },
     Source,
     Departure,
@@ -1091,8 +1123,7 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
     for atom in &filter.0 {
         match atom {
             Atom::AttachedTo { host } => match (subject, host) {
-                (Subject::DurationBoard { recipient: Some(r) }, Ref::Target { slot })
-                    if r == *slot => {}
+                (Subject::DurationBoard { single: true, .. }, Ref::Recipient) => {}
                 (Subject::DurationBoard { .. }, _) => return Err(unread("attached_to:host")),
                 _ => return Err(unread("attached_to:site")),
             },
@@ -1105,13 +1136,17 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
     Ok(())
 }
 
-/// CR 122.1: tests of an object's own counters and of nothing else.
-fn counter_facts(filter: &Pred) -> bool {
-    !filter.0.is_empty()
-        && filter.0.iter().all(|atom| {
-            matches!(atom, Atom::Counters { counter, value, .. }
-                if super::pred::counter_test_valid(counter.as_ref(), value))
-        })
+/// One object's own facts, and tests of its counters that `counters` admits.
+fn facts_beside_counters(
+    filter: &Pred,
+    counters: impl Fn(Option<&CounterKind>, &Quantity) -> bool,
+) -> bool {
+    let is_counters = |atom: &&Atom| matches!(atom, Atom::Counters { counter, value, .. } if counters(counter.as_ref(), value));
+    let rest: Vec<Atom> = (filter.0.iter())
+        .filter(|atom| !is_counters(atom))
+        .cloned()
+        .collect();
+    rest.is_empty() || facts_pred(&Pred(rest), 0, Subject::Source)
 }
 
 /// CR 613: the atoms the derived-facts reader answers for a permanent. In
@@ -1201,7 +1236,8 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // incarnation itself, "for as long as this remains on the
             // battlefield".
             Atom::Is { object } => {
-                matches!(subject, Subject::DurationBoard { .. }) && *object == Ref::Source
+                matches!(subject, Subject::DurationBoard { source: true, .. })
+                    && *object == Ref::Source
             }
             // Bound by `attachment_hosts`.
             Atom::AttachedTo { .. } => {

@@ -498,7 +498,11 @@ fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
         &mut g,
         "land 8; req; chk zone 8=B; cast 9; req; chk stack=1; recover",
     );
-    reject_forged(&g, |s| s["stack"][0]["x"] = "3".into(), "announces no X");
+    reject_forged(
+        &g,
+        |s| s["stack"][0]["declaration"]["x"] = "3".into(),
+        "announces no X",
+    );
     // CR 707.10: a copy has the same X, and no hybrid choice to repeat.
     exec(
         &mut g,

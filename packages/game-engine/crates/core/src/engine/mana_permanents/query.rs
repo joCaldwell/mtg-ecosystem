@@ -266,9 +266,7 @@ fn granted_mana_with_sources<'a>(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             ability_layers::GrantedRef::Mana(ability) => Some((grant, ability)),
-            ability_layers::GrantedRef::Activated(_) | ability_layers::GrantedRef::Triggered(_) => {
-                None
-            }
+            _ => None,
         })
         .collect())
 }
@@ -809,7 +807,11 @@ fn active_mana_production<'a>(
                 condition,
             )
             .map_err(|e| e.to_string())?;
-            let ctx = CondCtx::Activation { player, source };
+            let ctx = CondCtx::Activation {
+                player,
+                source,
+                spell: None,
+            };
             txn.evaluate_condition(&ctx, condition)?
         }
         Test::LandPlayedThisTurn => {

@@ -251,8 +251,8 @@ def has_directory(descriptor, *parts):
 def eviction_stages(target):
     """Relative candidate paths in eviction order, from the pinned target.
 
-    Profiles the gate does not use (a release build from compile-oracle.sh or
-    play-deck.sh) go first: an active debug target fills most of the budget, and
+    Profiles the gate does not use (a release build from play-deck.sh or a
+    manual release build) go first: an active debug target fills most of the budget, and
     evicting its incremental state while a release build stayed would repeat at
     every admission until that build aged out."""
     profiles = [name for name, is_directory in entries(target) if is_directory]

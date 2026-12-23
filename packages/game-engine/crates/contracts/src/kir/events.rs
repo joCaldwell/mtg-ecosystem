@@ -160,11 +160,21 @@ pub enum ActionSubject {
 #[serde(rename_all = "snake_case")]
 pub enum ObjectStatus {
     FaceUp,
+    /// CR 701.27f, 712.7: it turned its other printed face up.
+    Transformed,
     Designated(ObjectDesignation),
     /// CR 717.2a: the source became this level.
     ClassLevel(u8),
     /// CR 702.140d: a mutating creature spell merged with the source.
     Mutated,
+}
+
+impl ObjectStatus {
+    /// CR 701.27f, 708.8: any permanent can watch another turn over or face
+    /// up; the collector observes every other status only on its source.
+    pub fn watched_by_others(self) -> bool {
+        matches!(self, Self::FaceUp | Self::Transformed)
+    }
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
@@ -226,8 +236,8 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         untapped: bool,
     },
-    /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
-    /// matched on its face-up characteristics.
+    /// CR 701.27f, 702.37e, 708.8: a permanent is turned face up, turns
+    /// over or gets a status. It is matched on what it is right after.
     BecomesStatus { object: Pred, status: ObjectStatus },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
@@ -449,6 +459,9 @@ pub enum EventPattern {
         step: BeginningStep,
         active: PlayerExpr,
     },
+    /// CR 732.1a: night becomes day, or day becomes night. The game's first
+    /// designation is neither.
+    DayNightChanged { to: DayNight },
     /// CR 120.1, 120.3, 510.2: an object deals positive damage to a player
     /// in `recipient` or a permanent in `permanent_recipient`. With neither
     /// selector it counts all recipients in a source group.
@@ -593,6 +606,7 @@ impl EventPattern {
                 second.each_pred(f);
             }
             Self::StepBegins { .. }
+            | Self::DayNightChanged { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
@@ -744,7 +758,7 @@ impl EventPattern {
             | Blocks { blocker: object }
             | BecomesBlocked { attacker: object }
             | IsDealtDamage { object, .. } => filter(object),
-            LinkedStaticApplied { .. } => false,
+            LinkedStaticApplied { .. } | DayNightChanged { .. } => false,
         }
     }
 
@@ -851,6 +865,7 @@ impl EventPattern {
             | Self::Moves { .. }
             | Self::DamagePrevented { .. }
             | Self::LeavesBattlefield { .. }
+            | Self::DayNightChanged { .. }
             | Self::Spared { .. } => false,
         }
     }
@@ -909,6 +924,7 @@ impl EventPattern {
             Self::DamagePrevented { .. } => "damage_prevented",
             Self::Spared { .. } => "spared",
             Self::StepBegins { .. } => "step_begins",
+            Self::DayNightChanged { .. } => "day_night_changed",
             Self::DealsDamage { .. } => "deals_damage",
             Self::Grouped { .. } => "grouped",
             Self::AnyOf { .. } => "any_of",
@@ -971,6 +987,13 @@ impl EventPattern {
                     status: ObjectStatus::FaceUp,
                 },
                 Role::TurnedFaceUp,
+            )
+            | (
+                Self::BecomesStatus {
+                    object,
+                    status: ObjectStatus::Transformed,
+                },
+                Role::Transformed,
             )
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (
@@ -1044,7 +1067,7 @@ impl EventPattern {
                 Role::Subject,
             ) => self.object(),
             (Self::BecomesStatus { object, status }, Role::Subject)
-                if *status != ObjectStatus::FaceUp =>
+                if !matches!(status, ObjectStatus::FaceUp | ObjectStatus::Transformed) =>
             {
                 Some(object)
             }
@@ -1111,6 +1134,7 @@ impl EventPattern {
                     | Role::ManaProducer
                     | Role::AbilitySource
                     | Role::TurnedFaceUp
+                    | Role::Transformed
                     | Role::Spared
                     | Role::Subject,
                 ) => true,
@@ -1368,6 +1392,7 @@ impl EventPattern {
             Self::DealsDamage { source, .. } => Some(source),
             Self::DamagePrevented { source, .. } => source.as_ref(),
             Self::StepBegins { .. }
+            | Self::DayNightChanged { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
@@ -1427,6 +1452,11 @@ impl EventPattern {
         Self::Dies {
             object: Pred::source(),
         }
+    }
+    /// CR 400.7d, 603.10a, 607.2i: this permanent's own entry or death, at
+    /// which its ability reads whether an option of its spell was paid.
+    pub(super) fn reads_own_payment(&self) -> bool {
+        *self == Self::self_enters() || *self == Self::self_dies()
     }
     /// "Whenever a creature an opponent controls dies" (CR 700.4, 102.3).
     pub fn opponent_creature_dies() -> Self {
@@ -2288,10 +2318,8 @@ fn check_event_branches(
         ) {
             return Err(KirError::Scope("mana type of a tap for no mana".into()));
         }
-        // CR 603.2, 708.8: any permanent can watch another turn face up; the
-        // collector observes every other status only on its source.
         if let EventPattern::BecomesStatus { status, .. } = pattern
-            && *status != ObjectStatus::FaceUp
+            && !status.watched_by_others()
             && (*object != Pred::source()
                 || matches!(status, ObjectStatus::ClassLevel(0 | 1))
                 || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))

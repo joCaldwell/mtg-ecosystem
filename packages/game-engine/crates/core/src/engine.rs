@@ -33,12 +33,16 @@ pub use phasing::{PhaseReturn, PhasingSchedule};
 mod batch_settlement;
 pub mod destruction;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
+mod day_night;
 pub mod declaration_cost;
 pub mod face_down;
 pub mod face_down_exile;
+pub(crate) mod faces;
 pub use casting::ExilePermission;
 pub use face_down_exile::FaceDownExile;
 mod chosen_cost;
+pub mod proposals;
+pub use proposals::Proposal;
 pub mod random_outcomes;
 pub mod removal;
 pub mod sacrifice;
@@ -62,7 +66,7 @@ pub mod copiable_identity;
 pub mod spell_copy;
 pub mod tokens;
 
-pub use tokens::{RuleFault, TOKEN_CAPACITY};
+pub use tokens::RuleFault;
 pub mod keywords;
 pub use keywords::LifelinkGain;
 pub mod setup;
@@ -123,8 +127,12 @@ pub const ALLOWED: [(&str, &str); 5] = [
     ),
 ];
 
+mod cast_uses;
 pub mod choices;
 mod condition;
+mod permission_riders;
+mod play_window;
+mod spell_gifts;
 use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
@@ -178,7 +186,10 @@ pub mod division;
 
 pub mod frame;
 pub use frame::*;
+pub mod cast;
 pub mod casting;
+use cast::CounterRemoval;
+pub use cast::{ChosenOption, Declaration, OptionRef};
 pub mod intrinsic_mana;
 pub mod library_position_memory;
 pub mod mana_permanents;
@@ -200,10 +211,11 @@ pub mod combat;
 pub mod legend;
 mod reveal_as_drawn;
 mod untap_step;
-pub use untap_step::{UntapChoice, UntapLimit};
+pub use untap_step::{LimitedUntap, UntapChoice, UntapLimit, UntapQuestion};
 pub mod scenarios;
 pub use combat::*;
 pub mod turns;
+pub use turns::{ExtraTurn, ExtraTurnId, TurnAdvance, TurnOrder, TurnState};
 
 pub mod actuals;
 pub mod events;

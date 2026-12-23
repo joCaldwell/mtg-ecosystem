@@ -87,16 +87,18 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
             parts,
             tapped: _,
             attacking: None,
-        } if parts.iter().all(|part| {
-            let kir::TokenSpec::Recipe(recipe) = &part.token else {
-                return false;
-            };
-            [&recipe.power, &recipe.toughness]
-                .into_iter()
-                .flatten()
-                .chain([&part.count])
-                .all(same_for_all)
-        }) =>
+            counters,
+        } if counters.is_empty()
+            && parts.iter().all(|part| {
+                let kir::TokenSpec::Recipe(recipe) = &part.token else {
+                    return false;
+                };
+                [&recipe.power, &recipe.toughness]
+                    .into_iter()
+                    .flatten()
+                    .chain([&part.count])
+                    .all(same_for_all)
+            }) =>
         {
             controller
         }
@@ -122,7 +124,7 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
                     tapped: _,
                     counters,
                     attacking: None,
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                 } if counters.is_empty() && controller == group => *controller = acting.clone(),
                 kir::Destination::OwnerHand | kir::Destination::OwnerGraveyard => {}
                 _ => return false,

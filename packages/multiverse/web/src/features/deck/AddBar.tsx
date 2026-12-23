@@ -13,18 +13,18 @@ import { ColorIdentity } from "../../mtg/index.ts";
 import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
 import { AddBarResult } from "./AddBarResult.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
-import { useDeckUi } from "./DeckUi.tsx";
+import { useDeckUiActions } from "./DeckUi.tsx";
 import { useSharedDeckView } from "./DeckViewContext.ts";
 import { revealCardRow } from "./list/DeckListEditorEffects.ts";
 import styles from "./AddBar.module.css";
 
-const DEBOUNCE_MS = 150;
+const DEBOUNCE_MS = 75;
 const MIN_QUERY = 2;
 
 export function AddBar() {
   const state = useDeckState();
   const { deckId, run } = useDeck();
-  const ui = useDeckUi();
+  const ui = useDeckUiActions();
   const { marks, playable } = useSharedDeckView();
   const { toast } = useToast();
 
@@ -156,7 +156,7 @@ export function AddBar() {
     else if (r.bottom > c.bottom) list.scrollTop += r.bottom - c.bottom;
   }, [shown, highlighted, rows]);
 
-  async function add(r: AnnotatedResult, how: { maybe?: boolean; role?: string } = {}) {
+  async function add(r: AnnotatedResult, how: { maybe?: boolean; role?: "commander" } = {}) {
     const { card } = r;
     // Already here: the useful thing is to look at it, not to add a copy.
     if (r.inDeck || r.onMaybe) {
@@ -184,7 +184,7 @@ export function AddBar() {
         : `Added ${card.name}. The deck is at ${result.state.computed.card_count} cards.`;
     const undo = how.maybe
       ? () => api.removeCard(deckId, card.oracle_id)
-      : entry ? () => api.undo(deckId, entry.id) : undefined;
+      : entry && deckId > 0 ? () => api.undo(deckId, entry.id) : undefined;
     toast(message, {
       art: creditedArt(result.state.cards.filter((c) => c.oracle_id === card.oracle_id))[0],
       action: undo ? { label: "Undo", onAction: () => void run(undo) } : undefined,

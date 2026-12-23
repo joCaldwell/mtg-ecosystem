@@ -28,7 +28,13 @@ pub enum PlayerAction {
     /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
     /// matches, by any permission; an empty filter is every spell. The
     /// filter reads only what [`Pred::matches_characteristics`] reads.
-    Cast { spells: Pred },
+    /// `after`: only once the player has cast that many such spells this
+    /// turn, any cast before the rule began included (CR 611.3).
+    Cast {
+        spells: Pred,
+        #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+        after: u8,
+    },
     /// CR 602.5, 101.2: the player can't begin to activate an activated
     /// ability `abilities` covers (a mana ability is one, CR 605.1a).
     /// `sources: None` describes no source, so it covers every activated
@@ -51,21 +57,17 @@ pub enum PlayerAction {
 // activation, the source permanent's current characteristics as the player
 // begins to activate.
 //
-// (D) The filter reads only values fixed once the face is chosen (CR
-// 601.2a), so the cast is offered, begun and refused on one reading and
-// no later proposal choice (X, a mode, a cost) changes it. Two cast
-// choices would change these values and both are refused today: bestow
-// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
-// colour, CR 719.3b). Admitting either, or a characteristic change that
-// reaches a spell off the battlefield (CR 601.3e), first moves the read
-// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
+// (D) No later proposal choice (X, a mode, a cost) changes a value the
+// filter reads, apart from two: bestow (an Aura enchantment, not a
+// creature, CR 702.103b), read once for each answer as the cast begins,
+// and prototype (its colour, CR 719.3b), which is refused. A split spell is its cast half
 // (CR 709.3b); a fused split spell's chosen face is the fused definition,
 // which has both halves' combined characteristics (CR 702.102b).
 impl PlayerAction {
     /// Whether every operand of the action is one its reader reads.
     pub fn admitted(&self) -> bool {
         match self {
-            Self::Cast { spells } => spells.characteristics_only(),
+            Self::Cast { spells, .. } => spells.characteristics_only(),
             Self::Activate { sources, .. } => {
                 sources.as_ref().is_none_or(Pred::characteristics_only)
             }
@@ -93,8 +95,7 @@ pub struct PlayerRestriction {
 ///
 /// (D) `spells` reads the spell's characteristics as it became cast, and
 /// its mana value with the announced X (CR 202.3e), so it admits only
-/// [`cast_spell_filter_admitted`] atoms. (D) `nth` counts the turn's
-/// casts by zone alone, so it stands only with an empty `spells`.
+/// [`cast_spell_filter_admitted`] atoms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAbilityGrant {
@@ -103,8 +104,8 @@ pub struct SpellAbilityGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<HistoryZone>,
     /// "The first spell [caster] casts [from zone] each turn": the spell is
-    /// the caster's `nth` cast this turn from `from`, counting every cast
-    /// of the turn (CR 611.3a).
+    /// the caster's `nth` cast this turn from `from` that matches `spells`,
+    /// counting every cast of the turn (CR 611.3a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nth: Option<u32>,
     pub gives: SpellRuleGift,
@@ -133,23 +134,24 @@ impl SpellAbilityGrant {
     /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
     /// cast from, and the gift is a trigger on its holder's own cast with no
     /// condition, limit or window (each would key a use row or gate by a
-    /// printed index the grant does not have), or a tap payment (CR 702.51a,
-    /// 702.126a). (D) A tap payment is read at payment and before a cast
-    /// from characteristics alone ([`Pred::matches_characteristics`]), so
-    /// its filter reads no mana value and it has no ordinal. The static and
-    /// the installed arm share it; each checks its own caster.
+    /// printed index the grant does not have), a tap payment (CR 702.51a,
+    /// 702.126a) or a cast option (CR 118.8-9). (D) The last two are read
+    /// before a cast, from characteristics alone
+    /// ([`Pred::matches_characteristics`]), and an ordinal counts casts by
+    /// them, so neither filter reads a mana value. The static and the
+    /// installed arm share it; each checks its own caster.
     pub fn grant_admitted(&self) -> bool {
+        let steady = self.spells.0.iter().all(Atom::is_characteristic);
         cast_spell_filter_admitted(&self.spells)
             && cast_zone_admitted(self.from)
-            && self
-                .nth
-                .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
+            && self.nth.is_none_or(|nth| (1..=4).contains(&nth) && steady)
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
-                SpellRuleGift::TapPayment { .. } => {
-                    self.nth.is_none() && self.spells.0.iter().all(Atom::is_characteristic)
-                }
-                SpellRuleGift::CantBeCountered => false,
+                SpellRuleGift::TapPayment { .. } => steady,
+                SpellRuleGift::Option(given) => steady && given.admitted(),
+                SpellRuleGift::CantBeCountered
+                | SpellRuleGift::AsThoughFlash
+                | SpellRuleGift::Cost { .. } => false,
             }
     }
 }
@@ -195,7 +197,7 @@ pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
         .iter()
         .any(|crate::Instruction::Kernel { node, .. }| {
             node.any_node(&mut |node| {
-                matches!(node, Node::Do(super::super::Verb::Continuous { changes, .. })
+                matches!(node, Node::Do(super::super::Verb::Continuous(super::super::Lasting { changes, .. }))
                     if changes.iter().any(|c| matches!(c, Change::GrantAbility { .. })))
             })
         })
@@ -210,7 +212,7 @@ pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
 ///
 /// (D) A `next` rule picks its spell by the characteristics it has as it
 /// moves to the stack, before X is announced, so its filter reads no mana
-/// value. (D) A rule for every spell has no filter until a card needs one.
+/// value. (D) A rule for every spell reads its filter alike.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellRule {
@@ -238,6 +240,82 @@ pub enum SpellRuleGift {
     /// on the stack, so tap payers pay its total cost as if printed. (D) An
     /// installed rule gives it only as `next` until a card needs a lasting one.
     TapPayment { keyword: TapKeyword },
+    /// CR 118.8-9, 601.2b: another way to cast the spell or another cost it
+    /// may add. (D) Only a static gives one until a card needs an installed
+    /// one.
+    Option(SpellOptionGift),
+    /// CR 601.3b: the caster may cast the spell as though it had flash. (D)
+    /// Installed rules only; a static has [`StaticRule::CastAsThoughFlash`].
+    AsThoughFlash,
+    /// CR 601.2f: the spell costs more or less. The multiplier is read once,
+    /// as the rule is installed (CR 608.2h). (D) Installed rules only; a
+    /// static has [`StaticRule::SpellCost`].
+    Cost {
+        change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multiplier: Option<Amount>,
+    },
+}
+
+impl SpellRuleGift {
+    /// CR 113.7a: the trigger on the spell's own cast that comes with it.
+    pub fn trigger(&self) -> Option<&crate::TriggeredAbility> {
+        match self {
+            Self::Trigger { ability } => Some(ability),
+            Self::Option(given) => given.trigger.as_ref(),
+            Self::CantBeCountered
+            | Self::TapPayment { .. }
+            | Self::AsThoughFlash
+            | Self::Cost { .. } => None,
+        }
+    }
+}
+
+/// CR 113.10, 601.2b: a cast option a permanent gives spells ("each red
+/// spell you cast has conspire"; "you may pay {W}{U}{B}{R}{G} rather than
+/// pay the mana cost for spells you cast").
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpellOptionGift {
+    pub option: Box<crate::CastOption>,
+    /// CR 702.56a: the option's mana is the spell's own mana cost.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub own_mana: bool,
+    /// CR 702.78a, 702.153a: the keyword's trigger on the spell's own cast.
+    /// It triggers only if this gift's option was paid, so it states no
+    /// condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<crate::TriggeredAbility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<super::super::TurnUseLimit>,
+}
+
+impl SpellOptionGift {
+    /// The grant says which spells, from where and which cast of the turn;
+    /// the option states only what is paid.
+    fn admitted(&self) -> bool {
+        let option = &self.option;
+        option.opens.is_empty()
+            && option.usable_from.is_empty()
+            && option.when.is_none()
+            && option.timing.is_none()
+            && option.less.is_none()
+            && !option.opponent
+            && option.becomes.is_none()
+            && option.then.is_none()
+            && option.completion.is_none()
+            && self.trigger.as_ref().is_none_or(cast_trigger_admitted)
+            && self.limit.is_none_or(|limit| limit.maximum > 0)
+            && crate::kir::tiers::given_cost_admitted(option, self.own_mana)
+            && match option.role {
+                crate::CastRole::Instead => self.trigger.is_none() && !self.own_mana,
+                crate::CastRole::Extra { .. } => {
+                    option.optional() && self.trigger.is_some() && self.limit.is_none()
+                }
+                crate::CastRole::Branch => false,
+            }
+    }
 }
 
 /// CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a
@@ -255,14 +333,19 @@ impl SpellRule {
     pub fn admitted(&self) -> bool {
         cast_spell_filter_admitted(&self.spells)
             && cast_zone_admitted(self.from)
-            && if self.next {
-                !reads_mana_value(&self.spells)
-            } else {
-                self.spells.is_empty()
-            }
+            && !reads_mana_value(&self.spells)
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
                 SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
+                SpellRuleGift::Option(_) => false,
+                SpellRuleGift::AsThoughFlash => true,
+                SpellRuleGift::Cost { change, .. } => {
+                    let mana = change.mana();
+                    !change.floored()
+                        && !change.colored_only()
+                        && !mana.generic.is_negative()
+                        && !mana.colored.contains(&Color::C)
+                }
             }
     }
 }
@@ -615,9 +698,9 @@ pub(super) fn validate_spell_or_player_rule(
                 && player_is_bound(player)
                 && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
         }
-        // The turn walk reads a skip only before a draw step.
-        StaticRule::SkipStep { player, step } => {
-            on_battlefield && player_is_bound(player) && *step == BeginningStep::Draw
+        // Nobody would take another turn while a static skipped every one.
+        StaticRule::Skip { player, what } => {
+            on_battlefield && *what != TurnPart::Turn && player_is_bound(player)
         }
         // CR 603.2d: permanents' triggered abilities, counted
         // where they trigger.
@@ -650,46 +733,13 @@ pub(super) fn validate_spell_or_player_rule(
                 && (*player == PlayerExpr::static_controller()
                     || (*audience == LookAudience::AllPlayers && *player == PlayerExpr::EachPlayer))
         }
-        StaticRule::PlayPermission {
-            zone: PlayZone::OwnLibraryTop,
-            affects: affects @ Scope::Matching { .. },
-            action: PlayAction::Cast | PlayAction::Play,
-            use_limit: None,
-            cost: None,
-        } => on_battlefield && spell_scope(affects),
-        // CR 118.9, 702.34a: a card's own permission may carry an
-        // alternative or added cost; a granted one only the
-        // flashback "equal to that card's mana cost".
-        StaticRule::PlayPermission {
-            zone,
-            affects,
-            action,
-            use_limit,
-            cost,
-        } => {
-            *zone == PlayZone::OwnGraveyard
-                // CR 116.2a: lands are played only under an
-                // unlimited, uncosted permission over a scope.
-                && (*action == PlayAction::Cast
-                    || matches!(affects, Scope::Matching { .. })
-                        && use_limit.is_none()
-                        && cost.is_none())
-                && use_limit.is_none_or(|limit| limit.maximum > 0)
-                && cost.as_ref().is_none_or(PermissionCost::valid)
-                && match affects {
-                    Scope::Source => {
-                        functioning_zone == crate::FunctioningZone::Graveyard && use_limit.is_none()
-                    }
-                    Scope::Matching { .. } => {
-                        on_battlefield
-                            && definition.layout == crate::FaceLayout::Single
-                            && spell_scope(affects)
-                            && cost
-                                .as_ref()
-                                .is_none_or(|cost| use_limit.is_none() && cost.own_mana_flashback())
-                    }
-                }
-        }
+        StaticRule::PlayPermission { affects, .. } => play_permission_admitted(
+            rule,
+            functioning_zone,
+            definition,
+            on_battlefield,
+            spell_scope(affects),
+        ),
         StaticRule::CastAsThoughFlash { affects, caster } => {
             on_battlefield
                 && matches!(affects, Scope::Matching { .. })

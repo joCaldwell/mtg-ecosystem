@@ -20,16 +20,7 @@ fn flashback_and_jump_start_graveyard_costs() {
             &[ANALYSIS],
             &format!("any; life 0={life}; 0G Deep Analysis; 0B Island*2; libs Island*4"),
         );
-        let o = g.observe_seat(0);
-        let h = o
-            .view
-            .objects
-            .iter()
-            .find(|o| o.zone == Zone::Graveyard { owner: PlayerId(0) })
-            .unwrap()
-            .handle
-            .clone();
-        assert_eq!(g.quote_cast_cost(PlayerId(0), &h, None).is_ok(), life >= 3);
+        assert_eq!(g.own_price(0).is_some(), life >= 3);
         exec(&mut g, "cast 0; req; chk reason=Targets; t p0");
         exec(
             &mut g,
@@ -138,17 +129,8 @@ fn equip_qualifiers_and_undaunted_cost_reduction() {
             }
             g.expect_decision(0, Reason::Priority);
             assert_eq!(g.live_players().len(), if leaves { 3 } else { 4 });
-            let o = g.observe_seat(0);
-            let h = o
-                .view
-                .objects
-                .iter()
-                .find(|o| o.zone == Zone::Hand { owner: PlayerId(0) })
-                .unwrap()
-                .handle
-                .clone();
             let want = base - if leaves { 2 } else { 3 };
-            let quote = g.quote_cast_cost(PlayerId(0), &h, None).unwrap();
+            let quote = g.own_price(0).unwrap();
             assert_eq!(quote.generic, Quantity::from(i64::from(want)));
             exec(
                 &mut g,
@@ -158,7 +140,7 @@ fn equip_qualifiers_and_undaunted_cost_reduction() {
                     "cast 0; req"
                 },
             );
-            assert_eq!(g.top().unwrap().total_cost, quote);
+            assert_eq!(g.top().unwrap().payment.total, quote);
             exec(
                 &mut g,
                 &format!(

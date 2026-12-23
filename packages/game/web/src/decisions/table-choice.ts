@@ -16,6 +16,8 @@ export interface TableOption {
   readonly action?: string;
   /** The full option text, as the decision context words it. */
   readonly label: string;
+  /** A cost option's label without its mana. */
+  readonly bare?: string;
   /** The number in `label` that tells it from options core words the same. */
   readonly ordinal?: number;
   readonly handle: string | null;
@@ -24,7 +26,7 @@ export interface TableOption {
   readonly oracle: string | null;
   /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
   readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
-  /** A colour candidate's colour, for its mana symbol. */
+  /** The colour whose mana symbol the option carries. */
   readonly color?: Option['color'];
 }
 
@@ -78,7 +80,7 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
   if (c.candidate === 'player') return seatHandle(c.player);
   if (c.candidate === 'stack') return c.stack;
   const own = candidateObject(c);
-  if (own || c.candidate === 'action' || c.candidate === 'additional_cost' || index === undefined) return own;
+  if (own || c.candidate === 'action' || c.candidate === 'cast_option' || index === undefined) return own;
   // Several hits may come from one source. Each pair keeps its own button.
   const label = context?.candidates?.[index];
   return label?.hit ? null : label?.source?.object ?? null;
@@ -87,15 +89,19 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
 /** An option's label without the number that tells it from its twins. */
 export const unnumbered = ({ label, ordinal }: Pick<TableOption, 'label' | 'ordinal'>) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
 
+/** `names`, each that repeats numbered to tell it from its twins. */
+export const numberTwins = (names: readonly string[]): string[] => names.map((name, i) => {
+  const twins = names.flatMap((other, j) => other === name ? [j] : []);
+  return twins.length > 1 ? `${name} · ${twins.indexOf(i) + 1}` : name;
+});
+
 /** Triggers to order by name, `alike` without the number that tells one from
  * its twins. Core words and numbers one whose source has left by its rules
  * text, which its row says already: `source` names that one's card. */
 export function triggerNames(options: readonly TableOption[], source: (option: TableOption, text: string) => string | undefined): ReadonlyMap<number, { readonly name: string; readonly alike: string }> {
   const alike = options.map((option) => { const said = unnumbered(option); return (option.detail.endsWith(said) && source(option, said)) || said; });
-  return new Map(options.map((option, i) => {
-    const same = alike[i]!, twins = alike.flatMap((name, j) => name === same ? [j] : []);
-    return [option.index, { alike: same, name: twins.length > 1 ? `${same} · ${twins.indexOf(i) + 1}` : same }];
-  }));
+  const names = numberTwins(alike);
+  return new Map(options.map((option, i) => [option.index, { alike: alike[i]!, name: names[i]! }]));
 }
 
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
@@ -120,7 +126,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
       ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
-      ...(option.color ? { color: option.color } : {}) };
+      ...(option.bare ? { bare: option.bare } : {}), ...(option.color ? { color: option.color } : {}) };
   }));
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
@@ -152,8 +158,8 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
- * choice of player, what its line says after asking for one (Sylvan Offering asks twice); for a trigger's
- * targets, its `targetNote`. */
+ * choice of player, what its line says after asking for one (Sylvan Offering asks twice), a trigger's whole
+ * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`. */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
@@ -163,7 +169,8 @@ export function offerNote(request: Decision, context: Pick<DecisionContext, 'pro
   const aimed = targetNote(request, context);
   if (aimed) return aimed;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  return !shown && request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
+  if (shown || !request.candidates.some((c) => c.candidate === 'player')) return null;
+  return line.startsWith(asked) ? line.slice(asked.length) : context.source?.kind === 'triggered' && plain(line) !== plain(asked) && line ? line : null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
@@ -393,6 +400,9 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
   const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
+  // A required choice between costs always has one answer: another takes its place.
+  const instead = held || request.reason.reason !== 'additional_costs' ? undefined : options.find((option) => shape.slots[option.slot]!.min === 1 && shape.slots[option.slot]!.max === 1);
+  if (instead) return all.map((picks, i) => i === instead.slot ? [instead.index] : picks);
   if (!held) return moveTablePick(request, all, options);
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }

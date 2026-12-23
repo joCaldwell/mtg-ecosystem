@@ -15,9 +15,10 @@ pub(in crate::engine) struct TargetTriggerDraft {
     /// CR 113.7a: the values the ability is read from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<copiable_identity::ValuesKey>,
-    /// CR 113.7a, 113.10a: a granted trigger's grantor as it triggered.
+    /// CR 113.7a, 113.10a: what granted a granted trigger, as it triggered;
+    /// paying the costs can end the effect or move the grantor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    grantor: Option<Box<ObjectBefore>>,
+    granted_by: Option<Box<ability_layers::GrantedBy>>,
     witness: TriggerEventWitness,
 }
 
@@ -26,10 +27,10 @@ impl TargetTriggerDraft {
     /// granted trigger, its grantor.
     pub(in crate::engine) fn reads(&self, object: ObjectId) -> bool {
         self.source.object == object
-            || self
-                .grantor
-                .as_ref()
-                .is_some_and(|grantor| grantor.object == object)
+            || matches!(
+                self.granted_by.as_deref(),
+                Some(ability_layers::GrantedBy::Object { facts }) if facts.object == object
+            )
     }
 
     /// CR 608.2h: the source's and a granted trigger's grantor's last known
@@ -38,10 +39,11 @@ impl TargetTriggerDraft {
         if self.source.object == facts.object {
             self.last_known = Some(Box::new(facts.clone()));
         }
-        if let Some(grantor) = &mut self.grantor
+        if let Some(ability_layers::GrantedBy::Object { facts: grantor }) =
+            self.granted_by.as_deref_mut()
             && grantor.object == facts.object
         {
-            **grantor = facts.clone();
+            *grantor = facts.clone();
         }
     }
 }
@@ -180,10 +182,9 @@ fn collect_target_drafts(
                         controller: object.controller,
                         ability: effective,
                         key: held.key,
-                        grantor: effective
+                        granted_by: effective
                             .granted()
-                            .and_then(|grant| grant.grantor().copied())
-                            .map(|grantor| txn.object_before(grantor).map(Box::new))
+                            .map(|grant| ability_layers::GrantedBy::read(txn, grant).map(Box::new))
                             .transpose()?,
                         witness: TriggerEventWitness::BecameTarget {
                             target: Box::new(target.clone()),
@@ -252,7 +253,7 @@ fn publish_target_drafts(
                 (draft.ability, draft.key),
                 draft.controller.into(),
                 Some(*draft.source),
-                draft.grantor.map(|grantor| *grantor),
+                draft.granted_by.map(|granted_by| *granted_by),
                 None,
                 None,
                 (
@@ -365,22 +366,12 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         } {
             return Err("snapshot target announcement values invariant".into());
         }
-        // CR 113.7a, 113.10a: exactly a granted draft records its grantor,
-        // as it was on the battlefield when the trigger was staged.
-        if draft
-            .ability
-            .granted()
-            .and_then(|grant| grant.grantor().copied())
-            != draft.grantor.as_ref().map(|grantor| grantor.object)
-            || draft
-                .grantor
-                .as_ref()
-                .is_some_and(|grantor| grantor.zone != Zone::Battlefield)
-        {
+        // CR 113.7a, 113.10a: exactly a granted draft records what granted it.
+        if !match (draft.ability.granted(), &draft.granted_by) {
+            (Some(grant), Some(granted_by)) => granted_by.valid_for(txn, grant),
+            (grant, granted_by) => grant.is_none() && granted_by.is_none(),
+        } {
             return Err("snapshot target announcement grantor invariant".into());
-        }
-        if let Some(grantor) = &draft.grantor {
-            txn.validate_fact_identity(grantor)?;
         }
         if let Some(last_known) = &draft.last_known {
             if last_known.object != draft.source.object

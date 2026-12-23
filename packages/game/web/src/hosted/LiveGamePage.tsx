@@ -1,12 +1,12 @@
-import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell } from "../app/session.ts";
+import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, ReportForm, useReport } from "../app/session.ts";
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { opened, openGame, starting } from "../../../shared/open-game.ts";
+import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
-type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
+type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
 type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
 function savedStatus(game: GameRecord): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
@@ -98,7 +98,10 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
 
 /** The route selects the match endpoint; imported bytes can never choose it.
  * Seat capabilities live only in this mounted grant/File and session memory. */
-export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrowserHost }) {
+export function LiveGamePage({ gameId, host, TableAppearance }: {
+  gameId: string; host: GameBrowserHost;
+  TableAppearance: ComponentType<{ deckId: number | undefined; children: ReactNode }>;
+}) {
   const { api, ApiError } = host;
   const { Button, ButtonLink, ErrorLine, ErrorPanel, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
@@ -157,7 +160,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         // No blob URL, storage, broadcast or download: the public session performs
         // generated-schema and logical-origin/match/build checks on this File.
         const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
-        setGrant({ gameId, attempt, file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
+        setGrant({ gameId, attempt, deckId: result.deck_id, file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
       } catch (error) {
         if (!current || revoked) return;
         const refused = error instanceof ApiError && error.status >= 500;
@@ -213,7 +216,8 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   // A game begun from a playtest's board leads back to it, which starting left as it was.
   const playtest = game && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
-  const keepBoard = rulesOff && { notNow: () => host.keepBoard.notNow(gameId), ask: (round: () => number | null) => setKeeping({ round }) };
+  const fault = game?.pause === "rule_fault";
+  const keepBoard = rulesOff && { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, game!.deck.deck_id), ask: (round: () => number | null) => setKeeping({ round }) };
   /** Ends the game whose board the playtest has taken; one already over is left as it is. */
   async function endKept() {
     if (loadFinalGame(gameId)) return;
@@ -236,24 +240,28 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       setEnding({ busy: false, rulesOff: !!leave, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." });
     }
   }
+  const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
+  const report = game && !denied && reportable(game) ? reporting : undefined;
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest };
+    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest, report };
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
   const final = kept && !current?.file && game?.state === "completed";
-  return <div className={styles.page}>
+  return <TableAppearance deckId={game?.deck.deck_id ?? current?.deckId}><div className={styles.page}>
     {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
     {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
-      {(game.state === "paused" || !current?.file && (endable || playtest && !final)) && <div className={styles.actions}>
+      {(game.state === "paused" || !current?.file && !final && (endable || playtest || report)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask(() => null)}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
+        {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
+      {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {/* An open table says itself that it is reconnecting. */}
     {record?.error && (denied ? current?.file || inactive : !current?.file) && <div className={styles.notice}>
@@ -269,10 +277,10 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title="Couldn't open this game" onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
-    {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
+    {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} fault={fault} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
     {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it." : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
-  </div>;
+  </div></TableAppearance>;
 }

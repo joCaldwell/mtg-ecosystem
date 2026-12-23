@@ -5,7 +5,7 @@ use crate::engine::*;
 pub(in crate::engine) fn spell_program<'a>(
     definition: &'a Definition,
     mode_mask: Option<u8>,
-    costs: Option<&[CastOptionKey]>,
+    chosen: &'a [ChosenOption],
 ) -> Result<&'a SpellProgram, String> {
     if let Some(mask) = mode_mask {
         return definition
@@ -14,12 +14,10 @@ pub(in crate::engine) fn spell_program<'a>(
             .and_then(|modal| modal.selections.get(&mask))
             .ok_or_else(|| "missing selected spell program".into());
     }
-    if let Some(alternate) = costs.into_iter().flatten().find_map(|key| {
-        definition
-            .cast_option(*key)
-            .filter(|option| option.alternative())
-            .and_then(CastOption::program)
-    }) {
+    if let Some(alternate) = chosen
+        .iter()
+        .find_map(|row| (row.option.resolve(definition)).and_then(CastOption::program))
+    {
         return Ok(alternate);
     }
     definition
@@ -48,6 +46,8 @@ pub(in crate::engine) struct CardIndexData {
     /// one no object ever has a state trigger.
     pub(in crate::engine) state_triggers: bool,
     pub(in crate::engine) has_ascend: bool,
+    /// CR 702.145: some such card prints daybound or nightbound.
+    pub(in crate::engine) has_day_night: bool,
 }
 
 impl RulesTxn {
@@ -198,6 +198,7 @@ fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
         return Err(RuleError::Resource {
             reason: txn.capacity_error(fault.clone()),
             fault: Some(fault),
+            entry: None,
         });
     }
     Ok(())
@@ -229,6 +230,7 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
     }
     let mut state_triggers = false;
     let mut has_ascend = false;
+    let mut has_day_night = false;
     for &row in rows.values() {
         if let Some(def) = catalog.definitions.get(row as usize) {
             if def
@@ -249,7 +251,10 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             {
                 has_ascend = true;
             }
-            if state_triggers && has_ascend {
+            // Each is printed with the other on the card's other face.
+            has_day_night |= def.keywords.contains(&KeywordAbility::Daybound)
+                || def.keywords.contains(&KeywordAbility::Nightbound);
+            if state_triggers && has_ascend && has_day_night {
                 break;
             }
         }
@@ -261,6 +266,7 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             owners: owners.into_boxed_slice(),
             state_triggers,
             has_ascend,
+            has_day_night,
         }),
     }
 }
@@ -316,7 +322,11 @@ fn program_for<'a>(
             return Err("face-down program with a printed key".into());
         }
         let ability = origin.trigger(txn, index)?;
-        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+        return selected(
+            &ability.program,
+            ability.modal.as_ref(),
+            stack.declaration.modes,
+        );
     }
     if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Rule { ability },
@@ -331,7 +341,11 @@ fn program_for<'a>(
     } = &stack.kind
     {
         let ability = txn.emblem_trigger(*emblem, *index)?;
-        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+        return selected(
+            &ability.program,
+            ability.modal.as_ref(),
+            stack.declaration.modes,
+        );
     }
     if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { creator, cursor },
@@ -346,11 +360,16 @@ fn program_for<'a>(
     if stack.kind.is_spell() {
         return Ok(spell_program(
             txn.stack_definition(stack)?,
-            stack.mode_mask,
-            stack.selected_additional_costs.as_deref(),
+            stack.declaration.modes,
+            stack.declaration.chosen(),
         )?);
     }
-    ability_program(txn, &stack.kind, stack.program_key()?, stack.mode_mask)
+    ability_program(
+        txn,
+        &stack.kind,
+        stack.program_key()?,
+        stack.declaration.modes,
+    )
 }
 /// CR 113.7a: the face whose program `program_for` reads for an ability;
 /// none for a spell (`stack_definition`), a rule or an emblem ability.

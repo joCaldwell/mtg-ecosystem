@@ -225,7 +225,7 @@ pub(crate) fn format_completion_capture() -> String {
         .capture(PlayerId(0), Budget::unlimited())
         .unwrap();
     let wire = canonical(c.data()).unwrap();
-    assert!(wire.contains(r#""selected":[{"printed":0}]"#));
+    assert!(wire.contains(r#""selected":[{"option":{"printed":{"printed":0}}}]"#));
     wire
 }
 

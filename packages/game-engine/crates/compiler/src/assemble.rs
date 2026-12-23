@@ -19,10 +19,10 @@ pub(crate) fn shell(
     // CR 712.6d, 202.3b: a transforming card's back face has no mana cost;
     // its mana value is set from the front face's once both are lowered.
     let transformed_back = card.layout == FaceLayout::Transforming && part == 1;
-    if transformed_back != source.mana_cost.is_empty() && card.layout == FaceLayout::Transforming {
+    if transformed_back && !source.mana_cost.is_empty() {
         return Err(unsupported(
             "source.mana_cost",
-            "transforming card requires a front mana cost and a back face without one",
+            "transforming card requires a back face without a mana cost",
         ));
     }
     // CR 118.6: an absent mana cost is not {0}.
@@ -76,6 +76,7 @@ pub(crate) fn shell(
         source_labels: None,
         cast_options: vec![],
         only_from_graveyard: false,
+        cast_restriction: None,
         face_down: None,
         rebound: None,
         delve: false,
@@ -233,10 +234,12 @@ fn cost_colors(cost: &PrintedSpellCost) -> Vec<Color> {
 /// an instant. The completed definition is admitted only by the composition
 /// contract (`mtg_contracts::composition`).
 pub(crate) fn finish(mut definition: Definition, labels: SourceLabels) -> Definition {
-    if definition.keywords.contains(&KeywordAbility::Flash)
-        && let Some(spell) = definition.spell.as_mut()
-    {
-        spell.timing = SpellTiming::Instant;
+    if definition.keywords.contains(&KeywordAbility::Flash) {
+        let options = definition.cast_options.iter_mut();
+        let others = options.filter_map(CastOption::program_mut);
+        for program in definition.spell.iter_mut().chain(others) {
+            program.timing = SpellTiming::Instant;
+        }
     }
     definition.source_labels = Some(labels);
     definition.capabilities = definition.requirements();

@@ -41,6 +41,24 @@ pub(super) struct Instead<'e> {
 /// does a printed "you may [X]" original (Emeria Shepherd), whose decline
 /// reading no slice admits yet.
 pub(super) fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Failure> {
+    if by_cost(replacement) {
+        return reject("self_replacement_shape");
+    }
+    sides(replacement)
+}
+
+/// CR 601.2c: whether the alternative of an optional cost announces its own
+/// targets in place of the original's.
+pub(in super::super) fn by_cost(replacement: &ast::EffectSelfReplacement) -> bool {
+    use ast::EffectSelfReplacementTargetPolicy as Policy;
+    match replacement.target_policy {
+        Policy::RetainOriginal => false,
+        Policy::AlternativeByKicker | Policy::AlternativeByCost => true,
+    }
+}
+
+/// The two printed sides, whatever targets they announce.
+pub(super) fn sides(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Failure> {
     let original: Vec<&ast::Effect> = match &*replacement.original {
         ast::EffectSelfReplacementOriginal::Effect(original) => vec![&**original],
         ast::EffectSelfReplacementOriginal::InstructionSequence(sequence) => {
@@ -84,7 +102,7 @@ pub(super) fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instea
         original: _,
         condition: _,
         instead,
-        target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
+        target_policy: _,
         replacement_choice,
         // CR 207.2c: an ability word has no rules meaning.
         ability_word: _,

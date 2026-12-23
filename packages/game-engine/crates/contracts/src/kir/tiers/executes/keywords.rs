@@ -1,4 +1,4 @@
-use super::costs::{fixed_mana, printed_alternative_terms};
+use super::costs::{alternative_mana, fixed_mana, printed_alternative_terms};
 use super::{cell, name};
 use crate::*;
 
@@ -16,6 +16,14 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | CardKind::Enchantment
                 | CardKind::Land
                 | CardKind::Planeswalker
+        );
+    }
+    // CR 702.145a, d, g: the two halves of one double-faced card, each
+    // written for any permanent.
+    if matches!(k, K::Daybound | K::Nightbound) {
+        return !matches!(
+            d.characteristics.kind,
+            CardKind::Instant | CardKind::Sorcery
         );
     }
     // CR 702.80c, 702.90e: either keyword works in any zone, including on
@@ -134,7 +142,10 @@ const MAX_CAST_OPTIONS: usize = 8;
 /// An option that changes neither the spell nor the permanent it becomes,
 /// and is always offered.
 fn plain(option: &CastOption) -> bool {
-    option.when.is_none() && option.becomes.is_none() && option.completion.is_none()
+    option.when.is_none()
+        && option.timing.is_none()
+        && option.becomes.is_none()
+        && option.completion.is_none()
 }
 
 /// CR 601.2b, 601.2f-h: the option that opens a face's own graveyard: the
@@ -147,32 +158,55 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         repeat: false,
     };
     let terms = option.fixed_terms();
-    let object = match terms.as_slice() {
+    let object = match option.terms.as_slice() {
         [term] => term.chosen_object(),
         _ => None,
     };
+    let harmonize = option.keyword == Some(CastKeyword::Harmonize);
     d.spell.is_some()
-        && plain(option)
+        && (plain(option) || option.keyword == Some(CastKeyword::Mayhem))
         && option.opens == [CastZone::Graveyard]
         && option.usable_from == [CastZone::Graveyard]
         && terms.len() == option.terms.len()
+        && alternative_mana(option)
+        && option.less == harmonize.then_some(PaidReduction::Power)
         && match option.keyword {
-            // CR 702.34a: mana, one life payment or one fixed sacrifice.
+            // CR 702.34a: mana, one life payment or one fixed cohort
+            // sacrificed or tapped.
             Some(CastKeyword::Flashback) => {
                 instant_or_sorcery
                     && option.role == CastRole::Instead
                     && option.then == Some(CastDeparture::Exile)
-                    && option.mana.as_ref().is_none_or(fixed_mana)
                     && match terms.as_slice() {
                         [] => option.mana.is_some(),
                         [CostTerm::PayLife { amount }] => *amount > Quantity::zero(),
                         _ => object.is_some_and(|cost| {
-                            cost.action == ChosenCostAction::Sacrifice
-                                && !cost.another
+                            matches!(
+                                cost.action,
+                                ChosenCostAction::Sacrifice | ChosenCostAction::Tap
+                            ) && !cost.another
                                 && cost.minimum_power.is_none()
                                 && cost.valid()
                         }),
                     }
+            }
+            // CR 702.180a: mana, and up to one untapped creature tapped.
+            Some(CastKeyword::Harmonize) => {
+                instant_or_sorcery
+                    && option.role == CastRole::Instead
+                    && option.then == Some(CastDeparture::Exile)
+                    && option.mana.is_some()
+                    && object.is_some_and(|cost| {
+                        *cost
+                            == ChosenObjectCost {
+                                action: ChosenCostAction::Tap,
+                                filter: kir::Pred::creatures(),
+                                count: CostQuantity::UpTo(1),
+                                random: false,
+                                minimum_power: None,
+                                another: false,
+                            }
+                    })
             }
             // CR 702.133a: the printed mana cost and one unrestricted discard.
             Some(CastKeyword::JumpStart) => {
@@ -201,15 +235,13 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                             && cost.valid()
                     })
             }
-            // CR 702.138a: fixed mana and other cards exiled from the same
+            // CR 702.138a: mana and other cards exiled from the same
             // graveyard; delve would race that exile.
             Some(CastKeyword::Escape) => {
                 option.role == CastRole::Instead
                     && option.then.is_none()
-                    && option.mana.as_ref().is_some_and(fixed_mana)
+                    && option.mana.is_some()
                     && !d.delve
-                    && !d.announces_x()
-                    && c.hybrid_mana.is_empty()
                     && object.is_some_and(|cost| {
                         cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD
                             && matches!(cost.fixed_count(), Some(1..))
@@ -217,6 +249,19 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                             && cost.minimum_power.is_none()
                             && cost.filter.is_empty()
                     })
+            }
+            // CR 702.187b: mana, only on the turn its player discarded
+            // the card.
+            Some(CastKeyword::Mayhem) => {
+                let when =
+                    Some(kir::HistoryQuery::own_discard().compare(kir::Cmp::AtLeast, 1.into()));
+                plain(&CastOption {
+                    when: None,
+                    ..option.clone()
+                }) && option.when == when
+                    && option.role == CastRole::Instead
+                    && option.then.is_none()
+                    && option.mana_only().is_some()
             }
             _ => false,
         }
@@ -238,15 +283,16 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             .iter()
             .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
-    let optional_costs = d
+    let extra_costs = d
         .cast_options
         .iter()
-        .filter(|option| option.optional())
-        .filter_map(CastOption::chosen_object);
+        .filter(|option| option.announced_extra() || option.required())
+        .flat_map(|option| &option.terms)
+        .filter_map(CostTerm::chosen_object);
     if d.delve
         && chosen_costs()
             .map(|(_, cost)| cost)
-            .chain(optional_costs)
+            .chain(extra_costs)
             .any(|cost| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
@@ -268,34 +314,28 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             && !matches!(option.becomes, Some(CastForm::Face(_)))
     });
     let route = openers.next();
-    // CR 702.34a: flashback is a fixed mana alternative cost of an instant
-    // or sorcery whose own cost announces no X or hybrid choice.
-    if route.is_some_and(|option| {
-        option.keyword == Some(CastKeyword::Flashback)
-            && (!instant_or_sorcery || d.announces_x() || !c.hybrid_mana.is_empty())
-    }) {
+    // CR 702.34a.
+    if route
+        .is_some_and(|option| option.keyword == Some(CastKeyword::Flashback) && !instant_or_sorcery)
+    {
         return cell("keyword", "flashback");
     }
-    // The announcement binds one chosen cohort. No admitted term may
-    // choose an object created or moved by an earlier term (CR 400.7).
+    // CR 122.1: counters put for an extra cost are not judged beside the
+    // objects a graveyard cast gives up.
     let chosen_graveyard_cost = route.is_some_and(|option| option.chosen_object().is_some())
-        || d.play_permission_cost()
-            .is_some_and(|cost| cost.terms.iter().any(|term| term.chosen_object().is_some()));
+        || d.play_permission_costs()
+            .flat_map(|cost| &cost.terms)
+            .any(|term| term.chosen_object().is_some());
     let replaces_mana = d
         .cast_options
         .iter()
         .any(|option| option.alternative() || matches!(option.becomes, Some(CastForm::Face(_))));
-    let optional = || d.cast_options.iter().filter(|option| option.optional());
-    if (chosen_graveyard_cost || d.modal_spell.is_some() || replaces_mana)
-        && optional().any(|option| option.chosen_object().is_some())
-    {
-        return cell("keyword", "combined-object-cost");
-    }
     if chosen_graveyard_cost
-        && (d.printed_cost_object().is_some()
-            || optional()
-                .flat_map(|option| &option.terms)
-                .any(|term| term.chosen_counter_placement().is_some()))
+        && d.cast_options
+            .iter()
+            .filter(|option| option.announced_extra())
+            .flat_map(|option| &option.terms)
+            .any(|term| term.chosen_counter_placement().is_some())
     {
         return cell("keyword", "graveyard-cast-payment");
     }
@@ -325,7 +365,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     // CR 702.143a, 118.9, 702.62a: a one-face spell card exiled from hand
     // for fixed mana, foretold to be cast from exile for fixed mana or
     // exiled with time counters, with no X or hybrid choice and no other
-    // alternative cost to announce with it.
+    // alternative cost to announce with it. CR 702.170d: a plotted card's
+    // later cast is any free cast.
     let foretell: Vec<_> = d
         .cast_options
         .iter()
@@ -334,7 +375,7 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     let foretold = d
         .hand_exile
         .as_ref()
-        .is_some_and(|action| action.designation().is_some());
+        .is_some_and(|action| action.designation() == Some(ExileDesignation::Foretold));
     if foretell.len() != usize::from(foretold)
         || foretell.iter().any(|option| {
             option.keyword != Some(CastKeyword::Foretell)
@@ -343,6 +384,7 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
                 || option.usable_from != [CastZone::Exile]
                 || !plain(option)
                 || option.then.is_some()
+                || option.announces_mana()
                 || !option.mana_only().is_some_and(fixed_mana)
         })
     {
@@ -350,20 +392,24 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     }
     if let Some(action) = &d.hand_exile
         && (d.spell.is_none()
-            || d.back_face.is_some()
-            || d.cost_announces_x()
-            || !c.hybrid_mana.is_empty()
-            || replaces_mana
+            || !matches!(action.exiled, HandExiled::Plotted {})
+                && (d.back_face.is_some()
+                    || d.cost_announces_x()
+                    || !c.hybrid_mana.is_empty()
+                    || replaces_mana
+                    || d.cast_options.iter().any(|option| option.timing.is_some()))
+            || (action.timing == HandExileTiming::OwnersMainPhase)
+                != matches!(action.exiled, HandExiled::Plotted {})
             || matches!(&action.exiled, HandExiled::WithCounters { counter, amount }
                 if *counter != kir::CounterKind::Time || *amount == 0)
             || !fixed_mana(&action.cost))
     {
         return cell(
             "keyword",
-            if foretold {
-                "foretell"
-            } else {
-                "hand_exile:counters"
+            match action.exiled {
+                HandExiled::Foretold {} => "foretell",
+                HandExiled::Plotted {} => "plot",
+                HandExiled::WithCounters { .. } => "hand_exile:counters",
             },
         );
     }
@@ -381,8 +427,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     Ok(chosen_graveyard_cost)
 }
 
-/// CR 702.74a, 702.109a, 118.9: evoke, dash, overload, disturb, spectacle and
-/// printed alternative costs, of which a face prints at most one.
+/// CR 118.9: the alternative cost keywords and printed alternative costs, of
+/// which a face has at most one.
 pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
     let mut options = d.keyed_cast_options().filter(|(_, option)| {
         option.role == CastRole::Instead
@@ -421,99 +467,182 @@ fn alternative(
     option: &CastOption,
     evoke_triggers: &[&TriggeredAbility],
 ) -> bool {
-    use CastKeyword::{Dash, Disturb, Evoke, Mutate, Overload, Spectacle};
+    use CastKeyword::{
+        Awaken, Bestow, Blitz, Cleave, Dash, Disturb, Emerge, Evoke, Freerunning, Impending,
+        Mutate, Overload, Prowl, Sneak, Spectacle, Surge, Warp, WebSlinging,
+    };
     let c = &d.characteristics;
-    let mana = |valid: fn(&ManaCost) -> bool| option.mana_only().is_some_and(valid);
+    let mana = || option.mana_only().is_some() && alternative_mana(option);
     let announced = |condition: &kir::Cond| {
         kir::check_cond(kir::CondSite::SpellAnnouncement, condition).is_ok()
     };
+    // CR 118.9: a printed alternative is there wherever the card is cast,
+    // under any permission without an alternative cost of its own.
     let from: &[CastZone] = match option.keyword {
-        None | Some(Evoke | Dash) => &[CastZone::Hand, CastZone::Command],
         Some(Disturb) => &[CastZone::Graveyard],
+        Some(Warp) => &[CastZone::Hand],
         _ => &[],
     };
-    // A changed program, the haste and return of dash and an offer condition
-    // each belong to the keywords below that use them.
+    // A changed program, what the permanent does and an offer condition each
+    // belong to the keywords below that use them.
+    let read = match option.keyword {
+        Some(Prowl | Surge | Freerunning | Spectacle) => {
+            option.when.as_ref().is_some_and(announced)
+        }
+        None => option.when.as_ref().is_none_or(announced),
+        _ => option.when.is_none(),
+    };
     let shape = option.then.is_none()
         && option.usable_from == from
         && (option.opens.is_empty() || option.keyword == Some(Disturb))
         && (option.becomes.is_none()
-            || matches!(option.keyword, Some(Disturb | Mutate | Overload)))
-        && (option.completion.is_none() || option.keyword == Some(Dash))
-        && (option.when.is_none() || matches!(option.keyword, None | Some(Spectacle)))
+            || matches!(
+                option.keyword,
+                Some(Awaken | Bestow | Cleave | Disturb | Mutate | Overload)
+            ))
+        && (option.completion.is_none()
+            || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
+        && read
+        && (option.timing == Some(CastTiming::DeclareBlockers)) == (option.keyword == Some(Sneak))
+        && option.timing != Some(CastTiming::Flash)
+        && option.less == (option.keyword == Some(Emerge)).then_some(PaidReduction::ManaValue)
         && (evoke_triggers.is_empty() || option.keyword == Some(Evoke));
-    // CR 107.3b: an alternative cost pays no X and no hybrid symbol of the
-    // mana cost. A transforming card's faces check their own.
-    let fixed = option.keyword == Some(Disturb) || !d.announces_x() && c.hybrid_mana.is_empty();
     shape
-        && fixed
         && match option.keyword {
             // CR 702.74a: exactly the one sacrifice trigger reads evoke.
             Some(Evoke) => {
                 matches!(
                     c.kind,
                     CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-                ) && mana(fixed_mana)
+                ) && printed_alternative_terms(d, option)
                     && matches!(evoke_triggers, [t] if t.program.instructions.first().is_some_and(
                         |i| **t == TriggeredAbility::evoke_sacrifice(i.source_block(), key)
                     ))
             }
-            // CR 702.109a, 603.7d: dash alone admits a delayed trigger created
-            // by a static ability functioning on the stack, via permanent
+            // CR 702.109a, 702.152a, 603.7d: a delayed trigger created by a
+            // static ability functioning on the stack, via permanent
             // completion. The spell as it resolved supplies the source and
             // controller.
             Some(Dash) => {
                 c.kind == CardKind::Creature
-                    && mana(fixed_mana)
-                    && option.completion.as_ref().is_some_and(|completion| {
-                        completion.grant_haste
-                            && matches!(&completion.delayed, kir::Node::Delayed { program, .. }
-                            if program.instructions.first().is_some_and(|i| {
-                                completion.delayed
-                                    == kir::Node::delayed_permanent_move(
-                                        i.source_block(),
-                                        kir::DelayedEvent::step(
-                                            crate::BeginningStep::End,
-                                            kir::PlayerExpr::EachPlayer,
-                                            false,
-                                        ),
-                                        kir::TakeFrom::Became,
-                                        kir::Destination::OwnerHand,
-                                    )
-                            }))
-                    })
+                    && mana()
+                    && completes(option, PermanentCompletion::dash)
             }
-            Some(Overload) => {
+            Some(Blitz) => {
+                let draws = d.triggered.iter().filter(|t| {
+                    t.program
+                        .instructions
+                        .first()
+                        .is_some_and(|i| **t == TriggeredAbility::blitz_draw(i.source_block(), key))
+                });
+                c.kind == CardKind::Creature
+                    && mana()
+                    && completes(option, PermanentCompletion::blitz)
+                    && draws.count() == 1
+            }
+            // CR 702.185a.
+            Some(Warp) => {
+                !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                    && d.spell.is_some()
+                    && printed_alternative_terms(d, option)
+                    && completes(option, PermanentCompletion::warp)
+            }
+            // CR 702.190a-b: only a permanent has anything to enter.
+            Some(Sneak) => {
+                let completion = (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery))
+                    .then(PermanentCompletion::sneak);
+                d.spell.is_some()
+                    && printed_alternative_terms(d, option)
+                    && returns_one(option)
+                    && option.completion == completion
+            }
+            // CR 702.188a.
+            Some(WebSlinging) => {
+                d.spell.is_some() && printed_alternative_terms(d, option) && returns_one(option)
+            }
+            // CR 702.96b, 702.148a: the program of the spell's changed text,
+            // which overload leaves no target.
+            Some(Overload | Cleave) => {
                 matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
                     && d.modal_spell.is_none()
-                    && mana(|mana| !mana.generic.is_negative())
+                    && mana()
                     && d.spell
                         .as_ref()
                         .zip(option.program())
-                        .is_some_and(|(base, alternate)| {
-                            base.targets.len() == 1
-                                && alternate.targets.is_empty()
-                                && !alternate.has_optional_targets()
-                                && alternate.variable_target_count().is_none()
-                                && alternate.timing == base.timing
-                                && alternate.resolution == base.resolution
+                        .is_some_and(|(base, changed)| {
+                            (option.keyword == Some(Cleave)
+                                || !base.targets.is_empty()
+                                    && changed.targets.is_empty()
+                                    && changed.variable_target_count().is_none())
+                                && changed.timing == base.timing
+                                && changed.resolution == base.resolution
                         })
+            }
+            Some(Awaken) => {
+                matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                    && d.modal_spell.is_none()
+                    && mana()
+                    && d.spell
+                        .as_ref()
+                        .zip(option.program())
+                        .is_some_and(|(base, changed)| base.awakens(changed))
+            }
+            // CR 702.176a: its three abilities on the battlefield read this
+            // option.
+            Some(Impending) => {
+                let count = d
+                    .static_abilities
+                    .iter()
+                    .find_map(|ability| match &ability.effect {
+                        kir::StaticEffect::EntersWithCounters {
+                            kind: kir::CounterKind::Time,
+                            amount,
+                            condition: Some(_),
+                            ..
+                        } => amount.as_fixed()?.to_u32(),
+                        _ => None,
+                    });
+                c.kind == CardKind::Creature
+                    && mana()
+                    && count.is_some_and(|count| {
+                        count > 0
+                            && StaticAbility::impending(count, key)
+                                .iter()
+                                .all(|ability| d.static_abilities.contains(ability))
+                    })
+                    && d.triggered.iter().any(|t| {
+                        t.program.instructions.first().is_some_and(|i| {
+                            *t == TriggeredAbility::impending(i.source_block(), key)
+                        })
+                    })
             }
             // CR 702.140a: only a creature spell mutates, and its target rides
             // on the alternative program alone.
             Some(Mutate) => {
                 c.kind == CardKind::Creature
                     && d.back_face.is_none()
-                    && mana(fixed_mana)
+                    && mana()
                     && d.spell
                         .as_ref()
                         .is_some_and(|base| option.program() == Some(&base.mutating()))
+            }
+            // CR 702.103a-b: a creature card, which is then an Aura with
+            // enchant creature.
+            Some(Bestow) => {
+                c.kind == CardKind::Creature
+                    && d.back_face.is_none()
+                    && mana()
+                    && option.makes_aura()
+                    && d.spell
+                        .as_ref()
+                        .is_some_and(|base| option.program() == Some(&base.bestowed()))
             }
             Some(Disturb) => {
                 option.opens == [CastZone::Graveyard]
                     && option.becomes == Some(CastForm::Face(CardFace::Back))
                     && c.kind == CardKind::Creature
-                    && mana(|mana| !mana.generic.is_negative())
+                    && mana()
+                    && option.x == 0
                     && d.transforms()
                     && d.back_face.as_ref().is_some_and(|back| {
                         (back.characteristics.kind == CardKind::Creature
@@ -522,22 +651,43 @@ fn alternative(
                             && back.spell.is_some()
                     })
             }
-            Some(Spectacle) => {
-                d.spell.is_some() && mana(fixed_mana) && option.when.as_ref().is_some_and(announced)
+            // CR 702.119a, c: a creature sacrificed, chosen with the option.
+            Some(Emerge) => {
+                d.spell.is_some()
+                    && printed_alternative_terms(d, option)
+                    && option.mana.is_some()
+                    && option.chosen_object().is_some_and(|cost| {
+                        cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() == Some(1)
+                    })
+            }
+            Some(Prowl | Surge | Freerunning | Spectacle) => {
+                d.spell.is_some() && printed_alternative_terms(d, option)
             }
             // CR 118.9, 601.2b: a spell's own printed alternative cost, offered
             // under its printed condition. "Without paying its mana cost" pays
-            // nothing in place of the mana cost; X would then be 0 (CR 107.3b)
-            // and a hybrid symbol has nothing to choose, so neither is admitted.
+            // nothing in place of the mana cost.
             // Its terms are fixed mana, life (CR 119.4) and at most one chosen
             // sacrifice or discard (CR 601.2h), the cast's only chosen objects.
-            None => {
-                d.spell.is_some()
-                    && printed_alternative_terms(d, option)
-                    && option.when.as_ref().is_none_or(announced)
-            }
+            None => d.spell.is_some() && printed_alternative_terms(d, option),
             _ => false,
         }
+}
+
+/// Whether the permanent does exactly what the keyword's line makes it.
+fn completes(option: &CastOption, keyword: fn(u32) -> PermanentCompletion) -> bool {
+    let Some(completion) = &option.completion else {
+        return false;
+    };
+    matches!(&completion.delayed, Some(kir::Node::Delayed { program, .. })
+        if program.instructions.first().is_some_and(|i| *completion == keyword(i.source_block())))
+}
+
+/// CR 702.188a, 702.190a: mana, and one creature returned to its owner's hand.
+fn returns_one(option: &CastOption) -> bool {
+    option.mana.is_some()
+        && option.chosen_object().is_some_and(|cost| {
+            cost.action == ChosenCostAction::ReturnToHand && cost.fixed_count() == Some(1)
+        })
 }
 
 /// CR 702.30a: an echo trigger is exactly the keyword's own ability on a

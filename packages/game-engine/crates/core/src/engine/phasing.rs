@@ -16,12 +16,13 @@ pub struct PhasingSchedule {
 pub enum PhaseReturn {
     Direct {
         controller_at_phase_out: PlayerId,
+        /// CR 702.26n: that player left, and their next turn would have begun
+        /// by now, so it phases in during the next untap step, whoever's.
+        due: bool,
     },
     /// CR 702.26g: phased out with `attached_to`, a phased-out host that
     /// still exists, and phases in with it.
-    Indirect {
-        attached_to: ObjectId,
-    },
+    Indirect { attached_to: ObjectId },
     /// CR 702.26g, 702.26k: phased out indirectly, and the host has since
     /// left the battlefield. It holds no reference to the host and never
     /// phases in; it leaves the game with its own owner.
@@ -75,6 +76,7 @@ impl PhasingSchedule {
                 },
                 _ => PhaseReturn::Direct {
                     controller_at_phase_out: o.controller,
+                    due: false,
                 },
             };
             changes.insert(id, status);
@@ -94,28 +96,15 @@ impl PhasingSchedule {
         Ok(changes.into_iter().collect())
     }
 
-    /// CR 702.26n: the cyclic interval of seats passed on the transition
-    /// to this untap includes any departed seat whose turn would have begun.
-    /// Extra turns and skipped untaps are outside the existing scheduler.
+    /// CR 502.1, 702.26a: what `active` controlled as it phased out phases in
+    /// during their untap step. CR 702.26n: so does what is due, or becomes so
+    /// as the turn begins (`TurnAdvance::began`).
     pub fn phase_in_at_untap(
         &mut self,
         game: &RulesTxn,
-        previous_turn_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String> {
-        if previous_turn_owner.0 >= 4 {
-            return Err("invalid previous phasing seat".into());
-        }
-        let active = game
-            .next_live(previous_turn_owner)
-            .ok_or("no live untap owner")?;
-        let mut due = BTreeSet::new();
-        for distance in 1..=4 {
-            let seat = PlayerId((previous_turn_owner.0 + distance) % 4);
-            due.insert(seat);
-            if seat == active {
-                break;
-            }
-        }
+        active: Option<PlayerId>,
+        began: &[PlayerId],
+    ) -> Vec<ObjectId> {
         self.members
             .retain(|id, _| game.zone(*id) == Some(Zone::Battlefield));
         let mut attachments = BTreeMap::<ObjectId, Vec<ObjectId>>::new();
@@ -123,8 +112,9 @@ impl PhasingSchedule {
         for (&id, &status) in &self.members {
             match status {
                 PhaseReturn::Direct {
-                    controller_at_phase_out,
-                } if due.contains(&controller_at_phase_out) => {
+                    controller_at_phase_out: player,
+                    due,
+                } if due || active == Some(player) || began.contains(&player) => {
                     ready.insert(id);
                 }
                 PhaseReturn::Indirect { attached_to } => {
@@ -146,7 +136,7 @@ impl PhasingSchedule {
         for id in &ready {
             self.members.remove(id);
         }
-        Ok(ready.into_iter().collect())
+        ready.into_iter().collect()
     }
 }
 
@@ -205,12 +195,37 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn phase_in_for_next_untap(
+    pub(super) fn phase_in_for_next_untap(
         &mut self,
-        previous_owner: PlayerId,
+        began: &[PlayerId],
     ) -> Result<Vec<ObjectId>, String> {
-        phase_in_for_next_untap(self, previous_owner)
+        phase_in_for_next_untap(self, began)
     }
+}
+
+/// CR 702.26n: a turn of each player in `began` would have begun, but no untap
+/// step begins with it. What a departed one controlled waits for the next.
+pub(super) fn mark_due(txn: &mut RulesTxn, began: &[PlayerId]) {
+    let departed: Vec<_> = (began.iter().copied())
+        .filter(|player| !txn.is_live(*player))
+        .collect();
+    if departed.is_empty() {
+        return;
+    }
+    let waits = |status: &Option<PhaseReturn>| {
+        matches!(status, Some(PhaseReturn::Direct {
+            controller_at_phase_out,
+            due: false,
+        }) if departed.contains(controller_at_phase_out))
+    };
+    txn.rules_mut().objects.mutate_where(
+        |o| waits(&o.phased_out),
+        |o| {
+            if let Some(PhaseReturn::Direct { due, .. }) = &mut o.phased_out {
+                *due = true;
+            }
+        },
+    );
 }
 
 fn lost_host(txn: &RulesTxn, object: &Object) -> bool {
@@ -246,6 +261,7 @@ fn strand_indirect_members(txn: &mut RulesTxn, host: ObjectId) {
             .expect("stranded member");
         o.phased_out = Some(PhaseReturn::Stranded);
         o.attached_to = None;
+        o.bestowed = false;
         o.attachment_timestamp = None;
     }
 }
@@ -295,6 +311,7 @@ fn validate_phasing_state(txn: &RulesTxn) -> Result<(), String> {
         match status {
             PhaseReturn::Direct {
                 controller_at_phase_out,
+                ..
             } if controller_at_phase_out.0 >= 4 => {
                 return Err("invalid phasing return seat".into());
             }
@@ -357,19 +374,21 @@ fn apply_phase_out(txn: &mut RulesTxn, objects: &[ObjectId]) -> Result<EventFact
 }
 fn phase_in_for_next_untap(
     txn: &mut RulesTxn,
-    previous_owner: PlayerId,
+    began: &[PlayerId],
 ) -> Result<Vec<ObjectId>, String> {
     let mut schedule = txn.installed_phasing();
     if schedule.members.is_empty() {
         return Ok(vec![]);
     }
-    let ids = schedule.phase_in_at_untap(txn, previous_owner)?;
+    let ids = schedule.phase_in_at_untap(txn, txn.state.rules.active, began);
     for id in &ids {
         let lost_host = txn.lost_host(txn.current(*id)?);
         let returning = txn.rules_mut().objects.get_mut(&id.card).unwrap();
         returning.phased_out = None;
         if lost_host {
             returning.attached_to = None;
+            // CR 702.103g.
+            returning.bestowed = false;
             returning.attachment_timestamp = None;
         }
     }

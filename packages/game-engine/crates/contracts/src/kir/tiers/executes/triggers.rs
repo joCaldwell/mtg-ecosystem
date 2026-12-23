@@ -144,12 +144,8 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
-    kir::check_event(
-        pattern,
-        d.characteristics.is_attachment(),
-        kir::statics::entry_choice(d, false),
-    )
-    .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    kir::check_event(pattern, d.attaches(), kir::statics::entry_choice(d, false))
+        .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
         return cell("trigger", "enchanted_player:aura_host");
     }
@@ -209,7 +205,10 @@ fn event_trigger(
         {
             return cell("trigger", "undeclared_x_condition");
         }
-        if *pattern == kir::EventPattern::self_enters() || pattern.casts_source() {
+        if *pattern == kir::EventPattern::self_enters()
+            || pattern.casts_source()
+            || matches!(pattern, kir::EventPattern::StepBegins { .. })
+        {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
             if paid.iter().any(|paid| !d.declares_paid(paid)) {
@@ -363,7 +362,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
         .count();
     linked_reads += (d.static_abilities.iter())
         .filter_map(|ability| match &ability.effect {
-            kir::StaticEffect::Continuous { changes, .. } => Some(changes),
+            kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => Some(changes),
             _ => None,
         })
         .flatten()

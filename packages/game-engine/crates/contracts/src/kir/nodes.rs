@@ -67,6 +67,18 @@ pub enum Cond {
         cmp: Cmp,
         count: u32,
     },
+    /// CR 500.1, 603.4, 608.2h: whether the current phase is of this kind
+    /// and, with `ordinal`, the one of that place among those begun this turn.
+    CurrentPhase {
+        phase: PhaseKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ordinal: Option<std::num::NonZeroU32>,
+    },
+    /// CR 732.1: whether it is day, or night. Neither holds before the game
+    /// has a designation.
+    DayNight {
+        is: DayNight,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -95,7 +107,9 @@ impl Cond {
             | Self::Designated { .. }
             | Self::Measured { .. }
             | Self::Past { .. }
-            | Self::DeclaredAttackers { .. } => Ok(()),
+            | Self::DeclaredAttackers { .. }
+            | Self::CurrentPhase { .. }
+            | Self::DayNight { .. } => Ok(()),
         }
     }
 
@@ -315,6 +329,8 @@ pub enum ValueDomain {
     CounterKind,
     /// CR 205.3m: one creature type.
     CreatureType,
+    /// CR 305.6: one basic land type.
+    BasicLandType,
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
     /// CR 110.4 list.
     CardType { among: Vec<CardTypeName> },
@@ -344,6 +360,7 @@ impl ValueDomain {
         match self {
             Self::CounterKind => Some(ValueKind::CounterKind),
             Self::CreatureType => Some(ValueKind::CreatureType),
+            Self::BasicLandType => Some(ValueKind::BasicLandType),
             Self::CardType { .. } => Some(ValueKind::CardType),
             Self::Colors { .. } => Some(ValueKind::Colors),
             Self::Coin { .. } | Self::Die { .. } => None,
@@ -359,6 +376,7 @@ impl ValueDomain {
 pub enum ValueKind {
     CounterKind,
     CreatureType,
+    BasicLandType,
     CardType,
     /// CR 105.4: one or more of the five colors.
     Colors,
@@ -458,6 +476,9 @@ pub enum ChosenValue {
     CreatureType {
         kind: CreatureType,
     },
+    BasicLandType {
+        kind: crate::BasicLandType,
+    },
     CardType {
         kind: CardTypeName,
     },
@@ -474,14 +495,14 @@ impl ChosenValue {
     /// they are read only through [`ColorsValue::Chosen`]. `negated` is the
     /// one predicate an object "that isn't of the chosen type" satisfies.
     pub fn atom(&self, negated: bool) -> Option<Atom> {
-        let subtype = |kind: &CreatureType| kind.name().to_owned();
+        if let Some(subtype) = self.subtype().map(str::to_owned) {
+            return Some(if negated {
+                Atom::NotSubtype { subtype }
+            } else {
+                Atom::Subtype { subtype }
+            });
+        }
         Some(match (self, negated) {
-            (Self::CreatureType { kind }, false) => Atom::Subtype {
-                subtype: subtype(kind),
-            },
-            (Self::CreatureType { kind }, true) => Atom::NotSubtype {
-                subtype: subtype(kind),
-            },
             (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
                 (Some(kind), false) => Atom::Type { kind },
                 (Some(kind), true) => Atom::NotType { kind },
@@ -492,14 +513,24 @@ impl ChosenValue {
                     alternatives: vec![Pred::default()],
                 },
             },
-            (Self::CounterKind { .. } | Self::Colors { .. }, _) => return None,
+            _ => return None,
         })
+    }
+
+    /// CR 205.3: the subtype this names.
+    pub fn subtype(&self) -> Option<&'static str> {
+        match self {
+            Self::CreatureType { kind } => Some(kind.name()),
+            Self::BasicLandType { kind } => Some(kind.subtype()),
+            _ => None,
+        }
     }
 
     pub fn kind(&self) -> ValueKind {
         match self {
             Self::CounterKind { .. } => ValueKind::CounterKind,
             Self::CreatureType { .. } => ValueKind::CreatureType,
+            Self::BasicLandType { .. } => ValueKind::BasicLandType,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
         }
@@ -511,7 +542,8 @@ impl ChosenValue {
             (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
                 counter.admitted() || *counter == CounterKind::Loyalty
             }
-            (Self::CreatureType { .. }, ValueDomain::CreatureType) => true,
+            (Self::CreatureType { .. }, ValueDomain::CreatureType)
+            | (Self::BasicLandType { .. }, ValueDomain::BasicLandType) => true,
             (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
             (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
                 colors_within(colors, minimum, maximum)
@@ -1291,8 +1323,8 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d), or the token creations a choice of exactly one opponent binds
-    /// that player for, through the choice and its `ForEach` together
+    /// 608.2d), or the tokens or control a choice of exactly one opponent gives
+    /// that player, through the choice and its `ForEach` together
     /// (CR 608.2d, 104.2a), or the effect one chosen object is saved in
     /// ([`Self::installs_for_chosen_object`]). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
@@ -1316,7 +1348,7 @@ impl Node {
         let mut node = root;
         let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
-            let choice = std::mem::replace(&mut chosen, node.creates_for_chosen_opponent());
+            let choice = std::mem::replace(&mut chosen, node.acts_once_for_chosen_opponent());
             let once = match node {
                 Self::Repeat { .. } => through_repeat,
                 // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
@@ -1336,10 +1368,11 @@ impl Node {
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
-                // CR 608.2d: so does one decided value.
+                // CR 608.2d: so does one decided value; `index` names the one
+                // option chosen between instructions.
                 Self::Choose {
                     chooser: ChoiceBy::Random { .. } | ChoiceBy::Decision { .. },
-                    domain: ChoiceDomain::Value { .. },
+                    domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
                     ..
                 } => true,
                 // CR 701.38a: one vote performs its body once; CR 101.4:
@@ -1465,6 +1498,8 @@ impl Node {
             | Verb::Tap { what }
             | Verb::Untap { what }
             | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
+            | Verb::ExchangeControl { what }
             | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,

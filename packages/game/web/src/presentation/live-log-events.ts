@@ -4,7 +4,7 @@ import { COLOR_WORDS } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { madeBy, type Under } from './log-causes.ts';
-import { amount, list, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { amount, changeWords, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -163,6 +163,29 @@ export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
   }
 }
 
+const SKIPPED = {
+  extra_turn: 'an extra turn', turn: 'a turn', combat: 'a combat phase',
+  untap: 'the untap step', upkeep: 'the upkeep step', draw: 'the draw step',
+} as const;
+
+/** Each extra turn or phase and each skip an effect gave (CR 500.7-8, 614.10), each extra turn in that
+ * turn, and each part skipped, in the turn it came in: a permanent that did it is named, unless it has no name (CR 708.2a). */
+export function scheduled(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
+    else if (e.kind === 'skipped') {
+      const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
+      const by: LogPart | null = !e.oracle_id ? null : object ? { object } : { oracle_id: e.oracle_id };
+      lines.add(e.player, by ? [`Skipped ${SKIPPED[e.what]} because of `, by] : [`Skipped ${SKIPPED[e.what]}`]);
+    } else if (e.kind === 'schedule_changed') {
+      const { change } = e, n = change.kind === 'extra_turns' ? change.count : change.kind === 'skip' && change.times.kind === 'next' ? change.times.count : undefined;
+      const said = changeWords(change, n);
+      lines.add(e.player, [`${said[0]!.toUpperCase()}${said.slice(1)}`], { did: { what: 'scheduled', change, ...(n === undefined ? {} : { n }) } });
+    }
+  }
+}
+
 /** Each permanent an effect made a copy (CR 707.2), at its event, by the
  * card it was before: its own when it already showed another's. A copied token
  * has no printed card: the name the view shows for its only copy says it,
@@ -232,7 +255,8 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
 }
 
 /** Each designation core publishes, at its event: a goad (CR 701.15a), a
- * monstrosity (CR 701.37a) or a Room's door by its printed half (CR 709.5e).
+ * monstrosity (CR 701.37a), an exiled card that became plotted (CR 702.170c) or
+ * a Room's door by its printed half (CR 709.5e).
  * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
  * prepare-copy lines name them. */
 export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
@@ -243,6 +267,7 @@ export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>
     const { designation: d } = e;
     if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
     else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
+    else if (typeof d === 'object' && 'exiled' in d) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
     else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
   }
   lines.at = undefined;
@@ -373,7 +398,7 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
-    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
+    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [...lossWords(view, player).flatMap((p) => p ?? []), ...(removed ? [removed] : [])]);
     // CR 708.9: its face-down cards were revealed as they left; a face-down token has no printed card to name.
     const revealed = ({ revealed_face_down = [] }: View) => revealed_face_down.filter((r) => r.owner === id);
     const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id }]));
@@ -405,6 +430,17 @@ export function tapped(lines: Lines, before: View, view: View, was: ReadonlyMap<
     const verb = e.tapped ? 'tapped ' : 'untapped ';
     lines.at = i;
     lines.add(causer(lines, before, view, i) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...list(cards)] } });
+  }
+}
+
+/** Permanents a player chose not to untap in their untap step (CR 502.3). */
+export function stayed(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'kept_tapped') continue;
+    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []);
+    if (!cards.length) continue;
+    lines.at = i;
+    lines.add(e.player, ['Kept ', ...list(cards), ' tapped']);
   }
 }
 

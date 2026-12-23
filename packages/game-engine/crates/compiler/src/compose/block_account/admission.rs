@@ -174,6 +174,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
             ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
         ),
         E::Variant32(e) => e.effect == ast::EffectVariant32Effect::Prepare,
+        E::BecomeStatus(e) => e.status == ast::EffectBecomeStatusStatus::Plotted,
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         // CR 701.40a, 701.58a: manifest and cloak.
         E::Variant27(_) => true,
@@ -190,6 +191,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Goad(_)
                 | E::AddMana(_)
                 | E::GetEmblem(_)
+                | E::SetDayNight(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Attach(_)
@@ -209,6 +211,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::CreateDelayedTrigger(_)
                 | E::CreateReflexiveTrigger(_)
                 | E::CreateToken(_)
+                | E::Incubate(_)
                 | E::CreatureType(_)
                 | E::Damage(_)
                 | E::DeclareTarget(_)
@@ -230,6 +233,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GainControl(_)
                 | E::GrantCastKeyword(_)
                 | E::ModifySpellsCast(_)
+                | E::CostModification(_)
                 | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)
@@ -269,9 +273,13 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant52(_)
                 | E::Variant99(_)
                 | E::SetLifeTotal(_)
+                | E::ExchangeControl(_)
                 | E::ExchangeValues(_)
                 | E::Variant104(_)
                 | E::AddPhases(_)
+                | E::AddTurns(_)
+                | E::SkipTime(_)
+                | E::Variant4(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
@@ -373,7 +381,10 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)
             | S::Cant(_)
+            | S::CastLimit(_)
+            | S::CastRestriction(_)
             | S::CastSpellAbilities(_)
+            | S::CdaColors(_)
             | S::CdaPt(_)
             | S::CdaTypes(_)
             | S::CombatRule(_)
@@ -390,8 +401,10 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Modify(_)
             | S::LevelBand(_)
             | S::LookPermission(_)
+            | S::OptionalUntap(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
+            | S::PlayPermissionChoice(_)
             | S::PlayerAbilities(_)
             | S::SkipTime(_)
             | S::PlayerCombatRule(_)
@@ -430,7 +443,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
-        T::Variant33(_) => true,
+        T::Variant33(_) | T::Transforms(_) => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
@@ -447,6 +460,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::CreatesToken(_)
                 | T::Cycle(_)
                 | T::DealsDamage(_)
+                | T::DayNightChanges(_)
                 | T::Dies(_)
                 | T::Discards(_)
                 | T::CoinFlip(_)
@@ -494,6 +508,8 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlCount(_)
             | C::ControlsSubset(_)
             | C::Count(_)
+            | C::CurrentPhase(_)
+            | C::DayNight(_)
             | C::DamageHistory(_)
             | C::DeclaredAttackers(_)
             | C::RingTempted(_)
@@ -518,6 +534,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::TurnOf(_)
             | C::VoteResult(_)
             | C::Variant28(_)
+            | C::WasAttacked(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
@@ -534,6 +551,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
         C::Discard(_)
             | C::Return(_)
             | C::Blight(_)
+            | C::Choice(_)
             | C::Exile(_)
             | C::Mana(_)
             | C::Energy(_)
@@ -544,6 +562,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Sacrifice(_)
             | C::TapObjects(_)
             | C::TapSelf(_)
+            | C::Waterbend(_)
     )
 }
 
@@ -604,6 +623,8 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::ThisCombat(_)
             | D::YourNextTurn(_)
             | D::EndOfYourNextTurn(_)
+            | D::YourNextUpkeep(_)
+            | D::DuringNextTurnOf(_)
     )
 }
 
@@ -641,7 +662,7 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
                 host != ast::KeywordInstanceEnchantPlayer::Player || keyword.keyword != "enchant"
             }),
         ),
-        ("gift", gift.is_some()),
+        ("gift", gift.is_some() && keyword.keyword != "gift"),
         ("materials", materials.is_some()),
         // CR 702.124j: a pairing names a card, not an object.
         (

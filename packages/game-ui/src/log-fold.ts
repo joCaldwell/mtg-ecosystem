@@ -4,6 +4,8 @@ import type { PlayLogCard, PlayLogLine, PlayLogPart } from './PlayLog.tsx';
 const TOTAL = / \(-?\d+\)$/u;
 /** A card's copies closing a line ("Created Treasure Token ×2"). */
 const COPIES = /^ ×(\d+)$/u;
+/** What a line came to counts something ("6 damage to Seat 2", "drew a card"): folded, that is one line's amount, not the run's. */
+const COUNTS = /\d|\ban? /u;
 export const isLogCard = (part: PlayLogPart | undefined): part is PlayLogCard => typeof part === 'object' && 'name' in part;
 const said = (parts: readonly PlayLogPart[]): unknown[] => parts.map((part, i) => {
   if (typeof part === 'string') return i === parts.length - 1 ? part.replace(TOTAL, '') : part;
@@ -49,7 +51,7 @@ function counted(group: readonly PlayLogLine[]): PlayLogLine {
   const parts = copies && first.adds && sole ? [...first.parts.slice(0, -1), ` ×${Number(copies[1]) * n}`]
     : typeof tail === 'string' ? [...first.parts.slice(0, -1), `${tail.replace(TOTAL, '')}${times}${total}`] : [...first.parts, times];
   const lit = (k: 'cards' | 'seats') => [...new Set(group.flatMap((line) => line.lights?.[k] ?? []))];
-  return { ...first, parts, ...(first.details ? { details: tallied(group.flatMap((line) => line.details ?? [])) } : {}), ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };
+  return { ...first, parts, ...(first.digest && COUNTS.test(first.digest) ? { digest: `each time ${first.digest}` } : {}), ...(first.details ? { details: tallied(group.flatMap((line) => line.details ?? [])) } : {}), ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };
 }
 /** Lines that say the same, wherever they stand, once with a count at the first's place. */
 function tallied(lines: readonly PlayLogLine[]): PlayLogLine[] {

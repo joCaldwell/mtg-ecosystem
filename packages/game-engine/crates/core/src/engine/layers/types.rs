@@ -1,8 +1,8 @@
 //! Layer 4: type, subtype and supertype changes, ordered by dependency
 //! (CR 205.1a, 305.6-7, 613.1d, 613.6-613.8).
 //!
-//! Layer 4 is resolved per object: resolved animations and self statics have
-//! fixed recipients, while an Aura's noun and a global filter read card types
+//! Layer 4 is resolved per object: a resolved effect, a self static and an
+//! attachment have fixed recipients, while a global filter reads card types
 //! another layer-4 effect can change, so such an effect waits until every
 //! effect that would change whether it applies has applied (CR 613.8a-c). An
 //! effect exists while its source keeps the abilities its rules text
@@ -13,7 +13,10 @@
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;
-use mtg_contracts::kir::{Change, ChangeOp, Cond, Layer, Scope, SubtypeFamily, ZoneExpr};
+use mtg_contracts::kir::{
+    Change, ChangeOp, Cond, Lasting, Layer, Open, Scope, SubtypeFamily, SubtypesValue, Supertype,
+    ZoneExpr,
+};
 use std::borrow::Cow;
 
 /// The layer-4 result of one object.
@@ -27,7 +30,7 @@ pub(in crate::engine) struct TypeLayer<'a> {
 }
 
 /// CR 205.1a: removing a card type also removes its unshared subtypes.
-pub(in crate::engine) fn retain_correlated_subtypes(facts: &mut Characteristics) {
+fn retain_correlated_subtypes(facts: &mut Characteristics) {
     let keeps = |facts: &Characteristics, s: &str| match mtg_contracts::kir::subtype_card_type(s) {
         None => true,
         Some(CardKind::Creature) => facts.can_have_creature_types(),
@@ -44,11 +47,20 @@ pub(in crate::engine) fn retain_correlated_subtypes(facts: &mut Characteristics)
 }
 
 /// CR 205.3i,m: a subtype setter replaces only its own family.
-pub(in crate::engine) fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
+fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
     match family {
         SubtypeFamily::Creature => mtg_contracts::kir::is_creature_subtype(subtype),
         SubtypeFamily::Land => mtg_contracts::kir::is_land_subtype(subtype),
+        SubtypeFamily::Artifact => {
+            mtg_contracts::kir::subtype_card_type(subtype) == Some(CardKind::Artifact)
+        }
     }
+}
+
+/// CR 702.103b: it becomes an Aura enchantment and loses its other card types.
+pub(in crate::engine) fn become_aura(facts: &mut Characteristics, printed: &Characteristics) {
+    set_card_types(facts, &[CardKind::Enchantment], printed);
+    facts.subtypes.push("Aura".into());
 }
 
 /// CR 205.1a: canonical primary type, then the others in order.
@@ -88,41 +100,11 @@ pub(in crate::engine) fn set_card_types(
     }
 }
 
-/// CR 611.2c, 613.1d: a resolved layer-4 change, as the static change of
-/// the same shape. A resolved effect that makes a noncreature a creature
-/// gives it its printed power and toughness when it has none; a 7b setter
-/// of the same effect can replace them (CR 208.3, 613.4b).
-pub(in crate::engine) fn resolved_type_change(change: &ResolvedChange) -> Option<Change> {
-    Some(match change {
-        ResolvedChange::AddTypes { kinds } => Change::AddTypes {
-            kinds: kinds.clone(),
-        },
-        ResolvedChange::Subtypes {
-            op,
-            family,
-            subtypes,
-        } => Change::Subtypes {
-            op: *op,
-            family: *family,
-            subtypes: subtypes.clone(),
-        },
-        ResolvedChange::AllCreatureTypes => Change::AllCreatureTypes,
-        _ => return None,
-    })
-}
-
-pub(in crate::engine) fn apply_resolved_type_change(
-    facts: &mut Characteristics,
-    change: &Change,
-    printed: &Characteristics,
-    rules_text_removed: &mut bool,
-) {
-    // CR 208.3, 301.7b: a permanent that becomes a creature has its printed power and toughness.
-    let had_creature = facts.has_type(CardKind::Creature);
-    apply_type_change(facts, change, printed, rules_text_removed);
-    if !had_creature && facts.has_type(CardKind::Creature) && facts.power.is_none() {
-        facts.power = printed.power.clone();
-        facts.toughness = printed.toughness.clone();
+fn supertype_of(facts: &mut Characteristics, supertype: Supertype) -> &mut bool {
+    match supertype {
+        Supertype::Basic => &mut facts.basic,
+        Supertype::Legendary => &mut facts.legendary,
+        Supertype::Snow => &mut facts.snow,
     }
 }
 
@@ -134,15 +116,22 @@ pub fn apply_type_change(
     rules_text_removed: &mut bool,
 ) {
     match change {
-        Change::AddSupertype {
-            supertype: mtg_contracts::kir::Supertype::Legendary,
-        } => facts.legendary = true,
+        // CR 205.4b: a supertype comes and goes apart from every other type.
+        Change::AddSupertype { supertype } => *supertype_of(facts, *supertype) = true,
+        Change::RemoveSupertype { supertype } => *supertype_of(facts, *supertype) = false,
         Change::AddTypes { kinds } => {
+            let had_creature = facts.has_type(CardKind::Creature);
             for kind in kinds {
                 if !facts.has_type(*kind) {
                     facts.additional_types.push(*kind);
                     facts.additional_types.sort_unstable();
                 }
+            }
+            // CR 208.3, 301.7b: a permanent that becomes a creature has its
+            // printed power and toughness until a 7b setter replaces them.
+            if !had_creature && facts.has_type(CardKind::Creature) && facts.power.is_none() {
+                facts.power = printed.power.clone();
+                facts.toughness = printed.toughness.clone();
             }
         }
         // CR 205.1a-b, 205.3d, 305.7: only replacement clears the
@@ -150,13 +139,15 @@ pub fn apply_type_change(
         Change::Subtypes {
             op,
             family,
-            subtypes,
+            subtypes: SubtypesValue::Listed { subtypes },
         } if change_takes_effect(change, facts) => {
             if *op == ChangeOp::Set {
                 facts.subtypes.retain(|s| !family_contains(*family, s));
                 match family {
                     SubtypeFamily::Creature => facts.all_creature_types = false,
-                    SubtypeFamily::Land => *rules_text_removed = true,
+                    // CR 305.7: only a basic land type takes the others.
+                    SubtypeFamily::Land => *rules_text_removed |= !subtypes.is_empty(),
+                    SubtypeFamily::Artifact => {}
                 }
                 facts.subtypes.extend(subtypes.iter().cloned());
             } else {
@@ -194,7 +185,7 @@ pub(in crate::engine) fn members(application: &Application) -> Vec<ObjectId> {
 
 /// Whether a layer-4 change does anything to `facts` (CR 205.3d: only a
 /// creature or a land can have that kind of subtype).
-pub fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
+fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
     match change {
         Change::Subtypes {
             family: SubtypeFamily::Creature,
@@ -205,6 +196,10 @@ pub fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
             family: SubtypeFamily::Land,
             ..
         } => facts.has_type(CardKind::Land),
+        Change::Subtypes {
+            family: SubtypeFamily::Artifact,
+            ..
+        } => facts.has_type(CardKind::Artifact),
         Change::RemoveCardTypes { kinds } => kinds.iter().any(|k| facts.has_type(*k)),
         _ => true,
     }
@@ -216,26 +211,106 @@ pub(in crate::engine) struct Eff<'a> {
     /// (timestamp, static before resolved (as in layer 6), APNAP rank,
     /// creation).
     order: (u64, u8, u8, usize),
+    /// Its layer-4 changes, in the order it lists them.
+    changes: Vec<Cow<'a, Change>>,
     kind: EffKind<'a>,
+}
+
+/// The layer-4 changes of a static, in the order it lists them.
+fn type_changes(changes: &[Change]) -> Vec<Cow<'_, Change>> {
+    let layer4 = |c: &&Change| c.layer() == Layer::Type;
+    changes.iter().filter(layer4).map(Cow::Borrowed).collect()
+}
+
+/// The layer-4 effect of `source`'s static `key`, `made` effects after the
+/// first. CR 607.2d: a chosen type is the one `source` chose as it entered;
+/// with none chosen that change is left out.
+fn static_effect<'a>(
+    source: &'a Object,
+    key: StaticKey,
+    lasting: &'a Lasting<Open>,
+    made: usize,
+) -> Eff<'a> {
+    let mut changes = type_changes(&lasting.changes);
+    changes.retain_mut(|change| {
+        let Change::Subtypes {
+            op,
+            family,
+            subtypes: SubtypesValue::SourceChosen {},
+        } = &**change
+        else {
+            return true;
+        };
+        let Some(EntrySelection::CreatureType { kind }) = &source.entry_selection else {
+            return false;
+        };
+        *change = Cow::Owned(Change::Subtypes {
+            op: *op,
+            family: *family,
+            subtypes: SubtypesValue::list([kind.name()]),
+        });
+        true
+    });
+    Eff {
+        order: (
+            source.keyword_timestamp.unwrap_or(0),
+            0,
+            source.keyword_rank,
+            made,
+        ),
+        changes,
+        kind: EffKind::Static {
+            key,
+            source,
+            affects: &lasting.hold.scope,
+            condition: lasting.hold.condition.as_ref(),
+        },
+    }
+}
+
+/// CR 613.3: `defining` (characteristic-defining abilities) apply before
+/// every other effect. Each reads only its own object, so none depends on
+/// another (CR 613.8a(c)).
+fn apply_layer4(
+    txn: &RulesTxn,
+    defining: &[Eff<'_>],
+    mut effects: Vec<Eff<'_>>,
+    state: &mut Layer4<'_>,
+) -> Result<(), String> {
+    for effect in defining {
+        let to = txn.layer4_application(effect, state)?;
+        txn.apply_layer4_effect(effect, &members(&to), state)?;
+    }
+    effects.sort_by_key(|e| e.order);
+    // An effect depends on another when applying that one changes its
+    // existence, its recipients or what it does to them.
+    super::apply_in_dependency_order(
+        effects,
+        state,
+        |e, s| txn.layer4_application(e, s),
+        Vec::is_empty,
+        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
+    )
 }
 
 pub(in crate::engine) enum EffKind<'a> {
     Resolved {
         targets: Vec<ObjectId>,
-        changes: Vec<Change>,
     },
     Emblem {
         owner: PlayerId,
         key: StaticKey,
         affects: &'a Scope,
-        changes: &'a [Change],
     },
     Static {
         key: StaticKey,
         source: &'a Object,
         affects: &'a Scope,
-        changes: &'a [Change],
         condition: Option<&'a Cond>,
+    },
+    /// CR 702.103b: it is bestowed.
+    Bestowed {
+        object: ObjectId,
     },
 }
 
@@ -249,18 +324,19 @@ pub(in crate::engine) struct Entry {
 /// Layer-4 state while effects apply; an absent object has its copiable
 /// values.
 #[derive(Clone)]
-pub(in crate::engine) struct Layer4 {
+pub(in crate::engine) struct Layer4<'p> {
     entries: BTreeMap<ObjectId, Entry>,
     /// The one object off the battlefield whose layer 4 is read (a live
     /// object, or a proposed spell); `None` for the battlefield.
     off: Option<Object>,
+    /// The proposed spell's printed values: `off` has no present object.
+    proposed: Option<&'p Characteristics>,
 }
 
 /// The layer-4 result of every battlefield object a layer-4 effect reached.
 #[derive(Debug)]
 pub(in crate::engine) struct GlobalTypes {
     entries: BTreeMap<ObjectId, Entry>,
-    pub(in crate::engine) ambiguous: bool,
     /// Whether a battlefield static reaches another zone (`Scope::zone`).
     /// Without one, an object off the battlefield has its copiable values.
     pub(in crate::engine) zoned: bool,
@@ -319,27 +395,12 @@ impl RulesTxn {
         compute_global_types(self)
     }
 
-    /// CR 613.7m: two ready statics with one timestamp and one APNAP rank
-    /// (one controller's simultaneous objects) unless both orders give the
-    /// same whole layer-4 state, including the recipients later layers use.
-    #[inline]
-    pub(in crate::engine) fn order_matters(
-        &self,
-        effects: &[Eff<'_>],
-        a: usize,
-        b: usize,
-        apps: &[Application],
-        state: &Layer4,
-    ) -> Result<bool, String> {
-        order_matters(self, effects, a, b, apps, state)
-    }
-
     /// An object's characteristics in the in-progress layer-4 `state`: its
     /// copiable values until a layer-4 effect reaches it.
     #[inline]
     pub(in crate::engine) fn layer4_facts<'s>(
         &'s self,
-        state: &'s Layer4,
+        state: &'s Layer4<'_>,
         target: ObjectId,
     ) -> Result<Cow<'s, Characteristics>, String> {
         layer4_facts(self, state, target)
@@ -357,7 +418,7 @@ impl RulesTxn {
     pub(in crate::engine) fn layer4_application(
         &self,
         effect: &Eff<'_>,
-        state: &Layer4,
+        state: &Layer4<'_>,
     ) -> Result<Application, String> {
         layer4_application(self, effect, state)
     }
@@ -367,7 +428,7 @@ impl RulesTxn {
         &self,
         effect: &Eff<'_>,
         members: &[ObjectId],
-        state: &mut Layer4,
+        state: &mut Layer4<'_>,
     ) -> Result<(), String> {
         apply_layer4_effect(self, effect, members, state)
     }
@@ -379,7 +440,7 @@ fn type_layer(txn: &RulesTxn, object: ObjectId) -> Result<TypeLayer<'_>, String>
     let global = txn.global_types()?;
     let entry = if live.present_on_battlefield() {
         global.entries.get(&object).map(Cow::Borrowed)
-    } else if global.zoned && live.id == object {
+    } else if live.id == object && (global.zoned || attachments::bestowed(txn, live)) {
         off_battlefield_types(txn, live, None)?.map(Cow::Owned)
     } else {
         None
@@ -424,11 +485,11 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         && txn.state.rules.emblems.is_empty()
         && !summary.unresolved
         && !summary.layer_type
+        && !summary.bestowed
         && !summary.zoned_continuous
     {
         return Ok(GlobalTypes {
             entries: BTreeMap::new(),
-            ambiguous: false,
             zoned: false,
         });
     }
@@ -439,7 +500,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         } = &effect.kind
             && let changes = changes
                 .iter()
-                .filter_map(resolved_type_change)
+                .filter_map(ResolvedChange::type_change)
                 .collect::<Vec<_>>()
             && !changes.is_empty()
         {
@@ -453,85 +514,76 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
                 .collect();
             effects.push(Eff {
                 order: (effect.timestamp, 1, 0, effects.len()),
-                kind: EffKind::Resolved { targets, changes },
+                changes: changes.into_iter().map(Cow::Borrowed).collect(),
+                kind: EffKind::Resolved { targets },
             });
         }
     }
     // CR 114.4, 613.7a: independent command-zone effects participate in
     // the same timestamp and dependency order as other type changes.
     for (emblem, key, effect) in txn.emblem_statics()? {
-        if let mtg_contracts::kir::StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        if let mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+            hold: mtg_contracts::kir::Open { scope: affects, .. },
+            changes,
+        }) = effect
             && first_layer(changes) == Some(Layer::Type)
         {
             effects.push(Eff {
                 order: (emblem.timestamp, 0, 0, effects.len()),
+                changes: type_changes(changes),
                 kind: EffKind::Emblem {
                     owner: emblem.owner,
                     key,
                     affects,
-                    changes,
                 },
             });
         }
     }
+    if summary.bestowed {
+        for card in txn.static_source_index() {
+            let Some(aura) = (txn.state.rules.objects.get(card))
+                .filter(|o| o.bestowed && o.present_on_battlefield())
+            else {
+                continue;
+            };
+            let since = aura.battlefield_entry_timestamp.unwrap_or(0);
+            effects.push(Eff {
+                order: (since, 0, 0, effects.len()),
+                changes: vec![],
+                kind: EffKind::Bestowed { object: aura.id },
+            });
+        }
+    }
     let mut zoned = false;
+    let mut defining = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects,
-            changes,
-            condition,
-        } = effect
-        else {
+        let StaticEffect::Continuous(lasting) = effect else {
             continue;
         };
-        if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
+        let zone = lasting.hold.scope.zone();
+        if zone.is_some_and(|zone| !zone.is_battlefield()) {
             zoned = true;
             continue;
         }
         // A condition is read with the effect's recipients, in
         // `layer4_application`.
-        if first_layer(changes) != Some(Layer::Type) {
+        if first_layer(&lasting.changes) != Some(Layer::Type) {
             continue;
         }
-        effects.push(Eff {
-            order: (
-                source.keyword_timestamp.unwrap_or(0),
-                0,
-                source.keyword_rank,
-                effects.len(),
-            ),
-            kind: EffKind::Static {
-                key,
-                source,
-                affects,
-                changes,
-                condition: condition.as_ref(),
-            },
-        });
+        let effect = static_effect(source, key, lasting, effects.len());
+        match lasting.defines() {
+            true => defining.push(effect),
+            false => effects.push(effect),
+        }
     }
     let mut state = Layer4 {
         entries: BTreeMap::new(),
         off: None,
+        proposed: None,
     };
-    effects.sort_by_key(|e| e.order);
-    // CR 613.8a(c) never applies: no admitted layer-4 effect is a
-    // characteristic-defining ability (changeling is a copiable value,
-    // CR 604.3, 613.3), and `cda-types` rejects. An effect depends on
-    // another when applying that one changes its existence, its
-    // recipients or what it does to them.
-    let ambiguous = super::apply_in_dependency_order(
-        effects,
-        &mut state,
-        |e, s| txn.layer4_application(e, s),
-        Vec::is_empty,
-        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
-        |effects, a, b, apps, s| txn.order_matters(effects, a, b, apps, s),
-    )?;
+    apply_layer4(txn, &defining, effects, &mut state)?;
     Ok(GlobalTypes {
         entries: state.entries,
-        ambiguous,
         zoned,
     })
 }
@@ -544,7 +596,7 @@ fn proposal_types<'a>(
     object: &Object,
     printed: &'a Characteristics,
 ) -> Result<Cow<'a, Characteristics>, String> {
-    if !txn.global_types()?.zoned {
+    if !txn.global_types()?.zoned && !object.bestowed {
         return Ok(Cow::Borrowed(printed));
     }
     let spell = Object {
@@ -569,35 +621,22 @@ fn off_battlefield_types(
 ) -> Result<Option<Entry>, String> {
     let mut effects: Vec<Eff<'_>> = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects,
-            changes,
-            condition,
-        } = effect
-        else {
+        let StaticEffect::Continuous(lasting) = effect else {
             continue;
         };
-        if first_layer(changes) != Some(Layer::Type)
-            || !affects
-                .zone()
-                .is_some_and(|zone| zone_reaches(zone, target))
+        let zone = lasting.hold.scope.zone();
+        if first_layer(&lasting.changes) == Some(Layer::Type)
+            && zone.is_some_and(|zone| zone_reaches(zone, target))
         {
-            continue;
+            effects.push(static_effect(source, key, lasting, effects.len()));
         }
+    }
+    // It became an Aura as it became a spell, after every permanent.
+    if attachments::bestowed(txn, target) {
         effects.push(Eff {
-            order: (
-                source.keyword_timestamp.unwrap_or(0),
-                0,
-                source.keyword_rank,
-                effects.len(),
-            ),
-            kind: EffKind::Static {
-                key,
-                source,
-                affects,
-                changes,
-                condition: condition.as_ref(),
-            },
+            order: (u64::MAX, 0, 0, effects.len()),
+            changes: vec![],
+            kind: EffKind::Bestowed { object: target.id },
         });
     }
     if effects.is_empty() {
@@ -618,60 +657,26 @@ fn off_battlefield_types(
             .into_iter()
             .collect(),
         off: Some(target.clone()),
+        proposed: seed,
     };
-    effects.sort_by_key(|e| e.order);
-    let ambiguous = super::apply_in_dependency_order(
-        effects,
-        &mut state,
-        |e, s| txn.layer4_application(e, s),
-        Vec::is_empty,
-        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
-        |effects, a, b, apps, s| txn.order_matters(effects, a, b, apps, s),
-    )?;
-    if ambiguous {
-        return Err("ambiguous layer-4 order off the battlefield".into());
-    }
+    apply_layer4(txn, &[], effects, &mut state)?;
     Ok(state.entries.remove(&target.id))
 }
-fn order_matters(
-    txn: &RulesTxn,
-    effects: &[Eff<'_>],
-    a: usize,
-    b: usize,
-    apps: &[Application],
-    state: &Layer4,
-) -> Result<bool, String> {
-    let (x, y) = (&effects[a], &effects[b]);
-    let (EffKind::Static { key: kx, .. }, EffKind::Static { key: ky, .. }) = (&x.kind, &y.kind)
-    else {
-        return Ok(false);
-    };
-    if (x.order.0, x.order.1, x.order.2) != (y.order.0, y.order.1, y.order.2)
-        || kx.source == ky.source
-    {
-        return Ok(false);
+/// The values `object` has before layer 4: a proposed spell's are its own.
+fn layer4_printed<'s>(
+    txn: &'s RulesTxn,
+    state: &Layer4<'s>,
+    object: ObjectId,
+) -> Result<Cow<'s, Characteristics>, String> {
+    match state.proposed {
+        Some(printed) => Ok(Cow::Borrowed(printed)),
+        // CR 707.9b: the copiable values, copy exceptions applied.
+        None => (txn.copiable_values(CopiableView::Live(object))?).characteristics(),
     }
-    let run = |first: usize, second: usize| -> Result<Layer4, String> {
-        let mut s = state.clone();
-        txn.apply_layer4_effect(&effects[first], &members(&apps[first]), &mut s)?;
-        let next = txn.layer4_application(&effects[second], &s)?;
-        txn.apply_layer4_effect(&effects[second], &members(&next), &mut s)?;
-        Ok(s)
-    };
-    let normal = |s: Layer4| {
-        s.entries
-            .into_iter()
-            .map(|(o, mut e)| {
-                e.applied.sort_by_key(|k| (k.source, k.index));
-                (o, e.facts, e.removed, e.applied)
-            })
-            .collect::<Vec<_>>()
-    };
-    Ok(normal(run(a, b)?) != normal(run(b, a)?))
 }
 fn layer4_facts<'s>(
     txn: &'s RulesTxn,
-    state: &'s Layer4,
+    state: &'s Layer4<'_>,
     target: ObjectId,
 ) -> Result<Cow<'s, Characteristics>, String> {
     Ok(match state.entries.get(&target) {
@@ -685,111 +690,84 @@ fn layer4_facts<'s>(
 fn layer4_application(
     txn: &RulesTxn,
     effect: &Eff<'_>,
-    state: &Layer4,
+    state: &Layer4<'_>,
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
-    let (source, affects, changes, condition) = match &effect.kind {
+    let recipients = match &effect.kind {
+        // CR 611.2c: fixed as the effect began.
+        EffKind::Resolved { targets } => targets.clone(),
+        EffKind::Bestowed { object } => vec![*object],
         // CR 114.4, 613.8: the checked scope is re-read with the other
         // layer-4 effects, with the emblem's owner as "you" (CR 109.5).
         EffKind::Emblem {
             owner,
             affects: Scope::Matching { filter, zone, .. },
             ..
-        } => {
-            let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
-                Some(off) => Box::new(std::iter::once(off)),
-                None => Box::new(txn.state.rules.objects.values()),
-            };
-            let mut out = vec![];
-            for target in candidates.filter(|o| zone_reaches(zone, o)) {
-                if txn.static_predicate(
-                    filter,
-                    effects::Holder::resolved(*owner),
-                    target,
-                    &*facts(target.id)?,
-                    target.controller,
-                )? {
-                    out.push((target.id, vec![]));
-                }
-            }
-            return Ok(out);
-        }
+        } => in_zone(txn, state, zone, |target| {
+            txn.static_predicate(
+                filter,
+                effects::Holder::resolved(*owner),
+                target,
+                &*facts(target.id)?,
+                target.controller,
+            )
+        })?,
         EffKind::Emblem { .. } => return Err("emblem static outside its admitted form".into()),
-        EffKind::Resolved { targets, .. } => {
-            return Ok(targets.iter().map(|t| (*t, vec![])).collect());
+        EffKind::Static { source, .. }
+            if state.entries.get(&source.id).is_some_and(|e| e.removed) =>
+        {
+            return Ok(vec![]);
         }
         EffKind::Static {
-            source,
-            affects,
-            changes,
-            condition,
-            ..
-        } => (*source, *affects, *changes, *condition),
-    };
-    if state.entries.get(&source.id).is_some_and(|e| e.removed) {
-        return Ok(vec![]);
-    }
-    if let Some(condition) = condition
-        && !txn.evaluate_condition(
-            &CondCtx::Static {
-                source,
-                types: Some(state),
-            },
-            condition,
-        )?
-    {
-        return Ok(vec![]);
-    }
-    let mut recipients = vec![];
-    match affects {
-        Scope::Source => recipients.push(source.id),
-        // CR 301.5, 303.4: an attachment scope has at most one member, the
-        // object the source is attached to.
-        Scope::Matching { .. } if affects.attachment().is_some() => {
-            if let Some(target) = source
+            source, condition, ..
+        } if let Some(condition) = condition
+            && !txn.evaluate_condition(
+                &CondCtx::Static {
+                    source,
+                    types: Some(state),
+                },
+                condition,
+            )? =>
+        {
+            return Ok(vec![]);
+        }
+        EffKind::Static {
+            source, affects, ..
+        } => match affects {
+            Scope::Source => vec![source.id],
+            // CR 301.5f, 303.4m: "enchanted creature" is whatever the source
+            // is attached to, so the noun is no test and nothing it reads
+            // makes the effect wait (CR 613.8a).
+            Scope::Matching { .. } if let Some(rest) = affects.attachment() => source
                 .attached_to
                 .and_then(AttachmentHost::object)
                 .and_then(|t| txn.current(t).ok())
                 .filter(|t| t.present_on_battlefield())
-                && txn.static_matches(
+                .map(|target| {
+                    let facts = facts(target.id)?;
+                    let matches = txn.attachment_matches(rest, source, target, &facts)?;
+                    Ok::<_, String>(matches.then_some(target.id))
+                })
+                .transpose()?
+                .flatten()
+                .into_iter()
+                .collect(),
+            Scope::Matching { zone, .. } => in_zone(txn, state, zone, |target| {
+                txn.static_matches(
                     affects,
                     source,
                     target,
                     &*facts(target.id)?,
                     target.controller,
-                )?
-            {
-                recipients.push(target.id);
-            }
-        }
-        Scope::Matching { zone, .. } => {
-            let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
-                Some(off) => Box::new(std::iter::once(off)),
-                None => Box::new(txn.state.rules.objects.values()),
-            };
-            for target in candidates.filter(|o| zone_reaches(zone, o)) {
-                if txn.static_matches(
-                    affects,
-                    source,
-                    target,
-                    &*facts(target.id)?,
-                    target.controller,
-                )? {
-                    recipients.push(target.id);
-                }
-            }
-        }
-    }
+                )
+            })?,
+        },
+    };
     let mut out = vec![];
     for object in recipients {
-        let printed = txn
-            .copiable_values(CopiableView::Live(object))?
-            .characteristics()?;
-        let printed = &*printed;
+        let printed = &*layer4_printed(txn, state, object)?;
         let mut now = facts(object)?.into_owned();
-        let effective = changes
-            .iter()
-            .filter(|c| c.layer() == Layer::Type)
+        let effective = (effect.changes.iter())
             .map(|change| {
                 let takes = change_takes_effect(change, &now);
                 apply_type_change(&mut now, change, printed, &mut false);
@@ -800,39 +778,48 @@ fn layer4_application(
     }
     Ok(out)
 }
+
+/// The objects `zone` reaches that `matches` takes, or the one object off
+/// the battlefield whose layer 4 is read.
+fn in_zone(
+    txn: &RulesTxn,
+    state: &Layer4<'_>,
+    zone: &ZoneExpr,
+    matches: impl Fn(&Object) -> Result<bool, String>,
+) -> Result<Vec<ObjectId>, String> {
+    let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
+        Some(off) => Box::new(std::iter::once(off)),
+        None => Box::new(txn.state.rules.objects.values()),
+    };
+    let mut out = vec![];
+    for target in candidates.filter(|o| zone_reaches(zone, o)) {
+        if matches(target)? {
+            out.push(target.id);
+        }
+    }
+    Ok(out)
+}
+
 fn apply_layer4_effect(
     txn: &RulesTxn,
     effect: &Eff<'_>,
     members: &[ObjectId],
-    state: &mut Layer4,
+    state: &mut Layer4<'_>,
 ) -> Result<(), String> {
     for object in members {
-        let printed = txn
-            .copiable_values(CopiableView::Live(*object))?
-            .characteristics()?;
-        let printed = &*printed;
+        let printed = &*layer4_printed(txn, state, *object)?;
         let entry = state.entries.entry(*object).or_insert_with(|| Entry {
             facts: printed.clone(),
             removed: false,
             applied: vec![],
         });
+        for change in &effect.changes {
+            apply_type_change(&mut entry.facts, change, printed, &mut entry.removed);
+        }
         match &effect.kind {
-            EffKind::Resolved { changes, .. } => {
-                for change in changes {
-                    apply_resolved_type_change(
-                        &mut entry.facts,
-                        change,
-                        printed,
-                        &mut entry.removed,
-                    );
-                }
-            }
-            EffKind::Emblem { key, changes, .. } | EffKind::Static { key, changes, .. } => {
-                for change in changes.iter().filter(|c| c.layer() == Layer::Type) {
-                    apply_type_change(&mut entry.facts, change, printed, &mut entry.removed);
-                }
-                entry.applied.push(*key);
-            }
+            EffKind::Resolved { .. } => {}
+            EffKind::Bestowed { .. } => become_aura(&mut entry.facts, printed),
+            EffKind::Emblem { key, .. } | EffKind::Static { key, .. } => entry.applied.push(*key),
         }
     }
     Ok(())

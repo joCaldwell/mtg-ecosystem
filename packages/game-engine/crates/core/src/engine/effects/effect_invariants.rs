@@ -1,8 +1,8 @@
 use super::*;
 use crate::engine::kir::NamedStep;
 use mtg_contracts::kir::{
-    ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
-    ValueDomain,
+    ChoiceDomain, ColorsValue, CombatSays, Fixed, Lasting, Lasts, PlayerExpr, ReplacedEvent,
+    ReplacementUses, Stat, SubtypesValue, ValueDomain,
 };
 
 impl RulesTxn {
@@ -98,6 +98,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             // CR 113.7a: the saved key names a printed face, and a copy
             // exception's ability is saved as the printed one it is.
             || txn.face_definition(e.origin.source_key).is_err()
+            || (e.origin.own_key).is_some_and(|key| txn.face_definition(key).is_err())
             || matches!(
                 e.origin.activated_ability,
                 Some(ActivatedAbilityIdentity::Gained { .. })
@@ -133,6 +134,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             }
         } else if granted_activation.is_some() {
             return Err("effect origin grant invariant".into());
+        }
+        if e.origin.permission.is_some()
+            && (e.origin.activated_ability.is_some()
+                || e.origin.granted.is_some()
+                || e.origin.face.is_some())
+        {
+            return Err("effect origin permission invariant".into());
         }
 
         let programs = txn.origin_programs(&e.origin)?;
@@ -190,6 +198,26 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         Node::Do(verb @ Verb::Move { .. }),
                         ResolvedEffectKind::Continuous { targets, .. },
                     ) => path.is_empty() && valid_entry_effect(txn, e, verb, targets),
+                    // CR 701.12a-b: the two permanents, each for the other's
+                    // controller; a player who has left is still named.
+                    (
+                        Node::Do(Verb::ExchangeControl { what }),
+                        ResolvedEffectKind::Continuous {
+                            targets,
+                            changes: saved,
+                            announced_x: None,
+                        },
+                    ) => {
+                        once && e.duration.until == Until::Indefinite
+                            && targets.len() == 2
+                            && (!what.parts().contains(&SetExpr::source())
+                                || targets.contains(&e.origin.source))
+                            && txn.valid_set_effect_targets(e, targets)
+                            && matches!(saved.as_slice(),
+                                [ResolvedChange::Exchange { controllers }]
+                                    if matches!(controllers.as_slice(),
+                                        [a, b] if a != b && a.0 < 4 && b.0 < 4))
+                    }
                     // CR 701.12g: the one value the exchange names is set.
                     (
                         Node::Do(Verb::ExchangeLife { object, stat, .. }),
@@ -225,11 +253,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             )
                     }
                     (
-                        Node::Do(Verb::Continuous {
-                            what,
+                        Node::Do(Verb::Continuous(Lasting {
+                            hold: Fixed { what, until },
                             changes,
-                            until,
-                        }),
+                        })),
                         ResolvedEffectKind::Continuous {
                             targets,
                             changes: saved,
@@ -281,11 +308,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *until == e.duration.until
                             && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
                             && txn.valid_continuous_capture(e, program, what, targets);
-                        // CR 611.2a-b: the kind admits the stored duration.
-                        let admitted = mtg_contracts::kir::ContinuousKind::duration_refusal(
-                            what, changes, until,
-                        )
-                        .is_none();
+                        let admitted = until.admits(&Lasts::Changes { what, changes });
                         admitted && (direct || pooled)
                     }
                     // CR 400.7: a permitted card that has since left exile is
@@ -354,7 +377,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         };
                         let mut seats = txn.state.rules.original_seating.iter();
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && same
                             && !players.is_empty()
                             && players
@@ -373,7 +396,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         ResolvedEffectKind::DamageCantBePrevented { kind },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && *kind == event.kind
                             && e.target_handles.is_empty()
                     }
@@ -397,7 +420,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && node_rule.admitted()
                             && node_rule.spells == *spells
                             && node_rule.from == *from
@@ -425,6 +448,18 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     mtg_contracts::kir::SpellRuleGift::TapPayment { keyword },
                                     SpellGift::TapPayment { keyword: saved },
                                 ) => keyword == saved,
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::AsThoughFlash,
+                                    SpellGift::AsThoughFlash,
+                                ) => true,
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::Cost { change, multiplier },
+                                    SpellGift::Cost { change: saved, times },
+                                ) => {
+                                    change == saved
+                                        && multiplier.is_some() == times.is_some()
+                                        && times.as_ref().is_none_or(|n| !n.is_negative())
+                                }
                                 _ => false,
                             }
                             && txn.state.rules.original_seating.contains(caster)
@@ -451,7 +486,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && abilities == saved
                             && e.target_handles.len() == 4
                             && txn.state.rules.cards.contains_key(&target.card)
@@ -460,17 +495,14 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     // incarnation it captured, dropped as that one leaves;
                     // its saved values name a printed face (CR 707.2b).
                     (
-                        Node::Do(
-                            verb @ Verb::Continuous {
-                                what,
-                                changes,
-                                until,
-                            },
-                        ),
+                        Node::Do(Verb::Continuous(Lasting {
+                            hold: Fixed { what, until },
+                            changes,
+                        })),
                         ResolvedEffectKind::Copy { target, values },
                     ) => {
                         once && *until == e.duration.until
-                            && verb.continuous_admits_until() == Some(true)
+                            && until.admits(&Lasts::Changes { what, changes })
                             && matches!(changes.as_slice(), [Change::Copy { .. }])
                             && txn.valid_continuous_capture(
                                 e,
@@ -495,7 +527,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && event == saved
                             && valid_bindings(txn, e, event, &event.named(), bound)
                     }
@@ -513,7 +545,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && next == saved
                             && e.target_handles.len() == 4
                             && txn
@@ -533,7 +565,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     ) => {
                         use CombatScope as S;
                         once && *until == e.duration.until
-                            && affects.admits_until(until)
+                            && until.admits(&Lasts::Combat(affects.hold()))
                             && combat_rules_bound(txn, e, rules, saved_rules)
                             && match (affects, saved_scope) {
                                 (
@@ -792,7 +824,10 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         }
     }
     for effect in &rules.effects {
-        if holds(effect)? == Some(false) {
+        let ended = effect.duration.until == Until::DuringNextTurn
+            && (effect.next_turn_of() != Some(rules.turn_owner)
+                || effect.duration.turn >= rules.turn.number);
+        if ended || holds(effect)? == Some(false) {
             return Err("ended duration invariant".into());
         }
     }
@@ -800,7 +835,8 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         return Ok(());
     }
     // CR 611.2b: a pending effect waits only inside the resolution that
-    // created it; `finish_spell` discards any whose bound never held.
+    // created it; `finish_spell` discards any whose bound never held. One
+    // "during a player's next turn" outlives it.
     let resolving = |id| rules.resumes(id);
     let mut ids: BTreeSet<_> = rules.effects.iter().map(|effect| effect.id).collect();
     if !rules
@@ -811,10 +847,11 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         return Err("pending effect order invariant".into());
     }
     for effect in &rules.pending_effects {
-        if !resolving(effect.origin.stack_id)
-            || holds(effect)? != Some(false)
-            || !ids.insert(effect.id)
-        {
+        let waits = match effect.duration.until {
+            Until::DuringNextTurn => effect.next_turn_of().is_some(),
+            _ => resolving(effect.origin.stack_id) && holds(effect)? == Some(false),
+        };
+        if !waits || !ids.insert(effect.id) {
             return Err("pending duration invariant".into());
         }
     }
@@ -829,22 +866,23 @@ fn valid_resolved_changes(
     saved: &[ResolvedChange],
     announced_x: Option<&Quantity>,
 ) -> bool {
-    // CR 105.4, 608.2d: the bounds of the decided colour choice above the
-    // step that binds `var`.
-    let color_bounds = |var: u32| {
+    // CR 608.2d: the domain of the decided choice above the step that
+    // binds `var`.
+    let domain = |var: u32| {
         let (root, path) = scope;
         (0..path.len()).find_map(|depth| match root.at(&path[..depth])? {
             Node::Choose {
                 var: bound,
                 chooser: mtg_contracts::kir::ChoiceBy::Decision { .. },
-                domain:
-                    ChoiceDomain::Value {
-                        kind: ValueDomain::Colors { minimum, maximum },
-                    },
+                domain: ChoiceDomain::Value { kind },
                 ..
-            } if *bound == var => Some((*minimum, *maximum)),
+            } if *bound == var => Some(kind),
             _ => None,
         })
+    };
+    let color_bounds = |var: u32| match domain(var) {
+        Some(ValueDomain::Colors { minimum, maximum }) => Some((*minimum, *maximum)),
+        _ => None,
     };
     // The value `amount` reads with `x` as the announced X, when it
     // reads nothing else.
@@ -859,6 +897,10 @@ fn valid_resolved_changes(
                 value.multiply(factor);
                 Some(value)
             }
+            Amount::Sum { terms } => terms.iter().try_fold(Quantity::zero(), |mut sum, term| {
+                sum.add(&derived(term, x)?);
+                Some(sum)
+            }),
             _ => None,
         }
     }
@@ -954,10 +996,8 @@ fn valid_resolved_changes(
                             PlayerExpr::Is {
                                 who: Ref::Controller { .. },
                             } => *recipient == effect.origin.controller,
-                            PlayerExpr::Is {
-                                who: Ref::Target { .. },
-                            } => true,
-                            _ => false,
+                            // CR 608.2h: replay fixes any other player read once.
+                            _ => true,
                         }
                 }
                 (
@@ -984,6 +1024,33 @@ fn valid_resolved_changes(
                             mtg_contracts::kir::colors_within(&colors, minimum, maximum)
                         })
                     }),
+                // CR 608.2d: the saved subtype is one the choice offered.
+                (
+                    Change::Subtypes {
+                        op,
+                        family,
+                        subtypes: SubtypesValue::Chosen { var },
+                    },
+                    ResolvedChange::Types {
+                        types:
+                            Change::Subtypes {
+                                op: saved,
+                                family: saved_family,
+                                subtypes: SubtypesValue::Listed { subtypes },
+                            },
+                    },
+                ) => {
+                    (op, family) == (saved, saved_family)
+                        && matches!(subtypes.as_slice(), [subtype] if match domain(*var) {
+                            Some(ValueDomain::CreatureType) => {
+                                mtg_contracts::kir::is_creature_subtype(subtype)
+                            }
+                            Some(ValueDomain::BasicLandType) => {
+                                mtg_contracts::kir::is_basic_land_type(subtype)
+                            }
+                            _ => false,
+                        })
+                }
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
                 (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
@@ -991,7 +1058,7 @@ fn valid_resolved_changes(
                     .is_ok_and(|face| {
                         matches!(
                             face.grant_steps().get(*step as usize),
-                            Some((_, Verb::Continuous { changes: own, .. })) if own == changes
+                            Some((_, Verb::Continuous(Lasting { changes: own, .. }))) if own == changes
                         )
                     }),
                 (change, saved) => RulesTxn::fixed_resolved_change(change, targets.len())
@@ -1332,7 +1399,13 @@ fn valid_continuous_capture(
                 reached: None,
                 ..
             } if NamedStep::find(program, effect.origin.cursor, *id).is_none() => {
+                // CR 400.7a: what a play permission gives the spell follows it
+                // to the permanent it becomes.
                 targets.len() == 1
+                    || effect.origin.permission.is_some()
+                        && matches!(targets, [spell, permanent]
+                            if spell.card == permanent.card
+                                && spell.incarnation < permanent.incarnation)
             }
             SetExpr::Past { .. } if exiled => true,
             SetExpr::Past {

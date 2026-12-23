@@ -60,10 +60,10 @@ impl Walk<'_, '_> {
             HistoryEvent::Damage { source, .. } => preds.push(source),
             HistoryEvent::CountersPlaced { holder } => preds.push(holder),
             HistoryEvent::Sacrifice { object } => preds.push(object),
+            HistoryEvent::Discard { card, .. } => preds.push(card),
             HistoryEvent::Activate { .. }
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}
-            | HistoryEvent::Discard { .. }
             | HistoryEvent::CreateToken {}
             | HistoryEvent::KeywordAction { .. } => {}
         }
@@ -126,10 +126,7 @@ impl Walk<'_, '_> {
             HistoryWindow::CommittedCast
                 if self.env.context != Context::Spell
                     && !(query.paid_options().is_some()
-                        && self
-                            .env
-                            .event
-                            .is_some_and(|event| *event == EventPattern::self_enters())) =>
+                        && self.env.event.is_some_and(EventPattern::reads_own_payment)) =>
             {
                 scope("committed cast history requires a spell invocation")
             }
@@ -227,6 +224,7 @@ impl Walk<'_, '_> {
                 self.reads_declaration = true;
                 Ok(())
             }
+            Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},

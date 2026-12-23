@@ -46,6 +46,12 @@ export function blockingBadge(names: readonly string[]): PlayBadge {
   return { key: 'blocking', short: 'Blk', label: `Blocking ${names.join(', ')}`, tone: 'accent' };
 }
 
+/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted. */
+export function blockedBadge(names: readonly string[], will = false): PlayBadge {
+  return { key: 'blocked', short: names.length ? `Blocked ×${names.length}` : 'Blocked', tone: 'bad', choice: true,
+    label: `${will ? 'Will be blocked' : 'Blocked'}${names.length ? ` by ${names.join(', ')}` : ''}` };
+}
+
 /** The permanent's designation, also named in its preview facts. */
 export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' };
 
@@ -68,7 +74,7 @@ export function exertedBadge(names: readonly string[]): PlayBadge {
 
 /** What both logs say as a permanent is goaded (before its name) or becomes
  * monstrous (after it). */
-export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous' } as const;
+export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', plotted: ' became plotted' } as const;
 
 /** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
 export function classLevelMark(level: number): PlayBadge {
@@ -144,10 +150,11 @@ export function seenFaceDown(card: PlayCard): PlayFace | null {
   return card.faceDown && card.face === EXILED_FACE_DOWN ? card.hiddenFace ?? null : null;
 }
 
-/** The foretold designation (CR 702.143c): a card foretold on `turn` may be
- * cast from the next turn on (CR 702.143a), when `ready` lights it. */
-export function foretoldMark(turn: number, ready: boolean): PlayBadge {
-  return { key: 'foretold', short: 'Foretold', label: `Foretold on turn ${turn}`, tone: ready ? 'accent' : 'neutral' };
+const EXILED_TO_CAST = { foretold: 'Foretold', plotted: 'Plotted', warped: 'Warped' } as const;
+/** How a card was exiled to be cast later (CR 702.143c, 702.170c, 702.185b):
+ * from the turn after `turn` on, when `ready` lights it. */
+export function exiledMark(how: keyof typeof EXILED_TO_CAST, turn: number, ready: boolean): PlayBadge {
+  return { key: how, short: EXILED_TO_CAST[how], label: `${EXILED_TO_CAST[how]} on turn ${turn}`, tone: ready ? 'accent' : 'neutral' };
 }
 
 /** A coin flip, dice roll or random number, as both logs word it (CR 705, 706). */

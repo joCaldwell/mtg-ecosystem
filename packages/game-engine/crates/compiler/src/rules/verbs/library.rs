@@ -222,7 +222,7 @@ pub(super) fn search(
         && !matches!(&to, kir::Destination::Battlefield {
             controller,
             attacking: None,
-            face_down: None,
+            face: kir::EntryFace::Front,
             ..
         } if *controller == player)
     {
@@ -657,7 +657,7 @@ fn destination(
 ) -> Result<kir::Destination, Failure> {
     if zone_is(to, ast::Zone::Battlefield, None, None) {
         return Ok(kir::Destination::Battlefield {
-            face_down: None,
+            face: kir::EntryFace::Front,
             controller: player.clone(),
             tapped,
             counters: vec![],

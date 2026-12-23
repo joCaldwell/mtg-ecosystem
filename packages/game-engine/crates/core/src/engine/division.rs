@@ -83,7 +83,7 @@ fn store_division(
         .iter_mut()
         .rfind(|entry| entry.id == stack_id)
         .ok_or("missing divided invocation")?;
-    entry.divided = shares;
+    entry.declaration.divided = shares;
     Ok(false)
 }
 
@@ -194,23 +194,23 @@ fn division_valid(
     entry: &StackInstance,
 ) -> Result<bool, String> {
     let Some((total, count)) = division(txn, program, entry)? else {
-        return Ok(entry.divided.is_empty());
+        return Ok(entry.declaration.divided.is_empty());
     };
     let dividing = match &txn.state.rules.frame {
         Frame::Divide { cast } => cast.stack_id == entry.id,
         Frame::TriggerDivide { stack_id, .. } => *stack_id == entry.id,
         _ => false,
     };
-    if entry.divided.is_empty() {
+    if entry.declaration.divided.is_empty() {
         return Ok(count == 0 || dividing);
     }
     let one = Quantity::from(1);
     let mut sum = Quantity::zero();
-    for share in &entry.divided {
+    for share in &entry.declaration.divided {
         sum.add(share);
     }
-    Ok(entry.divided.len() == count
-        && entry.divided.iter().all(|share| *share >= one)
+    Ok(entry.declaration.divided.len() == count
+        && entry.declaration.divided.iter().all(|share| *share >= one)
         && sum == total)
 }
 
@@ -267,7 +267,7 @@ fn announced_target_count_valid(
         return Ok(false);
     }
     let original = (!txn.is_spell_copy(entry)).then_some(entry.copy_of.unwrap_or(entry.controller));
-    if !valid_target_players(program, count, &entry.target_players, original) {
+    if !valid_target_players(program, count, &entry.declaration.target_players, original) {
         return Ok(false);
     }
     let distinct = entry.targets.iter().collect::<BTreeSet<_>>().len()

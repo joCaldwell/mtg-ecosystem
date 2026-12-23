@@ -4,7 +4,7 @@ use super::*;
 /// One published `Revealed` table event: `(player, from, cards, source, looked)`.
 pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
 
-/// Answer routine priority, combat, discard and trigger-order decisions with defaults.
+/// Answer routine priority, combat, damage split, discard and trigger-order decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
@@ -21,6 +21,14 @@ pub fn default_answer(decision: &Decision<Rules>) -> Answer {
             let n = decision.required_count();
             decision.pick_objects(decision.objects_offered().into_iter().take(n).collect())
         }
+        Reason::CombatDamage { .. } => match &decision.shape {
+            Shape::Distribute {
+                default_amounts, ..
+            } => Answer::Distribute {
+                amounts: default_amounts.clone(),
+            },
+            _ => panic!("unexpected decision {decision:?}"),
+        },
         _ => panic!("unexpected decision {decision:?}"),
     }
 }
@@ -39,6 +47,14 @@ impl Game {
     #[track_caller]
     pub fn obj(&self, card: u32) -> ObjectId {
         Driver::object(self, card)
+    }
+    /// CR 601.2f: what player 0 pays to cast this card for its own cost.
+    pub fn own_price(&self, card: u32) -> Option<ManaCost> {
+        let player = PlayerId(0);
+        let card = self.handle_for(player, self.obj(card)).ok()?;
+        let ways = self.proposals(player, &Action::Cast { card }).ok()?;
+        let own = ways.iter().find(|way| way.needs.is_none())?;
+        self.quote(own, &Declaration::default()).ok()
     }
     /// Current zone of `CardId(card)`.
     pub fn card_zone(&self, card: u32) -> Option<Zone> {

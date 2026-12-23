@@ -427,6 +427,29 @@ impl Site<'_> {
         (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
+        // CR 608.2d: "you may exile a card from your hand" is the one choice
+        // of a card, so "if you do" asks whether that step exiled one.
+        if let (None, ast::PlayerFilterPrecedingAction::Performed) = (who, outcome)
+            && path == top
+            && let Some(siblings) = siblings
+            && let Some(last) = siblings.nodes.len().checked_sub(1)
+            && let Node::Do(kir::Verb::Search { player, search }) = siblings.nodes[last].unnamed()
+            && search.optional
+            && *player == PlayerExpr::you(self.context)
+            && let Some(zone @ kir::ZoneExpr::Exile) = search.result_zone()
+        {
+            return Ok(Cond::Compare {
+                left: kir::Amount::Count {
+                    set: SetExpr::Past {
+                        of: siblings.past(last),
+                        reached: Some(zone),
+                        filter: Pred::default(),
+                    },
+                },
+                cmp: Cmp::AtLeast,
+                right: kir::Amount::fixed(1),
+            });
+        }
         // CR 118.12: the sibling immediately before the reader, when it
         // records a decision: one player's action or a resolution payment,
         // possibly under its own condition. An intervening instruction cannot
@@ -516,11 +539,10 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         if self.context == Context::Triggered
-            && let Some((_, query)) = crate::compose::turn_facts::paid_cost_read(condition)
             && let ast::Ability::Triggered(ability) = self.typed
             && matches!(&*ability.trigger, ast::Trigger::Enters(_))
             && let refs = self.resolution.block_refs(self.index)?
-            && crate::compose::turn_facts::names_own_entry(refs, path)
+            && let Some(query) = crate::compose::turn_facts::entry_paid(refs, path, condition)
         {
             return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
         }
@@ -626,14 +648,17 @@ impl Site<'_> {
             C::PutActionHistory(put) if let Some(siblings) = siblings => {
                 self.put_this_way(path, put, siblings)?
             }
-            // CR 702.33d: "if this spell was kicked" reads the spell's own
-            // declared kicker cost.
-            C::Kicked(clause)
+            // CR 607.2i, 702.33d: "if this spell was kicked", "if this
+            // spell's prowl cost was paid" and "if the {1}{B} cost was paid"
+            // read the spell's own declared options.
+            C::Kicked(_) | C::KeywordChoice(_) | C::AlternativeCostPaid(_)
                 if self.context == Context::Spell
-                    && matches!(clause.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
-                    && let Some(check) = turn_facts::kicked_cost(clause) =>
+                    && let Some((what, paid)) = turn_facts::paid_cost_read(condition)
+                    && what.is_none_or(|what| {
+                        matches!(what, ast::ObjectRef::This(source) if source.noun == "spell")
+                    }) =>
             {
-                check.query.compare(check.cmp, check.value)
+                paid.compare(Cmp::AtLeast, Quantity::from(1))
             }
             // CR 601.2a, 707.10: "if this spell was [not] cast from Z" reads
             // the spell's own committed cast; a copy was not cast, so it
@@ -671,7 +696,7 @@ impl Site<'_> {
             C::Variant28(_)
                 if self.context == Context::Spell
                     && crate::compose::costs::this_spell_cost_paid(condition)
-                    && self.optional_placement =>
+                    && self.optional_sentence =>
             {
                 kir::HistoryQuery::paid_cost(PaidOptions::Own(cast_options::own_sentence()))
                     .compare(kir::Cmp::AtLeast, Quantity::from(1))
@@ -926,7 +951,9 @@ pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool
         | Cond::Designated { .. }
         | Cond::Measured { .. }
         | Cond::Past { .. }
-        | Cond::DeclaredAttackers { .. } => false,
+        | Cond::DeclaredAttackers { .. }
+        | Cond::CurrentPhase { .. }
+        | Cond::DayNight { .. } => false,
     }
 }
 

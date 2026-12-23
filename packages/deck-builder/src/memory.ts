@@ -50,17 +50,29 @@ const SELECT = `SELECT m.user_id, m.author_user_id, m.author_via, m.author_label
 
 type Row = Omit<MemoryView, "cards" | "owner_touched"> & { owner_touched: number };
 
-function toViews(db: Database, actor: Actor, rows: Row[]): MemoryView[] {
-  const cards = db.prepare(
-    `SELECT mc.oracle_id, c.name FROM memory_cards mc JOIN cards c ON c.oracle_id = mc.oracle_id
-     WHERE mc.memory_id = ? ORDER BY c.name`,
-  );
+function toViews(db: Database, _actor: Actor, rows: Row[]): MemoryView[] {
+  if (!rows.length) return [];
+  const byMemory = new Map<number, Array<{ oracle_id: string; name: string }>>();
+  const ids = rows.map(r => r.id);
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const marks = chunk.map(() => "?").join(",");
+    const cards = db.prepare(
+      `SELECT mc.memory_id, mc.oracle_id, c.name FROM memory_cards mc JOIN cards c ON c.oracle_id = mc.oracle_id
+       WHERE mc.memory_id IN (${marks}) ORDER BY c.name`,
+    ).all(...chunk) as unknown as Array<{ memory_id: number; oracle_id: string; name: string }>;
+    for (const { memory_id, oracle_id, name } of cards) {
+      const list = byMemory.get(memory_id) ?? [];
+      list.push({ oracle_id, name });
+      byMemory.set(memory_id, list);
+    }
+  }
   return rows.map((r) => ({
     ...r,
     author_display: displayAuthor(db, r),
     owner_touched: !!r.owner_touched,
     read_only: !!r.read_only,
-    cards: cards.all(r.id) as unknown as Array<{ oracle_id: string; name: string }>,
+    cards: byMemory.get(r.id) ?? [],
   }));
 }
 

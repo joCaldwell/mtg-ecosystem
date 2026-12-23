@@ -16,21 +16,23 @@ pub(in crate::compose) fn crew(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(Instruction::Kernel {
         source_block: block,
-        node: kir::Node::Do(kir::Verb::Continuous {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Source,
-            },
-            // CR 702.122a, 205.1b: an artifact creature, keeping its types.
+        node: kir::Node::Do(kir::Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed {
+                what: kir::SetExpr::One {
+                    object: kir::Ref::Source,
+                },
+                until: kir::Until::EndOfTurn,
+            }, // CR 702.122a, 205.1b: an artifact creature, keeping its types.
             changes: vec![kir::Change::AddTypes {
                 kinds: vec![CardKind::Artifact, CardKind::Creature],
             }],
-            until: kir::Until::EndOfTurn,
-        }),
+        })),
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Crew),
         name: None,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -41,6 +43,7 @@ pub(in crate::compose) fn crew(
                 action: ChosenCostAction::Tap,
                 filter: Pred::creatures(),
                 count: CostQuantity::fixed(1),
+                random: false,
                 minimum_power: Some(amount),
                 another: true,
             }),
@@ -92,6 +95,7 @@ pub(super) fn equip_ability(
         keyword: Some(ActivationKeyword::Equip),
         name: None,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -142,6 +146,7 @@ pub(in crate::compose) fn counter_activation(
         keyword: None,
         name: None,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -266,7 +271,7 @@ pub(in crate::compose) fn ninjutsu(
                 object: Ref::Source,
             },
             to: Destination::Battlefield {
-                face_down: None,
+                face: kir::EntryFace::Front,
                 controller: kir::PlayerExpr::you(Context::Activated),
                 tapped: true,
                 counters: vec![],
@@ -285,6 +290,7 @@ pub(in crate::compose) fn ninjutsu(
         keyword: None,
         name: Some("Ninjutsu".into()),
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -308,6 +314,7 @@ pub(in crate::compose) fn ninjutsu(
                         Atom::Unblocked,
                     ]),
                     count: CostQuantity::fixed(1),
+                    random: false,
                     minimum_power: None,
                     another: false,
                 }),
@@ -371,6 +378,7 @@ fn discard_this(name: &str, mana: ManaCost, program: SpellProgram) -> ActivatedA
         keyword: None,
         name: Some(name.into()),
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -500,6 +508,7 @@ fn exile_this(mana: ManaCost, program: SpellProgram) -> ActivatedAbility {
         ]),
         program,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         restriction: None,
         modal: None,
@@ -549,13 +558,13 @@ pub(in crate::compose) fn encore(
                 )],
                 until: Until::EndOfTurn,
             }),
-            Node::Do(Verb::Continuous {
-                what: tokens,
-                changes: vec![Change::AddKeywords {
+            Node::Do(Verb::continuous(
+                tokens,
+                Until::Indefinite,
+                vec![Change::AddKeywords {
                     keywords: vec![KeywordAbility::Haste],
                 }],
-                until: Until::Indefinite,
-            }),
+            )),
         ])),
     };
     let delayed = delayed_created(

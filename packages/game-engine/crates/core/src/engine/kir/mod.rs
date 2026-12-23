@@ -27,6 +27,7 @@ pub(super) use control::{
     KeptSteps, NamedStep, Shown, Taken, nothing_kept, places_own_choice, result_zone,
     unfinished_temptations,
 };
+pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
@@ -79,7 +80,7 @@ fn commit_exile_moves(
 pub(super) fn resolution_count_bound(amount: &Amount) -> Option<Quantity> {
     match amount {
         Amount::Count { .. } => Some(Quantity::from(
-            (4 * capacities::OWNED_LIMIT + capacities::TOKEN_CAPACITY as usize) as i64,
+            (4 * capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize) as i64,
         )),
         Amount::Times { factor, of } => resolution_count_bound(of).map(|mut bound| {
             bound.multiply(factor);
@@ -311,7 +312,7 @@ fn execute_kernel(
     {
         return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
-    if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
+    if let Node::Do(verb @ Verb::Continuous(_)) = &node {
         return txn.kernel_continuous(frame, verb, source_block);
     }
     let Node::Do(verb) = node else {
@@ -341,8 +342,32 @@ fn execute_kernel(
             object,
             stat,
         } => txn.kernel_exchange_life(frame, &player, &object, stat, source_block),
-        Verb::AddPhases { during, phases } => {
-            txn.add_phases(during, &phases);
+        Verb::AddPhases { phases } => {
+            txn.add_phases(&phases);
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::AddTurns { player, count } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_turns(&players, count)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_skips(&players, (what, times, during))?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::SetDayNight { to } => {
+            let cause = txn.instruction_cause(&frame, source_block)?;
+            day_night::set(txn, to, cause)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::EndTurn {} => {
+            txn.end_turn(&frame, source_block)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
@@ -707,7 +732,7 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
             Some(source) => entry_x(txn, source, witness),
             None => Ok(None),
         },
-        _ => Ok(entry.x.clone()),
+        _ => Ok(entry.declaration.x.clone()),
     }
 }
 
@@ -801,12 +826,16 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             } = &entry.kind
                 && entry.source == Some(cast.spell.object)
             {
+                if *options == [CastOptionKey::Given] {
+                    let origin = entry.kind.granted_origin().ok_or("no gift to count")?;
+                    return spell_gifts::times_paid(txn, cast.stack_id, &origin);
+                }
                 return history_query::cast_payments(txn, cast.stack_id, options);
             }
             // CR 601.2b-c: a spell on the stack keeps its own announcement.
             if entry.kind.is_spell() {
-                let paid = entry.selected_additional_costs.as_deref();
-                return history_query::times_paid(paid.unwrap_or_default(), options);
+                let paid = entry.declaration.chosen();
+                return Ok(history_query::times_paid(paid, options));
             }
             let source = txn.source_facts(entry)?;
             history_query::payments(txn, &source.restored_object(), options, None)
@@ -820,11 +849,21 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 602.2b, 608.2h: the number the invocation's cost paid.
+        Amount::Var {
+            of:
+                Ref::Past {
+                    of: Past::Cost,
+                    role: mtg_contracts::kir::StepRole::Amount,
+                    ..
+                },
+        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
         // CR 601.2d, 608.2b: a slot announced for no target has no share.
         Amount::Var {
             of: Ref::DividedShare { slot },
         } => Ok(txn
             .entry(frame.stack_id)?
+            .declaration
             .divided
             .get(*slot as usize)
             .cloned()

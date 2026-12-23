@@ -17,13 +17,11 @@ impl VerbDesc for Status {
                 union::status_parts(parts)?;
                 parts.iter().try_for_each(|part| walk.set(part))
             }
-            Verb::Tap { what } | Verb::PhaseOut { what } | Verb::ClearStatus { what, .. } => {
-                walk.set(what)
-            }
+            Verb::Tap { what }
+            | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
+            | Verb::ClearStatus { what, .. } => walk.set(what),
             Verb::Untap { what } => walk.battlefield_recipient(what),
-            Verb::ChangeFace { what, .. } => {
-                walk.expect(what, &[RefKind::Object], "object").map(drop)
-            }
             _ => foreign(verb),
         }
     }
@@ -62,6 +60,12 @@ impl VerbDesc for Status {
                         object: Ref::EventObject { role },
                     },
                 ..
+            }
+            | Evaluated::ChangeFace {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
             } if walk
                 .env
                 .event
@@ -72,18 +76,11 @@ impl VerbDesc for Status {
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. }
             | Evaluated::PhaseOut { what }
+            | Evaluated::ChangeFace { what }
             | Evaluated::ClearStatus { what, .. } => {
                 walk.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)
             }
-            // CR 701.27a,g: a permanent's own ability transforms that permanent.
-            Evaluated::ChangeFace {
-                what: Ref::Source,
-                change: FaceChange::OtherPrintedFace,
-            } if matches!(walk.env.context, Context::Activated | Context::Triggered) => {
-                Ok(Tiers::EXECUTES)
-            }
-            Evaluated::ChangeFace { .. } => unaudited("face change operand"),
             _ => foreign(verb),
         }
     }

@@ -54,11 +54,11 @@ interface Landing {
 const DRAG_FROM = 5, TOUCH_FROM = 10;
 /** A still touch this long opens the card's menu (PlayCard) and starts no drag. */
 export const LONG_PRESS_MS = 500;
-const SETTLE_MS = 165, RETURN_MS = 215, LIFT_MS = 120, EASE = 'cubic-bezier(.2, .8, .25, 1)';
+const SETTLE_MS = 260, RETURN_MS = 300, LIFT_MS = 150, EASE = 'cubic-bezier(.2, .8, .25, 1)';
 /** How long a drop keeps its preview for a host that has not yet moved the card; then it goes home. */
 const WAIT_MS = 1200;
-/** Pointer travel after a release that wakes hover again (the card under a still pointer stays put). */
-const QUIET_FROM = 6;
+/** Pointer travel that wakes hover again after a release or a change under a still pointer (the card under it stays put). */
+export const QUIET_FROM = 6;
 /** The id of a lane's slides (PlayTable's useSlide), which a landing reads to their end. */
 export const SLIDE = 'play-slide';
 /** What the copy leaves behind: identity, focus, and the table's rings (it wears the lift's). */
@@ -294,7 +294,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
 
   /** Where the copy comes down: the moved card, or home. */
   function target(l: Landing) {
-    const card = l.to ? find(l.to.element, l.id) ?? find(root.current, l.id) ?? remade(l) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
+    const card = l.to ? (l.to.element.isConnected ? find(l.to.element, l.id) : null) ?? find(root.current, l.id) ?? remade(l) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
     const box = card?.getBoundingClientRect();
     return card && box!.width && box!.height ? card : null;
   }

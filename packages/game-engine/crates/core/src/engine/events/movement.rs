@@ -407,6 +407,15 @@ fn settle_arrival(
                     after_turn: Some(txn.state.rules.turn.number),
                 });
             }
+            // CR 702.170a.
+            HandExiled::Plotted {} => {
+                entering.exile_permission = Some(ExilePermission {
+                    player,
+                    designation: ExileDesignation::Plotted,
+                    action: mtg_contracts::kir::PlayAction::Cast,
+                    after_turn: Some(txn.state.rules.turn.number),
+                });
+            }
             HandExiled::WithCounters { counter, amount } => {
                 exile_counters
                     .entry(counter)
@@ -438,7 +447,7 @@ fn settle_arrival(
             entering,
             None,
             exile_counters,
-            &BTreeMap::new(),
+            &[],
             timestamp,
         );
         for placed in txn.defer_replacement(placements)? {

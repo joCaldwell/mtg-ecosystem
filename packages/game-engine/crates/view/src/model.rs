@@ -76,7 +76,7 @@ pub enum ManaHint {
     /// The candidates this player provably can't pay for, by index: at
     /// priority, casts, activations, and the special actions that cost mana
     /// (unlock a door, turn face up, foretell, suspend); while announcing a
-    /// spell's costs, its alternative cost.
+    /// spell's costs, its options.
     ShortCasts {
         candidates: Vec<u32>,
     },
@@ -87,6 +87,10 @@ pub enum ManaHint {
         short: Vec<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only: Option<u32>,
+    },
+    /// The greatest X this player could pay for.
+    HighestX {
+        x: Quantity,
     },
     Insufficient,
     Delve,
@@ -143,6 +147,10 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: S::CreatureType,
     },
+    /// CR 305.6: one basic land type a value choice names.
+    BasicLandType {
+        kind: mtg_contracts::BasicLandType,
+    },
     /// CR 122.5: a kind present on the permanent supplying a counter.
     CounterKind {
         counter: S::CounterKind,
@@ -163,9 +171,22 @@ pub enum Candidate<S: Space> {
     ManaAbility {
         ability: ManaAbilityIdentity<S::Object, S::Effect>,
     },
-    AdditionalCost {
-        id: String,
-        mana: ManaCost,
+    /// CR 601.2b, 601.2f: one way to change how a spell is cast.
+    CastOption {
+        /// Its name, unique within this question.
+        option: u32,
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mana: Option<ManaCost>,
+        /// CR 118.9: it stands in place of the mana cost.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        instead: bool,
+        /// CR 702.174a: the opponent this choice names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+        /// CR 113.7: the permanent whose ability gives it, if not the spell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<S::Object>,
     },
     Modes {
         /// Zero-based printed mode indices, with repeats.
@@ -478,6 +499,9 @@ pub enum Reason<S: Space> {
     UntapStep {
         previous: Vec<S::Object>,
     },
+    /// CR 502.3: which of the offered permanents "you may choose not to
+    /// untap" stay tapped: none to all.
+    StayTapped,
     AdditionalCosts,
     ChooseModes,
     ManaCostChoices,
@@ -594,6 +618,7 @@ impl<S: Space> Reason<S> {
             Self::ChooseForEach { .. } => 50,
             Self::SeparatePiles => 51,
             Self::OptionalAttackCosts => 52,
+            Self::StayTapped => 53,
         }
     }
 }

@@ -35,6 +35,7 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+use crate::names;
 use mtg_contracts::kir::{CounterKind, PlayerCounterKind};
 use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity};
 use mtg_core::testkit::*;
@@ -921,7 +922,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     d.candidates
                         .iter()
                         .position(
-                            |c| matches!(c, Candidate::AdditionalCost { id, .. } if id == want),
+                            |c| matches!(c, Candidate::CastOption { label, .. } if names(label, want)),
                         )
                         .unwrap_or_else(|| panic!("additional cost {want:?} not in {d:?}"))
                         as u32
@@ -1211,32 +1212,32 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(Some(&*row.oracle_id), permission(card), "{raw}");
             assert_eq!(row.source_oracle_id.as_deref(), permission(source), "{raw}");
         }
-        // `reads V=<role:c|role:pS|stack:c|amount:N|…:!,…|->`: seat V's event reads of
-        // the top stack entry (CR 603.3b); `!` marks a read that is gone.
+        // `reads V=<role:c|role:pS|stack:c|amount:N|…:!|…:Grizzly Bears 3/3,…|->`: seat V's event reads
+        // of the top entry (CR 603.3b), a stack read by its spell's card; one gone as `!` or what it `was`.
         "reads" => {
             let viewer = PlayerId(parse_u8(arg));
             let stack = g.observe_seat(viewer.0).view.stack;
-            // A stack read names its spell's card.
             let card = |h: &str| {
-                let row = stack
-                    .iter()
-                    .find(|e| e.handle.as_ref().is_some_and(|s| s.0 == h));
-                let h = row
-                    .and_then(|e| e.spell.clone())
-                    .unwrap_or(ObjectHandle(h.into()));
+                let row = stack.iter().find(|e| json!(e.handle) == h);
+                let spell = row.and_then(|e| e.spell.clone());
+                let h = spell.unwrap_or(ObjectHandle(h.into()));
                 g.resolve_handle(viewer, &h).unwrap().card.0
             };
             let got: Vec<_> = (stack.last().unwrap().event_reads.iter())
                 .map(|read| {
                     let v = json!(read);
+                    let w = &v["was"];
                     let at = match (&v["gone"], &v["player"], v.get("object").or(v.get("stack"))) {
+                        _ if w.is_object() => {
+                            format!("{} {}/{}", w["name"], w["power"], w["toughness"])
+                        }
                         (serde_json::Value::Bool(true), ..) => "!".into(),
                         (_, serde_json::Value::Number(p), _) => format!("p{p}"),
                         (.., Some(h)) => card(h.as_str().unwrap()).to_string(),
-                        _ => v["amount"].to_string().replace('"', ""),
+                        _ => v["amount"].to_string(),
                     };
                     let label = v.get("role").unwrap_or(&v["kind"]).as_str().unwrap();
-                    format!("{label}:{at}")
+                    format!("{label}:{at}").replace('"', "")
                 })
                 .collect();
             assert!(got.iter().eq(values(rhs)), "{raw}: {got:?}");
@@ -1418,9 +1419,9 @@ fn check_one(g: &Game, raw: &str) {
             };
             assert_eq!(got, rhs, "{raw}");
         }
-        "cost" => assert_eq!(top().total_cost, parse_mana_cost(rhs), "{raw}"),
+        "cost" => assert_eq!(top().payment.total, parse_mana_cost(rhs), "{raw}"),
         "paid" => assert_eq!(
-            top().paid,
+            top().payment.paid,
             (rhs != "-").then(|| parse_mana_cost(rhs)),
             "{raw}"
         ),
@@ -1503,9 +1504,9 @@ fn check_one(g: &Game, raw: &str) {
                 let by = entry.permission_oracle_id.as_deref();
                 assert_eq!(by, permission(name), "{raw}");
             } else {
-                let chosen = entry.selected_additional_costs.as_deref().unwrap();
+                let chosen = entry.declared.as_deref().unwrap();
                 assert_eq!(
-                    chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                    chosen.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
                     rhs.split('|').collect::<Vec<_>>(),
                     "{raw}"
                 );
@@ -1527,8 +1528,8 @@ fn check_one(g: &Game, raw: &str) {
             let seen = next.observe_seat(d.player.0);
             let offered = seen.decision.unwrap().candidates;
             assert!(
-                matches!(offered.as_slice(), [Candidate::AdditionalCost { id, mana }]
-                if id == want_id && want_mana.as_ref().is_none_or(|w| mana == w)),
+                matches!(offered.as_slice(), [Candidate::CastOption { label, mana, .. }]
+                if names(label, want_id) && (want_mana.is_none() || *mana == want_mana)),
                 "{raw}: got {offered:?}"
             );
             let label = &seen.decision_context.unwrap().candidates[0];

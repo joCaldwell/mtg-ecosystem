@@ -1,7 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { timingSafeEqual } from "node:crypto";
+import * as sqlite from "node:sqlite";
 import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
 import { parseSeatBootstrap, type BoardAnswer, type BoardExport, type BoardStart } from "@multiverse/game-server-sdk";
 import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
@@ -37,6 +40,27 @@ const MAX_START_BYTES = 1024 * 1024;
 const MAX_KEPT_BYTES = 8 * MAX_START_BYTES;
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
+// Node 26.11 renamed the class (DEP0210).
+const Database = (sqlite as { Database?: typeof sqlite.DatabaseSync }).Database ?? sqlite.DatabaseSync;
+/** The number of answers saved, every seat's, as `mtg-server case --before`
+ * counts them (`game-server` `worker/case.rs`): what the game does by itself is
+ * a record too, but no answer. Read beside the game's own writer, leaving its
+ * file and log as they are: through the shared log index while there is one,
+ * else from the file at rest, which has no log (https://sqlite.org/uri.html: `immutable`;
+ * https://sqlite.org/wal.html#read_only_databases). */
+function lastAnswer(path: string): number {
+  const logged = () => existsSync(`${path}-shm`);
+  const read = (access: string): number => {
+    const url = pathToFileURL(path); url.search = access;
+    const db = new Database(url, { readOnly: true, timeout: 1000 });
+    try { return (db.prepare("SELECT COUNT(*) AS n FROM records WHERE json_extract(body,'$.record.action.operation.operation') IN ('decision','concede','go_on')").get() as { n: number }).n; }
+    finally { db.close(); }
+  };
+  let answer = logged() ? undefined : read("mode=ro&immutable=1");
+  // Its writer may have opened it meanwhile.
+  if (answer === undefined || logged()) answer = read("mode=ro&readonly_shm=1");
+  return answer;
+}
 /** Keeps the last 40 lines / 8 KB of a child's stderr in memory, nowhere else. */
 function stderrTail(child: ChildProcess): () => string[] {
   const lines: string[] = [];
@@ -271,18 +295,25 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
     },
     async board(game, signal) {
-      // The host may be gone, and its match stands where the error left it.
-      if (game.pause === "rule_fault") {
+      const fault = game.pause === "rule_fault", state = running.get(game.id);
+      if (!fault && (!state?.origin || state.stopping || !state.live)) throw unavailable();
+      // After an error the host may be gone, and its match stands where the
+      // error left it; at a limit the host stands still with the same file.
+      if (fault || (JSON.parse(readPrivate(join(root(game), "status.json"), 65_536)) as { limit_stop: unknown }).limit_stop) {
         if (!same(game.identity, options.identity)) throw unavailable();
         const path = join(root(game), "registry", "matches", game.id, "worker", "kept-board.json");
-        return { started: savedBoard(root(game)), answer: existsSync(path) ? { state: "ready", export: JSON.parse(readPrivate(path, MAX_KEPT_BYTES)) as BoardExport } : { state: "not_now", reason: "nothing_kept" } };
+        return { before: fault ? "error" : "pause", started: savedBoard(root(game)), answer: existsSync(path) ? { state: "ready", export: JSON.parse(readPrivate(path, MAX_KEPT_BYTES)) as BoardExport } : { state: "not_now", reason: "nothing_kept" } };
       }
-      const state = running.get(game.id);
-      if (!state?.origin || state.stopping || !state.live) throw unavailable();
       const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
-      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
+      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state!.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
-      return { started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+      return { before: null, started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+    },
+    async lastAnswer(game, signal) {
+      signal.throwIfAborted();
+      const path = join(root(game), "registry", "matches", game.id, "worker", "match.sqlite3");
+      // Beside a busy writer a read now and then fails; the next one doesn't.
+      try { return lastAnswer(path); } catch { await delay(25, undefined, { signal }); return lastAnswer(path); }
     },
     async stop(game, reason, signal) {
       let cause: NativeDiagnosticCause = "private_file";

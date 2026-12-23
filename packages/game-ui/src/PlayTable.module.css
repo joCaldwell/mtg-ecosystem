@@ -3,6 +3,8 @@
 .table:focus { outline: none; }
 .table {
   position: relative;
+  /* Keep the felt behind the board while arrows, menus and overlays share one stack. */
+  isolation: isolate;
   /* Dragging and clicking cards never selects page text. */
   -webkit-user-select: none;
   user-select: none;
@@ -53,14 +55,14 @@
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
    lit rim over a bare shelf, where the hand is held off the table. */
 .felt {
+  position: relative;
+  z-index: -1;
   grid-column: 1 / -1;
   grid-row: 1 / -2;
   /* Out to the table's edges, and down to the shelf's top. */
   margin: -.75rem -.75rem -.5rem;
   border-radius: 0 0 1.125rem 1.125rem;
-  /* Another player's board lies on their mat: the felt takes their colour,
-     dark enough that cards read, and blends in as the board changes. A
-     player's own art can later take this background's place. */
+  /* Other seats retain their colours when the viewer chooses a custom mat. */
   /* Their mat starts from a neutral dark, not the green felt, so every seat
      colour stays its own hue. --game-mat-on runs 0% (the felt) to 100%. */
   --game-mat-seat: var(--game-seat, var(--game-mat-base));
@@ -70,14 +72,14 @@
     radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top-now), var(--game-mat-base-now) 75%),
     var(--game-mat-base-now);
   transition: --game-mat-on var(--game-fast) ease-out, --game-mat-seat var(--game-fast) ease-out;
-  box-shadow: 0 .625rem 1.375rem rgb(0 0 0 / .7);
+  box-shadow: 0 2px 0 #090a09, 0 4px 3px #000c, 0 .625rem 1.375rem rgb(0 0 0 / .7);
   pointer-events: none;
 }
 .felt[data-seat] { --game-mat-on: 100%; }
 @property --game-mat-on { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 @property --game-mat-seat { syntax: '<color>'; inherits: false; initial-value: #121611; }
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
-.layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
+.layout[data-reveal='full'] > .felt { --game-binding: 0px; grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
    breaks them. One unit (FIT.seatGap) insets the band's sides and parts its chips. */
 .seats {
@@ -748,3 +750,91 @@
 .opening:has(> .openingPrompt > [data-open]) > .hand [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] {
   filter: drop-shadow(0 1px 0 #ffdfab) drop-shadow(0 7px 6px rgb(252 149 54 / .32));
 }
+
+/* The raised name tabs sit on the seam, outside the measured rows. */
+.panorama {
+  grid-area: field;
+  display: grid;
+  grid-template-rows: minmax(0, 46fr) minmax(0, 54fr);
+  gap: 1rem .75rem;
+  padding-block: calc(.875rem + var(--game-notice-room, 0px)) .25rem;
+  min-block-size: 0;
+}
+.mat {
+  position: relative;
+  isolation: isolate;
+  padding: .875rem .5rem .375rem;
+  min-inline-size: 0;
+  border-radius: 1rem;
+  box-shadow: 0 2px 0 #080908, 0 4px 2px #0009, 0 6px 12px #0007;
+}
+.mat[data-home] { grid-column: 1 / -1; }
+.mat[data-over] { outline: 2px solid var(--game-accent); }
+.mat > .felt {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border-radius: inherit;
+  --game-binding: 0px;
+  box-shadow: inset 0 0 1rem #0008;
+}
+.mat > .felt::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: .8125rem;
+  border: 1px dashed rgb(245 236 211 / .27);
+  box-shadow: 0 0 0 1px #0006;
+}
+.matArea {
+  block-size: 100%;
+  --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
+}
+.layout .matArea .field { block-size: 100%; padding: 0; overflow: auto; scrollbar-width: thin; }
+.mat:not([data-home]) .field { flex-direction: column-reverse; }
+/* Keep a very crowded row together and scroll it after its last overlap. */
+.mat .row { justify-content: safe center; }
+.mat .lane { flex: none; flex-wrap: nowrap; max-inline-size: none; align-items: center; }
+.mat .lane:only-child { flex-grow: 1; }
+/* Keep a partly tapped stack's selectable edge just before the next card.
+   The lane's plain shift applies even when this stack follows a tapped card. */
+[data-opponent-mat] .lane[data-overlap] {
+  --game-edge-offset: min(0px, var(--game-lane-shift) + .5rem);
+}
+[data-opponent-mat] .lane[data-overlap] > .split:has(~ [data-play-slot]) > [data-play-slot]:not([data-tapped]) {
+  z-index: auto;
+}
+[data-opponent-mat] .lane[data-overlap] > .split:has(~ [data-play-slot]) > [data-tapped] {
+  inset-inline-start: calc(var(--game-split-shift) + var(--game-edge-offset));
+  clip-path: inset(0 0 0 calc(var(--game-card-w) - var(--game-split-shift)));
+  z-index: 2;
+}
+.matLabel, .matChoice { display: flex; align-items: center; gap: .375rem; min-inline-size: 0; }
+.matLabel {
+  position: absolute;
+  z-index: 6;
+  inset: 0 auto auto .875rem;
+  transform: translateY(-50%);
+  max-inline-size: calc(100% - 1.75rem);
+  border: 0;
+  border-radius: .375rem;
+  padding: .1875rem .5rem;
+  background: #101110f5;
+  color: var(--game-text);
+  font-size: .875rem; line-height: 1.125rem; font-weight: 550;
+  box-shadow: 0 2px 4px #0009;
+  cursor: pointer;
+}
+.matLabel:hover, .matLabel[aria-expanded='true'] { background: var(--game-raised); }
+.matLabel > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matLabel > svg { width: .8125rem; height: .8125rem; color: var(--game-muted); }
+.matLabel::before, .matChoice::before {
+  content: '';
+  flex: none;
+  inline-size: .4375rem;
+  block-size: .4375rem;
+  border-radius: 50%;
+  background: var(--game-seat);
+}
+.matChoice { flex: 1; overflow-wrap: anywhere; }
+.matChoice small { color: var(--game-muted); margin-inline-start: auto; }

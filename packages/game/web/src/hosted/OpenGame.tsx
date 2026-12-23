@@ -45,7 +45,7 @@ export function OpenGame({ host, game, deckName, onChanged }: {
     try { await api.endGame(game.id); if (mounted.current) { setEnding(null); onChanged(); } }
     catch (failure) { if (mounted.current) setEnding({ busy: false, error: refusalMessage(failure) ?? "Couldn't end this game. Check your connection and try again." }); }
   }
-  const status = game.state === "active" ? "Game in progress" : gameStatus(game);
+  const status = game.state === "active" && !game.limit_stop ? "Game in progress" : gameStatus(game);
   return <section className={styles.game} aria-labelledby="open-game-title">
     <div className={styles.text}>
       <h2 id="open-game-title">{stopping ? "Your last game is still stopping" : deckName ?? status}</h2>

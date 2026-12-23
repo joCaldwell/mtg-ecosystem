@@ -54,9 +54,12 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
             "requires an admitted search-enabled Commander profile",
         ));
     }
-    // CR 500.8: a sampled world's turn has only its printed phases.
-    if !txn.state.rules.turn.schedule.to_come.is_empty() {
-        return Err(unsupported("added phases still to come"));
+    // CR 500.7, 500.8: a sampled world's turn has only printed phases to
+    // come, and the turns after it go around the table.
+    let rules = &txn.state.rules;
+    let to_come = &rules.turn.schedule.to_come;
+    if to_come.iter().any(|entry| entry.added) || !rules.turn_order.is_plain(rules.turn_owner) {
+        return Err(unsupported("added phases or turns still to come"));
     }
     if viewer.0 >= 4
         || !txn.is_live(viewer)
@@ -70,6 +73,7 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
         || !txn.state.rules.stack.is_empty()
         || !txn.state.rules.pending_triggers.is_empty()
         || !txn.state.rules.effects.is_empty()
+        || !txn.state.rules.pending_effects.is_empty()
         || !txn.state.rules.linked_exile.is_empty()
         || !txn.state.rules.linked_returns.is_empty()
         || !txn.state.rules.combat.is_empty()
@@ -345,6 +349,7 @@ fn capture_unit(
         data: Arc::new(data),
         id,
         sampler_identity,
+        room: txn.state.rules.room,
     }))
 }
 

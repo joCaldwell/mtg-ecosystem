@@ -1,7 +1,6 @@
 import { requireDeckOwner } from "../actor.ts";
 // The solo table owns a private membership/card-fact snapshot. It never writes
 // deck_cards, and its undo history contains game frames only (design brief).
-import { randomUUID } from "node:crypto";
 import type { Database } from "../sqlite.ts";
 import { z } from "zod";
 import { type Actor, requireUi } from "../actor.ts";
@@ -11,44 +10,37 @@ import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
-import { applyChange, bump, setRules } from "./change.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
-import {
-  actionSchema,
-  FACE_DOWN_COPY,
-  MADE_TOKEN,
-  newGameFrame,
-  MAX_OPPONENTS,
-  UNREADABLE,
-  uiSchema,
-  view,
-} from "./model.ts";
-import type { Mode, PlaytestSession, PlaytestView, SeatDeck, TableCard } from "./model.ts";
-import { checkFrame, checkHistory, parseSession } from "./stored.ts";
+import { view, type PlaytestSession, type PlaytestView } from "./frame.ts";
+import { FACE_DOWN_COPY, MADE_TOKEN, type TableCard } from "./object.ts";
+import { actionInput, changeSession, checkVersion, newSession, patchSessionUi, readSession, rememberedOpponents, replacedSession, startInput } from "./session.ts";
+import type { DealtDeck, Expected } from "./session.ts";
+export type { PlaytestAction } from "./actions.ts";
 export type {
-  PlaytestAction,
   PlaytestUiPatch,
   PlaytestView,
   RulesChoices,
+  PlayerState,
+  Opponent,
+  Opening,
+  GameStats,
+} from "./frame.ts";
+export type {
   TableCard,
   TableObject,
   CardFace,
   Zone,
   Row,
   Mode,
-  PlayerState,
-  Opponent,
-  Opening,
   RememberedChoice,
   PlayerCounter,
   CounterKind,
   DayNight,
   Phase,
-  GameStats,
   MoveIntent,
   PlaytestLogEntry,
   PlaytestLogKind,
-} from "./model.ts";
+} from "./object.ts";
 
 /** A card's table facts. Global card data, readable without an account (§18.6). */
 export function tableCard(db: Database, _actor: Actor | null, oracleId: string): TableCard {
@@ -75,7 +67,7 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
 /** A card, or else a token or emblem from the token catalog (ingest keeps
  * their layouts out of cards), as the table shows it. The catalog keeps one
  * printing's front: a two-sided token shows its front and its joined text. */
-function tokenSource(db: Database, actor: Actor, oracleId: string): TableCard {
+export function tokenSource(db: Database, actor: Actor | null, oracleId: string): TableCard {
   const row = db.prepare("SELECT facts_json FROM token_catalog WHERE oracle_id = ?").get(oracleId) as { facts_json: string } | undefined;
   if (!row) return tableCard(db, actor, oracleId);
   const t = JSON.parse(row.facts_json) as TokenFacts;
@@ -99,32 +91,27 @@ function backImage(layout: string | null, front: string | null | undefined): str
 function withBack(back: string | null | undefined): { image_back?: string | null } {
   return back === undefined ? {} : { image_back: back };
 }
-/** A deck's main cards for the table, maybeboard left out. */
-function deckCards(db: Database, actor: Actor, entries: ReturnType<typeof getDeck>["cards"]): SeatDeck["cards"] {
-  return entries.filter((c) => !c.maybe).map((entry) => ({ card: tableCard(db, actor, entry.oracle_id), role: entry.role, quantity: entry.quantity }));
+/** A deck as it is saved now, its main cards as table facts, read as opening
+ * it would be: one of the player's own, any other a 404 (`requireDeck`). */
+export function dealtDeck(db: Database, actor: Actor, deckId: number): DealtDeck {
+  const { deck, cards } = getDeck(db, actor, deckId);
+  return { id: deckId, name: deck.name, revision: deck.revision,
+    cards: cards.filter((c) => !c.maybe).map((c) => ({ card: tableCard(db, actor, c.oracle_id), role: c.role, quantity: c.quantity })) };
 }
-/** A deck an opponent seat plays, read as opening it would be: one of the
- * player's own decks, any other a 404 (`requireDeck`). */
-function seatDeck(db: Database, actor: Actor, deckId: number): SeatDeck {
-  const deck = getDeck(db, actor, deckId);
-  return { id: deckId, name: deck.deck.name, cards: deckCards(db, actor, deck.cards) };
-}
-/** The saved table, or null. `deep` checks every frame its history
- * restores too, as before replacing it; each action checks the current frame
- * and each frame undo or redo restores. */
-function read(db: Database, actor: Actor, deckId: number, deep = false): PlaytestSession | null {
+const saved = (db: Database, actor: Actor, deckId: number) => (db
+  .prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ? AND user_id = ?")
+  .get(deckId, actor.user_id) as { payload_json: string } | undefined)?.payload_json;
+function read(db: Database, actor: Actor, deckId: number): PlaytestSession | null {
   requireDeck(db, actor, deckId);
-  const row = db
-    .prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ? AND user_id = ?")
-    .get(deckId, actor.user_id) as { payload_json: string } | undefined;
-  if (!row) return null;
-  try {
-    const s = parseSession(row.payload_json, deckId);
-    if (deep) checkHistory(s);
-    return s;
-  } catch {
-    throw new ServiceError(UNREADABLE, 422);
-  }
+  const json = saved(db, actor, deckId);
+  return json === undefined ? null : readSession(json, deckId);
+}
+/** The saved table a write was sent against. */
+function current(db: Database, actor: Actor, deckId: number, input: Expected): PlaytestSession {
+  const s = read(db, actor, deckId);
+  if (!s) throw new ServiceError("Start a session first", 404);
+  checkVersion(s, input);
+  return s;
 }
 function write(db: Database, actor: Actor, session: PlaytestSession) {
   session.updated_at = new Date().toISOString();
@@ -163,20 +150,11 @@ export function readPlaytest(db: Database, actor: Actor, deckId: number, heldTab
   }
   return { playtest: getPlaytest(db, actor, deckId) };
 }
-const startSchema = z.object({
-  mode: z.enum(["commander", "practice"]),
-  replace: z.boolean().default(false),
-  session_id: z.string().optional(),
-  expected_version: z.number().int().optional(),
-});
 /** A new game seats as many opponents as the player last chose, on any
  * deck, stored on its own so which session was saved last never changes it;
  * someone who never chose keeps goldfishing alone. */
 const OPPONENTS_SETTING = "playtest_opponents";
-function opponentCount(db: Database, actor: Actor): number {
-  const n = Number(getSetting(db, actor, OPPONENTS_SETTING));
-  return Number.isInteger(n) && n >= 0 && n <= MAX_OPPONENTS ? n : 0;
-}
+const opponentCount = (db: Database, actor: Actor) => rememberedOpponents(getSetting(db, actor, OPPONENTS_SETTING));
 export function startPlaytest(
   db: Database,
   actor: Actor,
@@ -185,92 +163,16 @@ export function startPlaytest(
 ) {
   requireDeckOwner(db, actor, deckId);
   requireUi(actor, "Start a playtest");
-  const parsed = startSchema.safeParse(input);
-  if (!parsed.success)
-    throw new ServiceError(
-      parsed.error.issues.map((i) => i.message).join("; "),
-    );
+  const start = startInput(input);
   return withTransaction(db, () => {
-    const existingRow = db
-      .prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ? AND user_id = ?")
-      .get(deckId, actor.user_id) as { payload_json: string } | undefined;
-    if (existingRow && !parsed.data.replace)
-      throw new ServiceError(
-        "A session already exists. Resume it or confirm replacing it.",
-        409,
-      );
-    let previous: PlaytestSession | null = null;
-    if (existingRow) {
-      try {
-        previous = read(db, actor, deckId, true);
-      } catch (error) {
-        if (!(error instanceof ServiceError) || error.status !== 422)
-          throw error;
-        // A table that no longer reads is kept byte for byte before
-        // anything replaces it.
-        db.prepare("INSERT INTO playtest_unreadable (deck_id, user_id, payload_json) VALUES (?, ?, ?)")
-          .run(deckId, actor.user_id, existingRow.payload_json);
-      }
-      if (previous)
-        checkVersion(
-          previous,
-          parsed.data.session_id,
-          parsed.data.expected_version,
-        );
-    }
-    const deck = getDeck(db, actor, deckId),
-      cards: Record<string, TableCard> = {};
-    const dealt = deckCards(db, actor, deck.cards);
-    for (const { card } of dealt) cards[card.oracle_id] = card;
-    const frame = newGameFrame(parsed.data.mode as Mode, opponentCount(db, actor), dealt);
-    const session: PlaytestSession = {
-      format: 1,
-      id: randomUUID(),
-      deck_id: deckId,
-      deck_name: deck.deck.name,
-      deck_revision: deck.deck.revision,
-      version: 0,
-      updated_at: "",
-      cards,
-      frame,
-      past: [],
-      future: [],
-      log: [],
-      ui: {
-        selected: [],
-        pinned: null,
-        viewer: null,
-        draft: {
-          text: "",
-          oracle_id: null,
-          request_id: randomUUID(),
-          deck_revision: deck.deck.revision,
-        },
-      },
-    };
-    if (previous?.ui.draft.text) {
-      session.ui.draft = {
-        ...previous.ui.draft,
-        deck_revision:
-          previous.ui.draft.deck_revision ?? previous.deck_revision,
-      };
-      const oid = session.ui.draft.oracle_id;
-      if (oid && previous.cards[oid])
-        session.cards[oid] ??= previous.cards[oid];
-    }
-    return write(db, actor, session);
+    const json = saved(db, actor, deckId);
+    const previous = replacedSession(json, deckId, start);
+    // A table that no longer reads is kept byte for byte before anything
+    // replaces it.
+    if (previous === "unreadable")
+      db.prepare("INSERT INTO playtest_unreadable (deck_id, user_id, payload_json) VALUES (?, ?, ?)").run(deckId, actor.user_id, json!);
+    return write(db, actor, newSession(dealtDeck(db, actor, deckId), start.mode, opponentCount(db, actor), previous === "unreadable" ? null : previous));
   });
-}
-function checkVersion(
-  s: PlaytestSession,
-  sessionId: unknown,
-  expected: unknown,
-) {
-  if (sessionId !== s.id || expected !== s.version)
-    throw new ServiceError(
-      "This table changed in another window. Reload the saved session before continuing.",
-      409,
-    );
 }
 export function changePlaytest(db: Database, actor: Actor, deckId: number,
   input: { session_id?: unknown; expected_version?: unknown; action?: unknown }): PlaytestView;
@@ -285,52 +187,26 @@ export function changePlaytest(
 ): PlaytestView | PlaytestReply {
   requireDeckOwner(db, actor, deckId);
   requireUi(actor, "Change a playtest");
-  const parsed = actionSchema.safeParse(input?.action);
-  if (!parsed.success)
-    throw new ServiceError(
-      parsed.error.issues.map((i) => i.message).join("; "),
-    );
+  const action = actionInput(input?.action);
   return withTransaction(db, () => {
-    const s = read(db, actor, deckId);
-    if (!s) throw new ServiceError("Start a session first", 404);
-    checkVersion(s, input.session_id, input.expected_version);
+    const s = current(db, actor, deckId, input);
     const held = reply ? hold(s) : null;
-    const action = parsed.data;
-    // A new game is dealt from the deck as it is saved now, seated as a
-    // fresh start seats it.
-    const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
     if (action.type === "board")
       for (const oracle_id of Object.values(action.frame.objects).flatMap((obj) => [obj.oracle_id, ...(obj.copied === undefined ? [] : [obj.copied])]))
         if (oracle_id === FACE_DOWN_COPY.oracle_id) s.cards[oracle_id] ??= structuredClone(FACE_DOWN_COPY);
         else if (!MADE_TOKEN.test(oracle_id)) s.cards[oracle_id] ??= tokenSource(db, actor, oracle_id);
-    const changed = applyChange(
-      s,
-      action,
-      action.type === "token" && action.oracle_id
-        ? tokenSource(db, actor, action.oracle_id)
-        : undefined,
-      own ? { id: deckId, name: own.deck.name, cards: deckCards(db, actor, own.cards) }
-        : action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
-      own ? { opponents: opponentCount(db, actor), deck_revision: own.deck.revision } : undefined,
-    );
-    // The frame undo or redo restored reads as a current frame does.
-    if (action.type === "undo" || action.type === "redo")
-      try {
-        checkFrame(s, s.frame);
-      } catch {
-        throw new ServiceError(UNREADABLE, 422);
-      }
-    if (action.type === "board")
-      try {
-        checkFrame(s, s.frame);
-      } catch {
-        throw new ServiceError("That board does not hold together");
-      }
-    if (own) s.deck_name = own.deck.name;
+    // A new game is dealt from the deck as it is saved now, seated as a
+    // fresh start seats it.
+    const deck = action.type === "new-game" ? deckId : action.type === "seat-deck" ? action.deck_id : null;
+    const changed = changeSession(s, action, {
+      token: action.type === "token" && action.oracle_id ? tokenSource(db, actor, action.oracle_id) : undefined,
+      deck: deck === null ? undefined : dealtDeck(db, actor, deck),
+      opponents: opponentCount(db, actor),
+    });
     // The count is the player's choice for the next game, even when it seats no one.
     if (action.type === "opponents") setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
-    const saved = changed ? write(db, actor, s) : view(s);
-    return held ? answer(saved, held) : saved;
+    const after = changed ? write(db, actor, s) : view(s);
+    return held ? answer(after, held) : after;
   });
 }
 export function savePlaytestUi(db: Database, actor: Actor, deckId: number,
@@ -346,41 +222,12 @@ export function savePlaytestUi(
 ): PlaytestView | PlaytestReply {
   requireDeckOwner(db, actor, deckId);
   requireUi(actor, "Save playtest selection and draft");
-  const parsed = uiSchema.safeParse(input?.ui);
-  if (!parsed.success)
-    throw new ServiceError("Invalid playtest selection or draft");
   return withTransaction(db, () => {
-    const s = read(db, actor, deckId);
-    if (!s) throw new ServiceError("Start a session first", 404);
-    checkVersion(s, input.session_id, input.expected_version);
+    const s = current(db, actor, deckId, input);
     const held = reply ? hold(s) : null;
-    const patch = parsed.data;
-    for (const id of [
-      ...(patch.selected ?? []),
-      ...(patch.pinned ? [patch.pinned] : []),
-    ])
-      if (!s.frame.objects[id])
-        throw new ServiceError("That object is no longer on the table");
-    if (patch.draft?.oracle_id && !s.cards[patch.draft.oracle_id])
-      throw new ServiceError(
-        "Choose a card in this session for the observation",
-      );
-    if (patch.draft) {
-      patch.draft.deck_revision = patch.draft.text
-        ? (patch.draft.deck_revision ??
-          (s.ui.draft.text ? s.ui.draft.deck_revision : undefined) ??
-          s.deck_revision)
-        : s.deck_revision;
-      if (patch.draft.deck_revision > requireDeck(db, actor, deckId).revision)
-        throw new ServiceError(
-          "The observation revision is newer than this deck",
-        );
-    }
-    Object.assign(s.ui, patch);
-    setRules(s);
-    bump(s);
-    const saved = write(db, actor, s);
-    return held ? answer(saved, held) : saved;
+    patchSessionUi(s, input?.ui, requireDeck(db, actor, deckId).revision);
+    const after = write(db, actor, s);
+    return held ? answer(after, held) : after;
   });
 }
 const observationSchema = z.object({

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { decodeHandles, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
+import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
 import { anyManaText, costText, hybridToken, partSymbol, type CostPart, type PayShape } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment } from './use-live-payment.ts';
@@ -81,9 +81,11 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
   const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
   const colored = total.colored.length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
-  // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
-  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic - tax === BigInt(route.generic) && colored === route.colored.length);
+  // A chosen alternative cost (evoke) is the route itself.
+  const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
+  // The last reasons in words alone run on into the arrow, as one text.
+  const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
   const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
   const parts: { part: CostPart; at: number; symbol: string }[] = [...left.generic === '0' && left.colored.length ? [] : [{ part: 'generic' as const, at: 0, symbol: left.generic }],
     ...left.colored.map((color, i) => ({ part: { color }, at: left.colored.slice(0, i).filter((c) => c === color).length, symbol: color }))];
@@ -95,8 +97,8 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   return <>
     <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
       {showPrinted && symbols.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}
-      {reasons.map((text, i) => <PlayManaText key={i} text={text} />)}
-      {(showPrinted || reasons.length > 0) && '→'}
+      {reasons.slice(0, words).map((text, i) => <PlayManaText key={i} text={text} />)}
+      {(showPrinted || reasons.length > 0) && <span>{reasons.slice(words).join('')}<PlayArrow /></span>}
       {/* The whole cost keeps its room, so nothing beside it moves as it is paid. */}
       <span className={styles.owed} style={{ '--symbols': colored + (generic > 0n || !colored ? 1 : 0) } as CSSProperties}>
         {shown.map(({ part, at, symbol }) => {
@@ -124,8 +126,10 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, alternative, proceed, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
+  /** CR 701.67b: how much of a waterbend cost taps can still pay. */
+  waterbend: number | null;
   name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean;
   /** Pay and what it does besides: side effects, creatures tapped. */
   label: string;
@@ -146,6 +150,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>
       <StackPaymentCost {...cost} />
     </div>
+    {waterbend !== null && <span><PlayManaText text={`Tap for up to {${waterbend}}`} /></span>}
     {insufficient && <span role="status">Insufficient mana</span>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}

@@ -2,7 +2,7 @@ import { FolderGroups, useDeckDrag } from "../../app/FolderGroups.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 import { DeckFilters, useRosterFilters } from "./DeckFilters.tsx";
 import { FirstRun } from "./FirstRun.tsx";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { type DeckSummary } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { CardRef, DeckCard, DeckGrid } from "../../mtg/index.ts";
@@ -68,9 +68,12 @@ export function RosterFacts({ deck, playable }: { deck: DeckSummary; playable: b
 /** The roster, contract §9: every deck and how far along it is. */
 export function DecksPage() {
   const [scrolled, setScrolled] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState(location.hash === "#import");
   const { decks, edit, layout } = useFolders();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(location.hash === "#new");
+  useEffect(() => {
+    if (location.hash === "#new" || location.hash === "#import") history.replaceState(history.state, "", location.pathname + location.search);
+  }, []);
   const [editing, setEditing] = useState<{ deck: DeckSummary; action: DeckAction } | null>(null);
   const { rows, shown, playable, filters, view, filtered } = useRosterFilters();
 

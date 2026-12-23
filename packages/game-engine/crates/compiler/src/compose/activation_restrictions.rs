@@ -7,6 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::Cond;
+use mtg_contracts::{PlayWindow, TurnWindow};
 
 fn reject() -> Failure {
     unsupported("restriction", "unsupported activation restriction")
@@ -19,7 +20,7 @@ pub(super) use condition::PlayerAt;
 #[derive(Default)]
 struct Terms {
     timing: Option<SpellTiming>,
-    window: Option<ActivationWindow>,
+    window: Option<PlayWindow>,
     once_each_turn: bool,
     condition: Option<Cond>,
 }
@@ -80,10 +81,7 @@ fn lower_term(
     terms: &mut Terms,
     player: &PlayerAt<'_>,
 ) -> Result<(), Failure> {
-    use ast::{ActivationRestriction as R, ActivationRestrictionTiming as Timing};
-    use ast::{
-        ActivationRestrictionTimingBefore::DeclareAttackers, ActivationRestrictionTimingTurn::Your,
-    };
+    use ast::ActivationRestriction as R;
     let window = match term {
         R::OnceEachTurn(_) if !terms.once_each_turn => {
             terms.once_each_turn = true;
@@ -93,43 +91,11 @@ fn lower_term(
             terms.timing = Some(SpellTiming::MainPhase);
             return Ok(());
         }
-        R::Timing(timing) => match timing.as_ref() {
-            Timing {
-                turn: Some(Your),
-                phase: None,
-                before: None,
-                after: None,
-            } => ActivationWindow::YourTurn,
-            Timing {
-                turn: Some(Your),
-                phase: Some(ast::PhaseName::Upkeep),
-                before: None,
-                after: None,
-            } => ActivationWindow::YourUpkeep,
-            Timing {
-                turn: Some(Your),
-                phase: None,
-                before: Some(DeclareAttackers),
-                after: None,
-            } => ActivationWindow::YourTurnBeforeAttackers,
-            Timing {
-                turn: None,
-                phase: Some(ast::PhaseName::Combat),
-                before: None,
-                after: None,
-            } => ActivationWindow::Combat,
-            Timing {
-                turn: None,
-                phase: Some(ast::PhaseName::EndOfCombat),
-                before: None,
-                after: None,
-            } => ActivationWindow::EndOfCombat,
-            _ => return Err(reject()),
-        },
+        R::Timing(timing) => cast_restriction::activation(timing).ok_or_else(reject)?,
         R::Condition(clause)
             if matches!(clause.condition.as_ref(), ast::Condition::NotYourTurn(_)) =>
         {
-            ActivationWindow::NotYourTurn
+            PlayWindow::on_turn(TurnWindow::Opponent)
         }
         R::Condition(clause) if terms.condition.is_none() => {
             terms.condition = Some(condition(

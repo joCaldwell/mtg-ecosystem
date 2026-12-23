@@ -102,11 +102,19 @@ fn own(cx: &StepCx<'_>, index: usize) -> Option<usize> {
 
 /// CR 115.1: the announced target the step named `id` acted on.
 pub(super) fn acted_target(cx: &StepCx<'_>, id: u32) -> Option<u32> {
+    match acted_object(cx, id)? {
+        Ref::Target { slot } => Some(slot),
+        _ => None,
+    }
+}
+
+/// The one target, source or event object the step named `id` acted on.
+pub(super) fn acted_object(cx: &StepCx<'_>, id: u32) -> Option<Ref> {
     let Instruction::Kernel { node, .. } = cx.kept(id)?;
     match kir::step_producer_verb(node)?.on()? {
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => Some(*slot),
+            object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
+        } => Some(*object),
         _ => None,
     }
 }

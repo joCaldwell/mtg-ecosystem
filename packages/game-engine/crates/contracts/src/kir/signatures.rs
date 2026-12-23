@@ -31,6 +31,8 @@ pub enum EvaluatedVerb {
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,
+    /// CR 701.12a-b.
+    ExchangeControl,
     ClearStatus,
     Counter,
     Destroy,
@@ -100,6 +102,7 @@ impl OperandClass {
                 Past::Kept { .. } => Self::StepResult,
                 Past::Cost => Self::CostResult,
             },
+            Ref::ChosenOpponent => Self::CostResult,
         })
     }
 
@@ -558,6 +561,11 @@ const PHASE_OUT: VerbSignature = VerbSignature {
     projections: &[],
     ..TAP_STATUS
 };
+/// CR 701.12a: both permanents change controller together, or neither.
+const EXCHANGE_CONTROL: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ExchangeControl,
+    ..PHASE_OUT
+};
 const CLEAR_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ClearStatus,
     ..PHASE_OUT
@@ -593,15 +601,10 @@ const REMOVE_COUNTERS: VerbSignature = VerbSignature {
     projections: &[StepRole::Amount],
     ..CONTINUOUS
 };
+/// CR 701.27a: the selected permanents turn over together.
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
-    projections: &[],
-    slots: &[OperandSlot {
-        accepts: &[OperandClass::Source],
-        ..BATTLEFIELD_SUBJECTS
-    }],
-    distribution: Distribution::Single,
-    ..TAP_STATUS
+    ..PHASE_OUT
 };
 const COUNTER: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Counter,
@@ -681,10 +684,21 @@ impl SearchSpec {
         self.from == SelectionZone::Graveyard && self.to == Destination::OwnerHand
     }
 
-    /// CR 400.7j: whether every card found is a public arrival, wherever it
-    /// came from. A split destination has no such projection.
+    /// CR 400.7j: the one public zone every card found is put in, wherever it
+    /// came from: the battlefield, or exile face up. A split destination has
+    /// no such projection.
+    pub fn result_zone(&self) -> Option<ZoneExpr> {
+        match self.to {
+            Destination::Battlefield { .. } => Some(ZoneExpr::Battlefield),
+            Destination::Exile {
+                face_down: false, ..
+            } if self.from == SelectionZone::Hand => Some(ZoneExpr::Exile),
+            _ => None,
+        }
+    }
+
     pub fn battlefield_result(&self) -> bool {
-        matches!(self.to, Destination::Battlefield { .. })
+        self.result_zone() == Some(ZoneExpr::Battlefield)
     }
 }
 
@@ -732,6 +746,7 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
             OperandClass::EventPlayer,
             OperandClass::ObjectRelation,
             OperandClass::Bound,
+            OperandClass::CostResult,
             OperandClass::PlayerDomain,
         ],
         quantity: None,
@@ -810,6 +825,7 @@ pub enum Evaluated<'a> {
         parts: &'a [TokenPart],
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
+        counters: &'a [EntryCounter],
     },
     Move {
         what: &'a SetExpr,
@@ -822,6 +838,9 @@ pub enum Evaluated<'a> {
     PhaseOut {
         what: &'a SetExpr,
     },
+    ExchangeControl {
+        what: &'a SetExpr,
+    },
     ClearStatus {
         what: &'a SetExpr,
         status: ClearedStatus,
@@ -831,8 +850,7 @@ pub enum Evaluated<'a> {
         regeneration_forbidden: bool,
     },
     ChangeFace {
-        what: &'a Ref,
-        change: FaceChange,
+        what: &'a SetExpr,
     },
     Counter {
         what: &'a Ref,
@@ -885,6 +903,7 @@ impl<'a> Evaluated<'a> {
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
+            | Self::ExchangeControl { .. }
             | Self::ClearStatus { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
@@ -939,6 +958,8 @@ impl<'a> Evaluated<'a> {
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
+            | Self::ChangeFace { what }
+            | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. } => OperandClass::sets(what)
                 .into_iter()
@@ -951,9 +972,7 @@ impl<'a> Evaluated<'a> {
                 (slot(0), OperandClass::set(what)),
                 (slot(1), OperandClass::amount(count)),
             ],
-            Self::ChangeFace { what, .. } | Self::Counter { what } => {
-                vec![(slot(0), OperandClass::reference(what))]
-            }
+            Self::Counter { what } => vec![(slot(0), OperandClass::reference(what))],
             Self::Discard { player, amount, .. } => {
                 let mut out = vec![(slot(0), OperandClass::player(player))];
                 if let Some(amount) = amount {
@@ -995,12 +1014,15 @@ impl<'a> Evaluated<'a> {
                 slots
             }
             Self::Tokens {
-                controller, parts, ..
+                controller,
+                parts,
+                counters,
+                ..
             } => std::iter::once((slot(0), OperandClass::player(controller)))
                 .chain(
-                    parts
-                        .iter()
-                        .map(|part| (slot(1), OperandClass::amount(&part.count))),
+                    (parts.iter().map(|part| &part.count))
+                        .chain(counters.iter().map(|entry| &entry.amount))
+                        .map(|amount| (slot(1), OperandClass::amount(amount))),
                 )
                 .collect(),
             Self::Move { what, to } => {
@@ -1008,7 +1030,9 @@ impl<'a> Evaluated<'a> {
                     .into_iter()
                     .map(|class| (slot(0), class))
                     .collect();
-                if let Destination::Battlefield { controller, .. } = to {
+                if let Destination::Battlefield { controller, .. }
+                | Destination::BattlefieldWithEffects { controller, .. } = to
+                {
                     out.push((slot(1), OperandClass::player(controller)));
                 }
                 out
@@ -1031,16 +1055,20 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
-    /// CR 611.2e: the targeted move creates these fixed changes on its
-    /// actual entrant.
+    /// CR 611.2e: the move of a target, or of the card an event's object
+    /// became, creates these fixed changes on its actual entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
                 what:
                     SetExpr::One {
-                        object: Ref::Target { .. },
+                        object:
+                            Ref::Target { .. }
+                            | Ref::EventObject {
+                                role: EventObjectRole::ZoneChangeSuccessor,
+                            },
                     },
-                to: Destination::BattlefieldWithEffects { changes },
+                to: Destination::BattlefieldWithEffects { changes, .. },
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }
@@ -1050,7 +1078,10 @@ impl Verb {
     /// created for this member reads the entry its own creation saved.
     pub fn member_result(&self) -> Option<u32> {
         match self {
-            Self::Continuous { what, .. }
+            Self::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                ..
+            })
             | Self::SetCombatRules {
                 affects: CombatScope::Target { target: what },
                 ..
@@ -1090,6 +1121,9 @@ impl Verb {
                 },
             )),
             Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
+            Self::ExchangeControl { what } => {
+                Some((&EXCHANGE_CONTROL, Evaluated::ExchangeControl { what }))
+            }
             Self::ClearStatus { what, status } => Some((
                 &CLEAR_STATUS,
                 Evaluated::ClearStatus {
@@ -1107,13 +1141,7 @@ impl Verb {
                     regeneration_forbidden: *regeneration_forbidden,
                 },
             )),
-            Self::ChangeFace { what, change } => Some((
-                &CHANGE_FACE,
-                Evaluated::ChangeFace {
-                    what,
-                    change: *change,
-                },
-            )),
+            Self::ChangeFace { what } => Some((&CHANGE_FACE, Evaluated::ChangeFace { what })),
             Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
             Self::Shuffle { player } => Some((
                 if player.is_group() {
@@ -1124,7 +1152,7 @@ impl Verb {
                 Evaluated::Shuffle { player },
             )),
             Self::Search { player, search } => {
-                let signature = match (search.battlefield_result(), player.is_group()) {
+                let signature = match (search.result_zone().is_some(), player.is_group()) {
                     (true, false) => &SEARCH_ENTRY,
                     (false, false) if search.returns_from_graveyard() => &GRAVEYARD_RETURN,
                     (false, false) => &SEARCH,
@@ -1252,6 +1280,7 @@ impl Verb {
                 parts,
                 tapped,
                 attacking,
+                counters,
             } => Some((
                 &TOKENS,
                 Evaluated::Tokens {
@@ -1259,6 +1288,7 @@ impl Verb {
                     parts,
                     tapped: *tapped,
                     attacking: attacking.as_ref(),
+                    counters,
                 },
             )),
             _ => None,
@@ -1331,7 +1361,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
-                Verb::SetCombatRules { .. } | Verb::Continuous { .. } =>
+                Verb::SetCombatRules { .. } | Verb::Continuous(_) =>
                     verb.member_result().and_then(|id| kept_step(steps, id)).is_some_and(|step|
                         matches!(step.verb(), Some(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.
@@ -1395,7 +1425,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             what: SetExpr::One { object },
             to:
                 Destination::Battlefield {
-                    face_down: None,
+                    face: EntryFace::Front | EntryFace::Transformed,
                     controller: PlayerExpr::OwnerOf { object: owner },
                     counters,
                     ..
@@ -1416,8 +1446,10 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             parts,
             tapped: false,
             attacking: None,
+            counters,
         }) => {
             controller.is_you()
+                && counters.is_empty()
                 && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
                     if count.as_fixed().is_some() && member(original))
         }
@@ -1474,7 +1506,7 @@ fn settled_player_quantity(amount: &Amount) -> bool {
 /// one object lost.
 pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
     match verb {
-        Verb::Continuous { .. } => Some(&CONTINUOUS),
+        Verb::Continuous(_) => Some(&CONTINUOUS),
         Verb::RemoveCounters {
             from: SetExpr::One { .. },
             counter: Some(_),
@@ -1688,17 +1720,20 @@ pub fn optional_feasible(node: &Node) -> bool {
         // offers it only while a recipient (and a copy's original) remains.
         // A creature-type addition alone is not offered: core gives it only
         // to a recipient that lacks one (CR 701.47a, amass).
-        Node::Do(Verb::Continuous {
-            what:
-                SetExpr::One { .. }
-                | SetExpr::Past { .. }
-                | SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
+        Node::Do(Verb::Continuous(Lasting {
+            hold:
+                Fixed {
+                    what:
+                        SetExpr::One { .. }
+                        | SetExpr::Past { .. }
+                        | SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
                     ..
                 },
             changes,
-            ..
-        }) => {
+        })) => {
             !matches!(
                 changes.as_slice(),
                 [Change::Subtypes {
@@ -1791,9 +1826,6 @@ pub fn optional_feasible(node: &Node) -> bool {
                             },
                     },
                 ) => !player.is_group() && count.as_fixed().is_some_and(|n| *n > Quantity::zero()),
-                (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
-                    *what == Ref::Source && change == FaceChange::OtherPrintedFace
-                }
                 (
                     V::Draw
                     | V::CopyCard
@@ -1807,6 +1839,8 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::Move
                     | V::TapStatus
                     | V::PhaseOut
+                    | V::ChangeFace
+                    | V::ExchangeControl
                     | V::ClearStatus
                     | V::Destroy
                     | V::Shuffle

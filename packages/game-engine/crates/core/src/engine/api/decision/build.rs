@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::*;
+use proposals::CastAction;
 
 impl RulesTxn {
     #[inline]
@@ -419,12 +420,14 @@ fn public_candidate_order(
             cost,
             any_mana,
             life,
+            damage_due,
             pool,
             step:
                 PayStep::Produce {
                     mut sources,
                     mut tap_payers,
                     mut tapped,
+                    waterbend,
                     equivalent,
                 },
         } => {
@@ -444,11 +447,13 @@ fn public_candidate_order(
                 cost,
                 any_mana,
                 life,
+                damage_due,
                 pool,
                 step: PayStep::Produce {
                     sources,
                     tap_payers,
                     tapped,
+                    waterbend,
                     equivalent,
                 },
             }
@@ -645,7 +650,7 @@ fn beginning_candidates(
             let root = txn.card_definition(id.card)?;
             cached_root = Some(root);
             let resolved_grants = exile && !txn.state.rules.effects.is_empty();
-            let check_grants = (graveyard || resolved_grants)
+            let check_grants = (graveyard || library_top || resolved_grants)
                 && (resolved_grants
                     || has_external_play_permissions
                     || root.static_abilities.iter().any(|a| {
@@ -667,7 +672,7 @@ fn beginning_candidates(
                     actions.extend(Action::play_land(id, face));
                 }
                 if face_def.is_some_and(|f| f.spell.is_some())
-                    && txn.can_propose_priority_spell(player, id.card, face, false)?
+                    && txn.can_propose(player, CastAction::ordinary(id.card, face))?
                 {
                     actions.push(Action::cast(id, face));
                 }
@@ -684,14 +689,14 @@ fn beginning_candidates(
             // CR 702.102a: a split card with fuse, also fused from hand.
             if hand
                 && root.fused.is_some()
-                && txn.can_propose_priority_spell(player, id.card, CardFace::Fused, false)?
+                && txn.can_propose(player, CastAction::ordinary(id.card, CardFace::Fused))?
             {
                 actions.push(Action::cast(id, CardFace::Fused));
             }
             // CR 702.37a: a card with morph may also be cast face down.
             if (hand || command || library_top)
                 && root.face_down.is_some()
-                && txn.can_propose_priority_spell(player, id.card, CardFace::Front, true)?
+                && txn.can_propose(player, CastAction::face_down(id.card))?
             {
                 actions.push(Action::CastFaceDown { card: id });
             }
@@ -863,7 +868,7 @@ fn payment_decision(
         Frame::Mana { cast } | Frame::SpendMana { cast } if cast.origin.is_spell() => {
             let entry = txn.top()?;
             let owed = txn.mana_owed(entry, cast)?;
-            txn.permission_spend(entry.play_permission.as_ref())
+            txn.permission_spend(entry.permission())
                 .filter(|_| owed != cost)
                 .map(|spend| AnyMana { owed, spend })
         }
@@ -892,15 +897,14 @@ fn payment_decision(
                 options,
             });
         }
-        // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
+        // CR 701.67a, 702.51a, 702.66a, 702.126a: tapping or exiling for it
         // is another way to pay. Tapping anything but a plain land may
         // matter beyond its mana.
         let mut tap_payers = vec![];
         let mut tapped = vec![];
+        let mut waterbend = None;
         let mut alternatives = !plain;
-        if let Frame::Mana { cast } = &txn.state.rules.frame
-            && cast.origin.is_spell()
-        {
+        if let Frame::Mana { cast } = &txn.state.rules.frame {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
             let entry = txn.top()?;
             let eligible = txn.tap_payment_candidates(entry)?;
@@ -924,7 +928,15 @@ fn payment_decision(
                 });
             }
             let owed = any_mana.as_ref().map_or(&cost, |any| &any.owed);
-            TapPayer::retain_payable(&mut tap_payers, owed, &tapped)?;
+            // CR 701.67b: a reduction can leave less generic mana than that.
+            let cap = payments::entry_tap_keywords(txn, entry)?.waterbend;
+            if cap > 0 {
+                let bent = |&&(_, pay): &&(_, mtg_view::TapPay)| pay.via == TapPayKind::Waterbend;
+                let used = staged.iter().filter(bent).count() as u32;
+                let left = owed.generic.to_u32().unwrap_or(u32::MAX);
+                waterbend = Some(cap.saturating_sub(used).min(left));
+            }
+            TapPayer::retain_payable(&mut tap_payers, owed, waterbend, &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
             let mut candidate = |index: u32| {
@@ -951,6 +963,7 @@ fn payment_decision(
                 sources,
                 tap_payers,
                 tapped,
+                waterbend,
             },
             candidates,
         )
@@ -963,6 +976,10 @@ fn payment_decision(
         )
     };
     let life = life.filter(|n| *n > Quantity::zero());
+    let damage_due = match source {
+        None if produce => triggers::witness::tap_damage_due(txn, player)?,
+        _ => None,
+    };
     Ok(txn.decision(
         player,
         reason,
@@ -972,6 +989,7 @@ fn payment_decision(
             cost,
             any_mana,
             life,
+            damage_due,
             pool,
             step,
         },
@@ -1001,7 +1019,7 @@ fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
-    txn.hybrid_pick(entry.controller, txn.entry_hybrid_symbols(entry)?)
+    txn.hybrid_pick(entry.controller, &txn.entry_hybrid_symbols(entry)?)
 }
 fn hybrid_pick(
     txn: &RulesTxn,

@@ -107,7 +107,7 @@ fn stack_rejections_forgeries_and_resumable_sidecar_queries() {
     );
     let muts: [fn(&mut Snapshot); 5] = [
         |s| s.state.rules.stack.swap(0, 1),
-        |s| s.state.rules.stack[0].paid = None,
+        |s| s.state.rules.stack[0].payment.paid = None,
         |s| s.state.rules.stack[1].id = s.state.rules.stack[0].id,
         |s| s.state.rules.stack[0].announced_targets[0][0] = "forged".into(),
         |s| {

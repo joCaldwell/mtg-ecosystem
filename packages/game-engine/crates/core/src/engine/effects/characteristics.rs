@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Lasting, Open};
 
 impl RulesTxn {
     /// Layer 4 (CR 613.1d). A printed characteristic-defining ability
@@ -271,7 +272,7 @@ fn color_layer_with_sources<'txn>(
         });
     // CR 613.8a: static color scopes cannot read colors, and a
     // resolved change always affects its captured objects.
-    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved))? {
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved)) {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
@@ -316,9 +317,10 @@ fn proposal_characteristics<'a>(
     let setters = txn.land_type_setters(None);
     let mut colors = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        let StaticEffect::Continuous(Lasting {
+            hold: Open { scope: affects, .. },
+            changes,
+        }) = effect
         else {
             continue;
         };
@@ -348,7 +350,7 @@ fn proposal_characteristics<'a>(
             }
         }
     }
-    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter())? {
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter()) {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
@@ -356,38 +358,19 @@ fn proposal_characteristics<'a>(
 
 /// CR 105.3, 613.7: layer-5 changes in timestamp order (resolved effects
 /// after statics with the same timestamp, CR 613.7n; statics of different
-/// controllers in APNAP order, CR 613.7m). A set replaces the colors, an add
-/// joins them. A same-place pair that doesn't commute (two different sets, or
-/// a set and an add) needs an order the rules leave to a choice.
+/// controllers in APNAP order, CR 613.7m, and one controller's in
+/// object-table order). A set replaces the colors, an add joins them.
 fn fold_colors<'a>(
     base: &[mtg_contracts::Color],
     changes: impl Iterator<Item = (Stamp, ChangeOp, &'a [mtg_contracts::Color])>,
-) -> Result<Option<Vec<mtg_contracts::Color>>, String> {
+) -> Option<Vec<mtg_contracts::Color>> {
     let mut all: Vec<_> = changes
         .map(|((time, rank), op, set)| ((time, rank.unwrap_or(u8::MAX)), op, set))
         .collect();
     if all.is_empty() {
-        return Ok(None);
+        return None;
     }
     all.sort_by_key(|(place, ..)| *place);
-    // CR 613.7: changes before the last setter's place cannot decide the
-    // result, so only a tie from that place on needs an order.
-    let from = all
-        .iter()
-        .rev()
-        .find(|(_, op, _)| *op == ChangeOp::Set)
-        .map_or(0, |(last, ..)| {
-            all.partition_point(|(place, ..)| place < last)
-        });
-    let all = &all[from..];
-    if all.windows(2).any(|pair| {
-        let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
-        left == right
-            && !(*lop == ChangeOp::Add && *rop == ChangeOp::Add)
-            && (lop, lset) != (rop, rset)
-    }) {
-        return Err("simultaneous continuous setters require timestamp order".into());
-    }
     let mut colors = base.to_vec();
     for (_, op, set) in all {
         match op {
@@ -399,7 +382,7 @@ fn fold_colors<'a>(
             }
         }
     }
-    Ok(Some(colors))
+    Some(colors)
 }
 
 fn characteristic_power_toughness(
@@ -703,7 +686,7 @@ fn derived_characteristics_with_sources(
                     if power_stat { power } else { toughness }.as_ref()?.clone(),
                 ))
             });
-            latest_setter(setters.into_iter().chain(resolved))
+            Ok(latest_setter(setters.into_iter().chain(resolved)))
         };
         if let Some(power) = base(true)? {
             c.power = Some(power);
@@ -830,12 +813,11 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
             // CR 611.2f: a spent `next` spell rule no longer waits for a
             // spell; only the spell it named reads it.
             ResolvedEffectKind::SpellRule { spent_by, .. } => spent_by.is_none(),
-            // CR 400.7: a permission to play listed cards does nothing once
-            // each has left, whoever could see them.
-            ResolvedEffectKind::PlayPermission { objects, .. } => {
-                objects.is_empty() || objects.iter().any(|&id| txn.current(id).is_ok())
-            }
-            _ => true,
+            // CR 400.7: an effect on certain objects does nothing once each
+            // has left, whoever could see them.
+            kind => kind
+                .only_objects()
+                .is_none_or(|objects| objects.iter().any(|&id| txn.current(id).is_ok())),
         })
         .map(|e| e.id)
         .collect();
@@ -987,7 +969,9 @@ fn resolved_effect(
         origin: EffectOrigin {
             activated_ability,
             granted,
+            permission: None,
             source_key,
+            own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,

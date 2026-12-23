@@ -143,11 +143,11 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     // others, one damage answer is saved while the next question waits.
     mtg_witness::run_cases(&[
         (
-            "each attacking creature chooses separately",
+            "each attacking creature chooses separately; a trampler with no blocker left isn't asked",
             &[SIEGE_BEHEMOTH],
-            "any; unstarted; 0B Siege Behemoth; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
-            "atk 0->1,1->1; blk 2->0,3->1; to_choice; flag n; req; recover; flag y; req",
-            "life 1=38; zone 2=G1; zone 3=B; zone 1=G0",
+            "any; unstarted; 0B Siege Behemoth; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Grizzly Bears*3; 0H Lightning Bolt; 0B Mountain; libs Island*8",
+            "atk 0->1,1->1,2->1; blk 3->1,4->0,5->2; play 6 t=3 pay=7; to_choice; flag n; req; recover; flag y; req; chk reason=0:Priority",
+            "life 1=32; zone 4=G1; zone 5=B; zone 2=G0",
         ),
         (
             "two attackers, each blocked by two creatures",
@@ -162,6 +162,13 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
             "any; unstarted; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Palace Guard; libs Island*8",
             "atk 0->1,1->1; blk 2->0,2->1; to_choice; div =; req; recover; dmg_dist 0=1,1=0; req",
             "life 1=36; zone 2=G1; dmg 0=1; dmg 1=0",
+        ),
+        (
+            "a trampler that can't trample over its one blocker isn't asked",
+            &[],
+            "any; unstarted; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; libs Island*8",
+            "atk 0->1; blk 1->0; pass 4; req; chk reason=0:Priority",
+            "life 1=40; zone 0=G0; zone 1=G1",
         ),
     ]);
 

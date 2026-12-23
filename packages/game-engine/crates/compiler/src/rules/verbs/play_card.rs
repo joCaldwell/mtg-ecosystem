@@ -1,19 +1,22 @@
-//! CR 608.2g, 118.9, 107.3b: "you may cast [cards] without paying their
-//! mana costs" while the instruction resolves. The controller chooses one
-//! card at a time from a set read once; each cast follows 601.2a-i, its X
-//! is 0, and the resolution then continues.
+//! CR 608.2g, 118.9, 107.3b: "you may cast [cards]", for their own costs or
+//! "without paying their mana costs", while the instruction resolves. The
+//! controller chooses one card at a time from a set read once; each cast
+//! follows 601.2a-i, X is 0 in a free one, and the resolution then continues.
 //! Supported sets: your hand or graveyard, an announced target in a printed
 //! player's graveyard, the cards an earlier local step exiled or inspected
 //! in a library or a hand, and the source's linked exile. A printed quality
 //! is the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
 //! (CR 305.2a). Untargeted cards in other owners' graveyards, other holders,
-//! paid costs, timing and cost riders reject by name; a condition is peeled
+//! other costs, timing and cost riders reject by name; a condition is peeled
 //! as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// CR 118.9, 608.2g: an optional play by you, free and without riders.
-pub(super) fn free(effect: &ast::EffectPlayCard) -> Result<&ast::CardPlayInstruction, Failure> {
+/// CR 118.9, 608.2g: an optional play by you without riders, and what it
+/// pays: nothing, or the card's own costs.
+pub(super) fn offered(
+    effect: &ast::EffectPlayCard,
+) -> Result<(&ast::CardPlayInstruction, kir::PlayCost), Failure> {
     let ast::EffectPlayCard {
         optional,
         decided_by,
@@ -88,20 +91,33 @@ pub(super) fn free(effect: &ast::EffectPlayCard) -> Result<&ast::CardPlayInstruc
     let ast::PlayerRef::You(_) = **who else {
         return Err(operand("play_card_holder", variant(&**who)));
     };
-    // CR 118.9: only the "without paying its mana cost" alternative.
-    match alternative_cost.as_deref() {
-        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => {}
+    // CR 118.9: no alternative but "without paying its mana cost".
+    let cost = match alternative_cost.as_deref() {
+        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => kir::PlayCost::Free,
         Some(other) => return Err(operand("play_card_cost", variant(other))),
-        None => return Err(operand("play_card_cost", "mana_cost")),
-    }
-    Ok(instruction)
+        None => kir::PlayCost::Printed,
+    };
+    Ok((instruction, cost))
+}
+
+/// CR 113.6m, 201.5: "this card from your graveyard", the ability's source.
+pub(crate) fn casts_own_graveyard_card(effect: &ast::EffectPlayCard) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your;
+    let instruction = &effect.instruction;
+    crate::references::names_source(&instruction.what)
+        && instruction.from_among.is_none()
+        && (instruction.from.as_deref().map(plain_zone)).is_some_and(|zone| {
+            zone.is_ok_and(|zone| {
+                zone.zone == ast::Zone::Graveyard && zone.owner.as_deref() == Some(&Your)
+            })
+        })
 }
 
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectPlayCard,
 ) -> Result<Instruction, Failure> {
-    let instruction = free(effect)?;
+    let (instruction, cost) = offered(effect)?;
     let (what, from, from_among) = (
         &instruction.what,
         &instruction.from,
@@ -127,6 +143,10 @@ pub(super) fn lower(
                 spell,
                 any_number,
             )
+        }
+        (ast::ObjectRef::This(_), Some(_), None) if casts_own_graveyard_card(effect) => {
+            let object = Ref::Source;
+            (SetExpr::One { object }, any(), false)
         }
         // "spells from among them/those cards" after an earlier exile or
         // inspection.
@@ -213,7 +233,7 @@ pub(super) fn lower(
         what,
         action,
         spell,
-        cost: kir::PlayCost::Free,
+        cost,
         any_number,
         graveyard_exile: false,
     }))

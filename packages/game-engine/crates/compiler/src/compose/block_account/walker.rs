@@ -710,7 +710,9 @@ impl<'a> Walker<'a> {
         // player casting the spell; CR 614.12, 707.9: of an entry copy, the
         // player the permanent enters under.
         match static_effect {
-            Some(ast::StaticEffect::AlternativeCost(_)) => you = ControllerRole::ProspectiveCaster,
+            Some(ast::StaticEffect::AlternativeCost(_) | ast::StaticEffect::CastRestriction(_)) => {
+                you = ControllerRole::ProspectiveCaster;
+            }
             Some(ast::StaticEffect::EntryCopy(_)) => you = ControllerRole::EnteringController,
             _ => {}
         }

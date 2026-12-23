@@ -239,6 +239,10 @@ fn player_life_win_and_loss_restrictions() {
     let winner = PlayerId(0);
     assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
     check(&g, "live 1=n");
+    let players = serde_json::to_value(g.observe_seat(0).view.players).unwrap();
+    let lost = [0, 1, 2, 3].map(|seat| players[seat]["lost"].as_str());
+    let conceded = Some("conceded");
+    assert_eq!(lost, [None, Some("effect"), conceded, conceded]);
 }
 
 /// CR 119.7, 119.8, 701.12a: a life total that can't change can't be set, and

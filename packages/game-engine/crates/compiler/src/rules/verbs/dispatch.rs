@@ -14,6 +14,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
     use ast::Effect as E;
     match s {
         E::GainControl(_)
+        | E::ExchangeControl(_)
         | E::LoseAbilities(_)
         | E::CantHaveAbilities(_)
         | E::Become(_)
@@ -27,6 +28,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Prohibit(_)
         | E::GrantCastKeyword(_)
         | E::ModifySpellsCast(_)
+        | E::CostModification(_)
         | E::UntapStepSuppression(_)
         | E::SetPt(_)
         | E::AdditionalLandPlays(_)
@@ -64,6 +66,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::RemoveFromCombat(_)
         | E::Destroy(_)
         | E::CreateToken(_)
+        | E::Incubate(_)
         | E::Goad(_)
         | E::Explore(_)
         | E::Connive(_)
@@ -86,6 +89,9 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Regenerate(_)
         | E::PreventDamage(_)
         | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
+        E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
+            Some(EffectFamily::CombatAndCounters)
+        }
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
@@ -109,15 +115,16 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExchangeValues(_)
         | E::Variant104(_)
         | E::GetEmblem(_)
+        | E::SetDayNight(_)
         | E::AddPhases(_)
+        | E::AddTurns(_)
+        | E::SkipTime(_)
+        | E::Variant4(_)
         | E::Variant53(_)
         | E::Simultaneous(_)
         | E::AddMana(_) => Some(EffectFamily::ControlAndMisc),
 
-        E::SkipTime(_)
-        | E::AddTurns(_)
-        | E::AddSteps(_)
-        | E::Variant4(_)
+        E::AddSteps(_)
         | E::RollDice(_)
         | E::RollAgain(_)
         | E::FlipCoin(_)
@@ -138,7 +145,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
-        | E::SetDayNight(_)
         | E::Unattach(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
@@ -150,7 +156,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Behold(_)
         | E::CollectEvidence(_)
         | E::Venture(_)
-        | E::Incubate(_)
         | E::Earthbend(_)
         | E::Airbend(_)
         | E::UnlockDoor(_)
@@ -174,7 +179,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
-        | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
         | E::ScanLibrary(_)
@@ -188,7 +192,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::EndEffectAction(_)
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
-        | E::CostModification(_)
         | E::BecomeBlocked(_)
         | E::ChooseOption(_)
         | E::ChooseDirection(_) => None,
@@ -345,8 +348,16 @@ fn dispatch_continuous_and_rules(
     let name = s.tag();
     match s {
         E::GainControl(e) => {
-            reads_only(s, &["who", "what", "duration"])?;
-            continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
+            reads_only(s, &["who", "what", "duration", "optional", "decidedBy"])?;
+            let lowered = continuous::control(cx, &e.who, &e.what, e.duration.as_deref());
+            let decided_by = e.decided_by.as_deref();
+            optional_setter(cx, name, e.optional.is_some(), decided_by, lowered)
+        }
+        E::ExchangeControl(e) => {
+            reads_only(s, &["what", "optional", "decidedBy"])?;
+            let lowered = continuous::exchange_control(cx, &e.what);
+            let decided_by = e.decided_by.as_deref();
+            optional_setter(cx, name, e.optional.is_some(), decided_by, lowered)
         }
         E::LoseAbilities(e) => {
             reads_only(s, &["what", "removal", "duration"])?;
@@ -442,6 +453,10 @@ fn dispatch_continuous_and_rules(
         E::ModifySpellsCast(e) => {
             reads_only(s, &["duration", "scope", "modifiers"])?;
             install::modify_spells_cast(cx, e)
+        }
+        E::CostModification(e) => {
+            reads_only(s, &["duration", "scope", "change", "bindings"])?;
+            install::cost_modification(cx, e)
         }
         E::UntapStepSuppression(e) => {
             reads_only(s, &["what", "step", "duration"])?;
@@ -586,6 +601,10 @@ fn dispatch_combat_and_counters(
                 e.for_each.as_deref(),
             )
         }
+        E::Incubate(e) => {
+            reads_only(s, &["who", "amount", "times"])?;
+            keyword_actions::incubate(cx, e)
+        }
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             reads_only(s, &["what"])?;
             let on = if is_set(&e.what) {
@@ -598,6 +617,27 @@ fn dispatch_combat_and_counters(
             Ok(cx.act(Verb::DesignateObjects {
                 on,
                 designation: kir::ObjectDesignation::Prepared,
+            }))
+        }
+        // CR 702.170c: "it becomes plotted", the card just exiled.
+        E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
+            reads_only(s, &["what", "status"])?;
+            let on = named::live(cx, &e.what)?
+                .filter(|set| {
+                    matches!(
+                        set,
+                        SetExpr::Past {
+                            reached: Some(kir::ZoneExpr::Exile),
+                            ..
+                        }
+                    )
+                })
+                .ok_or_else(|| operand("become_status_subject", variant(&*e.what)))?;
+            Ok(cx.act(Verb::DesignateObjects {
+                on,
+                designation: kir::ObjectDesignation::Exiled {
+                    designation: mtg_contracts::ExileDesignation::Plotted,
+                },
             }))
         }
         E::Goad(e) => {
@@ -673,24 +713,35 @@ fn dispatch_combat_and_counters(
             counters::remove(cx, &e.from, &e.counter, &e.count)
         }
         E::Pump(e) => {
-            reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;
-            let duration = required(name, &e.duration)?;
-            pump::lower(
+            reads_only(
+                s,
+                &[
+                    "what",
+                    "power",
+                    "toughness",
+                    "duration",
+                    "forEach",
+                    "optional",
+                ],
+            )?;
+            let lowered = pump::lower(
                 cx,
                 &e.what,
                 &e.power,
                 &e.toughness,
-                duration,
+                e.duration.as_deref(),
                 e.for_each.as_deref(),
-            )
+            );
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::MultiplyPt(e) => {
             reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
             pump::multiply(cx, e)
         }
         E::SwitchPt(e) => {
-            reads_only(s, &["what", "duration"])?;
-            pump::switch(cx, &e.what, required(name, &e.duration)?)
+            reads_only(s, &["what", "duration", "optional"])?;
+            let lowered = pump::switch(cx, &e.what, required(name, &e.duration)?);
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
@@ -725,7 +776,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             compose::resolution_triggers::reflexive(cx, e)
         }
         E::Choice(e) => {
-            reads_only(s, &["who", "options"])?;
+            reads_only(s, &["who", "options", "duration"])?;
             instruction_choice(cx, e)
         }
         E::ForEach(e) => {
@@ -741,6 +792,21 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
+        E::AddTurns(turns) => add_turns::lower(cx, turns),
+        E::SkipTime(skip) => skip::lower(cx, skip),
+        E::Variant4(e) => {
+            reads_only(s, &[])?;
+            match e.effect {
+                ast::EffectVariant4Effect::EndTurn => Ok(cx.act(Verb::EndTurn {})),
+                ast::EffectVariant4Effect::EndCombat => Err(step(name, "end_combat")),
+            }
+        }
+        E::SetDayNight(e) => {
+            reads_only(s, &["to"])?;
+            Ok(cx.act(Verb::SetDayNight {
+                to: crate::operands::day_night(e.to),
+            }))
+        }
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
             if e.effect == ast::EffectVariant53Effect::RingTempts

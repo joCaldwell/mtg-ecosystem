@@ -3,6 +3,8 @@
 //!
 //! Abilities keep the order their components joined, the permanent's own
 //! first, so a later merge on either side moves no ability a record names.
+//! Unlocking a Room's door does move the abilities merged with it (CR 709.5),
+//! so a record names an ability by its component and its index there.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{SourceClause, SourceLabels};
@@ -20,7 +22,11 @@ pub(crate) enum ComponentValues {
 #[derive(Clone, Debug)]
 pub(crate) struct MergedDefinition {
     pub(crate) definition: Definition,
-    top: Option<CardId>,
+    top: Option<ValuesKey>,
+    /// CR 702.140e, 709.5: the permanent's own values, or those it is a copy
+    /// of, if they are a Room's: it keeps both doors under any card, as the
+    /// shared type line's abilities are the Room's.
+    room: Option<ValuesKey>,
     triggered: Vec<(ComponentValues, u32)>,
     activated: Vec<(ComponentValues, u32)>,
     mana: Vec<(ComponentValues, u32)>,
@@ -37,9 +43,14 @@ pub(crate) enum AbilityList {
 }
 
 impl MergedDefinition {
-    /// CR 731.2a: the card whose values are on top; none while face down.
-    pub(super) fn top(&self) -> Option<CardId> {
+    /// CR 731.2a: the key of the values on top; none while face down.
+    pub(super) fn top(&self) -> Option<ValuesKey> {
         self.top
+    }
+
+    /// CR 709.5: the key of the Room whose doors this permanent has.
+    pub(super) fn room(&self) -> Option<ValuesKey> {
+        self.room
     }
 
     /// The component values that printed ability `index` of `list`, and its
@@ -68,7 +79,13 @@ impl MergedDefinition {
         let own = |count: usize| (0..count as u32).map(|index| (values, index)).collect();
         Self {
             top: match values {
-                ComponentValues::Printed(key) => Some(key.card()),
+                ComponentValues::Printed(key) => Some(key),
+                ComponentValues::FaceDown(_) => None,
+            },
+            // Only a battlefield Room's key has a lock state, and a mutating
+            // card is never a Room (CR 702.140a).
+            room: match values {
+                ComponentValues::Printed(key) => key.lock.map(|_| key),
                 ComponentValues::FaceDown(_) => None,
             },
             triggered: own(definition.triggered.len()),
@@ -165,13 +182,10 @@ impl MergedDefinition {
         if changes.is_empty() {
             return;
         }
-        if changes.iter().any(CopyException::sets_power_toughness) {
-            let kept = self.definition.static_abilities.iter().map(|ability| {
-                !matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
-            });
-            let mut kept = kept.collect::<Vec<_>>().into_iter();
-            self.statics.retain(|_| kept.next().unwrap_or(true));
-        }
+        let kept = (self.definition.static_abilities.iter())
+            .map(|ability| !changes.iter().any(|c| c.replaces(&ability.effect)));
+        let mut kept = kept.collect::<Vec<_>>().into_iter();
+        self.statics.retain(|_| kept.next().unwrap_or(true));
         change_face(&mut self.definition, changes);
     }
 }
@@ -260,21 +274,15 @@ pub(super) fn frozen_copy(
     view: CopiableView<'_>,
     copy: &CopiedValues,
 ) -> Result<CopiedValues, String> {
-    let (card, face, lock) = match view {
-        CopiableView::Live(id) => {
-            let live = txn.current(id)?;
-            let lock = rooms::LockState::of(&live.designations);
-            (id.card, live.face(), Some(lock))
-        }
+    let (card, face) = match view {
+        CopiableView::Live(id) => (id.card, txn.current(id)?.face()),
         CopiableView::Fact {
-            source,
-            transforms,
-            lock,
-            ..
-        } => (source.card, face_after(source.face, transforms), lock),
+            source, transforms, ..
+        } => (source.card, face_after(source.face, transforms)),
         _ => return Err("a spell has no copy effect".into()),
     };
-    Ok(copy.frozen(ValuesKey::own(txn, card, face, lock)?))
+    // CR 709.5b-c: which doors of a Room are open is not copied.
+    Ok(copy.frozen(ValuesKey::printed(card, face)))
 }
 
 /// Every merged definition this state has read, each built once. A token's
@@ -285,6 +293,7 @@ pub(in crate::engine) struct MergedPool(OnceLock<Box<PoolEntry>>);
 #[derive(Clone)]
 struct PoolEntry {
     own: ValuesKey,
+    lock: Option<rooms::LockState>,
     values: CopiedValues,
     merged: Arc<MergedDefinition>,
     next: MergedPool,
@@ -302,10 +311,12 @@ impl std::fmt::Debug for MergedPool {
     }
 }
 
-/// The merged definition of `values`, whose permanent's own values are `own`.
+/// The merged definition of `values`, whose permanent's own values are `own`
+/// and whose unlocked doors are `lock`.
 pub(super) fn definition<'txn>(
     txn: &'txn RulesTxn,
     own: ValuesKey,
+    lock: Option<rooms::LockState>,
     values: &CopiedValues,
 ) -> Result<&'txn MergedDefinition, String> {
     let mut slot = txn.state.rules.merged_pool();
@@ -316,12 +327,13 @@ pub(super) fn definition<'txn>(
             None => {
                 let merged = match built.take() {
                     Some(merged) => merged,
-                    None => Arc::new(build(txn, own, Some(values))?),
+                    None => Arc::new(build(txn, own, lock, Some(values))?),
                 };
                 built = Some(Arc::clone(&merged));
                 slot.0.get_or_init(|| {
                     Box::new(PoolEntry {
                         own,
+                        lock,
                         values: values.clone(),
                         merged,
                         next: MergedPool::default(),
@@ -329,7 +341,7 @@ pub(super) fn definition<'txn>(
                 })
             }
         };
-        if entry.own == own && entry.values == *values {
+        if entry.own == own && entry.lock == lock && entry.values == *values {
             return Ok(&entry.merged);
         }
         slot = &entry.next;
@@ -339,6 +351,7 @@ pub(super) fn definition<'txn>(
 fn build(
     txn: &RulesTxn,
     own: ValuesKey,
+    lock: Option<rooms::LockState>,
     values: Option<&CopiedValues>,
 ) -> Result<MergedDefinition, String> {
     let printed = |key: ValuesKey| -> Result<_, String> {
@@ -356,7 +369,8 @@ fn build(
     let mut built = match values {
         None => return printed(own),
         Some(CopiedValues::Card { key, .. }) => {
-            let mut built = printed(*key)?;
+            // CR 709.5b: a copy of a Room has its own doors' values.
+            let mut built = printed(ValuesKey::own(txn, key.card, key.face, lock)?)?;
             // CR 202.3b, 712.6d: as `CopiableValues::mana_value_override`.
             let value = &mut built.definition.characteristics.front_face_mana_value;
             if value.is_some() {
@@ -374,9 +388,9 @@ fn build(
         }) => match covered {
             Some(origin) => {
                 let host = CopiedValues::while_face_down(host.as_deref(), *origin);
-                build(txn, own, Some(&host))?
+                build(txn, own, lock, Some(&host))?
             }
-            None => build(txn, own, host.as_deref())?,
+            None => build(txn, own, lock, host.as_deref())?,
         }
         .with(printed(*component)?, *over),
     };

@@ -369,13 +369,66 @@ fn prohibition_window(x: &ast::GameProhibition) -> Option<&ast::ProhibitionWindo
     }
 }
 
-/// CR 611.3, 601.2i: this clause limits use of a static permission.
-fn own_turn_cast_limit(ability: &ast::Ability) -> bool {
-    matches!(ability, ast::Ability::Static(block)
-        if matches!(&*block.effect, ast::StaticEffect::PlayPermission(permission)
-            if matches!(permission.permission.use_limit.as_deref(),
-                Some(ast::CardPlayInstructionUseLimit::Turn(limit))
-                    if limit.maximum == 1 && limit.during == ast::CardPlayInstructionUseLimitTurnDuring::Your)))
+/// CR 611.3, 601.2i: where "once during each of your turns" limits a static
+/// permission or a price it gives.
+fn own_turn_cast_limit(ability: &ast::Ability) -> Option<&'static str> {
+    let ast::Ability::Static(block) = ability else {
+        return None;
+    };
+    let your_turn = |maximum, during| {
+        maximum == 1 && during == ast::CardPlayInstructionUseLimitTurnDuring::Your
+    };
+    let (effect, grouped) = match &*block.effect {
+        // CR 614.1a: "Once during each of your turns, you may cast [a spell].
+        // If a spell cast this way would be put into your graveyard, ..."
+        ast::StaticEffect::Group(group) => match group.effects.as_slice() {
+            [first, ast::StaticEffect::Replacement(_)] => (first, true),
+            _ => return None,
+        },
+        effect => (effect, false),
+    };
+    match effect {
+        ast::StaticEffect::PlayPermission(x) => matches!(x.permission.use_limit.as_deref(),
+            Some(ast::CardPlayInstructionUseLimit::Turn(x)) if your_turn(x.maximum, x.during))
+        .then_some(if grouped {
+            "/effect/effects/0/permission/useLimit"
+        } else {
+            "/effect/permission/useLimit"
+        }),
+        _ if grouped => None,
+        ast::StaticEffect::PlayPermissionChoice(x) => {
+            use ast::StaticEffectPlayPermissionChoiceUseLimit::Variant;
+            use ast::StaticEffectPlayPermissionChoiceUseLimitVariant::Turn;
+            matches!(&*x.use_limit, Variant(limit)
+                if matches!(&**limit, Turn(x) if your_turn(x.maximum, x.during)))
+            .then_some("/effect/useLimit")
+        }
+        ast::StaticEffect::AlternativeCost(x) => (x.use_limit.as_deref())
+            .is_some_and(|x| your_turn(x.maximum, x.during))
+            .then_some("/effect/useLimit"),
+        _ => None,
+    }
+}
+
+/// CR 611.2b: the "for as long as" of a change to characteristics.
+fn change_bound(step: &ast::Effect) -> Option<&ast::DurationAsLongAs> {
+    let duration = match step {
+        ast::Effect::Pump(x) => &x.duration,
+        ast::Effect::SetPt(x) => &x.duration,
+        ast::Effect::GainAbilities(x) => &x.duration,
+        _ => return None,
+    };
+    match duration.as_deref() {
+        Some(ast::Duration::AsLongAs(bound)) => Some(bound),
+        _ => None,
+    }
+}
+
+/// The path of the step printed right before the one at `path`.
+fn previous_step(path: &str) -> Option<String> {
+    let (steps, index) = path.rsplit_once('/')?;
+    let before = index.parse::<usize>().ok()?.checked_sub(1)?;
+    Some(format!("{steps}/{before}"))
 }
 
 struct Carriers {
@@ -432,6 +485,17 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/rule/minimum"), PrintedClause::Unless));
             }
+            // CR 611.2a: a resolving "can't ... during that player's next
+            // turn" prints how long it lasts, not a condition.
+            if let ast::AbilityNode::Effect(ast::Effect::Prohibit(x)) = node
+                && let Some(ast::ProhibitionWindow::NextTurn(_)) =
+                    prohibition_window(&x.prohibition)
+            {
+                let window = format!("{path}/prohibition/when");
+                clauses.retain(|(at, clause)| {
+                    at != &window || !matches!(clause, PrintedClause::Condition)
+                });
+            }
             // CR 603.2d: "If [event] causes a triggered ability ... to
             // trigger" prints its cause as the static's "if".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
@@ -439,10 +503,21 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/cause"), PrintedClause::Condition));
             }
+            // CR 601.3: "only during [a turn or its steps]" prints one
+            // "during"; "before" and "after" print none.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CastRestriction(x)) = node {
+                for (i, window) in x.windows.iter().flatten().enumerate() {
+                    if window.turn.is_some() || window.during.is_some() {
+                        clauses.push((format!("{path}/windows/{i}"), PrintedClause::Condition));
+                    }
+                }
+            }
             // CR 502.3: "doesn't untap during [its controller's] untap step"
             // prints the step the rule changes as its "during".
             if let ast::AbilityNode::StaticEffect(
-                ast::StaticEffect::UntapStepSuppression(_) | ast::StaticEffect::UntapDuringStep(_),
+                ast::StaticEffect::UntapStepSuppression(_)
+                | ast::StaticEffect::UntapDuringStep(_)
+                | ast::StaticEffect::OptionalUntap(_),
             ) = node
             {
                 clauses.push((format!("{path}/step"), PrintedClause::Condition));
@@ -451,6 +526,10 @@ impl Carriers {
             // steps" prints the step it limits as its "during".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepLimit(_)) = node {
                 clauses.push((format!("{path}/who"), PrintedClause::Condition));
+            }
+            // CR 502.3: "you may choose not to untap" prints that choice.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::OptionalUntap(_)) = node {
+                clauses.push((format!("{path}/who"), PrintedClause::May));
             }
             // CR 118.9, 601.2b: "you may [cost] rather than pay this spell's
             // mana cost" prints the caster's choice of the alternative cost.
@@ -488,6 +567,44 @@ impl Carriers {
                 ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
+            // CR 601.3b: "the next [spell] you cast this turn can be cast as
+            // though it had flash" prints no "may".
+            if permission.is_some_and(|permission| permission.occurrence.is_some()) {
+                let printed = format!("{path}/permission");
+                clauses
+                    .retain(|(at, clause)| !matches!(clause, PrintedClause::May) || *at != printed);
+            }
+            // CR 601.3b: "as though it had flash if you pay {2} more to cast
+            // it" prints the price as an "if"; other costs print "by".
+            if let ast::AbilityNode::StaticEffect(_) = node
+                && let Some(costs) = permission.and_then(|x| x.additional_costs.as_deref())
+                && matches!(costs, [ast::Cost::Mana(_)])
+            {
+                let price = format!("{path}/permission/additionalCosts");
+                clauses.push((price, PrintedClause::Condition));
+            }
+            // CR 614.1c: "If you do, it enters with ...", "If you cast a
+            // spell this way, it gains ..." print each rider's own "if".
+            if let ast::AbilityNode::StaticEffect(_) = node {
+                let riders = permission.and_then(|x| x.riders.as_deref());
+                for i in 0..riders.map_or(0, <[_]>::len) {
+                    let rider = format!("{path}/permission/riders/{i}");
+                    clauses.push((rider, PrintedClause::Condition));
+                }
+            }
+            // CR 601.3: "you may play [a land] or cast [a spell]" prints one
+            // "may" and one "if you do" for both actions.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermissionChoice(x)) = node
+            {
+                let first = format!("{path}/permissions/0");
+                clauses.retain(|(at, _)| {
+                    !contains_path(&format!("{path}/permissions"), at) || contains_path(&first, at)
+                });
+                if x.permissions.iter().any(|member| member.riders.is_some()) {
+                    clauses.push((format!("{first}/riders"), PrintedClause::Condition));
+                }
+                clauses.push((first, PrintedClause::May));
+            }
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
                 clauses.push((payment, PrintedClause::May));
@@ -553,11 +670,8 @@ impl Carriers {
                 ));
             }
         });
-        if own_turn_cast_limit(ability) {
-            clauses.push((
-                "/effect/permission/useLimit".to_owned(),
-                PrintedClause::Condition,
-            ));
+        if let Some(path) = own_turn_cast_limit(ability) {
+            clauses.push((path.to_owned(), PrintedClause::Condition));
         }
         let mut unbounded = BTreeSet::new();
         let mut unbounded_choices = BTreeSet::new();
@@ -600,6 +714,18 @@ impl Carriers {
                     {
                         unbounded.insert(format!("{path}/count"));
                     }
+                }
+                // "gets +2/+2 and has fear for as long as [...]" prints one
+                // bound; the parser repeats it on each of the changes.
+                ast::AbilityNode::Effect(effect)
+                    if change_bound(effect).is_some()
+                        && previous_step(path).and_then(|at| change_bound(paths.effect(&at)?))
+                            == change_bound(effect) =>
+                {
+                    let repeated = format!("{path}/duration");
+                    clauses.retain(|(at, clause)| {
+                        !matches!(clause, PrintedClause::Duration) || !contains_path(&repeated, at)
+                    });
                 }
                 ast::AbilityNode::Effect(effect) if conditional_mana_rider(effect) => {
                     // CR 106.6: the rider's if belongs to the spend.
@@ -815,8 +941,11 @@ pub(super) fn choices_printed(
     carriers.add("", &[], &mut found);
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
-    if own_turn_cast_limit(ability)
-        && !text.starts_with("once during each of your turns, you may cast ")
+    if own_turn_cast_limit(ability).is_some()
+        && !["cast ", "pay ", "play "].iter().any(|what| {
+            text.strip_prefix("once during each of your turns, you may ")
+                .is_some_and(|rest| rest.starts_with(what))
+        })
     {
         return Err(disagrees());
     }
@@ -897,12 +1026,19 @@ pub(super) fn choices_printed(
                 // conditional rider to independent certified ranges, and a
                 // flip's outcome sentences print their own conditions (CR
                 // 705.2).
-                let nested: Vec<&str> = segments
+                let original = format!("{field}/original");
+                let mut nested: Vec<&str> = segments
                     .iter()
                     .flat_map(|(fields, ..)| fields)
                     .map(String::as_str)
                     .filter(|other| *other != field && contains_path(field, other))
                     .collect();
+                // The "instead" clause doesn't print the original sentence.
+                if matches!(paths.effect(field), Some(ast::Effect::SelfReplacement(_)))
+                    && field.strip_suffix("/steps/0").is_some_and(names)
+                {
+                    nested.push(&original);
+                }
                 carriers.add(field, &nested, &mut found);
             }
             if matches!(paths.effect(field), Some(ast::Effect::SelfReplacement(_)))

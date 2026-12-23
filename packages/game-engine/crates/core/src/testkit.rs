@@ -3,10 +3,9 @@
 //! production crates never do (`scripts/engine-structure-check.py`). It exposes
 //! the engine namespace that in-source tests previously saw through
 //! `use super::*`, so scenario and witness binaries build outside `--lib`.
-pub use crate::engine::costs::total_cost;
 pub use crate::engine::events::{FactKey, independent_footprints};
 pub use crate::engine::history_query::HistoryContext;
-pub use crate::engine::layers::types::{apply_type_change, change_takes_effect};
+pub use crate::engine::layers::types::apply_type_change;
 pub use crate::engine::match_admission::BANNED_LISTS;
 pub use crate::engine::publish::handles::{HYPOTHESIS, HandleId};
 pub use crate::engine::search::projection::CopyOrigins;
@@ -572,7 +571,6 @@ pub trait GameTestkit {
         destination: Zone,
         cause: BatchCause,
     ) -> Result<MoveOutcome, String>;
-    fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String>;
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String>;
     fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a>;
     fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool;
@@ -590,10 +588,6 @@ pub trait GameTestkit {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool;
-    fn phase_in_for_next_untap(
-        &mut self,
-        previous_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String>;
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String>;
     fn player_entity(
         &self,
@@ -767,7 +761,8 @@ impl GameTestkit for Game {
         RulesTxn::announce_ability(self, player, decision_id, object, ability)
     }
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String> {
-        RulesTxn::announce_priority_spell(self, player, card, CardFace::Front)
+        let action = crate::engine::proposals::CastAction::ordinary(card, CardFace::Front);
+        self.announce_cast(player, action)
     }
 
     fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool> {
@@ -819,15 +814,9 @@ impl GameTestkit for Game {
     }
 
     fn casting_cost(&self, card: CardId, caster: PlayerId, from: Zone) -> Result<ManaCost, String> {
-        RulesTxn::casting_cost(
-            self,
-            self.object_id(card).ok_or("missing spell object")?,
-            caster,
-            from,
-            None,
-            &mtg_contracts::kir::PlayCost::Printed,
-            None,
-        )
+        let source = self.object_id(card).ok_or("missing spell object")?;
+        let (effect, declared) = (Default::default(), Default::default());
+        Ok(costs::price_cast(self, source, caster, from, None, &effect, &declared)?.1)
     }
     fn check_history_capacity(&mut self) -> Result<(), String> {
         Ok(RulesTxn::check_history_capacity(self)?)
@@ -909,7 +898,7 @@ impl GameTestkit for Game {
                 .iter()
                 .map(|(aura, host)| (*aura, host.map(AttachmentHost::Object)))
                 .collect::<Vec<_>>(),
-            (false, None),
+            (false, None, crate::engine::faces::EnteringFace::Front),
             &[],
             None,
             &[],
@@ -963,7 +952,9 @@ impl GameTestkit for Game {
             origin: EffectOrigin {
                 activated_ability: None,
                 granted: None,
+                permission: None,
                 source_key,
+                own_key: None,
                 face: None,
                 stack_id: StackId(0),
                 source: object,
@@ -1215,9 +1206,6 @@ impl GameTestkit for Game {
     ) -> Result<MoveOutcome, String> {
         RulesTxn::move_object_for(self, object, destination, cause)
     }
-    fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
-        RulesTxn::next_turn_state(self)
-    }
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String> {
         RulesTxn::object_before(self, object)
     }
@@ -1258,12 +1246,6 @@ impl GameTestkit for Game {
             crate::engine::removal::TargetBinding::default(),
         )
         .unwrap()
-    }
-    fn phase_in_for_next_untap(
-        &mut self,
-        previous_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String> {
-        RulesTxn::phase_in_for_next_untap(self, previous_owner)
     }
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String> {
         RulesTxn::phase_out_permanents(self, objects)

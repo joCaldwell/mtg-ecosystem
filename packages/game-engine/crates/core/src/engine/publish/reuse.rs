@@ -82,7 +82,6 @@ impl Frame {
                 | Frame::AnnounceX { cast: _ }
                 | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {
                     cast: _,
                     counter_source: _,
@@ -157,6 +156,7 @@ impl Published {
             // revision, no projection does.
             revision: _,
             rule_steps: _,
+            room: _,
             players,
             objects,
             active,
@@ -202,6 +202,8 @@ impl Published {
             return true;
         }
         let ColdRules {
+            // Shown only in the turn, which the reuse path refreshes.
+            turn_order: _,
             mana_ability_uses,
             activation_uses: _,
             trigger_uses: _,
@@ -243,9 +245,12 @@ impl Published {
             losing_players,
             cards,
             monarch,
+            day_night,
+            // Read by the untap step only.
+            previous_turn_owner: _,
             citys_blessing,
             original_seating,
-            play_permission_uses,
+            cast_uses,
             commanders,
             commander_returns,
             linked_exile,
@@ -266,6 +271,7 @@ impl Published {
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
             && *monarch == was.monarch
+            && *day_night == was.day_night
             && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
             && *departed_facts == was.departed_facts
@@ -289,7 +295,7 @@ impl Published {
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
             && *original_seating == was.original_seating
-            && *play_permission_uses == was.play_permission_uses
+            && *cast_uses == was.cast_uses
             && *detached == was.detached
             && *interrupted == was.interrupted
             && *next_effect_id == was.next_effect_id
@@ -341,6 +347,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
     }
     let revision = state.rules.revision;
     let priority = matches!(state.rules.frame, Frame::Priority).then_some(state.rules.priority);
+    let turn = Shared::new(turns::order::visible_turn(txn)?);
     for v in 0..state.knowledge.visibility.len() {
         let knowledge = &txn.state.knowledge.visibility[v];
         let key = decider
@@ -353,13 +360,13 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
         let choosing = txn.view_choosing(PlayerId(v as u8), decider);
         let view = (last.priority != priority
             || last.passed != txn.state.rules.passes
-            || last.turn != txn.state.rules.turn
+            || last.turn != turn
             || last.choosing != choosing)
             .then(|| {
                 last.with_header(
                     priority,
                     txn.state.rules.passes.clone(),
-                    txn.state.rules.turn.clone(),
+                    turn.clone(),
                     choosing,
                 )
             });

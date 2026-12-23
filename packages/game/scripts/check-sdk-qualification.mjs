@@ -1,6 +1,7 @@
 // Check that the SDK build is current for the tracked Rust export: its schema
-// identities are derived from the snapshot (schemaSha256), never stored. The gate runs it on every engine change
-// (scripts/check-engine-driver.ts). As a command it first builds the SDK when its
+// identities are derived from the snapshot (schemaSha256), never stored. The gate runs it when the diff
+// touches the SDK, protocol schema, wire types or consuming packages, or when the diff cannot be determined
+// (scripts/check-engine-fast-gate.ts). As a command it first builds the SDK when its
 // outputs do not match the tracked inputs by digest (always under the uncached
 // gate), then requires a `verify` receipt for this generation and source tree,
 // running `verify` when the receipt is stale. Both need the SDK's own lock

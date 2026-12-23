@@ -259,6 +259,9 @@ impl RulesTxn {
 #[derive(Default)]
 struct PaymentBudget {
     staged: BTreeSet<ObjectId>,
+    /// CR 601.2b: the other objects picked for the spell's costs, which may
+    /// tap but not leave.
+    kept: BTreeSet<ObjectId>,
     conflict: bool,
     needs_untapped: bool,
     eligible: Vec<ObjectId>,
@@ -271,13 +274,19 @@ impl PaymentBudget {
             action,
             ChosenCostAction::Sacrifice
                 | ChosenCostAction::ReturnToHand
-                | ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                | ChosenCostAction::Discard
+                | ChosenCostAction::Exile { .. }
         ) || (self.needs_untapped && action == ChosenCostAction::Tap))
             && self.eligible.binary_search(&id).is_ok()
     }
 
+    /// Whether `id` pays for the spell and couldn't if it paid this too.
+    fn committed(&self, action: ChosenCostAction, id: &ObjectId) -> bool {
+        self.staged.contains(id) || action != ChosenCostAction::Tap && self.kept.contains(id)
+    }
+
     fn reserve(&mut self, action: ChosenCostAction, id: ObjectId) {
-        self.conflict |= self.staged.contains(&id);
+        self.conflict |= self.committed(action, &id);
         if self.consumes(action, id)
             && let Ok(index) = self.eligible.binary_search(&id)
         {
@@ -314,11 +323,17 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         if let Some(picks) = &cast.tap_payment {
             budget.staged.extend(picks.iter().map(|(id, _)| *id));
         }
+        for (action, id) in chosen_cost::early_picks(txn, entry)? {
+            match action {
+                ChosenCostAction::Tap => budget.staged.insert(id),
+                _ => budget.kept.insert(id),
+            };
+        }
         if let Some((cost, eligible)) = txn.mode_payment_objects(entry)? {
             budget.needs_untapped = cost.action == ChosenCostAction::Tap;
             budget.eligible = eligible;
             budget.required = cost.least_count();
-        } else if budget.staged.is_empty() {
+        } else if budget.staged.is_empty() && budget.kept.is_empty() {
             return Ok(None);
         }
         budget
@@ -326,18 +341,21 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         // CR 601.2g–h, 602.2b: even another mana ability's chosen
         // sacrifice must leave the exact source available for exile.
         // Tapping it for mana is legal unless the outer cost needs {T}.
-        let Some(terms) = txn
+        let mut budget = PaymentBudget::default();
+        if let Some(picks) = &cast.tap_payment {
+            budget.staged.extend(picks.iter().map(|(id, _)| *id));
+        }
+        if let Some(terms) = txn
             .stack_cost_terms(entry)
             .filter(|cost| cost.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
-        else {
+        {
+            budget.needs_untapped = terms.taps_source();
+            budget.eligible = vec![entry.source_id()?];
+            budget.required = 1;
+        } else if budget.staged.is_empty() {
             return Ok(None);
-        };
-        PaymentBudget {
-            needs_untapped: terms.taps_source(),
-            eligible: vec![entry.source_id()?],
-            required: 1,
-            ..Default::default()
         }
+        budget
     };
     // A nested mana payment must also leave the payers already committed
     // to its unfinished parent activations free for those activations.
@@ -509,7 +527,7 @@ fn mana_cost_offer(
         }
         let spare = budget.eligible.len() - budget.required;
         let needed = |id: &ObjectId| budget.consumes(cost.action, *id);
-        objects.retain(|id| !budget.staged.contains(id) && (spare > 0 || !needed(id)));
+        objects.retain(|id| !budget.committed(cost.action, id) && (spare > 0 || !needed(id)));
         let shared = objects.iter().filter(|id| needed(id)).count();
         if objects.len() - shared + shared.min(spare) < count {
             return Ok(None);
@@ -538,12 +556,7 @@ fn mana_cost_request(
     else {
         return Ok(None);
     };
-    let reason = match cost.action {
-        ChosenCostAction::Sacrifice => Reason::SacrificeCost,
-        action => Reason::ChosenObjectCost {
-            action: action.into(),
-        },
-    };
+    let reason = chosen_cost::pick_reason(cost.action);
     let count = cost.locked_count()? as usize;
     let mut decision = txn.pick_objects(a.player, reason, objects, count);
     if let Shape::Pick { rules, .. } = &mut decision.shape {

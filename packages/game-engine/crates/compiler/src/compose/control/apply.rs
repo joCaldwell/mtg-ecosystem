@@ -390,7 +390,10 @@ fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
             when: kir::ReflexiveWhen::Did { of },
             ..
         } => steps.contains(of),
-        Node::Do(Verb::Continuous { what, .. }) => of(what.kept_id()),
+        Node::Do(Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed { what, .. },
+            ..
+        })) => of(what.kept_id()),
         _ => false,
     }
 }

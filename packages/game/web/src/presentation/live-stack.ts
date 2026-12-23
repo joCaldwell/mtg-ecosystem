@@ -120,9 +120,11 @@ function paidLine(verb: string, names: readonly (string | null)[], unnamed: stri
 }
 
 const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
-  convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
+  convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], waterbend: ['Waterbent with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
   return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
 };
+/** What only pays mana: no cost of its own. */
+const PAYS_MANA = ['convoke', 'improvise', 'waterbend'] as const;
 
 /** CR 601.2h, 602.2b: what an entry's costs did, mana excluded: one line per
  * action with each object once, then counters moved, loyalty and life. */
@@ -174,18 +176,51 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
 
-/** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
+type EventReads = NonNullable<View['stack'][number]['event_reads']>;
+type Departed = NonNullable<Extract<EventReads[number], { kind: 'object' }>['was']>;
+
+/** CR 400.7: an object that moved and the card it became read alike ("Died")
+ * and are one thing to a player: of the two, those `named` for this seat, or
+ * by what they were, stay, the object that moved first. */
+export function oncePerMove(reads: EventReads | undefined, named: (handle: string) => boolean): EventReads {
+  const became = (read: EventReads[number]) => read.kind === 'object' && read.role === 'zone_change_successor';
+  return (reads ?? []).filter((read, _, all) => {
+    if (read.kind !== 'object') return true;
+    const alike = all.flatMap((other) => other.kind === 'object' && other.label === read.label ? [other] : []);
+    const shown = (after: boolean) => alike.filter((other) => became(other) === after && (other.was || !other.gone && named(other.object))).length;
+    const twins = alike.some(became) && !alike.every(became);
+    return !twins || became(read) === shown(true) > shown(false);
+  });
+}
+
+/** CR 608.2h: a creature's last size, after its name: " (3/3)". */
+export const lastSize = ({ power, toughness }: Pick<Departed, 'power' | 'toughness'>): string => power != null && toughness != null ? ` (${power}/${toughness})` : '';
+
+/** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat;
+ * `own` of the trigger's own source. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
-  stackRead: (stack: string) => string | null, name: (seat: number) => string): string[] {
-  return (entry.event_reads ?? []).map((read) => {
+  stackRead: (stack: string) => string | null, name: (seat: number) => string): { line: string; own: boolean }[] {
+  const source = entry.triggered?.source;
+  const words = (read: EventReads[number]) => {
     switch (read.kind) {
-      case 'object': return `${read.label}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
+      case 'object': return `${read.label}: ${read.was ? `${read.was.name}${lastSize(read.was)}` : read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
       case 'player': return `${read.label}: ${name(read.player)}`;
       case 'amount': return `Amount: ${read.amount}`;
       case 'stack': return (read.gone ? null : stackRead(read.stack)) ?? 'Spell or ability that left the stack';
       default: return read satisfies never;
     }
-  });
+  };
+  return oncePerMove(entry.event_reads, (handle) => objectName(handle) !== null)
+    .map((read) => ({ line: words(read), own: read.kind === 'object' && (read.object === source?.announced || read.object === source?.current) }));
+}
+
+/** The asking trigger's name with what its event named, as its stack row says
+ * it: "Stalking Vengeance · Died: Runeclaw Bear (2/2)". The topmost entry of
+ * its line asks: it is being put on the stack or resolving (CR 603.3d, 608.2).
+ * An emblem's or a face-down card's row names no source card. */
+export function askedBy(name: string, source: { kind: string; oracle_id?: string | null; text: string } | null | undefined, view: Pick<View, 'stack'>, cards: readonly PlayCard[]): string {
+  const entry = source?.kind === 'triggered' && view.stack.findLast(({ triggered }) => triggered?.text === source.text && (!triggered.oracle_id || triggered.oracle_id === source.oracle_id));
+  return [name, ...entry && cards.find((card) => card.id === entry.handle)?.onStack?.saw || []].join(' · ');
 }
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
@@ -193,15 +228,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   stackRead: (stack: string) => string | null, rule: string | null): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
-  // CR 601.2b: announced choices, including alternative costs, in core's
-  // order and words; a cost announced again in a row shows once, "×2".
-  const runs: { line: string; n: number }[] = [];
-  for (const cost of entry.selected_additional_costs ?? []) {
-    const line = cost.mana ? `${cost.text} ${manaText(cost.mana)}` : cost.text, last = runs.at(-1);
-    if (last?.line === line) last.n++;
-    else runs.push({ line, n: 1 });
-  }
-  const costs = runs.map(({ line, n }) => n > 1 ? `${line} ×${n}` : line);
+  // CR 601.2b: announced options, including alternative costs, in core's order and words.
+  const costs = (entry.declared ?? []).map(({ label, mana, times, player }) =>
+    `${label}${player != null ? ` to ${name(player)}` : ''}${mana ? ` ${manaText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
   // Life paid for a Phyrexian symbol is in the paid life line already.
   const payments = entry.hybrid_colors?.filter((choice) => choice !== 'pay_two_life' || entry.paid_costs?.life == null)
     .map((choice) => choice === 'pay_two_life' ? '2 life' : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
@@ -210,7 +239,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const bound = entry.bound?.objects.map(({ current }) =>
     current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
-  const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && row.action !== 'convoke' && row.action !== 'improvise');
+  const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && !PAYS_MANA.some((action) => action === row.action));
   const named = (object: VisibleObject | undefined) => object ? faceOf(object, printed, images).name : null;
   const xLine = entry.x != null ? `X = ${entry.x}` : null;
   const did = paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null);
@@ -231,7 +260,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // Only a paid object binds here, a copy's being the original's (CR 707.10);
     // the paid line already names it.
     boundText,
-    ...events,
+    ...events.map(({ line }) => line),
     enchanted != null && !entry.event_reads?.some((read) => read.kind === 'player' && read.player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
@@ -239,10 +268,11 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   // X and what a spell's extra costs took; an ability's own costs are not
-  // extra, and convoke or improvise only pays its mana.
-  const extra = entry.spell ? [...did.filter((line) => !line.startsWith(paidVerb.convoke[0]) && !line.startsWith(paidVerb.improvise[0])), boundText] : [];
+  // extra, and convoke, improvise or waterbend only pays its mana.
+  const extra = entry.spell ? [...did.filter((line) => !PAYS_MANA.some((action) => line.startsWith(paidVerb[action][0]))), boundText] : [];
   const paid = [xLine, ...costs, ...extra].flatMap((line) => line !== null && lines.includes(line) ? [lines.indexOf(line)] : []);
-  const said = { lines, ...(paid.length ? { paid } : {}) };
+  const saw = events.flatMap(({ line, own }) => own ? [] : [line]);
+  const said = { lines, ...(paid.length ? { paid } : {}), ...(saw.length ? { saw } : {}) };
   const paired = info.modes?.map((mode) => `${mode.text} → ${mode.targets.map((i) => targetNames[i]).join(', ')}`);
   const facts = [
     ...paired ?? [],

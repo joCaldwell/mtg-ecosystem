@@ -34,12 +34,14 @@ export interface Option {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  /** A cost option's label without its mana, for a row that shows the mana apart. */
+  readonly bare?: string;
   /** The handle of the table object this option names, for its image. */
   readonly object?: string;
   /** The printed card behind a source-backed option, for its image when the
    * viewer is permitted the card but not an object handle. */
   readonly oracle?: string;
-  /** A colour candidate's colour, for its mana symbol. */
+  /** A colour candidate's colour, or the mana a basic land type taps for (CR 305.6), for its mana symbol. */
   readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
 }
 export interface ChoiceRow extends Option {
@@ -134,11 +136,13 @@ export function sourceName(labels: readonly Label[], source: DecisionSource): st
   return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
-/** What a choice of X pays: a spell's printed mana cost with X in it, else its
- * additional cost with one (CR 601.2b); or an activated ability's own cost, the
+/** What a choice of X pays: the mana cost with X in it that a spell is cast
+ * for, printed or `declared` in its place (CR 118.9), else its additional cost
+ * with one (CR 601.2b); or an activated ability's own cost, the
  * host's ability text up to its colon (CR 602.1a) less an ability word; null
  * when that text shows none, as with a keyword. */
-export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
+export function xCost(source: DecisionSource | null | undefined, printed: string | null | undefined, declared?: readonly { readonly label: string; readonly instead?: boolean }[] | null): string | null {
+  const instead = declared?.find((option) => option.instead), manaCost = instead ? /(?:\{[^{}]+\})+/.exec(instead.label)?.[0] : printed;
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
   if (source?.kind !== 'spell') return null;
   if (manaCost?.includes('{X}')) return manaCost;
@@ -147,13 +151,22 @@ export function xCost(source: DecisionSource | null | undefined, manaCost: strin
 }
 
 /** What a pending trigger saw, from the event objects core permits its
- * chooser (CR 603.3b): "saw Forest enter". An object the table cannot name is
- * "a card"; players are `toldApart`'s, and amounts are not said. */
+ * chooser (CR 603.3b): "saw Forest enter". One that has left goes by its last
+ * name and size (CR 608.2h); one the table cannot name is "a card"; players are
+ * `toldApart`'s, and amounts are not said. */
 export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
-  const said = (label?.event_reads ?? []).flatMap((read) => {
+  const reads = label?.event_reads ?? [];
+  const named = (read: Extract<(typeof reads)[number], { kind: 'object' }>) => {
+    const { name, power, toughness } = read.was ?? { name: nameOf(read.object) };
+    return name && power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
+  };
+  const said = reads.flatMap((read) => {
     if (read.kind === 'object') {
-      const name = nameOf(read.object) ?? 'a card';
-      return [read.saw ? read.saw.replace('{}', name) : `saw ${name}`];
+      const name = named(read);
+      // CR 400.7: a creature and the card it became died once; a named one says so, the creature first.
+      const became = read.role === 'zone_change_successor';
+      if ((!name || became) && reads.some((other) => other.kind === 'object' && other.saw === read.saw && became !== (other.role === 'zone_change_successor') && named(other))) return [];
+      return [read.saw ? read.saw.replace('{}', name ?? 'a card') : `saw ${name ?? 'a card'}`];
     }
     if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
     return [];
@@ -170,6 +183,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
     .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
+const LAND_MANA = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' } as const;
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -196,25 +210,31 @@ export function candidateOption(
   const source = label?.source;
   const object = label?.hit ? label.hit.damage_source.current : c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
-  const name = seat || label?.text || '';
+  // CR 702.174a: one row for each opponent a gift can be promised to.
+  const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
+  const name = promised ? `Promise to ${promised}` : seat || label?.text || '';
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
+  // CR 601.2b: what picking this object takes off the price.
+  const less = label?.less != null ? ` · {${label.less}} less` : '';
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   // A borrowed ability names the card it is printed on (CR 607.2a).
   const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
-  const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
+  const giver = c?.candidate === 'cast_option' ? c.source : grant?.grant === 'borrowed' ? grant.member : null;
+  const lender = giver ? nameOf(giver) : grantor;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   const told = triggerSaw(label, nameOf);
   const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
-  const detail = [toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
+  const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
+  const named = name + ordinal + (lender ? ` (${lender})` : '');
   return {
-    id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
+    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: (promised ? `${label?.text} to ${promised}` : named) + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : {}),
+    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */

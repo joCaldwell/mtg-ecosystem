@@ -180,9 +180,7 @@ fn status_witness(
         return Ok(None);
     }
     let watches = |pattern: &EventPattern| matches!(pattern, EventPattern::BecomesStatus { status: expected, .. } if *expected == status);
-    // CR 708.8: any permanent can watch another turn face up; every other
-    // status is watched by its subject alone.
-    let watched = if status == kir::ObjectStatus::FaceUp {
+    let watched = if status.watched_by_others() {
         current.face_down.is_none() && observed(txn, watches)?
     } else {
         observes(txn, object, watches)?
@@ -510,11 +508,20 @@ fn collect_triggers(
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?,
-            ProposedEvent::ChangeFace {
-                object,
-                change: mtg_contracts::kir::FaceChange::RevealFront,
-            } => txn
-                .status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+            // CR 732.1a: from neither, night didn't become day.
+            ProposedEvent::SetDayNight { to } => (before.state.rules.day_night)
+                .filter(|was| was != to)
+                .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
+                .into_iter()
+                .collect(),
+            ProposedEvent::ChangeFace { object, change } => txn
+                .status_witness(
+                    match change {
+                        FaceChange::RevealFront => kir::ObjectStatus::FaceUp,
+                        FaceChange::OtherPrintedFace => kir::ObjectStatus::Transformed,
+                    },
+                    *object,
+                )?
                 .into_iter()
                 .collect(),
             // CR 702.140d: every component's ability triggers.
@@ -544,10 +551,10 @@ fn collect_triggers(
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
             // boundary; EnterStep still owns the normal draw/replacement.
             // Stabilization/APNAP placement follows those entry actions.
-            ProposedEvent::TurnTransition { next, owner } => {
+            ProposedEvent::TurnTransition { advance } => {
                 vec![TriggerEventWitness::StepBegan {
-                    turn: next.clone(),
-                    owner: *owner,
+                    turn: advance.next.clone(),
+                    owner: advance.owner,
                     active: txn.state.rules.active,
                 }]
             }
@@ -837,6 +844,7 @@ fn collect_triggers(
                 || matches!(
                     witness,
                     TriggerEventWitness::StepBegan { .. }
+                        | TriggerEventWitness::DayNightChanged { .. }
                         | TriggerEventWitness::CreatureAttacked { .. }
                         | TriggerEventWitness::AttackDeclared { .. }
                         | TriggerEventWitness::CardDrawn { .. }
@@ -893,16 +901,17 @@ fn present_targets<'a>(
 
 fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let completed = txn.top()?;
-    if completed.id != entry.id || !completed.kind.is_spell() || completed.paid.is_none() {
+    if completed.id != entry.id || !completed.kind.is_spell() || completed.payment.paid.is_none() {
         return Err("cast occurrence requires a completed paid spell".into());
     }
+    let from = entry.cast_facts()?.from;
     let witness = TriggerEventWitness::SpellCast {
         cast: Box::new(CastOccurrence {
-            x: entry.x.clone(),
+            x: entry.declaration.x.clone(),
             stack_id: entry.id,
             caster: entry.controller,
-            cast_from: entry.cast_from,
-            priority_paid_exile: entry.cast_from == Zone::Exile,
+            cast_from: from,
+            priority_paid_exile: from == Zone::Exile,
             spell: txn.object_before(entry.source_id()?)?,
             announcement: None,
             targets: RulesTxn::targeted_permanents(entry).into_iter().collect(),
@@ -935,12 +944,12 @@ fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<()
 
 fn collect_copy_triggers(txn: &mut RulesTxn, copy: StackId) -> Result<(), String> {
     let entry = txn.top()?;
-    if entry.id != copy || !entry.kind.is_spell() || entry.paid.is_some() {
+    if entry.id != copy || !entry.kind.is_spell() || entry.payment.paid.is_some() {
         return Err("copy occurrence requires an unpaid spell copy".into());
     }
     let witness = TriggerEventWitness::SpellCopied {
         copy: Box::new(CopyOccurrence {
-            x: entry.x.clone(),
+            x: entry.declaration.x.clone(),
             stack_id: entry.id,
             copier: entry.controller,
             spell: txn.object_before(entry.source_id()?)?,
@@ -961,15 +970,13 @@ fn collect_activation_triggers(
     player: PlayerId,
 ) -> Result<(), String> {
     let entry = txn.entry(activation)?;
+    let source = (entry.source_facts.clone()).ok_or("missing activation source facts")?;
     let witness = TriggerEventWitness::AbilityActivated {
         activation: Box::new(ActivationOccurrence {
             stack_id: activation,
             player,
-            source: entry
-                .source_facts
-                .clone()
-                .ok_or("missing activation source facts")?,
-            from: entry.cast_from,
+            from: source.zone,
+            source,
         }),
     };
     txn.collect_trigger_witness(

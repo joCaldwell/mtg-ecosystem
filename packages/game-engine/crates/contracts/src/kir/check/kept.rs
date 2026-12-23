@@ -563,15 +563,18 @@ impl Walk<'_, '_> {
         // CR 608.2c, 611.2c: a direct member may be a continuous instruction
         // over a battlefield query; later members read the set it captured.
         let own_until = match node {
-            Node::Do(Verb::Continuous {
-                what:
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
+            Node::Do(Verb::Continuous(Lasting {
+                hold:
+                    Fixed {
+                        what:
+                            SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            },
+                        until,
                     },
-                until,
                 ..
-            }) if !in_control => Some(until),
+            })) if !in_control => Some(until),
             _ => None,
         };
         // CR 608.2c, 611.2c: a later member may be a continuous
@@ -581,7 +584,7 @@ impl Walk<'_, '_> {
         let reads_own_effect = !in_control
             && matches!(
                 node,
-                Node::Do(Verb::Continuous { what, until, .. })
+                Node::Do(Verb::Continuous(Lasting { hold: Fixed { what, until }, .. }))
                     if what.kept_id().is_some_and(|id| *what == SetExpr::kept(id)
                         && self.kept_step(id).is_some_and(|step| step.until.as_ref() == Some(until)))
             );

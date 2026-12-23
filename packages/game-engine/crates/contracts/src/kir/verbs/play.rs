@@ -36,8 +36,8 @@ pub enum PermissionMana {
     Cost(crate::ManaCost),
 }
 
-/// CR 118.9, 601.2f-h: what a cast from its owner's graveyard, or a free one
-/// from exile ([`PermissionCost::free`]), pays under a play permission. An
+/// CR 118.9, 601.2f-h: what a cast from its owner's graveyard, library top or
+/// exile, or a free one ([`PermissionCost::free`]), pays under a play permission. An
 /// `alternative` replaces the mana cost; without one, `terms` are paid in
 /// addition to it. CR 702.34a: `exile_on_leave` exiles the spell whenever it
 /// would leave the stack.
@@ -55,7 +55,7 @@ pub struct PermissionCost {
 impl PermissionCost {
     /// CR 118.9, 601.2f-h: own or stated mana (no X, hybrid or {C}), or
     /// added terms only; then at most one positive life payment and one
-    /// chosen sacrifice or discard, the terms a graveyard cast pays. Only
+    /// chosen sacrifice or discard, the terms such a cast pays. Only
     /// an alternative exiles the spell (CR 702.34a).
     pub(crate) fn valid(&self) -> bool {
         let mana = match &self.alternative {

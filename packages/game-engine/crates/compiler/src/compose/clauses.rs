@@ -54,7 +54,12 @@ fn followups<'a>(
                     node
                     && let Some(first) = program.instructions.first()
                 {
-                    found.entry(first.source_block()).or_default().push(node);
+                    let nodes = found.entry(first.source_block()).or_default();
+                    // Both programs of a spell with a program for a paid
+                    // cost can hold the one printed trigger.
+                    if !nodes.contains(&node) {
+                        nodes.push(node);
+                    }
                 }
             });
         }
@@ -126,7 +131,7 @@ fn grants<'a>(
         let static_ability = s as u32;
         let found = sites.entry((block, false)).or_default();
         match &ability.effect {
-            StaticEffect::Continuous { changes, .. } => {
+            StaticEffect::Continuous(kir::Lasting { changes, .. }) => {
                 found.extend(change_sites(changes, |change| ClauseAt::Static {
                     static_ability,
                     change,
@@ -159,7 +164,7 @@ fn grants<'a>(
             continue;
         }
         let found = sites.entry((block, false)).or_default();
-        if let kir::Verb::Continuous { changes, .. } = verb {
+        if let kir::Verb::Continuous(kir::Lasting { changes, .. }) = verb {
             found.extend(change_sites(changes, |change| ClauseAt::Step {
                 step,
                 change,

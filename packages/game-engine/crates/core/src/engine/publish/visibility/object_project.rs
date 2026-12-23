@@ -203,6 +203,8 @@ pub(super) fn project_or_reuse_stored_object(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities,
         statics,
         gained_abilities,
@@ -210,9 +212,11 @@ pub(super) fn project_or_reuse_stored_object(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
+        permission_used_this_turn,
         counters,
         characteristics,
         names,
@@ -236,6 +240,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *phased_out == object.phased_out.is_some()
         && *entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
         && *loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && *permission_used_this_turn == cast_uses::used_up(txn, object)
         && *marked_damage == object.marked_damage
         && *plus_one_counters == object.plus_one_counters
         && *loyalty_counters == object.loyalty_counters
@@ -274,10 +279,13 @@ pub(super) fn project_or_reuse_stored_object(
         && *face_down_abilities == core.face_down_abilities
         && *protection_qualities == core.protection_qualities
         && *keyword_changes == core.keyword_changes
+        && *printed_abilities_lost == core.printed_abilities_lost
+        && *basic_land_types_set == core.basic_land_types_set
         && *statics == core.statics
         && *restrictions == core.restrictions
         && *activation_ban == core.activation_ban
         && *token == core.token
+        && *mana_text == core.mana_text
         && *designations == core.designations
         && characteristics.as_ref() == Some(&core.characteristics)
         && (if identified {
@@ -417,10 +425,13 @@ fn project_exiled_face_down<H, E>(
         names: Some(vec![]),
         mana_ability_used: None,
         token: None,
+        mana_text: None,
         keywords: vec![],
         face_down_abilities: vec![],
         protection_qualities: vec![],
         keyword_changes: None,
+        printed_abilities_lost: false,
+        basic_land_types_set: false,
         granted_abilities: vec![],
         statics: vec![],
         gained_abilities: vec![],
@@ -434,6 +445,7 @@ fn project_exiled_face_down<H, E>(
         plus_one_counters: Quantity::zero(),
         loyalty_counters: Quantity::zero(),
         loyalty_used_this_turn: false,
+        permission_used_this_turn: false,
         counters: vec![],
         attack_ready: false,
         designations: Default::default(),
@@ -498,11 +510,14 @@ fn project_visible_object<H: Clone + Ord, E>(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted,
         statics,
         restrictions,
         activation_ban,
         token,
+        mana_text,
         copied_oracle_id,
         copy_exceptions,
         gained,
@@ -558,6 +573,8 @@ fn project_visible_object<H: Clone + Ord, E>(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities: offered
             .into_iter()
             .map(|(_, id, meta)| mtg_view::VisibleGrantedAbility {
@@ -574,6 +591,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
@@ -584,6 +602,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
         loyalty_used_this_turn: object.loyalty_used_turn == Some(txn.state.rules.turn.number),
+        permission_used_this_turn: cast_uses::used_up(txn, object),
         counters: object
             .counters
             .iter()

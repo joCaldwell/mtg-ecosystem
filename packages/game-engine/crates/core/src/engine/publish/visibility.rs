@@ -30,6 +30,8 @@ pub use knowledge::{Knowledge, ObjectHandles, OpenDecklist, SearchContext, next_
 use object_core::{ObjectCore, ObjectCores, cached_object_core, visible_exile_permission};
 use object_project::project_or_reuse_stored_object;
 pub(in crate::engine) use object_project::reserve_battlefield_arrivals;
-pub(in crate::engine) use stack::stack_ability_source;
+pub(in crate::engine) use stack::{
+    AbilitySource, borrowing_key, key_source, stack_ability_source, stack_card,
+};
 pub(super) use stack::{event_reads, stack_identity};
 use view::ViewReuse;

@@ -7,7 +7,7 @@ mod order_reads;
 pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
 mod state_triggers;
-mod witness;
+pub(super) mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{self, Atom, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
@@ -283,18 +283,41 @@ impl<'a> TriggerOccurrences<'a> {
 /// or not any observer was on the battlefield (CR 603.2). Original physical
 /// seats never compact on departure (CR 601.2i/800.4).
 /// CR 400.7: "This ability triggers only once each turn" was used this turn
-/// by this incarnation's intrinsic ability on this face.
+/// by this incarnation's ability: a printed one on this face, or a granted
+/// one, which its grant names whatever face its holder shows (CR 113.10a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerUse {
     pub source: ObjectId,
-    pub key: copiable_identity::ValuesKey,
-    pub ability: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<copiable_identity::ValuesKey>,
+    pub ability: EffectiveTriggerAbility,
+}
+impl TriggerUse {
+    /// The use of `ability` by `source`, or `None` for an ability that
+    /// cannot carry a limit.
+    pub(in crate::engine) fn of(
+        source: Option<ObjectId>,
+        key: Option<copiable_identity::ValuesKey>,
+        ability: EffectiveTriggerAbility,
+    ) -> Option<Self> {
+        let key = match ability {
+            EffectiveTriggerAbility::Intrinsic { .. } => Some(key?),
+            EffectiveTriggerAbility::Granted { .. } => None,
+            _ => return None,
+        };
+        let source = source?;
+        Some(Self {
+            source,
+            key,
+            ability,
+        })
+    }
 }
 /// CR 603.2h: `player` took the action "Do this only once each turn"
 /// indicates this turn, through this incarnation's intrinsic ability on this
-/// face (CR 400.7). The key is [`TriggerUse`]'s plus the source's
-/// controller, so a new controller has a fresh allowance.
+/// face (CR 400.7). The source's controller is part of it, so a new
+/// controller has a fresh allowance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionUse {
@@ -788,6 +811,12 @@ impl EventBinding {
             }
             _ => false,
         })
+    }
+
+    /// CR 608.2h: `object` as this role last knew it.
+    fn last_facts(&self, role: EventObjectRole, object: ObjectId) -> Option<&ObjectBefore> {
+        let row = (self.objects.get(&role)).filter(|row| row.facts.object == object)?;
+        Some(row.last_known.as_ref().unwrap_or(&row.facts))
     }
 
     pub(super) fn binds(&self, role: EventObjectRole) -> bool {
@@ -1355,6 +1384,10 @@ pub enum TriggerEventWitness {
     ResolutionPerformed {
         movement: Option<MoveOutcome>,
     },
+    /// CR 732.1a: it became `to`, and was the other one before.
+    DayNightChanged {
+        to: kir::DayNight,
+    },
     StepBegan {
         turn: TurnState,
         owner: PlayerId,
@@ -1598,6 +1631,7 @@ impl TriggerEventWitness {
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
+            | Self::DayNightChanged { .. }
             | Self::SpellCast { .. }
             | Self::SpellCopied { .. }
             | Self::AbilityActivated { .. }
@@ -1739,9 +1773,19 @@ impl TriggerEventWitness {
                     object,
                 },
                 Role::TurnedFaceUp,
+            )
+            | (
+                Self::BecameStatus {
+                    status: kir::ObjectStatus::Transformed,
+                    object,
+                },
+                Role::Transformed,
             ) => object,
             (Self::BecameStatus { status, object }, Role::Subject)
-                if *status != kir::ObjectStatus::FaceUp =>
+                if !matches!(
+                    status,
+                    kir::ObjectStatus::FaceUp | kir::ObjectStatus::Transformed
+                ) =>
             {
                 object
             }
@@ -2648,13 +2692,17 @@ fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObject
                 .instructions
                 .iter()
                 .filter_map(|instruction| match instruction.verb() {
-                    Some(kir::Verb::Continuous {
-                        what:
-                            kir::SetExpr::One {
-                                object: Ref::EventObject { role },
+                    Some(kir::Verb::Continuous(kir::Lasting {
+                        hold:
+                            kir::Fixed {
+                                what:
+                                    kir::SetExpr::One {
+                                        object: Ref::EventObject { role },
+                                    },
+                                ..
                             },
                         ..
-                    }) => Some(*role),
+                    })) => Some(*role),
                     _ => None,
                 })
         })
@@ -2782,7 +2830,7 @@ impl TriggerEventWitness {
             Self::SpellCast { cast } => cast
                 .announcement
                 .as_ref()
-                .and_then(|a| a.bound.as_ref())
+                .and_then(|a| a.declaration.bound.as_ref())
                 .map_or(0, stored_history::payload_charge),
             _ => 0,
         }
@@ -2791,6 +2839,7 @@ impl TriggerEventWitness {
 
 pub fn entry_history_charge(entry: &StackInstance) -> usize {
     let charge = entry
+        .declaration
         .bound
         .as_ref()
         .map_or(0, stored_history::payload_charge);

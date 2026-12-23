@@ -299,19 +299,13 @@ fn result_members(
     let verb = txn
         .kept_verb(task, id)?
         .ok_or("numeric step has no result set")?;
-    // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
-    // they last existed, and so does a move's whose filter names their
-    // controller or tokens, which a card in its new zone no longer tells. Any other
-    // reader counts the card in its new zone (CR 400.7).
-    let names_controller = filter.0.iter().any(|atom| {
-        matches!(
-            atom,
-            Atom::ControlledBy { .. } | Atom::Token | Atom::NotToken
-        )
-    });
+    // CR 109.2, 608.2h: a destroy or sacrifice result counts permanents as
+    // they last existed, and so does a move's that says which ("creatures
+    // exiled this way"). "Cards exiled this way" counts the cards in their new
+    // zone (CR 400.7), and so does every reader of a card from another zone.
     let to_hand = matches!(destination, Some(ZoneExpr::Hand { .. }));
     let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
-        || matches!(verb, Verb::Move { .. }) && names_controller && !to_hand;
+        || matches!(verb, Verb::Move { .. }) && !filter.0.is_empty() && !to_hand;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,

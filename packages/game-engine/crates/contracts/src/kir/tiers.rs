@@ -29,6 +29,7 @@ pub fn check_executes_program(
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
 }
+pub(in crate::kir) use executes::given_cost_admitted;
 pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
@@ -56,7 +57,7 @@ pub(crate) fn validate_body(
         Node::Delayed { .. } | Node::Reflexive { .. } => true,
         Node::Do(verb) => matches!(
             verb,
-            Verb::Continuous { .. }
+            Verb::Continuous(_)
                 | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
@@ -65,6 +66,7 @@ pub(crate) fn validate_body(
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
+                | Verb::ExchangeControl { .. }
                 | Verb::Move {
                     to: Destination::BattlefieldWithEffects { .. },
                     ..
@@ -349,6 +351,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PlayerAttachmentsV1
         | C::LinkedZoneReturnV1
         | C::PlayerDesignationV1
+        | C::DayNightV1
         | C::LibraryExileUntilV1
         | C::AnnouncedXDrawV1
         | C::AnnouncedXEffectsV1
@@ -439,6 +442,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
      -> Result<(), KirError> {
         let env = Env {
             cast_options: &d.cast_options,
+            given: granted.then(|| d.option_given_with(p)).flatten(),
             in_combat,
             linked_type,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
@@ -589,6 +593,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .iter()
                 .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
         )
+        .chain((d.cast_restriction.iter()).map(|r| r.condition.as_ref()))
         .flatten();
     if conditions.into_iter().any(reads_unsampled_history) {
         tiers = tiers.meet(Tiers {
@@ -602,21 +607,15 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     }
     // CR 113.10a, 605.3a: each granted mana ability is checked and the
     // activation executor may offer a selection on the recipient.
-    for s in &d.static_abilities {
-        if let StaticEffect::Continuous { changes, .. } = &s.effect {
-            for change in changes {
-                if let Change::GrantAbility {
-                    ability: GrantedAbility::Mana(a),
-                } = change
-                {
-                    mana_ability_tiers(a)?;
-                    tiers = Tiers::EXECUTES;
-                }
-                if matches!(change, Change::AbilitiesOf { .. }) {
-                    tiers = Tiers::EXECUTES;
-                }
-            }
-        }
+    for a in d.granted_mana() {
+        mana_ability_tiers(a)?;
+        tiers = Tiers::EXECUTES;
+    }
+    if d.static_abilities.iter().any(|s| {
+        matches!(&s.effect, StaticEffect::Continuous(Lasting { changes, .. })
+            if changes.iter().any(|c| matches!(c, Change::AbilitiesOf { .. })))
+    }) {
+        tiers = Tiers::EXECUTES;
     }
     Ok(tiers)
 }
@@ -642,7 +641,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.cast_options.is_empty()
-        && d.play_permission_cost().is_none()
+        && d.play_permission_costs().next().is_none()
         && d.face_down.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(

@@ -20,7 +20,7 @@ impl Definition {
     }
 
     fn add_characteristic_requirements(&self, set: &mut BTreeSet<Capability>) {
-        if self.characteristics.is_attachment() {
+        if self.attaches() {
             set.insert(Capability::AttachmentsV1);
         }
         if self.characteristics.has_supported_aura_subtypes()
@@ -91,14 +91,14 @@ impl Definition {
         {
             set.insert(Capability::ModalChoiceV1);
         }
-        for completion in self
+        for delayed in self
             .cast_options
             .iter()
-            .filter_map(|option| option.completion.as_ref())
+            .filter_map(|option| option.completion.as_ref()?.delayed.as_ref())
         {
-            set.extend(kir::node_capabilities(&completion.delayed));
+            set.extend(kir::node_capabilities(delayed));
             // The delayed node announces no targets of its own.
-            kir::copy_capabilities(&[], &completion.delayed, set);
+            kir::copy_capabilities(&[], delayed, set);
         }
         if let Some(node) = &self.rebound {
             set.extend(kir::node_capabilities(node));
@@ -113,19 +113,30 @@ impl Definition {
             .characteristics
             .hybrid_mana
             .iter()
+            .chain(self.cast_options.iter().flat_map(|option| &option.hybrid))
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
         let graveyard = self
             .opening(CastZone::Graveyard)
             .map_or(0, |(_, option)| option.terms.len());
+        let announced = self
+            .cast_options
+            .iter()
+            .filter(|option| option.announced() && !option.branch() && !option.terms.is_empty())
+            .count()
+            + usize::from(
+                (self.cast_options.iter())
+                    .any(|option| option.branch() && !option.terms.is_empty()),
+            );
         let may_order = |mode: &[CostTerm]| {
             let count = self.required_terms().count()
+                + announced
                 + mode
                     .iter()
                     .filter(|term| !matches!(term, CostTerm::Mana { .. }))
                     .count();
-            let route = self
-                .play_permission_cost()
-                .map_or(graveyard, |cost| cost.terms.len().max(graveyard));
+            let route = (self.play_permission_costs())
+                .map(|cost| cost.terms.len())
+                .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
         };
         let modal_terms = self.modal_spell.iter().flat_map(|modal| {
@@ -267,11 +278,14 @@ impl Definition {
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
-            if matches!(&ability.effect, StaticEffect::Continuous { changes, .. }
+            if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
                 if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. })))
             {
                 set.insert(Capability::QualityProtectionV1);
             }
+        }
+        for program in self.permission_gains() {
+            add_program_requirements(set, program);
         }
         for ability in self.granted_activated() {
             set.insert(Capability::ActivatedAbilityV1);

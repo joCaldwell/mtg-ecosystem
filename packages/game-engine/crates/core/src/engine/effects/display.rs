@@ -5,9 +5,10 @@ use super::*;
 use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
-    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, Node,
-    PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, ReplacementUses,
-    Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb, ZoneExpr,
+    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
+    NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent,
+    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb,
+    ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -17,7 +18,9 @@ use mtg_view::{
 };
 use std::collections::BTreeSet;
 
+mod becomes;
 mod combat;
+use becomes::changes_text;
 use combat::{combat_mark, combat_rules_text};
 
 fn player_name(viewer: PlayerId, player: PlayerId) -> String {
@@ -26,6 +29,23 @@ fn player_name(viewer: PlayerId, player: PlayerId) -> String {
     } else {
         format!("Seat {}", player.0 + 1)
     }
+}
+
+/// `player_name` where it doesn't start a sentence.
+fn player_inside(viewer: PlayerId, player: PlayerId) -> String {
+    if player == viewer {
+        "you".into()
+    } else {
+        player_name(viewer, player)
+    }
+}
+
+/// "Seat 1 and you have hexproof": what a rule gives these players.
+fn players_text(viewer: PlayerId, players: &[PlayerId], does: &str) -> String {
+    let names: Vec<String> = (players.iter())
+        .map(|&p| player_inside(viewer, p))
+        .collect();
+    capital(&format!("{} {does}", list(&names)))
 }
 
 fn player_list(viewer: PlayerId, players: &[PlayerId]) -> String {
@@ -66,10 +86,11 @@ fn signed(n: &Quantity) -> String {
 }
 
 fn article(noun: &str) -> String {
-    let vowel = noun
-        .chars()
-        .next()
-        .is_some_and(|c| matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u'));
+    // As it is said: "an 8/8", "an 11/11", "an 18/18", "a Unicorn".
+    let number = noun.split(|c: char| !c.is_ascii_digit()).next();
+    let vowel = matches!(number, Some("11" | "18"))
+        || noun.starts_with(['8', 'a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U'])
+            && !noun.starts_with("Uni");
     format!("{} {noun}", if vowel { "an" } else { "a" })
 }
 
@@ -419,15 +440,7 @@ pub(in crate::engine) fn noun_phrase(
         let last = subtypes.pop();
         parts.extend(subtypes);
         if let Some(n) = last {
-            let plural = match n.as_str() {
-                "Elf" => "Elves".into(),
-                "Dwarf" => "Dwarves".into(),
-                "Sheep" => "Sheep".into(),
-                "Fish" => "Fish".into(),
-                "Plains" => "Plains".into(),
-                _ => format!("{n}s"),
-            };
-            parts.push(plural);
+            parts.push(mtg_contracts::kir::subtype_plural(&n).unwrap_or(n));
         }
         let joined = parts.join(" ");
         return (!joined.is_empty()).then_some(joined);
@@ -729,9 +742,16 @@ fn player_action_text(
     controller: PlayerId,
 ) -> Option<String> {
     match action {
-        PlayerAction::Cast { spells } => {
+        PlayerAction::Cast { spells, after } => {
             let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
-            Some(format!("can\u{2019}t cast {noun}"))
+            Some(match after {
+                0 => format!("can\u{2019}t cast {noun}"),
+                1 => {
+                    let noun = noun.replacen("spells", "spell", 1);
+                    format!("can\u{2019}t cast more than one {noun} each turn")
+                }
+                n => format!("can\u{2019}t cast more than {n} {noun} each turn"),
+            })
         }
         PlayerAction::Activate { abilities, sources } => {
             let except = match abilities {
@@ -894,6 +914,10 @@ pub(in crate::engine) fn format_condition(
                 .collect();
             Some(parts?.join(" and "))
         }
+        Cond::DayNight { is } => Some(match is {
+            mtg_contracts::kir::DayNight::Day => "it\u{2019}s day".into(),
+            mtg_contracts::kir::DayNight::Night => "it\u{2019}s night".into(),
+        }),
         _ => None,
     }
 }
@@ -904,18 +928,16 @@ fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: Player
         let mine = controller_of(active, controller);
         let whose: Option<String> = if anyone {
             Some(
-                if event.this_turn {
-                    "this turn\u{2019}s"
-                } else if event.next_turn_only {
-                    "the next turn\u{2019}s"
-                } else {
-                    "the next"
+                match event.turn {
+                    Some(NamedTurn::This) => "this turn\u{2019}s",
+                    Some(NamedTurn::Next) => "the next turn\u{2019}s",
+                    Some(NamedTurn::That) => "the extra turn\u{2019}s",
+                    None => "the next",
                 }
                 .into(),
             )
         } else if let Some(who) = mine
-            && !event.this_turn
-            && !event.next_turn_only
+            && event.turn.is_none()
         {
             Some(format!("{} next", possessive(viewer, who)))
         } else {
@@ -983,8 +1005,10 @@ fn change_direction(change: &ResolvedChange) -> ChangeDir {
         }
         ResolvedChange::RemoveKeywords { .. }
         | ResolvedChange::ForbidKeywords { .. }
-        | ResolvedChange::RemoveAllAbilities { .. } => ChangeDir::Down,
-        ResolvedChange::Controller { .. } | ResolvedChange::Owners => ChangeDir::Control,
+        | ResolvedChange::RemoveAllAbilities => ChangeDir::Down,
+        ResolvedChange::Controller { .. }
+        | ResolvedChange::Owners
+        | ResolvedChange::Exchange { .. } => ChangeDir::Control,
         _ => ChangeDir::Other,
     }
 }
@@ -1007,6 +1031,23 @@ fn continuous_mark(changes: &[ResolvedChange]) -> EffectMark {
     }
 }
 
+/// What a choice between continuous effects offers as one option.
+pub(in crate::engine) fn option_text(
+    viewer: PlayerId,
+    changes: &[ResolvedChange],
+) -> Option<String> {
+    changes_text(viewer, changes, false, &[], |_, _| None)
+}
+
+/// The words for the colors a change sets or adds.
+fn color_words(op: ChangeOp, colors: &[Color]) -> Option<Vec<String>> {
+    match colors {
+        [] | [Color::C] => (op == ChangeOp::Set).then(|| vec![color_word(Color::C).into()]),
+        colors if colors.contains(&Color::C) => None,
+        colors => Some(colors.iter().map(|&c| color_word(c).into()).collect()),
+    }
+}
+
 fn change_text(
     change: &ResolvedChange,
     viewer: PlayerId,
@@ -1015,6 +1056,7 @@ fn change_text(
     target_names: &[Option<String>],
 ) -> Option<String> {
     let verb = |one: &'static str, many: &'static str| if plural { many } else { one };
+    let has = verb("has", "have");
     match change {
         ResolvedChange::PowerToughness { deltas } => {
             let pairs: Vec<String> = deltas
@@ -1034,9 +1076,9 @@ fn change_text(
             (!shown.is_empty()).then(|| shown.join(", "))
         }
         ResolvedChange::SetPowerToughness { power, toughness } => match (power, toughness) {
-            (Some(p), Some(t)) => Some(format!("base power and toughness {p}/{t}")),
-            (Some(p), None) => Some(format!("base power {p}")),
-            (None, Some(t)) => Some(format!("base toughness {t}")),
+            (Some(p), Some(t)) => Some(format!("{has} base power and toughness {p}/{t}")),
+            (Some(p), None) => Some(format!("{has} base power {p}")),
+            (None, Some(t)) => Some(format!("{has} base toughness {t}")),
             (None, None) => None,
         },
         ResolvedChange::SwitchPowerToughness => Some("power and toughness switched".into()),
@@ -1063,91 +1105,85 @@ fn change_text(
         ResolvedChange::GrantAbility { .. } => {
             Some(format!("{} an ability", verb("gains", "gain")))
         }
-        ResolvedChange::RemoveAllAbilities { except_own_grants } => {
-            let other = *except_own_grants
-                && all.iter().any(|c| {
-                    matches!(
-                        c,
-                        ResolvedChange::AddKeywords { .. }
-                            | ResolvedChange::QualityProtection { .. }
-                            | ResolvedChange::GrantAbility { .. }
-                    )
-                });
+        ResolvedChange::RemoveAllAbilities => {
+            let other = (all.iter().skip_while(|c| *c != change)).any(|c| {
+                matches!(
+                    c,
+                    ResolvedChange::AddKeywords { .. }
+                        | ResolvedChange::QualityProtection { .. }
+                        | ResolvedChange::GrantAbility { .. }
+                )
+            });
             Some(format!(
                 "{} all {}abilities",
                 verb("loses", "lose"),
                 if other { "other " } else { "" }
             ))
         }
-        ResolvedChange::Colors { op, colors } => match op {
-            ChangeOp::Add => {
-                if colors.is_empty() || colors.contains(&Color::C) {
-                    return None;
-                }
-                let words: Vec<String> = colors.iter().map(|&c| color_word(c).into()).collect();
-                Some(format!("{} also {}", verb("is", "are"), list(&words)))
-            }
-            ChangeOp::Set => {
-                if colors.is_empty() || colors.as_slice() == [Color::C] {
-                    Some(format!("{} colorless", verb("becomes", "become")))
-                } else if colors.contains(&Color::C) {
-                    None
-                } else {
-                    let words: Vec<String> = colors.iter().map(|&c| color_word(c).into()).collect();
-                    Some(format!("{} {}", verb("becomes", "become"), list(&words)))
-                }
-            }
-        },
-        ResolvedChange::AddTypes { kinds } => {
-            if kinds.is_empty() {
-                return None;
-            }
-            if plural {
-                let words: Vec<String> = kinds.iter().map(|&k| plural_kind(k).into()).collect();
-                Some(format!("are also {}", list(&words)))
-            } else {
-                let words: Vec<String> = kinds.iter().map(|&k| article(kind_word(k))).collect();
-                Some(format!("is also {}", list(&words)))
-            }
-        }
-        ResolvedChange::Subtypes {
-            op,
-            family,
-            subtypes,
-        } => {
-            if subtypes.is_empty() {
-                return (*op == ChangeOp::Set && *family == SubtypeFamily::Creature)
-                    .then(|| format!("{} all creature types", verb("loses", "lose")));
-            }
-            let fam = match family {
-                SubtypeFamily::Creature => "creature",
-                SubtypeFamily::Land => "land",
+        ResolvedChange::Colors { op, colors } => {
+            let does = match op {
+                ChangeOp::Add => verb("is also", "are also"),
+                ChangeOp::Set => verb("becomes", "become"),
             };
-            let joined = subtypes.join(" ");
-            if *op == ChangeOp::Add {
-                Some(format!(
-                    "{} also {}",
-                    verb("is", "each is"),
-                    article(&joined)
-                ))
-            } else {
-                Some(format!(
-                    "{fam} type{} {joined}",
-                    if subtypes.len() > 1 { "s are" } else { " is" }
-                ))
-            }
+            Some(format!("{does} {}", list(&color_words(*op, colors)?)))
         }
-        ResolvedChange::AllCreatureTypes => {
-            Some(format!("{} all creature types", verb("has", "have")))
-        }
+        ResolvedChange::Types { types } => type_text(types, plural),
         ResolvedChange::Controller { player } => Some(if *player == viewer {
             "under your control".into()
         } else {
             format!("controlled by {}", player_name(viewer, *player))
         }),
+        // CR 701.12b: the viewer's new card first, then by seat.
+        ResolvedChange::Exchange { controllers } => {
+            let mut given: Vec<(PlayerId, &String)> = (controllers.iter().zip(target_names))
+                .filter_map(|(&player, name)| Some((player, name.as_ref()?)))
+                .collect();
+            given.sort_by_key(|(player, _)| (*player != viewer, player.0));
+            let shown: Vec<String> = (given.iter())
+                .map(|(player, name)| format!("{} {name}", controls(viewer, *player)))
+                .collect();
+            (!shown.is_empty()).then(|| shown.join(", "))
+        }
         ResolvedChange::Owners => {
             Some(verb("under its owner's control", "under their owners' control").into())
         }
+    }
+}
+
+/// What a layer-4 change outside the phrase for what a card becomes does.
+fn type_text(change: &Change, plural: bool) -> Option<String> {
+    let verb = |singular: &'static str, many: &'static str| if plural { many } else { singular };
+    match change {
+        Change::AddSupertype { supertype } => Some(format!(
+            "{} {}",
+            verb("is", "are"),
+            supertype_word(*supertype)
+        )),
+        Change::RemoveSupertype { supertype } => Some(format!(
+            "{} {}",
+            verb("isn\u{2019}t", "aren\u{2019}t"),
+            supertype_word(*supertype)
+        )),
+        Change::RemoveCardTypes { kinds } => {
+            let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
+            (!words.is_empty()).then(|| format!("no longer {}", list(&words)))
+        }
+        Change::Subtypes {
+            op: ChangeOp::Set,
+            family: SubtypeFamily::Creature,
+            subtypes,
+        } => (subtypes.listed()?.is_empty())
+            .then(|| format!("{} all creature types", verb("loses", "lose"))),
+        Change::AllCreatureTypes => Some(format!("{} all creature types", verb("has", "have"))),
+        _ => None,
+    }
+}
+
+fn supertype_word(supertype: Supertype) -> &'static str {
+    match supertype {
+        Supertype::Basic => "basic",
+        Supertype::Legendary => "legendary",
+        Supertype::Snow => "snow",
     }
 }
 
@@ -1264,12 +1300,20 @@ pub(in crate::engine) fn oracle_display_name(txn: &RulesTxn, oracle_id: &str) ->
 }
 
 /// Display name of an effect's source (matches `names.source(origin).name` in `live-play.ts`).
-pub(in crate::engine) fn effect_source_name(
+pub(in crate::engine) fn effect_source_name<O>(
     txn: &RulesTxn,
     viewer: PlayerId,
     source_obj: Option<ObjectId>,
-    oracle_id: &str,
+    origin: Option<&VisibleEffectSource<O>>,
 ) -> String {
+    let token = origin.and_then(|origin| origin.source_name.clone());
+    // CR 113.7a: the source's own card before the one that lent its ability.
+    let oracle_id = match origin {
+        Some(origin) if token.is_none() => {
+            (origin.source_oracle_id.as_deref()).unwrap_or(&origin.oracle_id)
+        }
+        _ => "",
+    };
     if let Some(obj_id) = source_obj
         && let Ok(object) = txn.current(obj_id)
         && txn.visible_to(viewer, object)
@@ -1293,7 +1337,9 @@ pub(in crate::engine) fn effect_source_name(
             return name;
         }
     }
-    oracle_display_name(txn, oracle_id).unwrap_or_else(|| "Unidentified card".into())
+    token
+        .or_else(|| oracle_display_name(txn, oracle_id))
+        .unwrap_or_else(|| "Unidentified card".into())
 }
 
 fn object_hidden(txn: &RulesTxn, viewer: PlayerId, object_id: ObjectId) -> bool {
@@ -1365,6 +1411,8 @@ where
             current: Some(h),
         }),
         oracle_id: oracle_id.unwrap_or_default(),
+        source_oracle_id: None,
+        source_name: None,
         controller,
     };
     let _ = source_obj;
@@ -1385,6 +1433,7 @@ where
         additional_land_plays: None,
         removes_all_abilities: false,
         tap_unstable_ban: false,
+        while_tapped: false,
     }
 }
 
@@ -1405,7 +1454,7 @@ where
     O: Clone + PartialEq,
 {
     let controller = effect.origin.controller;
-    let source_name = effect_source_name(txn, viewer, source_obj, &origin.oracle_id);
+    let source_name = effect_source_name(txn, viewer, source_obj, Some(&origin));
     let recipient_obj: Option<ObjectId> = match &effect.kind {
         ResolvedEffectKind::Replacement {
             replacement, bound, ..
@@ -1452,13 +1501,19 @@ where
                 ),
                 pending,
             },
+            Until::DuringNextTurn => match effect.next_turn_of() {
+                Some(player) => VisibleDuration::DuringNextTurnOf { player, pending },
+                None => VisibleDuration::Indefinite {},
+            },
             Until::Indefinite => VisibleDuration::Indefinite {},
         }
     };
 
     let once_duration = matches!(
         duration,
-        VisibleDuration::EndOfTurn { .. } | VisibleDuration::EndOfCombat { .. }
+        VisibleDuration::EndOfTurn { .. }
+            | VisibleDuration::EndOfCombat { .. }
+            | VisibleDuration::DuringNextTurnOf { pending: false, .. }
     ) || matches!(
         duration,
         VisibleDuration::ThroughTurnOf { player, turn }
@@ -1620,7 +1675,7 @@ where
                     mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
                     let to = match damage_rules::bound_destination(to, bound) {
                         Some(DamageRecipient::Player { player }) => {
-                            Some(player_name(viewer, player))
+                            Some(player_inside(viewer, player))
                         }
                         Some(DamageRecipient::Permanent { object }) => one_target(object)?.1,
                         None => None,
@@ -1750,18 +1805,28 @@ where
             kind = VisibleEffectKind::Continuous;
             removes_all_abilities = changes
                 .iter()
-                .any(|c| matches!(c, ResolvedChange::RemoveAllAbilities { .. }));
+                .any(|c| matches!(c, ResolvedChange::RemoveAllAbilities));
             let ordered = set_views(targets)?;
+            // What a change gives each captured object, in the order shown.
+            fn reordered<T: Clone, O>(
+                each: &[T],
+                ordered: &[(usize, Option<ObjectId>, O)],
+            ) -> Result<Vec<T>, String> {
+                (ordered.iter())
+                    .map(|(i, _, _)| Ok(each.get(*i).cloned().ok_or("missing member change")?))
+                    .collect()
+            }
             let ordered_changes: Vec<ResolvedChange> = changes
                 .iter()
                 .map(|c| match c {
                     ResolvedChange::PowerToughness { deltas } => {
-                        let reordered = ordered
-                            .iter()
-                            .map(|(i, _, _)| deltas.get(*i).cloned().ok_or("missing member delta"))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        Ok(ResolvedChange::PowerToughness { deltas: reordered })
+                        Ok(ResolvedChange::PowerToughness {
+                            deltas: reordered(deltas, &ordered)?,
+                        })
                     }
+                    ResolvedChange::Exchange { controllers } => Ok(ResolvedChange::Exchange {
+                        controllers: reordered(controllers, &ordered)?,
+                    }),
                     other => Ok(other.clone()),
                 })
                 .collect::<Result<_, String>>()?;
@@ -1793,19 +1858,8 @@ where
                 let gains = if plural { "gain" } else { "gains" };
                 Some(format!("{gains} \u{201c}{line}\u{201d}"))
             };
-            let parts: Option<Vec<String>> = ordered_changes
-                .iter()
-                .enumerate()
-                .map(|(at, ch)| {
-                    quote(at, ch).or_else(|| {
-                        change_text(ch, viewer, &ordered_changes, plural, &target_names)
-                    })
-                })
-                .collect();
-            text = match parts {
-                Some(p) if !p.is_empty() => capital(&p.join(", ")),
-                _ => fallback("Effect", &source_name),
-            };
+            text = changes_text(viewer, &ordered_changes, plural, &target_names, quote)
+                .unwrap_or_else(|| fallback("Effect", &source_name));
             affects = if live_members.len() == 1 {
                 viewer_object_name(txn, viewer, live_members[0].0)
             } else if !live_members.is_empty() {
@@ -1856,8 +1910,7 @@ where
                 affects = Some("everyone".into());
                 table = true;
             } else {
-                let names: Vec<String> = ps.iter().map(|&p| player_name(viewer, p)).collect();
-                text = format!("{} {does}", list(&names));
+                text = players_text(viewer, ps, &does);
             }
         }
         ResolvedEffectKind::MaximumHandSize {
@@ -1890,8 +1943,7 @@ where
                 affects = Some("everyone".into());
                 table = true;
             } else {
-                let names: Vec<String> = ps.iter().map(|&p| player_name(viewer, p)).collect();
-                text = format!("{} {does}", list(&names));
+                text = players_text(viewer, ps, &does);
             }
         }
         ResolvedEffectKind::PlayerRestriction {
@@ -1972,8 +2024,8 @@ where
             };
             let zone = cast_zone(*from, *caster, viewer);
             // The printed line that gives the ability, as the effect's own.
-            let line = match *gives {
-                SpellGift::Trigger { step } => txn.granted_line(
+            let line = match gives {
+                &SpellGift::Trigger { step } => txn.granted_line(
                     ability_layers::GrantKey::Effect {
                         effect: EffectKey::Resolved { id: effect.id },
                         step,
@@ -1991,22 +2043,58 @@ where
                 } else {
                     format!("{}: {line}", player_name(viewer, *caster))
                 };
-            } else if !*next {
-                text = format!("Spells {casts}{zone} gain an ability from {source_name}");
             } else {
-                match noun_phrase(spells, NounBase::Spell, Some(viewer), controller) {
+                let noun = |base| match noun_phrase(spells, base, Some(viewer), controller) {
+                    None if !spells.is_empty() => None,
+                    noun => Some(noun.unwrap_or_else(|| "spells".into())),
+                };
+                let base = if *next {
+                    NounBase::Spell
+                } else {
+                    NounBase::Spells
+                };
+                match noun(base) {
                     None => text = fallback("Rule", &source_name),
                     Some(noun) => {
+                        let one =
+                            |single: &str, many: &str| if *next { single } else { many }.to_owned();
                         let gift = match gives {
                             SpellGift::CantBeCountered => "can't be countered".into(),
-                            SpellGift::TapPayment { keyword } => {
-                                format!("has {}", mtg_view::TapPayKind::from(*keyword).as_str())
-                            }
+                            SpellGift::TapPayment { keyword } => format!(
+                                "{} {}",
+                                one("has", "have"),
+                                mtg_view::TapPayKind::from(*keyword).as_str()
+                            ),
                             SpellGift::Trigger { .. } => {
-                                format!("gains an ability from {source_name}")
+                                format!("{} an ability from {source_name}", one("gains", "gain"))
+                            }
+                            SpellGift::AsThoughFlash => {
+                                format!("can be cast as though {} flash", one("it had", "they had"))
+                            }
+                            SpellGift::Cost { change, times } => {
+                                let mana = change.mana();
+                                let mana = match times {
+                                    Some(times) => mana.times(times).ok(),
+                                    None => Some(mana.clone()),
+                                };
+                                format!(
+                                    "{} {} {} to cast",
+                                    one("costs", "cost"),
+                                    mana.map(|mana| decision_context::mana_symbols(&mana))
+                                        .unwrap_or_default(),
+                                    match change {
+                                        SpellCostChange::Reduce { .. } => "less",
+                                        SpellCostChange::Increase { .. } => "more",
+                                    }
+                                )
                             }
                         };
-                        text = format!("The next {noun} {casts}{zone} {gift}");
+                        let noun = if *next {
+                            format!("The next {noun}")
+                        } else {
+                            capital(&noun)
+                        };
+                        text = format!("{noun} {casts}{zone} {gift}");
                     }
                 }
             }
@@ -2133,6 +2221,8 @@ where
         additional_land_plays,
         removes_all_abilities,
         tap_unstable_ban,
+        while_tapped: matches!(&effect.duration.until, Until::AsLongAs { cond }
+            if cond.requires_tapped_source()),
     })
 }
 
@@ -2205,7 +2295,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
                         txn,
                         viewer,
                         txn.current(other.origin.source).ok().map(|o| o.id),
-                        other_src.as_ref().map_or("", |s| s.oracle_id.as_str()),
+                        other_src.as_ref(),
                     );
                     if !causes.contains(&name) {
                         causes.push(name);
@@ -2286,9 +2376,9 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
 
 pub(in crate::engine) fn granted_ability_meta(
     ability: crate::query::GrantedRef<'_>,
-) -> (mtg_view::GrantedAbilityKind, bool, bool) {
+) -> Option<(mtg_view::GrantedAbilityKind, bool, bool)> {
     use crate::query::GrantedRef as G;
-    match ability {
+    Some(match ability {
         G::Mana(m) => (
             mtg_view::GrantedAbilityKind::Mana,
             crate::query::production::mana_reads_pt(m),
@@ -2300,5 +2390,7 @@ pub(in crate::engine) fn granted_ability_meta(
             false,
             crate::query::production::triggers_on_mana_tap(t, |_| Some(())).unwrap_or(true),
         ),
-    }
+        // While its condition holds it is shown as the keywords it gives.
+        G::Keywords(_) => return None,
+    })
 }

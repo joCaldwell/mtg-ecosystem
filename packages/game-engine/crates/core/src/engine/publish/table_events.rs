@@ -44,8 +44,11 @@ pub(in crate::engine) enum Exit {
 pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
     EffectStarted,
-    /// CR 500.1: a turn's owner, number and round.
-    TurnBegan(PlayerId, u64, u64),
+    /// CR 500.1: a turn's owner, number and round, and whether it is an extra
+    /// turn.
+    TurnBegan(PlayerId, u64, u64, bool),
+    Skipped(turns::SkippedPart),
+    Schedule(PlayerId, VisibleScheduleChange),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
@@ -67,6 +70,8 @@ pub(in crate::engine) enum Beat {
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
+    /// CR 502.3: what the active player chose not to untap.
+    KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
     Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
@@ -80,6 +85,8 @@ pub(in crate::engine) enum Beat {
     Control(ObjectId, PlayerId, PlayerId),
     /// CR 708.8, 701.27a.
     Face(ObjectId, mtg_view::VisibleFaceChange),
+    /// CR 732.1.
+    DayNight(mtg_contracts::kir::DayNight),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
@@ -377,14 +384,21 @@ impl TableEvents {
                     Unlocked { .. } | Goaded | Monstrous => {
                         push(Beat::Designated(controller, object, designation));
                     }
+                    // CR 702.170c. A warped card's exile is told already.
+                    Exiled {
+                        designation: mtg_contracts::ExileDesignation::Plotted,
+                    } => push(Beat::Designated(controller, object, designation)),
+                    Exiled { .. } => {}
                     // CR 701.54a: Tempt names the chosen creature.
                     RingBearer => {}
                     // CR 723.3c: PrepareCopyCreated names the prepared permanent.
                     Prepared => {}
                 }
             }
+            if let ProposedEvent::SetDayNight { to } = facts.proposed {
+                push(Beat::DayNight(to));
+            }
             if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
-                use mtg_contracts::kir::FaceChange;
                 push(Beat::Face(
                     object,
                     match change {
@@ -546,7 +560,11 @@ impl TableEvents {
                                     let id = binding.participant.object;
                                     let row =
                                         before.entry(binding.origin.stack).ok().and_then(|entry| {
-                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                            entry
+                                                .declaration
+                                                .convoked_by
+                                                .iter()
+                                                .find(|row| row.object == id)
                                         });
                                     (Some(id), row.map(|row| Box::new(row.handles.clone())))
                                 }
@@ -740,8 +758,28 @@ fn visible_cause(
         | BatchCause::SpecialAction { .. }
         | BatchCause::ControlReconciliation
         | BatchCause::RevealAsDrawn { .. }
+        | BatchCause::DayNight
         | BatchCause::Fixture => Cause::Other,
     }
+}
+
+/// CR 400.2: permanents by the handles this seat has now or had, in handle
+/// order; a face-down one stays unnamed and one without a handle drops.
+fn permanents(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    ids: &[ObjectId],
+) -> Option<Vec<ObjectHandle>> {
+    let mut objects: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| {
+            let new = after.object_handle_id(seat, id);
+            new.or_else(|_| before.object_handle_id(seat, id)).ok()
+        })
+        .collect();
+    objects.sort();
+    (!objects.is_empty()).then(|| objects.into_iter().map(ObjectHandle::from).collect())
 }
 
 impl Beat {
@@ -754,11 +792,32 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) | Self::EffectStarted => return None,
-            Self::TurnBegan(player, number, round) => Event::TurnBegan {
+            Self::TurnBegan(player, number, round, extra) => Event::TurnBegan {
                 player,
                 number,
                 round,
+                extra,
             },
+            Self::Skipped(turns::SkippedPart {
+                player,
+                what,
+                source,
+            }) => {
+                let named = source
+                    .and_then(|id| facts::source_names(before, after, seat, id, Zone::Battlefield));
+                let (source, oracle_id) = named.unzip();
+                Event::Skipped {
+                    player,
+                    what,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                }
+            }
+            Self::Schedule(player, ref change) => Event::ScheduleChanged {
+                player,
+                change: change.clone(),
+            },
+            Self::DayNight(to) => Event::DayNightChanged { to },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;
@@ -847,25 +906,14 @@ impl Beat {
                 cards: names[seat.0 as usize].clone(),
             },
             Self::Shuffled(player) => Event::Shuffled { player },
-            // CR 400.2: on the battlefield by the handle this seat has now or
-            // had; a face-down one stays unnamed and one without a handle drops.
-            Self::Tap(ref ids, tapped) => {
-                let mut objects: Vec<_> = ids
-                    .iter()
-                    .filter_map(|&id| {
-                        let new = after.object_handle_id(seat, id);
-                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
-                    })
-                    .collect();
-                if objects.is_empty() {
-                    return None;
-                }
-                objects.sort();
-                Event::TapChanged {
-                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
-                    tapped,
-                }
-            }
+            Self::Tap(ref ids, tapped) => Event::TapChanged {
+                objects: permanents(before, after, seat, ids)?,
+                tapped,
+            },
+            Self::KeptTapped(player, ref ids) => Event::KeptTapped {
+                player,
+                objects: permanents(before, after, seat, ids)?,
+            },
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,

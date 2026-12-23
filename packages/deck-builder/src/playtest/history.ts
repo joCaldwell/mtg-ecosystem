@@ -4,7 +4,6 @@
 // Restoring a step gives back the frame's exact JSON, key order included.
 // Browser-safe: no server-only import.
 import { z } from "zod";
-import type { Frame, PlaytestSession } from "./model.ts";
 
 type Json = unknown;
 type Obj = Record<string, Json>;
@@ -107,29 +106,29 @@ function restore(a: Json, step: HistoryStep): Json {
 }
 
 /** The step that makes `to` from `from`. */
-export function stepTo(from: Frame, to: Frame): HistoryStep {
+export function stepTo<F>(from: F, to: F): HistoryStep {
   // Frames always differ by their step; an empty change still makes a new frame object.
   return change(from, to) ?? { o: [] };
 }
 /** The frame a step makes from its neighbour, as a fresh copy. */
-export function restoreFrame(from: Frame, step: HistoryStep): Frame {
-  return structuredClone(restore(from, step)) as Frame;
+export function restoreFrame<F>(from: F, step: HistoryStep): F {
+  return structuredClone(restore(from, step)) as F;
 }
 /** The frames before and after the current one, oldest first and last.
  * They share unchanged parts with each other and the current frame, so they
  * are for reading only. */
-export function framesOf(s: Pick<PlaytestSession, "frame" | "past" | "future">): { past: Frame[]; future: Frame[] } {
+export function framesOf<F>(s: { frame: F; past: HistoryStep[]; future: HistoryStep[] }): { past: F[]; future: F[] } {
   const walk = (steps: HistoryStep[]) => {
-    const out: Frame[] = [];
+    const out: F[] = [];
     let at = s.frame;
-    for (let i = steps.length - 1; i >= 0; i--) out.push(at = restore(at, steps[i]!) as Frame);
+    for (let i = steps.length - 1; i >= 0; i--) out.push(at = restore(at, steps[i]!) as F);
     return out.reverse();
   };
   return { past: walk(s.past), future: walk(s.future) };
 }
 /** Steps for frames, the stored order of `past` and `future`: each from its
  * neighbour toward the current frame. */
-export function stepsOf(frame: Frame, frames: Frame[]): HistoryStep[] {
+export function stepsOf<F>(frame: F, frames: F[]): HistoryStep[] {
   return frames.map((f, i) => stepTo(frames[i + 1] ?? frame, f));
 }
 

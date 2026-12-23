@@ -288,6 +288,7 @@ fn reply_matches(command: &WorkerCommand, reply: &WorkerReply) -> bool {
             WorkerCommand::Clock { .. } => matches!(reply, WorkerReply::Clocked { .. }),
             WorkerCommand::Autopilot { .. } => matches!(reply, WorkerReply::Autopilot { .. }),
             WorkerCommand::Board => matches!(reply, WorkerReply::Board { .. }),
+            WorkerCommand::CombatDraft { .. } => matches!(reply, WorkerReply::CombatDraft { .. }),
             WorkerCommand::Shutdown => matches!(reply, WorkerReply::Stopped),
         }
 }

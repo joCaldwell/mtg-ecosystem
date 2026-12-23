@@ -18,6 +18,7 @@
 //! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
 //! | suspend for a number and a mana cost (CR 702.62a) | "Suspend N—[cost]" | "Suspend 2—{G}" |
+//! | impending and awaken for a number and a mana cost (CR 702.113a, 702.176a) | "[name] N—[cost]" | "Impending 4—{2}{W}{W}" |
 //! | reinforce for a number and a mana cost (CR 702.77a) | "Reinforce N—[cost]" | "Reinforce 3—{3}{G}" |
 //! | fixed keyword payment (CR 702.6a, 702.21a, 702.27a, 702.33a, 702.84a) | recorded terms | "Equip—Sacrifice a creature.", "Unearth—Pay eight {E}." |
 //! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |

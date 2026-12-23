@@ -47,7 +47,7 @@ impl Walk<'_, '_> {
             }
             return Ok(Some(event.pattern.clone()));
         }
-        if event.this_turn {
+        if event.turn == Some(NamedTurn::This) {
             let mut pattern = event.pattern.clone();
             let EventPattern::Cast {
                 caster,
@@ -58,10 +58,7 @@ impl Walk<'_, '_> {
             else {
                 return unaudited("delayed trigger duration");
             };
-            if event.next_turn_only
-                || !target.is_empty()
-                || (!self.scan && *caster != PlayerExpr::you(self.env.context))
-            {
+            if !target.is_empty() || (!self.scan && *caster != PlayerExpr::you(self.env.context)) {
                 return unaudited("delayed cast trigger");
             }
             // CR 603.7d–e: "you" is the creator's controller at
@@ -87,7 +84,8 @@ impl Walk<'_, '_> {
             BeginningStep::EndOfCombat => everyone,
             _ => false,
         };
-        if !admitted || event.next_turn_only && (!everyone || *step != BeginningStep::Upkeep) {
+        // A named turn has one such step, whoever's turn it is.
+        if !admitted || event.turn.is_some() && !everyone {
             return unaudited("delayed trigger step or player");
         }
         self.player(active)?;
@@ -137,7 +135,10 @@ impl Walk<'_, '_> {
         {
             return unaudited("delayed cast copy body");
         }
-        if !take.is_empty() && event.this_turn && event.watched_target().is_none() {
+        if !take.is_empty()
+            && event.turn == Some(NamedTurn::This)
+            && event.watched_target().is_none()
+        {
             return unaudited("delayed watch with a prior result");
         }
         let taken = self.taken_entries(take, None)?;
@@ -329,6 +330,7 @@ impl Walk<'_, '_> {
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             cast_options: self.env.cast_options,
+            given: None,
             linked_type: false,
             aura: false,
             granted: false,

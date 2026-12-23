@@ -337,6 +337,9 @@ impl Walk<'_, '_> {
                 Destination::Battlefield { controller, .. },
             ) if controller == player => Ok(()),
             _ if exile => Ok(()),
+            // CR 406.3: the card a player gives up from their hand is exiled
+            // face up, for a later instruction to name.
+            (SelectionZone::Hand, to) if *to == Destination::exile() => Ok(()),
             (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
             // CR 607.2a: an ability exiles a chosen card from its
             // controller's hand, linked to its source.

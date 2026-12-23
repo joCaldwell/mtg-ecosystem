@@ -47,6 +47,7 @@ impl Walk<'_, '_> {
         // source of a permanent action only.
         let permanents = action.takes_permanents();
         if cost.fixed_count() != Some(1)
+            || cost.random
             || !cost_characteristic_predicate(filter, permanents)
             || *another && !permanents
             || *action == ChosenCostAction::EXILE_FROM_BATTLEFIELD

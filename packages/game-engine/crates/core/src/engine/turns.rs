@@ -1,4 +1,9 @@
 use super::*;
+use mtg_contracts::kir::PhaseKind;
+use std::num::NonZeroU32;
+pub mod order;
+pub(in crate::engine) mod transition;
+pub use order::{ExtraTurn, ExtraTurnId, NewSkip, SkippedPart, TurnAdvance, TurnOrder, TurnState};
 
 impl RulesTxn {
     #[inline]
@@ -101,17 +106,28 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn add_phases(
-        &mut self,
-        during: Option<mtg_contracts::kir::AddedPhase>,
-        phases: &[mtg_contracts::kir::AddedPhase],
-    ) {
-        add_phases(self, during, phases)
+    pub(super) fn add_phases(&mut self, phases: &[PhaseKind]) {
+        add_phases(self, phases)
     }
 
     #[inline]
-    pub(crate) fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
-        next_turn_state(self)
+    pub(super) fn add_turns(&mut self, players: &[PlayerId], count: u32) -> Result<(), String> {
+        add_turns(self, players, count)
+    }
+
+    #[inline]
+    pub(super) fn add_skips(&mut self, players: &[PlayerId], skip: NewSkip) -> Result<(), String> {
+        add_skips(self, players, skip)
+    }
+
+    #[inline]
+    pub(super) fn end_turn(&mut self, frame: &Resolving, source_block: u32) -> Result<(), String> {
+        end_turn(self, frame, source_block)
+    }
+
+    #[inline]
+    pub(super) fn in_phase(&self, kind: PhaseKind, ordinal: Option<NonZeroU32>) -> bool {
+        in_phase(self, kind, ordinal)
     }
 
     #[inline]
@@ -134,28 +150,115 @@ impl RulesTxn {
     }
 }
 
-/// CR 500.8: the phases come directly after the current phase, before any
-/// added to it earlier. With `during`, only in a phase of that kind.
-fn add_phases(
-    txn: &mut RulesTxn,
-    during: Option<mtg_contracts::kir::AddedPhase>,
-    phases: &[mtg_contracts::kir::AddedPhase],
-) {
-    use mtg_contracts::kir::AddedPhase;
-    let phase = |added: AddedPhase| match added {
-        // CR 505.1a: an added main phase is a postcombat main phase.
-        AddedPhase::Main => Phase::PostcombatMain,
-        AddedPhase::Combat => Phase::Combat,
-    };
-    let current = txn.state.rules.turn.step.phase();
-    let in_kind = during.is_none_or(|kind| match kind {
-        AddedPhase::Main => matches!(current, Phase::PrecombatMain | Phase::PostcombatMain),
-        AddedPhase::Combat => current == Phase::Combat,
-    });
-    if in_kind {
-        let to_come = &mut txn.rules_mut().turn.schedule.to_come;
-        to_come.splice(0..0, phases.iter().copied().map(phase));
+/// Tell every seat what a resolving effect gave `player`.
+fn tell(txn: &mut RulesTxn, player: PlayerId, change: VisibleScheduleChange) {
+    if let Some(events) = &mut txn.table_events {
+        events.push(publish::table_events::Beat::Schedule(player, change));
     }
+}
+
+/// CR 500.8: the phases come directly after the current phase, before any
+/// added to it earlier.
+fn add_phases(txn: &mut RulesTxn, phases: &[PhaseKind]) {
+    let added = phases.iter().map(|kind| TurnPhase {
+        phase: match kind {
+            // CR 505.1a: an added main phase is a postcombat main phase.
+            PhaseKind::Main => Phase::PostcombatMain,
+            PhaseKind::Combat => Phase::Combat,
+            PhaseKind::Beginning => Phase::Beginning,
+        },
+        added: true,
+    });
+    let to_come = &mut txn.rules_mut().turn.schedule.to_come;
+    to_come.splice(0..0, added);
+    let phases = phases.to_vec();
+    let owner = txn.state.rules.turn_owner;
+    tell(txn, owner, VisibleScheduleChange::ExtraPhases { phases });
+}
+
+/// CR 500.7: each player in APNAP order gets the turns one at a time, and the
+/// one created last is taken first.
+fn add_turns(txn: &mut RulesTxn, players: &[PlayerId], count: u32) -> Result<(), String> {
+    for player in txn.apnap_players() {
+        if players.contains(&player) {
+            for _ in 0..count {
+                txn.rules_mut().turn_order.add(player)?;
+            }
+            tell(txn, player, VisibleScheduleChange::ExtraTurns { count });
+        }
+    }
+    Ok(())
+}
+
+/// CR 614.10: each player skips this from now on.
+fn add_skips(txn: &mut RulesTxn, players: &[PlayerId], skip: NewSkip) -> Result<(), String> {
+    for player in players {
+        txn.rules_mut().turn_order.skip(*player, skip)?;
+        let (what, times, during) = skip;
+        let change = VisibleScheduleChange::Skip {
+            what,
+            times,
+            during,
+        };
+        tell(txn, *player, change);
+    }
+    Ok(())
+}
+
+/// CR 725.1a-b, 725.1d: what triggered before this is gone, everything on the
+/// stack is exiled, the resolving object included, and of this turn only the
+/// ending phase is left. The rest of the instructions still finish.
+fn end_turn(txn: &mut RulesTxn, frame: &Resolving, source_block: u32) -> Result<(), String> {
+    use publish::table_events::{Beat, Exit};
+    let cause = txn.instruction_cause(frame, source_block)?;
+    txn.drop_pending_triggers(|_| true);
+    let mut spells = vec![];
+    for entry in &txn.state.rules.stack {
+        if entry.kind.is_spell() {
+            spells.push(ProposedEvent::Move {
+                object: entry.source_id()?,
+                destination: Zone::Exile,
+            });
+        } else if let Some(events) = &mut txn.table_events {
+            let exit = if entry.id == frame.stack_id {
+                Exit::Resolved
+            } else {
+                Exit::Removed
+            };
+            events.push(Beat::Depart(entry.id, exit, None, None));
+        }
+    }
+    if !spells.is_empty() {
+        txn.commit_batch(
+            cause,
+            EventGroup::Simultaneous {
+                occurrences: spells,
+            },
+        )?;
+    }
+    while !txn.state.rules.stack.is_empty() {
+        txn.unstack(0)?;
+    }
+    let turn = &mut txn.rules_mut().turn;
+    turn.ending = true;
+    (turn.schedule.to_come).retain(|entry| entry.phase == Phase::Ending);
+    Ok(())
+}
+
+/// Whether the current phase is of this kind, and the `ordinal`th such phase
+/// that began this turn.
+fn in_phase(txn: &RulesTxn, kind: PhaseKind, ordinal: Option<NonZeroU32>) -> bool {
+    let of_kind = |phase: Phase| match kind {
+        PhaseKind::Beginning => phase == Phase::Beginning,
+        PhaseKind::Main => matches!(phase, Phase::PrecombatMain | Phase::PostcombatMain),
+        PhaseKind::Combat => phase == Phase::Combat,
+    };
+    let turn = turn(txn);
+    of_kind(turn.step.phase())
+        && ordinal.is_none_or(|ordinal| {
+            let begun = turn.schedule.begun.iter();
+            begun.filter(|entry| of_kind(entry.phase)).count() == ordinal.get() as usize
+        })
 }
 
 fn turn(txn: &RulesTxn) -> &TurnState {
@@ -281,6 +384,7 @@ fn play_land(
 ) -> Result<(), String> {
     txn.validate_land_face(player, card, face)?;
     let object = txn.object_id(card).ok_or("missing land source")?;
+    let permission = casting::land_permission(txn, player, txn.current(object)?, face)?;
     txn.begin_battlefield_entry(
         object,
         BatchCause::LandPlay {
@@ -288,6 +392,7 @@ fn play_land(
             decision_id,
             source: object,
             face,
+            permission,
         },
         Frame::Priority,
         false,
@@ -297,7 +402,7 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     if !txn.state.rules.stack.is_empty() || txn.state.rules.pending.is_some() {
         return Err("unsupported phase transition boundary".into());
     }
-    let (next, owner) = txn.next_turn_state()?;
+    let advance = Box::new(order::advance(txn)?);
     let mut children = txn
         .live_players()
         .into_iter()
@@ -306,7 +411,7 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     children.push(EventGroup::Occurrence {
-        proposed: ProposedEvent::TurnTransition { next, owner },
+        proposed: ProposedEvent::TurnTransition { advance },
     });
     txn.commit_batch(
         BatchCause::TurnProgression,
@@ -316,77 +421,6 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     txn.rules_mut().cleanup_repeat = false;
     txn.rules_mut().frame = Frame::EnterStep;
     Ok(())
-}
-/// Move `next` from its step to the one that follows it.
-fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
-    let rules = &txn.state.rules;
-    let current = next.step;
-    // CR 508.8: no declared attacker and no creature put onto the
-    // battlefield attacking skips blockers and damage.
-    next.step = if current == TurnStep::DeclareAttackers
-        && !rules.combat_declared
-        && !rules.combat_entrants
-    {
-        TurnStep::EndCombat
-    } else if current == TurnStep::DeclareBlockers && !txn.first_strikers()?.is_empty() {
-        TurnStep::FirstStrikeDamage
-    } else if current == TurnStep::Cleanup && rules.cleanup_repeat {
-        TurnStep::Cleanup
-    } else if current.next_step().phase() == current.phase() {
-        current.next_step()
-    } else {
-        // CR 500.8: an added phase follows the phase it was added after,
-        // most recent first. The turn then resumes after its last printed
-        // phase, which only a printed phase's end moves.
-        let schedule = &mut next.schedule;
-        let added = !schedule.to_come.is_empty();
-        let phase = if added {
-            schedule.to_come.remove(0)
-        } else {
-            schedule
-                .begun
-                .iter()
-                .rev()
-                .find(|entry| !entry.added)
-                .ok_or("turn without a printed phase")?
-                .phase
-                .printed_successor()
-        };
-        schedule.begun.push(TurnPhase { phase, added });
-        phase.first_step()
-    };
-    Ok(())
-}
-/// The one place that advances `TurnState::number` and `TurnState::round`. The
-/// round goes up when the turn passes the first player's place, whether or not
-/// that player is still in the game. An extra turn (CR 500.7) will keep its
-/// round, and the pass goes on from the turn it was added after.
-fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
-    let rules = &txn.state.rules;
-    let mut next = (*rules.turn).clone();
-    proceed(txn, &mut next)?;
-    // CR 614.10, 500.11: a skipped draw step is proceeded past as though it
-    // didn't exist, so nothing of it begins.
-    if next.step == TurnStep::Draw
-        && let Some(player) = rules.active
-        && txn.static_step_skip(player, mtg_contracts::BeginningStep::Draw)?
-    {
-        proceed(txn, &mut next)?;
-    }
-    let mut owner = rules.turn_owner;
-    if next.step == TurnStep::Untap {
-        let number = next
-            .number
-            .checked_add(1)
-            .ok_or("turn number resource limit")?;
-        let previous = owner;
-        owner = txn.next_live(owner).ok_or("no next turn owner")?;
-        let first = txn.prepared.first_player();
-        let place = |player: PlayerId| (player.0 + 4 - first.0) % 4;
-        let round = next.round + u64::from(place(owner) <= place(previous));
-        next = TurnState::new(number, round, TurnStep::Untap);
-    }
-    Ok((next, owner))
 }
 fn cleanup_discard_count(txn: &RulesTxn, player: PlayerId) -> Result<usize, String> {
     let hand_size = txn
@@ -436,6 +470,9 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     }
     match txn.state.rules.turn.step {
         TurnStep::Untap => {
+            // CR 502.2-502.3, 702.145c: before anything untaps.
+            day_night::check_previous_turn(txn)?;
+            day_night::follow(txn)?;
             return txn.begin_untap_step();
         }
         TurnStep::Draw => {

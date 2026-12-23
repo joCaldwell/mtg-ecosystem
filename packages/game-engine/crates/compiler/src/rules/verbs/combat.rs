@@ -75,7 +75,7 @@ pub(super) fn lower(
 ) -> Result<Instruction, Failure> {
     let rules = crate::rules::banned(action).ok_or_else(|| step("cant", &variant(action)))?;
     let affects = affected(cx, what)?;
-    lasting(cx, affects, rules, duration)
+    lasting(cx, affects, rules, duration, None)
 }
 
 /// CR 611.2a,c: whom a restriction affects. A named permanent is affected
@@ -125,6 +125,7 @@ pub(super) fn player_rule(
     rule: &ast::PlayerCombatRule,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
+    let turn = next_turn_of(cx, duration)?;
     let who = pilot_player(cx, who)?;
     let rules = vec![declared_by_players(cx, rule)?];
     let (filter, of) = if who == PlayerExpr::opponents_of(cx.you()) {
@@ -141,7 +142,7 @@ pub(super) fn player_rule(
         of,
         except: None,
     };
-    lasting(cx, affects, rules, duration)
+    lasting(cx, affects, rules, duration, turn)
 }
 
 fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure> {
@@ -165,16 +166,43 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
     })
 }
 
+/// CR 601.2c, 611.2a: the player in "during [target player]'s next turn",
+/// printed first, so announced before the rule that says "that player".
+fn next_turn_of(
+    cx: &mut StepCx<'_>,
+    duration: &ast::Duration,
+) -> Result<Option<PlayerExpr>, Failure> {
+    match duration {
+        ast::Duration::DuringNextTurnOf(turn) => pilot_player(cx, &turn.who).map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// CR 611.2a: the one duration mapping reads the printed words, and
-/// `CombatScope::admits_until` admits each scope's durations.
+/// `Until::admits` admits each scope's durations. An effect during the next
+/// turn of `turn` is only about that one player's creatures.
 fn lasting(
     cx: &mut StepCx<'_>,
     affects: CombatScope<kir::SetExpr>,
     rules: Vec<CombatRule>,
     duration: &ast::Duration,
+    turn: Option<PlayerExpr>,
 ) -> Result<Instruction, Failure> {
-    let until = super::continuous::until(cx, Some(duration), None)
-        .filter(|until| affects.admits_until(until))
+    let named = match &affects {
+        CombatScope::Target { target } => Some(target),
+        CombatScope::Matching { .. } => None,
+    };
+    let until = match (&turn, &affects) {
+        (Some(turn), CombatScope::Matching { of: Some(of), .. })
+            if of == turn && matches!(of, PlayerExpr::Is { .. }) && *of != cx.you() =>
+        {
+            Some(kir::Until::DuringNextTurn)
+        }
+        (Some(_), _) => None,
+        (None, _) => super::continuous::until(cx, Some(duration), named),
+    };
+    let until = until
+        .filter(|until| until.admits(&kir::Lasts::Combat(affects.hold())))
         .ok_or_else(|| operand("duration", variant(duration)))?;
     Ok(cx.act(Verb::SetCombatRules {
         affects,
@@ -231,6 +259,7 @@ pub(super) fn lower_rule(
     if crate::rules::combat_condition(rule) != (None, None) {
         return Err(step("combat-rule", "condition"));
     }
+    let turn = next_turn_of(cx, duration)?;
     // CR 601.2c: targets are announced in printed order, the creature that
     // acts before the one it acts on.
     let first = match what {
@@ -242,7 +271,7 @@ pub(super) fn lower_rule(
         Some(affects) => affects,
         None => affected(cx, on)?,
     };
-    lasting(cx, affects, rules, duration)
+    lasting(cx, affects, rules, duration, turn)
 }
 
 /// CR 508.1c, 608.2c, 611.2b: "each of those creatures can't attack you [or
@@ -272,7 +301,7 @@ pub(super) fn cant_attack_you(
         says: CombatSays::Cant,
     };
     let affects = CombatScope::Target { target };
-    if !affects.admits_until(&until) {
+    if !until.admits(&kir::Lasts::Combat(affects.hold())) {
         return Err(reject("duration"));
     }
     Ok(cx.act(Verb::SetCombatRules {

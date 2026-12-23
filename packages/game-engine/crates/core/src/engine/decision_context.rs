@@ -8,8 +8,8 @@ use mtg_contracts::{
 mod wording;
 #[cfg(feature = "testkit")]
 pub use wording::PickRoute;
-pub(in crate::engine) use wording::answer_words;
 pub use wording::refusal_reason;
+pub(in crate::engine) use wording::{answer_words, cost_name, option_offer, plain_mana};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -350,6 +350,19 @@ fn granted_line(
         false => format!("Granted by {}: {line}", definition.name),
     })
 }
+/// The permanent and the line that give a spell being cast one of its options.
+fn given_option_source(txn: &RulesTxn, viewer: PlayerId, option: u32) -> Option<DecisionSource> {
+    let offered = txn.optional_cost_declarations(txn.top().ok()?).ok()?;
+    let given = offered.get(option as usize)?.0.given()?;
+    let object = given.source()?;
+    Some(DecisionSource {
+        kind: DecisionSourceKind::Effect,
+        oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
+        object: txn.handle_for(viewer, object).ok(),
+        ability: None,
+        text: txn.granted_line(given.grant, Some(given.key), false)?,
+    })
+}
 /// CR 607.2a: the printed line of a borrowed ability, or the intrinsic
 /// ability of a basic land type (CR 305.6).
 fn borrowed_line(
@@ -595,7 +608,10 @@ fn stack_description(
         true => None,
         false => Some(txn.face_definition(entry.program_key().ok()?).ok()?),
     };
-    txn.described_face_source(viewer, source, face, kind, ability)
+    Some(DecisionSource {
+        oracle_id: (txn.kept_ability_oracle_id(source, entry.source_facts.as_ref())).ok()?,
+        ..txn.described_face_source(viewer, source, face, kind, ability)?
+    })
 }
 /// CR 113.7: a triggered or granted ability on the stack is described by
 /// the object that has it, with the line it shows; a granted one shows its
@@ -608,7 +624,7 @@ fn recipient_description(
 ) -> Option<DecisionSource> {
     Some(DecisionSource {
         kind,
-        oracle_id: txn.visible_ability_oracle_id(entry.source?).ok()?.into(),
+        oracle_id: (txn.kept_ability_oracle_id(entry.source?, entry.source_facts.as_ref())).ok()?,
         object: txn.handle_for(viewer, entry.source?).ok(),
         ability: None,
         text: stack_ability_line(txn, entry)?.into_owned(),
@@ -707,19 +723,27 @@ fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'stat
     }
 }
 
-/// CR 701.50b, 707.2: keep the last known face for a departed candidate.
-fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
-    let card = facts.object.card;
-    let token = txn.state.rules.tokens.get(&card).filter(|t| {
+/// The token a departed appearance was, unless it is a copy of a card.
+fn departed_token<'t>(
+    txn: &'t RulesTxn,
+    facts: &ObjectBefore,
+) -> Option<&'t tokens::TokenIdentity> {
+    txn.state.rules.tokens.get(&facts.object.card).filter(|t| {
         !matches!(
             t.form(),
             tokens::IdentityForm::CardCopy | tokens::IdentityForm::PrepareCopy
         )
-    });
+    })
+}
+
+/// CR 701.50b, 707.2: the last known name of a departed object and the
+/// printed card that gives it; none for one that left with no name to give.
+fn departed_name(txn: &RulesTxn, facts: &ObjectBefore) -> Option<(String, Option<String>)> {
+    let card = facts.object.card;
     // CR 708.9, 712.12a: only a permanent leaving face down reveals its
     // actual front here. A face-down token has no printing (CR 708.2).
     let key = if facts.face_down.is_some() {
-        (facts.zone == Zone::Battlefield && token.is_none())
+        (facts.zone == Zone::Battlefield && departed_token(txn, facts).is_none())
             .then(|| copiable_identity::ValuesKey::printed(card, CardFace::Front))
     } else if facts.exiled_face_down.is_some() {
         None
@@ -731,21 +755,44 @@ fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
     let merged = (facts.face_down.is_none() && !facts.merged.is_empty())
         .then(|| txn.fact_definition(facts).ok())
         .flatten();
+    let name = &(key.and_then(|key| txn.face_definition(key).ok()))
+        .or(merged)?
+        .name;
+    let oracle_id = match merged {
+        Some(d) => (!d.oracle_id.starts_with("token:")).then(|| d.oracle_id.clone()),
+        None => key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+    };
+    Some((rooms::label(txn, top, name), oracle_id))
+}
+
+/// What every seat may read of an object that has left (CR 608.2h, 708.9);
+/// none for a card last in a hidden zone.
+pub(super) fn departed_object(txn: &RulesTxn, facts: &ObjectBefore) -> Option<DepartedObject> {
+    if matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. }) {
+        return None;
+    }
+    let (name, oracle_id) = departed_name(txn, facts)?;
+    let values = &facts.characteristics;
+    let creature = facts.zone == Zone::Battlefield && values.has_type(CardKind::Creature);
+    let size = |value: &Option<Quantity>| value.clone().filter(|_| creature);
+    Some(DepartedObject {
+        name,
+        oracle_id,
+        power: size(&values.power),
+        toughness: size(&values.toughness),
+    })
+}
+
+/// The label of a departed candidate.
+fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
+    let (text, departed_oracle_id) =
+        departed_name(txn, facts).unwrap_or_else(|| ("Face-down permanent".into(), None));
     CandidateLabel {
-        departed_creator_oracle_id: token
+        departed_creator_oracle_id: departed_token(txn, facts)
             .filter(|_| facts.zone == Zone::Battlefield && facts.face_down.is_none())
             .and_then(|t| txn.token_creator_oracle_id(t).ok().flatten()),
-        text: key
-            .and_then(|key| txn.face_definition(key).ok())
-            .or(merged)
-            .map_or_else(
-                || "Face-down permanent".into(),
-                |d| rooms::label(txn, top, &d.name),
-            ),
-        departed_oracle_id: match merged {
-            Some(d) => (!d.oracle_id.starts_with("token:")).then(|| d.oracle_id.clone()),
-            None => key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
-        },
+        text,
+        departed_oracle_id,
         ..Default::default()
     }
 }
@@ -912,7 +959,7 @@ fn trigger_candidate_source(
                 EffectiveTriggerAbility::Granted { .. } | EffectiveTriggerAbility::Gained { .. }
             );
             let oracle_id = if granted || d.oracle_id.starts_with("token:") {
-                txn.visible_ability_oracle_id(source).ok()?.into()
+                (txn.kept_ability_oracle_id(source, trigger.source_facts.as_ref())).ok()?
             } else {
                 d.oracle_id.clone()
             };
@@ -979,61 +1026,34 @@ fn stack_candidate_label(
     }
 }
 
-fn cost_label((key, option): optional_costs::KeyedOption<'_>) -> Option<VisibleChosenCost> {
-    Some(VisibleChosenCost {
-        id: option.wire_name(key),
-        text: wording::cost_name(option)?,
-        mana: option.mana.clone(),
-    })
-}
-
-/// CR 601.2b, 707.10: retain announcement order and repetitions, including on copies.
-pub(super) fn announced_costs(
+/// CR 601.2b, 707.10: what the spell announced, in order, on a copy too.
+pub(super) fn declared_options(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<Vec<VisibleChosenCost>>, String> {
-    let Some(selected) = &entry.selected_additional_costs else {
+) -> Result<Option<Vec<DeclaredOption>>, String> {
+    let Some(selected) = &entry.declaration.options else {
         return Ok(None);
     };
     if txn.is_face_down(entry.source_id()?) {
         return Ok(None);
     }
-    if selected.is_empty() {
-        return Ok(Some(vec![]));
-    }
-    let declarations = txn.optional_cost_declarations(entry)?;
+    let definition = txn.stack_definition(entry)?;
     selected
         .iter()
-        .map(|selected| {
-            declarations
-                .iter()
-                .copied()
-                .find(|(key, _)| key == selected)
-                .and_then(cost_label)
-                .ok_or_else(|| "missing announced cost label".to_string())
+        .map(|row| {
+            let option = row.option.resolve(definition);
+            let option = option.ok_or("missing announced option")?;
+            Ok(DeclaredOption {
+                label: cost_name(option).ok_or("missing announced option label")?,
+                times: row.times,
+                mana: plain_mana(option),
+                instead: option.alternative(),
+                becomes: option.program().is_some(),
+                player: row.option.opponent(),
+            })
         })
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Result<_, _>>()
         .map(Some)
-}
-
-fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<CandidateLabel> {
-    let Frame::AdditionalCosts { cast } = &txn.state.rules.frame else {
-        return None;
-    };
-    let entry = txn.entry(cast.stack_id).ok()?;
-    let object = entry.source?;
-    identified_candidate_object(txn, viewer, object)?;
-    let cost = txn
-        .optional_cost_declarations(entry)
-        .ok()?
-        .into_iter()
-        .find(|(key, option)| option.wire_name(*key) == id)?;
-    let label = cost_label(cost)?;
-    Some(CandidateLabel {
-        text: label.text,
-        mana: label.mana,
-        ..Default::default()
-    })
 }
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
@@ -1051,28 +1071,25 @@ fn zone_cast_offer(
     viewer: PlayerId,
     action: &Action<Viewer>,
 ) -> Option<ZoneCastOffer> {
-    use casting::GrantChoice;
-    let (card, face, grant) = match action {
-        Action::Cast { card } => (card, CardFace::Front, GrantChoice::Printed),
-        Action::CastBackFace { card } => (card, CardFace::Back, GrantChoice::Printed),
-        Action::CastFused { card } => (card, CardFace::Fused, GrantChoice::Printed),
-        Action::CastGranted { card, face, source } => (
-            card,
-            CardFace::from(*face),
-            match source {
-                Some(handle) => GrantChoice::Limited(txn.resolve_handle(viewer, handle).ok()?),
-                None => GrantChoice::Unlimited,
-            },
-        ),
-        _ => return None,
-    };
-    let id = txn.resolve_handle(viewer, card).ok()?;
+    let action = proposals::CastAction::of(action, |handle| txn.resolve_handle(viewer, handle));
+    let action = action.ok()?.filter(|cast| !cast.face_down)?;
+    let (cast, prices) = proposals::propose(txn, viewer, action, proposals::Prices::First).ok()?;
+    let (id, face) = (cast.original_object, cast.face);
     let object = identified_candidate_object(txn, viewer, id)?;
+    let card = &txn.handle_for(viewer, id).ok()?;
     let printed_route = matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. });
-    let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
+    let offer = casting::cast_offer_route(txn, &cast).ok()?;
+    let quote = || {
+        // An alternative that alone has targets shows its price in its own
+        // question.
+        (prices.first() == Some(&None)).then_some(())?;
+        let way = proposals::ways_of(txn, (cast.clone(), vec![None]));
+        txn.quote(way.ok()?.first()?, &cast::Declaration::default())
+            .ok()
+    };
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
-    let mana = offer.quote.ok().filter(|cost| {
+    let mana = quote().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
             .is_ok_and(|d| {
                 !d.cost_announces_x()
@@ -1094,12 +1111,33 @@ fn zone_cast_offer(
         });
     }
     Some(ZoneCastOffer {
-        keyword: wording::cast_route(offer.route)
+        keyword: wording::cast_route(&offer)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         mana,
-        terms: wording::offered_terms(offer.route, &offer.terms),
-        permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
+        terms: wording::offered_terms(&offer),
+        permission_oracle_id: casting::permission_oracle_id(
+            txn,
+            cast.play_permission.as_ref(),
+            None,
+        ),
     })
+}
+
+/// CR 305.1: the card whose permission this land play uses up or takes
+/// something from.
+fn land_permission_oracle_id(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    action: &Action<Viewer>,
+) -> Option<String> {
+    let (object, face) = match action {
+        Action::PlayLand { object } => (object, CardFace::Front),
+        Action::PlayLandBackFace { object } => (object, CardFace::Back),
+        _ => return None,
+    };
+    let object = txn.current(txn.resolve_handle(viewer, object).ok()?).ok()?;
+    let place = casting::land_permission(txn, viewer, object, face).ok()??;
+    txn.key_oracle_id(place.key).ok()?
 }
 
 /// CR 108.3, 608.2g: name another player's card only for a chooser
@@ -1306,6 +1344,7 @@ fn candidate_label(
                     Some(HandExiled::Foretold { .. }) => {
                         keyword_text(txn, viewer, "Foretell", card, false)
                     }
+                    Some(HandExiled::Plotted {}) => keyword_text(txn, viewer, "Plot", card, false),
                     Some(HandExiled::WithCounters { .. }) => {
                         keyword_text(txn, viewer, "Suspend", card, false)
                     }
@@ -1502,6 +1541,7 @@ fn candidate_label(
             .into()
         }
         Candidate::CreatureType { kind } => kind.clone(),
+        Candidate::BasicLandType { kind } => kind.subtype().into(),
         Candidate::CounterKind { counter } => {
             if let Some(Candidate::CounterKind { counter }) = rules_candidate {
                 use mtg_contracts::kir::CounterKind;
@@ -1522,6 +1562,7 @@ fn candidate_label(
         }
         Candidate::CardType { kind } => kind.clone(),
         Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .inspect(|_| source = wording::anchor_source(txn, viewer, *index))
             .or_else(|| wording::arranged_card(txn, viewer, *index))
             .or_else(|| {
                 let cards = txn.instruction_option_objects(*index)?;
@@ -1603,11 +1644,18 @@ fn candidate_label(
                 }
             }
         },
-        Candidate::AdditionalCost { id, .. } => {
-            return additional_cost_label(txn, viewer, id).unwrap_or_else(|| CandidateLabel {
-                text: "Cast cost".into(),
+        Candidate::CastOption {
+            option,
+            label,
+            mana,
+            ..
+        } => {
+            return CandidateLabel {
+                text: label.clone(),
+                mana: mana.clone(),
+                source: given_option_source(txn, viewer, *option),
                 ..Default::default()
-            });
+            };
         }
         Candidate::Modes { chosen_modes } => return wording::mode(txn, chosen_modes),
         Candidate::CostOutcome { cost, life } => {
@@ -1636,16 +1684,40 @@ fn candidate_label(
         terms = offer.terms;
         permission_oracle_id = offer.permission_oracle_id;
     }
+    if let Candidate::Action { action } = candidate {
+        permission_oracle_id =
+            permission_oracle_id.or_else(|| land_permission_oracle_id(txn, viewer, action));
+    }
     CandidateLabel {
         text,
         objects,
         source,
         hit,
         mana,
+        less: picked_less(txn, viewer, candidate),
         terms,
         permission_oracle_id,
         ..CandidateLabel::default()
     }
+}
+
+/// CR 601.2f: what picking this object now takes off the spell's price, when
+/// that differs from one object to another.
+fn picked_less(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    candidate: &Candidate<Viewer>,
+) -> Option<Quantity> {
+    use mtg_contracts::PaidReduction::{ManaValue, Power};
+    let (Frame::AdditionalCosts { .. }, Candidate::Object { object }) =
+        (&txn.state.rules.frame, candidate)
+    else {
+        return None;
+    };
+    let slot = optional_costs::open_pick(txn, txn.top().ok()?).ok()??;
+    let object = txn.resolve_handle(viewer, object).ok()?;
+    matches!(slot.option.less?, ManaValue | Power)
+        .then(|| optional_costs::object_reduction(txn, slot.option, object).ok())?
 }
 /// The context of a decision `entry` asks for, named at first by its token
 /// source (CR 111.4) as its stack row names it; `wording::describe` keeps
@@ -1727,7 +1799,7 @@ fn provenance(
                 });
         }
         (Frame::UntapStep { choice }, _) if choice.player == viewer => {
-            let source = untap_step::limit_source(txn)
+            let source = untap_step::question_source(txn, choice)
                 .filter(|&source| identified_candidate_object(txn, viewer, source).is_some())?;
             return txn
                 .described_source(viewer, source, DecisionSourceKind::Effect, None)
@@ -1887,18 +1959,21 @@ fn effect_decision_context(
     let definition = txn.face_definition(key).ok()?;
     let labels = definition.source_labels.as_ref()?;
     let text = block_line(labels, grant, source_block)?.to_owned();
+    let origin = (txn.effect_origin_view::<ObjectHandle>(viewer, effect)).ok()?;
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,
-            oracle_id: txn
-                .effect_origin_view::<ObjectHandle>(viewer, effect)
-                .ok()?
-                .oracle_id,
+            // CR 113.7a: the source, not the card that lent it the ability.
+            oracle_id: match origin.source_name {
+                Some(_) => String::new(),
+                None => origin.source_oracle_id.unwrap_or(origin.oracle_id),
+            },
             object: txn.handle_for(viewer, object).ok(),
             ability: None,
             text: text.clone(),
         }),
         instruction: Some(DecisionInstruction { source_block, text }),
+        name: origin.source_name.unwrap_or_default(),
         ..Default::default()
     })
 }

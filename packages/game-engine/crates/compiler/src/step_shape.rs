@@ -5,7 +5,9 @@ use super::*;
 /// ability parameter.
 pub(crate) fn reads_x(step: &ast::Effect) -> bool {
     use ast::AbilityNode::*;
-    let mut reads = false;
+    // "Costs {X} less" prints its X as a mana symbol.
+    let mut reads = matches!(step, ast::Effect::CostModification(e)
+        if e.change.symbols.iter().any(|symbol| symbol == "X"));
     step.visit_operands(|_, node| {
         reads |= matches!(
             node,
@@ -70,6 +72,7 @@ pub(crate) fn is_evaluated(step: &ast::Effect) -> bool {
             | ast::Effect::MoveZone(_)
             | ast::Effect::SetPt(_)
             | ast::Effect::CreateToken(_)
+            | ast::Effect::Incubate(_)
     )
 }
 

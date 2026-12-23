@@ -2,7 +2,7 @@
 //! tell: a game set up from a board has no such record.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
-    Definition, FaceLayout, FunctioningZone, TriggeredAbility,
+    Definition, FunctioningZone, TriggeredAbility,
     kir::{
         Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, SetExpr,
         StaticRule, TapCost, Until, Verb,
@@ -51,7 +51,7 @@ impl Definition {
         let mut facts = BTreeSet::new();
         self.collect_remembered(&mut facts);
         if let Some(back) = &self.back_face
-            && (self.layout == FaceLayout::Transforming || self.room.is_some())
+            && (self.transforms() || self.room.is_some())
         {
             back.collect_remembered(&mut facts);
         }

@@ -3,6 +3,7 @@ use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{CombatRule, CombatScope, DamageAssignment, Declaration};
 
 mod declare;
+mod forecast;
 mod rules;
 pub(crate) use declare::Ruled;
 pub use rules::BoundPlayer;
@@ -81,16 +82,6 @@ pub enum CreatureLossReason {
     LethalDamage,
     Deathtouch,
     ZeroToughness,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PlayerLossReason {
-    Poison,
-    CommanderDamage,
-    Life,
-    FailedDraw,
-    /// CR 104.3e: an effect states that the player loses the game.
-    Effect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -522,14 +513,29 @@ fn assigns(txn: &RulesTxn, source: ObjectId, wanted: DamageAssignment) -> Result
         .flat_map(|live| &live.rules)
         .any(|rule| matches!(rule, CombatRule::Assign { damage } if *damage == wanted)))
 }
-/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice.
+/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice,
+/// and only while the answer can change what it is dealt to.
 fn offers_unblocked(txn: &RulesTxn, attack: &Attacker) -> Result<bool, String> {
     let source = attack.attacker;
     Ok(attack.blocked
         && unblocked_choice(txn, source).is_none()
         && txn.assigns_in_damage_step(source)?
         && assigns(txn, source, DamageAssignment::AsThoughUnblocked)?
+        && !assigns_only_to_defender(txn, attack)
         && txn.combat_damage_amount(source)? > Quantity::zero())
+}
+/// CR 510.1c, 702.19d-e: whether a blocked attacker's damage all goes where it
+/// would unblocked: with no blocker left, or blocked by what it attacks alone.
+fn assigns_only_to_defender(txn: &RulesTxn, attack: &Attacker) -> bool {
+    let defender = txn.combat_defender(attack);
+    match (
+        attack.blockers.as_slice(),
+        txn.trample_defender(attack.attacker),
+    ) {
+        ([], assigned) => assigned == defender,
+        (&[object], None) => defender == Some(DamageRecipient::Permanent { object }),
+        _ => false,
+    }
 }
 /// A damage choice may instead be a distribution, including one for a blocker.
 fn is_unblocked_offer(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
@@ -582,7 +588,12 @@ fn joint_damage_groups(
         || !variable.iter().any(|(a, _)| {
             txn.trample_defender(a.attacker).is_some()
                 && variable.iter().any(|(b, _)| {
-                    a.attacker != b.attacker && a.blockers.iter().any(|o| b.blockers.contains(o))
+                    let onto = txn.trample_defender(b.attacker);
+                    a.attacker != b.attacker
+                        && a.blockers.iter().any(|&object| {
+                            b.blockers.contains(&object)
+                                || onto == Some(DamageRecipient::Permanent { object })
+                        })
                 })
         })
     {
@@ -621,6 +632,13 @@ fn joint_damage_groups(
                 DamageRecipient::Permanent { object } => Candidate::Object { object },
             };
             recipients.push(candidate_index(candidates, candidate));
+            if let DamageRecipient::Permanent { object } = defender {
+                let (damage, lethal) = blocker_buckets.entry(object).or_default();
+                damage.push(bucket);
+                if deathtouch {
+                    lethal.push(bucket);
+                }
+            }
             trample_buckets.push((bucket, attack));
             bucket += 1;
         }
@@ -952,14 +970,38 @@ fn combat_defender(txn: &RulesTxn, attack: &Attacker) -> Option<DamageRecipient>
             })
     }
 }
+/// CR 510.1c, 702.19b: damage on an attacked planeswalker that also blocks is
+/// a blocker's, so trample adds no recipient there.
 fn trample_defender(txn: &RulesTxn, source: ObjectId) -> Option<DamageRecipient> {
     txn.state
         .rules
         .combat
         .iter()
         .find(|a| a.attacker == source)
+        .filter(|a| !a.planeswalker.is_some_and(|pw| a.blockers.contains(&pw)))
         .filter(|_| txn.has_keyword(source, KeywordAbility::Trample) == Ok(true))
         .and_then(|a| txn.combat_defender(a))
+}
+/// CR 510.1b, 702.19d: all its damage goes to what it attacks: it is unblocked,
+/// assigns as though it were, or tramples with no blocker left.
+fn damages_defender_only(txn: &RulesTxn, attack: &Attacker) -> bool {
+    !attack.blocked
+        || unblocked_choice(txn, attack.attacker) == Some(true)
+        || (attack.blockers.is_empty() && txn.trample_defender(attack.attacker).is_some())
+}
+/// CR 702.19b: its one blocker takes all its damage, whatever else is assigned.
+fn only_blocker_takes_all(
+    txn: &RulesTxn,
+    attack: &Attacker,
+    amount: &Quantity,
+) -> Result<bool, String> {
+    let &[blocker] = attack.blockers.as_slice() else {
+        return Ok(false);
+    };
+    Ok(*amount <= txn.lethal_requirement(attack.attacker, blocker)?
+        && txn
+            .joint_damage_groups(attack.attacker, &mut vec![])?
+            .is_none())
 }
 fn lethal_requirement(
     txn: &RulesTxn,
@@ -986,19 +1028,29 @@ fn blocker_damage_remaining(
     remaining.subtract(&txn.current(blocker)?.marked_damage);
     // CR 702.19b: account for other assignments in this damage step.
     // Joint offers leave variable assignments for their combined gates.
-    for a in txn
-        .state
-        .rules
-        .combat
-        .iter()
-        .filter(|a| a.attacker != source && a.blockers.contains(&blocker))
-    {
-        if unblocked_choice(txn, a.attacker) == Some(true)
-            || !txn.assigns_in_damage_step(a.attacker)?
-        {
+    // An attacker may also attack the blocker, a planeswalker.
+    let recipient = DamageRecipient::Permanent { object: blocker };
+    let combat = &txn.state.rules.combat;
+    for a in combat.iter().filter(|a| a.attacker != source) {
+        let blocked = a.blockers.contains(&blocker);
+        let attacks = txn.combat_defender(a) == Some(recipient);
+        if !(blocked || attacks) || !txn.assigns_in_damage_step(a.attacker)? {
             continue;
         }
-        let amount = if include_choices
+        let amount = if damages_defender_only(txn, a) {
+            if attacks {
+                txn.combat_damage_amount(a.attacker)?
+            } else {
+                Quantity::zero()
+            }
+        } else if !blocked {
+            let choices = &txn.state.rules.defender_damage_choices;
+            choices
+                .get(&a.attacker)
+                .filter(|(to, _)| include_choices && *to == recipient)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_default()
+        } else if include_choices
             && let Some(choice) = txn.state.rules.damage_choices.get(&a.attacker)
         {
             choice
@@ -1066,10 +1118,7 @@ fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
         let amount = txn.combat_damage_amount(a.attacker)?;
         let controller = txn.current(a.attacker)?.controller;
         if txn.assigns_in_damage_step(a.attacker)? && amount > Quantity::zero() {
-            if !a.blocked
-                || unblocked_choice(txn, a.attacker) == Some(true)
-                || (a.blockers.is_empty() && txn.trample_defender(a.attacker).is_some())
-            {
+            if damages_defender_only(txn, &a) {
                 if let Some(recipient) = txn.combat_defender(&a) {
                     damage.push(DamageOccurrence {
                         source: a.attacker,
@@ -1078,7 +1127,9 @@ fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
                         amount,
                     });
                 }
-            } else if txn.needs_damage_split(a.attacker, a.blockers.len()) {
+            } else if txn.needs_damage_split(a.attacker, a.blockers.len())
+                && !only_blocker_takes_all(txn, &a, &amount)?
+            {
                 let choice = txn.state.rules.damage_choices.get(&a.attacker).filter(|v| {
                     txn.validate_split(
                         a.attacker,
@@ -1269,7 +1320,15 @@ fn stabilization_wave_with_legends(
         // CR 603.8: with the state-based actions settled, the game checks its
         // state triggers before any trigger is put on the stack.
         txn.collect_state_triggers()?;
-        if !txn.state.rules.pending_triggers.is_empty()
+        // CR 725.1c, 725.1f: while an effect ends the turn, triggers wait for
+        // the cleanup step and nobody gets priority.
+        let ending = txn.state.rules.turn.ending;
+        let resume = match resume {
+            Frame::Priority if ending => Frame::Transition,
+            resume => resume,
+        };
+        if !ending
+            && !txn.state.rules.pending_triggers.is_empty()
             && txn.begin_trigger_placement(resume.clone(), cleanup, changed)?
         {
             return Ok(());
@@ -1378,7 +1437,18 @@ fn state_based_sweep(
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
-        if current.is_saga()
+        // CR 704.5i: zero loyalty is a graveyard move, independent of
+        // destruction, and the one way this permanent leaves in the wave.
+        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
+            planeswalker_moves.push(ProposedEvent::Move {
+                object: o.id,
+                destination: Zone::Graveyard {
+                    owner: txn
+                        .card_owner(o.id.card)
+                        .ok_or("missing planeswalker owner")?,
+                },
+            });
+        } else if current.is_saga()
             && let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))?
         {
             occurrences.push(sacrifice);
@@ -1412,28 +1482,11 @@ fn state_based_sweep(
                 });
             }
         }
-        // CR 704.5i: zero loyalty is a graveyard move, independent of destruction.
-        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
-            planeswalker_moves.push(ProposedEvent::Move {
-                object: o.id,
-                destination: Zone::Graveyard {
-                    owner: txn
-                        .card_owner(o.id.card)
-                        .ok_or("missing planeswalker owner")?,
-                },
-            });
-        }
         if o.attached_to.is_some() || is_enchantment || is_artifact {
             attachment_candidates.push((o, current));
         }
     }
     occurrences.extend(planeswalker_moves);
-    for (o, current) in &attachment_candidates {
-        txn.attachment_sba_for(o, current, &mut occurrences)?;
-    }
-    // CR 613.7m: before anything reads a continuous result, reject one
-    // controller's simultaneous timestamps whose order would decide it.
-    txn.reject_simultaneous_timestamp_order()?;
     // CR 704.5j: put the unchosen legends into their owners' graveyards.
     // This is neither destruction nor sacrifice (CR 701.8/701.21).
     for group in legends.iter().filter(|_| kept.is_some()) {
@@ -1441,40 +1494,33 @@ fn state_based_sweep(
             .and_then(|kept| kept.iter().find(|id| group.contains(id)))
             .ok_or("missing legend keep choice")?;
         for object in group.iter().filter(|id| *id != keep) {
-            if !occurrences.iter().any(|e| {
-                matches!(e,
-                    ProposedEvent::StateBasedGraveyard { object: id, .. }
-                    | ProposedEvent::Move { object: id, .. }
-                    | ProposedEvent::Sacrifice { object: id, .. } if id == object)
-            }) {
-                occurrences.push(ProposedEvent::Move {
-                    object: *object,
-                    destination: Zone::Graveyard {
-                        owner: txn.card_owner(object.card).ok_or("missing legend owner")?,
-                    },
-                });
-            }
+            occurrences.push(ProposedEvent::Move {
+                object: *object,
+                destination: Zone::Graveyard {
+                    owner: txn.card_owner(object.card).ok_or("missing legend owner")?,
+                },
+            });
         }
     }
-    // CR 704.3, 704.5q: annihilation is part of the same wave; a
-    // permanent leaving in it loses its counters anyway (CR 122.2).
-    if !annihilation_candidates.is_empty() {
-        let leaving: BTreeSet<_> = occurrences
-            .iter()
-            .filter_map(|e| match e {
-                ProposedEvent::StateBasedGraveyard { object, .. }
-                | ProposedEvent::Move { object, .. }
-                | ProposedEvent::Sacrifice { object, .. } => Some(*object),
-                _ => None,
-            })
-            .collect();
-        occurrences.extend(
-            annihilation_candidates
-                .into_iter()
-                .filter(|o| !leaving.contains(&o.id))
-                .filter_map(RulesTxn::annihilation),
-        );
+    for (o, current) in &attachment_candidates {
+        txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
+    occurrences.extend(
+        annihilation_candidates
+            .into_iter()
+            .filter_map(RulesTxn::annihilation),
+    );
+    // CR 704.3: one event per permanent and check; the repeated check finds
+    // what still applies. Leaving comes first, so it wins.
+    let mut settled = BTreeSet::new();
+    occurrences.retain(|event| match event {
+        ProposedEvent::StateBasedGraveyard { object, .. }
+        | ProposedEvent::Move { object, .. }
+        | ProposedEvent::Sacrifice { object, .. }
+        | ProposedEvent::Attach { object, .. }
+        | ProposedEvent::RemoveCounters { object, .. } => settled.insert(*object),
+        _ => true,
+    });
     // CR 111.7/704.5d-e: the previous movement already collected dies
     // triggers using lookback. Ceasing is its own next SBA wave.
     if !txn.state.rules.tokens.is_empty() {
@@ -1503,21 +1549,9 @@ fn state_based_sweep(
             }
             continue;
         }
-        let x = &txn.state.rules.players[p.0 as usize];
-        let reason = if !x.life.is_positive() {
-            PlayerLossReason::Life
-        } else if x.counter_count(mtg_contracts::kir::PlayerCounterKind::Poison)
-            >= Quantity::from(10)
-        {
-            PlayerLossReason::Poison
-        } else if x.failed_draw {
-            PlayerLossReason::FailedDraw
-        } else if txn.state.rules.commanders.has_lethal_commander_damage(p) {
-            PlayerLossReason::CommanderDamage
-        } else {
-            continue;
-        };
-        occurrences.push(ProposedEvent::Lose { player: p, reason });
+        if let Some(reason) = loss_reason(txn, p) {
+            occurrences.push(ProposedEvent::Lose { player: p, reason });
+        }
     }
     Ok(StateBasedFindings {
         legends,
@@ -1525,6 +1559,21 @@ fn state_based_sweep(
         checked_deathtouch,
         spent_draws,
     })
+}
+/// CR 704.5a-c, 903.10a: why `player` loses unless a rule says it can't.
+fn loss_reason(txn: &RulesTxn, player: PlayerId) -> Option<PlayerLossReason> {
+    let x = &txn.state.rules.players[player.0 as usize];
+    let poison = x.counter_count(mtg_contracts::kir::PlayerCounterKind::Poison);
+    if !x.life.is_positive() {
+        Some(PlayerLossReason::Life)
+    } else if poison >= Quantity::from(10) {
+        Some(PlayerLossReason::Poison)
+    } else if x.failed_draw {
+        Some(PlayerLossReason::FailedDraw)
+    } else {
+        let lethal = (txn.state.rules.commanders).has_lethal_commander_damage(player);
+        lethal.then_some(PlayerLossReason::CommanderDamage)
+    }
 }
 fn creature_sba_reason(
     txn: &RulesTxn,

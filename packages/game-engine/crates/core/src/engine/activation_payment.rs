@@ -5,6 +5,7 @@ use activation_life::{ActivationLife, LifeQuote};
 use history_query::{HistoryId, HistoryLedger};
 use mtg_contracts::kir::CounterKind;
 use payments::{AnnouncementCompleted, AnnouncementPayment};
+use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
 impl RulesTxn {
@@ -237,15 +238,17 @@ fn check_cost_term<A: LifeQuote>(
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PaymentBinding {
-    pub(super) selected: Vec<ObjectId>,
+    /// One group for each term that pays with chosen objects.
+    pub(super) selected: Vec<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) counter: Option<CounterKind>,
 }
 
 impl PaymentBinding {
+    /// Its one group of chosen objects.
     pub(super) fn objects(selected: Vec<ObjectId>) -> Self {
         Self {
-            selected,
+            selected: vec![selected],
             counter: None,
         }
     }
@@ -258,6 +261,16 @@ impl PaymentBinding {
 pub struct PaymentOrder {
     binding: PaymentBinding,
     order: Option<Vec<u8>>,
+    /// The draw under way for a random cost, once the order is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draw: Option<SeatSampleProgress>,
+}
+
+impl PaymentOrder {
+    /// The open stream its draw reads.
+    pub(super) fn random_stream(&self) -> Option<u64> {
+        self.draw.as_ref().map(|draw| draw.stream)
+    }
 }
 
 const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
@@ -415,6 +428,11 @@ impl BoundCostTerm {
         }
     }
 
+    /// CR 601.2h: a cost with a random element is paid after all others.
+    fn random(&self) -> bool {
+        (self.term.chosen_object()).is_some_and(|cost| cost.random)
+    }
+
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
         let source = self.source;
@@ -570,6 +588,7 @@ impl BoundPayment {
                 amount: additional_life,
             });
         }
+        let mut selected = binding.selected.into_iter();
         Self {
             player,
             cause,
@@ -583,7 +602,7 @@ impl BoundPayment {
                     selected: if term.chosen_object().is_some()
                         || term.chosen_counter_subject().is_some()
                     {
-                        std::mem::take(&mut binding.selected)
+                        selected.next().unwrap_or_default()
                     } else {
                         vec![]
                     },
@@ -631,6 +650,8 @@ impl BoundPayment {
             .occurrences)
     }
 
+    /// The orders that differ, each with the random costs last. Those are
+    /// left out of the comparison: what they take is not known yet.
     pub(super) fn orders(&self, txn: &RulesTxn) -> Vec<Vec<u8>> {
         fn permutations(prefix: &mut Vec<u8>, remaining: u8, out: &mut Vec<Vec<u8>>) {
             if remaining == 0 {
@@ -645,24 +666,26 @@ impl BoundPayment {
                 }
             }
         }
-        // A cast admits at most one spell term and one graveyard term.
-        // Activations admit at most six nonmana terms (three with energy). A Phyrexian
-        // payment combines its symbols into at most one additional term.
+        let (random, ordered): (Vec<_>, Vec<_>) =
+            (0..self.terms.len() as u8).partition(|index| self.terms[*index as usize].random());
         debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];
-        permutations(
-            &mut vec![],
-            (1 << self.terms.len()) - 1,
-            &mut permutations_in_order,
-        );
+        let free = ordered.iter().fold(0, |free, index| free | 1 << index);
+        permutations(&mut vec![], free, &mut permutations_in_order);
+        let with_random = |mut order: Vec<u8>| {
+            order.extend(&random);
+            order
+        };
         if permutations_in_order.len() == 1 {
-            return permutations_in_order;
+            return permutations_in_order.into_iter().map(with_random).collect();
         }
 
         let mut representatives = vec![];
         let mut proved = vec![];
         for order in permutations_in_order {
             let mut fork = txn.fork();
+            // The same orders whatever the room, so a replay asks alike.
+            fork.rules_mut().room = capacities::LAST_ROOM;
             fork.in_rule_step = true;
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;
@@ -725,7 +748,7 @@ impl BoundPayment {
                 // for a choice or a capacity bound prevents us checking it.
                 Err(_) => {}
             }
-            representatives.push(order);
+            representatives.push(with_random(order));
         }
         representatives
     }
@@ -898,11 +921,11 @@ fn stack_activation_payment(
     let terms = txn.locked_activation_terms(stack)?;
     let player = stack.controller;
     let source = stack.source_id()?;
-    if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {
+    if stack.id != cast.stack_id || stack.payment.paid.is_some() || cast.origin.is_spell() {
         return Err("activation payment binding invariant".into());
     }
     txn.validate_cost_lock(stack)?;
-    let announcement = stack.counter_removal.as_ref();
+    let announcement = stack.declaration.counter_removal.as_ref();
     if terms.chosen_counter_removal().is_some() != announcement.is_some()
         || announcement.is_some_and(|removal| removal.paid.is_some())
     {
@@ -918,16 +941,13 @@ fn stack_activation_payment(
         return Ok(None);
     };
     let cost = txn.mana_due(stack, cast)?;
-    let life = payments::phyrexian_life(&stack.hybrid_colors);
+    let life = payments::phyrexian_life(&stack.declaration.hybrid);
     if !txn.can_pay_life(player, &life)?
         || !txn.can_pay_announced(stack, &cost)?
         || txn
             .check_activation_source_terms(player, source, &terms)
             .is_err()
     {
-        return Ok(None);
-    }
-    if !txn.sacrifice_payable(stack, cast) {
         return Ok(None);
     }
     let counter_term = terms
@@ -942,32 +962,19 @@ fn stack_activation_payment(
     {
         return Err("activation payment counter kind invariant".into());
     }
-    let selected = binding.selected.as_slice();
-    let subjects = match terms.chosen() {
-        Some(chosen) if chosen.action == ChosenCostAction::Sacrifice && selected.is_empty() => {
-            cast.sacrifices.as_slice()
-        }
-        Some(_) if cast.sacrifices.is_empty() => selected,
-        None if selected.is_empty() || counter_term.is_some() => selected,
-        _ => return Err("activation payment subject invariant".into()),
-    };
-    if let Some(term) = counter_term
-        && !matches!(subjects, [id] if chosen_cost::counter_term_recipient(txn, player, *id, term, binding.counter.as_ref()))
+    let choosing = txn.choosing_terms(stack)?;
+    if let ([subjects], Some(chosen)) = (binding.selected.as_slice(), terms.chosen())
+        && chosen.action == ChosenCostAction::Tap
+        && terms.taps_source()
+        && subjects.contains(&source)
     {
-        return Ok(None);
-    }
-    if let Some(chosen) = terms.chosen() {
         // Reserve the source for its symbol even if the written tap
         // would otherwise accept it before the symbol is attempted.
-        if chosen.action == ChosenCostAction::Tap
-            && terms.taps_source()
-            && subjects.contains(&source)
-        {
-            return Err("activation's source cannot pay two tap costs".into());
-        }
-        if !txn.chosen_cost_payable(player, source, chosen, terms.taps_source(), subjects)? {
-            return Ok(None);
-        }
+        return Err("activation's source cannot pay two tap costs".into());
+    }
+    let counter = binding.counter.as_ref();
+    if !chosen_cost::picks_payable(txn, stack, &choosing, &binding.selected, counter)? {
+        return Ok(None);
     }
     let spending = cast
         .spending
@@ -981,6 +988,11 @@ fn stack_activation_payment(
         spending,
         restricted,
     });
+    // CR 701.67a: what taps for the waterbend cost pays with the mana.
+    let mut fixed: Vec<_> = mana.into_iter().collect();
+    fixed.extend(
+        (cast.tap_payment.iter().flatten()).map(|&(object, _)| ProposedEvent::Tap { object }),
+    );
     Ok(Some(BoundPayment::new(
         &terms.0,
         source,
@@ -992,12 +1004,9 @@ fn stack_activation_payment(
             decision_id: txn.state.rules.revision,
             ability,
         },
-        mana.into_iter().collect(),
+        fixed,
         life,
-        PaymentBinding {
-            selected: subjects.to_vec(),
-            counter: binding.counter.clone(),
-        },
+        binding.clone(),
     )))
 }
 fn complete_stack_payment(
@@ -1008,29 +1017,23 @@ fn complete_stack_payment(
 ) -> Result<AnnouncementPayment, String> {
     let stack = txn.top()?.clone();
     let riders = txn.cast_spending_riders(&stack, cast)?;
-    let chosen = payment
-        .terms
-        .iter()
-        .find_map(|term| term.term.chosen_object().map(|cost| (term, cost)));
+    let chosen: Vec<_> = (0_u8..)
+        .zip((payment.terms.iter()).filter_map(|term| Some((term, term.term.chosen_object()?))))
+        .collect();
     // Capture the same layered facts used to bind the cohort, before
     // a source tap can affect them. Departures retain positional facts.
-    let tap_facts = match chosen {
-        Some((term, cost))
-            if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() =>
-        {
-            term.selected
-                .iter()
-                .map(|&id| txn.object_before(id))
-                .collect::<Result<Vec<_>, _>>()?
+    let mut tap_facts = vec![];
+    let mut attacks = vec![];
+    for (_, (term, cost)) in &chosen {
+        if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() {
+            for &id in &term.selected {
+                tap_facts.push(txn.object_before(id)?);
+            }
         }
-        _ => vec![],
-    };
-    let attacks = match chosen {
-        Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
-        None => vec![],
-    };
-    // CR 601.2h, 602.2b, 702.51c, 702.126a. Retain the battlefield
-    // incarnation of each convoking or improvising permanent.
+        attacks.extend(txn.chosen_cost_attacks(&term.selected));
+    }
+    // CR 601.2h, 602.2b, 701.67a, 702.51c, 702.126a. Retain the battlefield
+    // incarnation of each permanent tapped for the mana.
     let tapped_via = |keyword| {
         cast.tap_payment
             .iter()
@@ -1041,8 +1044,10 @@ fn complete_stack_payment(
     };
     let convokers = tapped_via(mtg_view::TapPayKind::Convoke);
     let improvisers = tapped_via(mtg_view::TapPayKind::Improvise);
+    let waterbenders = tapped_via(mtg_view::TapPayKind::Waterbend);
     let before = (!convokers.is_empty()
         || !improvisers.is_empty()
+        || !waterbenders.is_empty()
         || payment.terms.iter().any(|bound| {
             matches!(bound.term, CostTerm::Object { .. })
                 || bound.term.chosen_counter_subject().is_some()
@@ -1071,6 +1076,8 @@ fn complete_stack_payment(
                 &mut convoked_by
             } else if improvisers.contains(&object) {
                 &mut receipt.improvised
+            } else if waterbenders.contains(&object) {
+                &mut receipt.waterbent
             } else {
                 continue;
             };
@@ -1093,10 +1100,10 @@ fn complete_stack_payment(
             .stack
             .last_mut()
             .ok_or("missing paid invocation")?;
-        entry.convoked_by = convoked_by;
-        entry.paid_costs = (!receipt.is_empty()).then(|| Box::new(receipt));
+        entry.declaration.convoked_by = convoked_by;
+        entry.payment.receipt = (!receipt.is_empty()).then(|| Box::new(receipt));
     }
-    if let Some(removal) = &stack.counter_removal
+    if let Some(removal) = &stack.declaration.counter_removal
         && removal.count > Quantity::zero()
     {
         let cost = txn
@@ -1113,11 +1120,11 @@ fn complete_stack_payment(
         txn.rules_mut()
             .stack
             .last_mut()
-            .and_then(|entry| entry.counter_removal.as_mut())
+            .and_then(|entry| entry.declaration.counter_removal.as_mut())
             .ok_or("missing counter removal announcement")?
             .paid = Some(fact.clone());
     }
-    if let Some((chosen, cost)) = chosen {
+    if !chosen.is_empty() {
         let mut receipts = vec![];
         if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
             let source = stack.source_id()?;
@@ -1127,19 +1134,21 @@ fn complete_stack_payment(
                     .filter(
                         |o| matches!(o.proposed, ProposedEvent::Tap { object } if object == source),
                     )
-                    .cloned(),
+                    .map(|paid| (0, paid.clone())),
             );
         }
         // CR 601.2h, 602.2b: a source or convoke tap may name the same
         // permanent as a later sacrifice or return. Match the proposal,
         // not the destination after replacement.
-        for proposed in chosen.chosen_events(before.as_deref().unwrap_or(txn), cost.action) {
-            let proposed = proposed?;
-            let paid = occurrences
-                .iter()
-                .find(|o| o.proposed == proposed)
-                .ok_or("missing chosen-object payment occurrence")?;
-            receipts.push(paid.clone());
+        for (group, (term, cost)) in &chosen {
+            for proposed in term.chosen_events(before.as_deref().unwrap_or(txn), cost.action) {
+                let proposed = proposed?;
+                let paid = occurrences
+                    .iter()
+                    .find(|o| o.proposed == proposed)
+                    .ok_or("missing chosen-object payment occurrence")?;
+                receipts.push((*group, paid.clone()));
+            }
         }
         let pre = before.as_deref().ok_or("missing pre-payment facts")?;
         txn.record_chosen_payment(pre, receipts, tap_facts, &attacks)?;
@@ -1148,12 +1157,14 @@ fn complete_stack_payment(
         .stack
         .last_mut()
         .ok_or("missing paid invocation")?
-        .paid = Some(stack.total_cost.clone());
+        .payment
+        .paid = Some(stack.payment.total.clone());
     let bound = chosen_cost::payment_reads(txn, txn.top()?)?;
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing paid invocation")?
+        .declaration
         .bound = bound.map(|reads| Box::new(publish::StackBound::Payment(*reads)));
     match stack.kind {
         StackKind::Activated { ability, .. } => {
@@ -1239,6 +1250,17 @@ fn start_stack_payment(
         let orders = payment.orders(txn);
         match orders.as_slice() {
             [] => AnnouncementPayment::Unpayable,
+            [order] if undrawn(txn, binding)?.is_some() => {
+                txn.rules_mut().frame = Frame::Payment {
+                    cast,
+                    order: Some(PaymentOrder {
+                        binding: binding.clone(),
+                        order: Some(order.clone()),
+                        draw: None,
+                    }),
+                };
+                return Ok(());
+            }
             [order] => txn.complete_stack_payment(&cast, &payment, order)?,
             _ => {
                 txn.rules_mut().frame = Frame::Payment {
@@ -1246,6 +1268,7 @@ fn start_stack_payment(
                     order: Some(PaymentOrder {
                         binding: binding.clone(),
                         order: None,
+                        draw: None,
                     }),
                 };
                 return Ok(());
@@ -1256,6 +1279,27 @@ fn start_stack_payment(
     };
     txn.finish_announcement_payment(cast, result)
 }
+/// The random cost of the payment under way that has no objects yet, by its
+/// group, with what it is drawn from and how many it takes.
+fn undrawn(
+    txn: &RulesTxn,
+    binding: &PaymentBinding,
+) -> Result<Option<(usize, Vec<ObjectId>, Quantity)>, String> {
+    let entry = txn.top()?;
+    let terms = txn.choosing_terms(entry)?;
+    for (index, (term, picked)) in terms.iter().zip(&binding.selected).enumerate() {
+        if let Some(cost) = term.chosen_object()
+            && cost.random
+            && picked.len() < cost.locked_count()? as usize
+        {
+            let pool = chosen_cost::random_pool(txn, entry, &terms, &binding.selected, index)?;
+            let count = Quantity::from(i64::from(cost.locked_count()?));
+            return Ok(Some((index, pool, count)));
+        }
+    }
+    Ok(None)
+}
+
 fn stack_payment(
     txn: &RulesTxn,
     cast: &Casting,
@@ -1291,6 +1335,14 @@ fn validate_payment_order(
     let payment = txn
         .stack_payment(cast, &selection.binding)?
         .ok_or("unpayable snapshot payment order")?;
+    let open = undrawn(txn, &selection.binding)?;
+    match (&selection.draw, open) {
+        (None, _) => {}
+        (Some(draw), Some((_, pool, count))) if selection.order.is_some() => {
+            txn.validate_seat_sample(txn.top()?.controller, &pool, &count, draw)?;
+        }
+        _ => return Err("random cost draw invariant".into()),
+    }
     validate_order_representative(&payment.orders(txn), selection.order.as_deref())
 }
 fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> {
@@ -1308,6 +1360,11 @@ fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> 
         .map_or_else(Vec::new, |payment| payment.orders(txn));
     let cast = cast.clone();
     if orders.is_empty() {
+        if selection.draw.is_some()
+            && let Some(state) = &mut txn.rules_mut().match_state
+        {
+            state.random.open = None;
+        }
         let undo = cast.undo_mana;
         return txn.reverse_cast(cast, "departure made costs unpayable", undo);
     }
@@ -1330,6 +1387,21 @@ fn payment_order_step(
     let payment = txn
         .stack_payment(&cast, &selection.binding)?
         .ok_or("unpayable ordered payment")?;
+    if selection.order.is_some()
+        && let Some((index, pool, count)) = undrawn(txn, &selection.binding)?
+    {
+        // CR 701.9b: one word a step. The cards are saved before they are
+        // discarded, so a replacement choice repeats the same payment.
+        let player = txn.top()?.controller;
+        if let Some(drawn) = txn.advance_seat_sample(player, pool, &count, &mut selection.draw)? {
+            selection.binding.selected[index] = drawn;
+        }
+        txn.rules_mut().frame = Frame::Payment {
+            cast,
+            order: Some(selection),
+        };
+        return Ok(());
+    }
     if let Some(order) = &selection.order {
         let completed = txn.complete_stack_payment(&cast, &payment, order)?;
         return txn.finish_announcement_payment(cast, completed);

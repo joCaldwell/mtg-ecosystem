@@ -58,6 +58,11 @@ fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
             let (what, from) = match step {
                 ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
                 ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
+                // CR 608.2g: "you may cast this card from your graveyard."
+                ast::Effect::PlayCard(play) => {
+                    return crate::rules::casts_own_graveyard_card(play)
+                        .then_some(FunctioningZone::Graveyard);
+                }
                 _ => return None,
             };
             let from = from.as_deref()?;
@@ -81,6 +86,8 @@ pub(super) fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
+    let waterbend = costs::waterbend(costs);
+    let costs = waterbend.as_deref().unwrap_or(costs);
     let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
         Some(cost) => cost,
         None => {
@@ -93,6 +100,7 @@ pub(super) fn activation_header(
         name: None,
         x_mana,
         hybrid_mana,
+        tap_generic: waterbend.is_some(),
         modal: None,
         cost_changes: vec![],
         functioning_zone,
@@ -357,16 +365,23 @@ fn trigger_event(
 
 /// "This ability triggers only once each turn" (CR 603.2): the one printed
 /// limit, at most one triggering per source incarnation each turn. Other
-/// counts or periods reject by name.
-pub(super) fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
-    match limit {
-        None => Ok(false),
+/// counts or periods reject by name. CR 603.2c: the turn window, ordinal and
+/// grouping are taken off the event, to be read apart from it.
+pub(super) fn trigger_limit(
+    ability: &mut ast::AbilityTriggered,
+) -> Result<(bool, ast::TriggerModifiers), Failure> {
+    let once = match ability.limit.as_deref() {
+        None => false,
         Some(ast::TriggerLimit {
             maximum: 1,
             period: ast::TriggerLimitPeriod::Turn,
-        }) => Ok(true),
-        Some(_) => Err(unsupported("compose.block", "trigger:limit:period")),
-    }
+        }) => true,
+        Some(_) => return Err(unsupported("compose.block", "trigger:limit:period")),
+    };
+    // CR 508.1m: even under a turn limit the declaration is one event, with
+    // no individual attacker binding.
+    let fold = once && !matches!(ability.trigger.as_ref(), ast::Trigger::Attacks(_));
+    Ok((once, ability.trigger.take_modifiers(fold)))
 }
 
 /// CR 113.6, 603.7a: refuse the default battlefield zone on a spell card.

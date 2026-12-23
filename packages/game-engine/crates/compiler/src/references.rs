@@ -661,6 +661,12 @@ pub(crate) trait Operands {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>));
 }
 
+impl Operands for ast::Ability {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
 impl Operands for ast::Effect {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
         self.visit_operands(node);
@@ -1422,7 +1428,7 @@ pub(crate) fn selection_of(slot: i64) -> Option<String> {
 }
 
 /// The selection id a target mention announces.
-fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
+pub(crate) fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
     use ast::{AbilityNode, DamageTarget, ObjectRef, PlayerRef};
     match *node {
         AbilityNode::Object(ObjectRef::Target(target)) => target.selection_id.as_deref(),

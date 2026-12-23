@@ -111,6 +111,10 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("activated", "announced_mana");
     }
+    // CR 701.67a: only mana can be paid by tapping.
+    if a.tap_generic && a.cost.mana().is_none() {
+        return cell("activated", "tap_generic");
+    }
     Ok(())
 }
 
@@ -147,7 +151,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
     };
     let unsupported_animation = a.programs().any(|program| {
         program.instructions.iter().any(|i| {
-            matches!(i.verb(), crate::kernel!(Continuous { what, changes, .. }) if animates(changes) && !animates_vehicle(program, what))
+            matches!(i.verb(), crate::kernel!(Continuous(kir::Lasting { hold: kir::Fixed { what, .. }, changes })) if animates(changes) && !animates_vehicle(program, what))
         })
     });
     // The payment of a total-power cost is settled alone.
@@ -163,7 +167,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
                 || a.restriction.is_some()
                 || a.program.timing != SpellTiming::Instant
                 || !a.program.targets.is_empty()
-                || !matches!(a.program.instructions.as_slice(), [i] if matches!(i.verb(), crate::kernel!(Continuous { changes, until: kir::Until::EndOfTurn, .. })
+                || !matches!(a.program.instructions.as_slice(), [i] if matches!(i.verb(), crate::kernel!(Continuous(kir::Lasting { hold: kir::Fixed { until: kir::Until::EndOfTurn, .. }, changes }))
             if animates(changes) && !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. })))))
     {
         return cell("activated", "crew_shape");
@@ -180,6 +184,7 @@ fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
             && !(r.once_each_turn && r.times_each_turn.is_some())
             && r.times_each_turn.is_none_or(|n| n >= 2)
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
+            && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
             && (source || r.each_turn_limit().is_none())
             && r.condition
                 .as_ref()
@@ -220,36 +225,38 @@ fn try_off_battlefield_activation(
     }
     // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
     // cost, or a hand ability moving its own card, moves that card; only a
-    // permanent card enters the battlefield (CR 702.84a's unearth among them).
+    // permanent card enters the battlefield (CR 702.84a's unearth among
+    // them), with its back face up when the ability says "transformed".
     let moves_own_card = a.moves_own_zone_card();
     if moves_own_card
         || a.functioning_zone == FunctioningZone::Graveyard && a.cost.mana_only().is_some()
     {
-        let to_battlefield =
+        let enters = |turned: bool| {
             a.program
                 .instructions
                 .iter()
                 .any(|Instruction::Kernel { node, .. }| {
                     node.any_verb(&mut |verb| {
-                        matches!(
-                            verb,
-                            kir::Verb::Move {
-                                to: kir::Destination::Battlefield { .. },
-                                ..
-                            }
-                        )
+                        matches!(verb, kir::Verb::Move {
+                            to: kir::Destination::Battlefield { face, .. },
+                            ..
+                        } if (*face == kir::EntryFace::Transformed) == turned)
                     })
-                });
+                })
+        };
+        let permanent = |face: &Definition| {
+            matches!(
+                face.characteristics.kind,
+                CardKind::Land
+                    | CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Planeswalker
+            )
+        };
         if !moves_own_card
-            || (to_battlefield
-                && !matches!(
-                    d.characteristics.kind,
-                    CardKind::Land
-                        | CardKind::Creature
-                        | CardKind::Artifact
-                        | CardKind::Enchantment
-                        | CardKind::Planeswalker
-                ))
+            || (enters(false) && !permanent(d))
+            || (enters(true) && !d.back_face.as_deref().is_some_and(permanent))
             || a.cost.mana_only().is_some_and(|cost| {
                 cost.generic.is_negative()
                     || cost.colored.contains(&Color::C)

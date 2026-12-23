@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, ZoneExpr,
+    EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
+    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -124,7 +124,7 @@ fn first_change(changes: &[Change]) -> Option<String> {
             Change::SwitchPowerToughness => "Switch power and toughness",
             Change::Controller { .. } => "Change control",
             _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",
-            Change::RemoveAllAbilities { .. }
+            Change::RemoveAllAbilities
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => "Remove abilities",
             Change::Copy { .. } => "Copy",
@@ -272,6 +272,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::SetLife { .. } => "Set a life total".into(),
         Verb::ExchangeLife { .. } => "Exchange life total".into(),
+        Verb::ExchangeControl { .. } => "Exchange control".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,
@@ -282,6 +283,31 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         } if !player.is_you() => "Make a player lose".into(),
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
+        Verb::EndTurn {} => "End the turn".into(),
+        Verb::SetDayNight { to } => match to {
+            mtg_contracts::kir::DayNight::Day => "Make it day".into(),
+            mtg_contracts::kir::DayNight::Night => "Make it night".into(),
+        },
+        Verb::AddTurns { player, count } => match (player.is_you(), count) {
+            (true, 1) => "Take an extra turn".into(),
+            (true, _) => "Take extra turns".into(),
+            (false, 1) => "Give an extra turn".into(),
+            (false, _) => "Give extra turns".into(),
+        },
+        Verb::Skip { player, what, .. } => {
+            let part = match what {
+                TurnPart::Turn | TurnPart::ExtraTurn => "turn",
+                TurnPart::Combat => "combat phase",
+                TurnPart::Untap => "untap step",
+                TurnPart::Upkeep => "upkeep step",
+                TurnPart::Draw => "draw step",
+            };
+            if player.is_you() {
+                format!("Skip your {part}")
+            } else {
+                format!("Make a player skip a {part}")
+            }
+        }
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
         Verb::Destroy { what, .. } => objects("Destroy", what),
@@ -357,7 +383,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
-        Verb::Continuous { what, changes, .. } => {
+        Verb::Continuous(Lasting {
+            hold: Fixed { what, .. },
+            changes,
+        }) => {
             // CR 707.2: the source itself takes the copied values.
             if let (
                 SetExpr::One {
@@ -432,11 +461,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         }
         .into(),
-        Verb::ChangeFace { change, .. } => match change {
-            FaceChange::OtherPrintedFace => "Change face",
-            FaceChange::RevealFront => "Turn face up",
-        }
-        .into(),
+        Verb::ChangeFace { .. } => "Change face".into(),
         Verb::SetClassLevel { level } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         // No short words are true of these yet.

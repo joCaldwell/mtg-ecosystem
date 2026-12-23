@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Fixed, Lasting};
 
 impl RulesTxn {
     #[inline]
@@ -972,7 +973,7 @@ fn validate_battlefield_result(
     match verb {
         Verb::Search { player, search } => {
             let maximum = search.maximum.as_fixed().filter(|_| !player.is_group());
-            if !search.battlefield_result()
+            if search.result_zone().is_none()
                 || maximum.is_some_and(|max| Quantity::from(count as i64) > *max)
                 || !(result.players.iter())
                     .all(|p| result.objects.iter().any(|o| o.controller_before == *p))
@@ -988,7 +989,7 @@ fn validate_battlefield_result(
         }
         Verb::Move {
             what,
-            to: Destination::Battlefield { .. },
+            to: Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. },
         } => match what {
             SetExpr::Past {
                 of: Past::Kept { id },
@@ -1027,22 +1028,34 @@ fn validate_battlefield_result(
             }
             _ => {}
         },
-        Verb::Continuous { until, .. } => {
-            return validate_captured_result(txn, task, until, result);
-        }
+        Verb::Continuous(Lasting {
+            hold: Fixed { until, .. },
+            ..
+        }) => return validate_captured_result(txn, task, until, result),
         _ => return Ok(()),
     }
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
         return Err("invalid battlefield arrival count".into());
     }
+    let exiles = matches!(verb, Verb::Search { search, .. }
+        if search.result_zone() == Some(ZoneExpr::Exile));
     for (event, object) in result.events.iter().zip(&result.objects) {
         let successor = object.successor.ok_or("missing battlefield successor")?;
         let owner = rules.cards[&object.prior.card].owner;
-        if object.destination != Some(Zone::Battlefield)
-            || !rules
-                .history
-                .confirms_entry(rules.turn.number, verb, owner, successor, Some(event))
-        {
+        // Turn history confirms the entries; an exiled card has none.
+        let settled = if exiles {
+            object.destination == Some(Zone::Exile)
+        } else {
+            object.destination == Some(Zone::Battlefield)
+                && rules.history.confirms_entry(
+                    rules.turn.number,
+                    verb,
+                    owner,
+                    successor,
+                    Some(event),
+                )
+        };
+        if !settled {
             return Err("unconfirmed step arrival".into());
         }
     }
@@ -1146,10 +1159,11 @@ fn validate_reported_players(
                 }
                 let proved = match (verb, &row.fact) {
                     (EvaluatedVerb::Draw, HistoryFact::Drew {}) => true,
-                    (EvaluatedVerb::Discard, HistoryFact::Discarded { cycled: false }) => object
-                        .is_some_and(|object| {
+                    (EvaluatedVerb::Discard, HistoryFact::Discarded { cycled: false, .. }) => {
+                        object.is_some_and(|object| {
                             txn.state.rules.cards[&object.prior.card].owner == row.player
-                        }),
+                        })
+                    }
                     (
                         EvaluatedVerb::Sacrifice,
                         HistoryFact::Moved {
@@ -1230,7 +1244,7 @@ fn validate_member_discard(
             !txn.state.rules.history.records.iter().rev().any(|row| {
                 row.player == player
                     && matches!(&row.id, HistoryId::Actual(id) if id.occurrence == *event)
-                    && matches!(row.fact, HistoryFact::Discarded { cycled: false })
+                    && matches!(row.fact, HistoryFact::Discarded { cycled: false, .. })
             })
         })
     {

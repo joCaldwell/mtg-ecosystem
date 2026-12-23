@@ -123,9 +123,9 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
     Driver::cast(&mut g, c(2));
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     let paid = mcost(0, &[G, G]);
-    assert!(g.top().unwrap().total_cost == paid && chars(&g, 2).printed_mana_value() == q(2));
+    assert!(g.top().unwrap().payment.total == paid && chars(&g, 2).printed_mana_value() == q(2));
     Driver::pay(&mut g, &[3, 4]);
-    assert_eq!(g.top().unwrap().paid, Some(paid));
+    assert_eq!(g.top().unwrap().payment.paid, Some(paid));
     assert_recoverable(JournalCase::from(&g));
 }
 
@@ -201,11 +201,13 @@ fn a_layer_four_gate_counts_after_the_effects_it_depends_on() {
         cmp: Cmp::AtLeast,
         right: Amount::fixed(5),
     };
-    let gated = StaticEffect::Continuous {
-        affects: Scope::matching(arts(true)),
+    let gated = StaticEffect::Continuous(kir::Lasting {
+        hold: kir::Open {
+            scope: Scope::matching(arts(true)),
+            condition: Some(cond),
+        },
         changes: vec![add_ty(Creature), set_pt(2, 2)],
-        condition: Some(cond),
-    };
+    });
     let land = cont(
         Scope::Source,
         vec![Change::SetCardTypes { kinds: vec![Land] }],

@@ -27,11 +27,10 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 mod borrowed;
-use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
-    Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
-    Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
+    Change, ChangeOp, GrantedAbility, Lasting, Layer, Open, Scope, SpellRuleGift, StaticRule,
+    SubtypeFamily,
 };
 
 pub(in crate::engine) use crate::query::GrantedRef;
@@ -92,29 +91,100 @@ fn grant_effect(txn: &RulesTxn, effect: EffectKey) -> Result<&ResolvedEffect, St
         .ok_or_else(|| "missing granting effect".into())
 }
 
+/// CR 113.7a, 113.10a: what granted an ability, as one game shows it: a
+/// static's grantor, or a resolved effect and its installer's handles.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::engine) enum GrantedBy {
+    Object {
+        facts: ObjectBefore,
+    },
+    Effect {
+        effect: EffectKey,
+        installers: Vec<publish::StoredObjectHandle>,
+    },
+}
+
+impl GrantedBy {
+    /// What granted `grant` in `game`. A trigger reads the game it matched
+    /// in: a look-back trigger's effect can end with its event (CR 603.10a,
+    /// 611.2b), and a target trigger's as costs are paid (CR 601.2c, 601.2h).
+    pub(in crate::engine) fn read(game: &RulesTxn, grant: GrantKey) -> Result<Self, String> {
+        Ok(match grant {
+            GrantKey::Static { grantor, .. } => Self::Object {
+                facts: game.object_before(grantor)?,
+            },
+            GrantKey::Effect { effect, .. } => Self::Effect {
+                effect,
+                installers: grant_effect(game, effect)?.origin.source_handles.clone(),
+            },
+            // CR 113.7a: an activation of one names the card it is printed on
+            // (`copiable_identity::activated_origin`).
+            GrantKey::Borrowed { .. } => {
+                return Err("borrowed ability recorded by its grant".into());
+            }
+        })
+    }
+
+    /// Whether this is what granted `grant`.
+    pub(in crate::engine) fn grants(&self, grant: GrantKey) -> bool {
+        match (self, grant) {
+            (Self::Object { facts }, GrantKey::Static { grantor, .. }) => facts.object == grantor,
+            (Self::Effect { effect, .. }, GrantKey::Effect { effect: named, .. }) => {
+                *effect == named
+            }
+            _ => false,
+        }
+    }
+
+    /// CR 113.7a, 113.10a: whether this is a valid saved record of what
+    /// granted `grant`: a static's grantor as it was on the battlefield, or
+    /// an effect with its installer's handle for every seat.
+    pub(in crate::engine) fn valid_for(&self, txn: &RulesTxn, grant: GrantKey) -> bool {
+        self.grants(grant)
+            && match (self, grant) {
+                (Self::Object { facts }, _) => {
+                    facts.zone == Zone::Battlefield && txn.validate_fact_identity(facts).is_ok()
+                }
+                (
+                    Self::Effect { installers, .. },
+                    GrantKey::Effect {
+                        effect,
+                        step,
+                        change,
+                    },
+                ) => installers.len() == 4 && valid_effect_grant(txn, effect, step, change),
+                _ => false,
+            }
+    }
+
+    /// The record a stack item keeps, with each viewer's handle in the live
+    /// game for the grantor or the effect, which may have ended.
+    pub(in crate::engine) fn record(
+        self,
+        txn: &mut RulesTxn,
+    ) -> Result<actions::GrantorFacts, String> {
+        Ok(match self {
+            Self::Object { facts } => actions::GrantorFacts::Object {
+                handles: txn.capture_trigger_source_handles(facts.object)?,
+                facts,
+            },
+            Self::Effect { effect, installers } => actions::GrantorFacts::Effect {
+                handles: txn.capture_effect_handles(effect)?,
+                installers,
+            },
+        })
+    }
+}
+
 /// CR 113.7a, 113.10a: what granted the live grant `grant`, as a stack item
-/// records it: a static's grantor's facts and handles, or each viewer's
-/// handle for the granting effect (it records no grantor, CR 113.7a).
+/// records it.
 pub(in crate::engine) fn capture_grant(
     txn: &mut RulesTxn,
     grant: GrantKey,
 ) -> Result<actions::GrantorFacts, String> {
-    Ok(match grant {
-        GrantKey::Static { grantor, .. } => actions::GrantorFacts::Object {
-            facts: txn.object_before(grantor)?,
-            handles: txn.capture_trigger_source_handles(grantor)?,
-        },
-        GrantKey::Effect { effect, .. } => {
-            let installers = grant_effect(txn, effect)?.origin.source_handles.clone();
-            actions::GrantorFacts::Effect {
-                handles: txn.capture_effect_handles(effect)?,
-                installers,
-            }
-        }
-        // CR 113.7a: an activation of one names the card it is printed on
-        // (`copiable_identity::activated_origin`).
-        GrantKey::Borrowed { .. } => return Err("borrowed ability recorded by its grant".into()),
-    })
+    GrantedBy::read(txn, grant)?.record(txn)
 }
 
 /// CR 113.7a, 113.10a: whether a saved grant and its record agree: exactly
@@ -146,21 +216,27 @@ pub(in crate::engine) fn valid_grant_record(
         ) => {
             handles.len() == 4
                 && installers.len() == 4
-                && matches!(effect, EffectKey::Resolved { .. })
-                && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
-                    ResolvedEffectKind::Continuous { changes, .. } => matches!(
-                        changes.get(change as usize),
-                        Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
-                    ),
-                    ResolvedEffectKind::SpellRule {
-                        gives: SpellGift::Trigger { step: saved },
-                        ..
-                    } => *saved == step && change == 0,
-                    _ => false,
-                })
+                && valid_effect_grant(txn, effect, step, change)
         }
         _ => false,
     }
+}
+
+/// CR 611.2c: whether a saved effect grant names a resolved effect that has
+/// ended, or one of a live effect's grant changes.
+fn valid_effect_grant(txn: &RulesTxn, effect: EffectKey, step: u32, change: u32) -> bool {
+    matches!(effect, EffectKey::Resolved { .. })
+        && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
+            ResolvedEffectKind::Continuous { changes, .. } => matches!(
+                changes.get(change as usize),
+                Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
+            ),
+            ResolvedEffectKind::SpellRule {
+                gives: SpellGift::Trigger { step: saved },
+                ..
+            } => *saved == step && change == 0,
+            _ => false,
+        })
 }
 
 /// A grant's place among its face's grants, apart from what granted it.
@@ -306,7 +382,7 @@ pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
 pub(super) fn graveyard_grantor(definition: &Definition) -> bool {
     definition.static_abilities.iter().any(|a| {
         a.functioning_zone == FunctioningZone::Graveyard
-            && matches!(a.effect, StaticEffect::Continuous { .. })
+            && matches!(a.effect, StaticEffect::Continuous(_))
     })
 }
 
@@ -386,16 +462,6 @@ impl RulesTxn {
         alive_removals(self, sources)
     }
 
-    /// [`Self::alive_removals`], and whether a loop's timestamp order fell
-    /// to one controller's simultaneous removals (CR 613.7m).
-    #[inline]
-    pub(in crate::engine) fn alive_removals_ordered<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<(Vec<Removal<'a>>, bool), String> {
-        alive_removals_ordered(self, sources)
-    }
-
     /// The alive removals that apply to `object`, with their timestamps.
     #[inline]
     pub(in crate::engine) fn removals_on<'a>(
@@ -442,10 +508,10 @@ impl RulesTxn {
     /// applies, and the keywords it can't have. Battlefield statics, keyword
     /// counters, granted entry haste and resolved effects share one
     /// timestamp order. At one timestamp statics go first, in APNAP order
-    /// (CR 613.7m); a static's removal precedes its grants, so a "loses all
-    /// other abilities" effect keeps its own; resolved effects follow in
-    /// creation order and in change order. Every reader of the object's
-    /// abilities after layer 6 folds these rows.
+    /// (CR 613.7m) and then in object-table order; a source's removals
+    /// precede its grants, so a "loses all other abilities" effect keeps its
+    /// own; resolved effects follow in creation order and in change order.
+    /// Every reader of the object's abilities after layer 6 folds these rows.
     #[inline]
     pub(in crate::engine) fn ability_rows<'a>(
         &'a self,
@@ -554,7 +620,7 @@ fn any_static_change(
     sources: Option<&[CardId]>,
     pred: impl Fn(&Change) -> bool,
 ) -> bool {
-    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous { changes, .. } if changes.iter().any(&pred));
+    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous(Lasting { changes, .. }) if changes.iter().any(&pred));
     // An unreadable emblem may change anything; its reader reports it.
     txn.indexed_statics(sources, true)
         .any(|(_, _, e)| changes(e))
@@ -662,13 +728,15 @@ fn mark_core_rule(s: &mut state::StaticSummary, affects: &Scope, conditional: bo
 
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
-    let mut unresolved = false;
+    let (mut unresolved, mut bestowed) = (false, false);
     let mut record_effect = |effect: &StaticEffect| match effect {
-        StaticEffect::Continuous {
-            affects,
+        StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } => {
+        }) => {
             if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
                 s.zoned_continuous = true;
             }
@@ -706,9 +774,12 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                         family: SubtypeFamily::Land,
                         ..
                     } => s.land_type_setters = true,
-                    Change::RemoveAllAbilities { .. } => s.ability_removers = true,
-                    Change::RemoveKeywords { .. } => s.remove_keywords = true,
-                    Change::GrantAbility { .. } => s.grant_ability = true,
+                    Change::RemoveAllAbilities => s.ability_removers = true,
+                    Change::GrantAbility { ability } => {
+                        s.grant_ability = true;
+                        s.board_dependent_core_statics |=
+                            matches!(ability, GrantedAbility::Keywords(_));
+                    }
                     // CR 607.2a: read from the cards linked to the source.
                     Change::AbilitiesOf { .. } => {
                         s.grant_ability = true;
@@ -757,6 +828,8 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
             StaticRule::SpellAbility(_) => s.spell_ability = true,
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
+            StaticRule::Skip { .. } => s.skips = true,
+            StaticRule::CantTurnOver { .. } => s.holds_faces = true,
             StaticRule::ActivationCost { .. } => s.activation_costs = true,
             StaticRule::PlayPermission { .. } => s.play_permissions = true,
             StaticRule::Replacement { replacement } => {
@@ -790,6 +863,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
         } else {
             continue;
         };
+        bestowed |= source.bestowed;
         for ability in &definition.static_abilities {
             if ability.functioning_zone == zone
                 || matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
@@ -805,14 +879,16 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     if !matches!(
                         effect,
                         StaticEffect::Rule { .. }
-                            | StaticEffect::Continuous {
-                                affects: Scope::Matching {
-                                    zone: mtg_contracts::kir::ZoneExpr::Battlefield,
-                                    ..
+                            | StaticEffect::Continuous(Lasting {
+                                hold: Open {
+                                    scope: Scope::Matching {
+                                        zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                                        ..
+                                    },
+                                    condition: None
                                 },
-                                condition: None,
                                 ..
-                            }
+                            })
                     ) {
                         unresolved = true;
                     }
@@ -825,25 +901,39 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
         }
     }
     s.unresolved = unresolved;
+    s.bestowed = bestowed;
     s
 }
 
 fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     let summary = txn.static_summary();
+    // CR 611.2c: a resolved effect sets land types as a static does.
+    let resolved = |effect: &ResolvedEffect| match &effect.kind {
+        ResolvedEffectKind::Continuous { changes, .. } => (changes.iter())
+            .filter_map(ResolvedChange::type_change)
+            .any(sets_land_type),
+        _ => false,
+    };
+    if txn.state.rules.effects.iter().any(resolved) {
+        return true;
+    }
     if !summary.unresolved {
         return summary.land_type_setters;
     }
-    txn.any_static_change(sources, |c| {
-        matches!(
-            c,
-            Change::Subtypes {
-                op: ChangeOp::Set,
-                family: SubtypeFamily::Land,
-                ..
-            }
-        )
-    })
+    txn.any_static_change(sources, sets_land_type)
+}
+
+/// CR 305.7: a change that sets a basic land type.
+fn sets_land_type(change: &Change) -> bool {
+    matches!(
+        change,
+        Change::Subtypes {
+            op: ChangeOp::Set,
+            family: SubtypeFamily::Land,
+            ..
+        }
+    )
 }
 fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
@@ -851,7 +941,7 @@ fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     if !summary.unresolved {
         return summary.ability_removers;
     }
-    txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities { .. }))
+    txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities))
 }
 fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> u8 {
     let seats = u8::try_from(txn.state.rules.players.len().max(1)).unwrap_or(u8::MAX);
@@ -880,29 +970,23 @@ fn alive_removals<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<Removal<'a>>, String> {
-    Ok(txn.alive_removals_ordered(sources)?.0)
-}
-fn alive_removals_ordered<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-) -> Result<(Vec<Removal<'a>>, bool), String> {
-    let mut ambiguous = false;
     if !txn.ability_removers(sources) {
-        return Ok((vec![], false));
+        return Ok(vec![]);
     }
     let setters = txn.land_type_setters(sources);
     let mut alive = vec![];
     let mut pending = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
-        let StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        let StaticEffect::Continuous(Lasting {
+            hold: Open { scope: affects, .. },
+            changes,
+        }) = effect
         else {
             continue;
         };
         if !changes
             .iter()
-            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+            .any(|c| matches!(c, Change::RemoveAllAbilities))
         {
             continue;
         }
@@ -945,7 +1029,7 @@ fn alive_removals_ordered<'a>(
         }
         pending = kept;
         if pending.is_empty() {
-            return Ok((alive, ambiguous));
+            return Ok(alive);
         }
         let mut pick = None;
         'candidates: for i in 0..pending.len() {
@@ -957,14 +1041,9 @@ fn alive_removals_ordered<'a>(
             pick = Some(i);
             break;
         }
-        // CR 613.8b: a loop applies in timestamp order (APNAP for ties).
-        let pick = pick.unwrap_or_else(|| {
-            ambiguous |= pending.len() > 1
-                && (pending[0].time, pending[0].rank) == (pending[1].time, pending[1].rank)
-                && pending[0].source.id != pending[1].source.id;
-            0
-        });
-        alive.push(pending.remove(pick));
+        // CR 613.8b: a loop applies in timestamp order (APNAP, then
+        // object-table order, for ties).
+        alive.push(pending.remove(pick.unwrap_or(0)));
     }
 }
 fn removals_on<'a>(
@@ -997,9 +1076,7 @@ fn printed_abilities_lost_with_sources(
     {
         return Ok(false);
     }
-    // CR 305.7: check for removed rules text when a static land subtype setter
-    // exists. Resolved land subtype setters would also need this read when
-    // admitted (mtg_contracts::kir::check rejects them today).
+    // CR 305.7: rules text is gone only while an effect sets a land type.
     if txn.resolved_removal(object)
         || (txn.land_type_setters(sources) && txn.type_layer(object)?.rules_text_removed)
     {
@@ -1017,7 +1094,7 @@ fn intrinsic_mana_lost(txn: &RulesTxn, object: ObjectId) -> Result<bool, String>
 }
 fn resolved_removal(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.resolved_changes(object)
-        .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
+        .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities))
 }
 fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -1028,7 +1105,7 @@ fn granted_activated_abilities(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             GrantedRef::Activated(ability) => Some((grant, ability)),
-            GrantedRef::Mana(_) | GrantedRef::Triggered(_) => None,
+            _ => None,
         })
         .collect())
 }
@@ -1173,6 +1250,7 @@ fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<Grant
         return Ok(vec![]);
     };
     let caster = entry.controller;
+    let facts = txn.object_before(object)?;
     Ok(txn
         .state
         .rules
@@ -1187,17 +1265,25 @@ fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<Grant
                 gives,
                 spent_by,
             } => {
-                let SpellGift::Trigger { step } = *gives else {
+                let &SpellGift::Trigger { step } = gives else {
                     return None;
                 };
                 let applies = if *next {
                     *spent_by == Some(entry.id)
                 } else {
                     *granted == caster
-                        && spells.is_empty()
                         && from.is_none_or(|zone| {
                             history_query::zone_matches(zone, Some(cast.from), caster)
                         })
+                        && triggers::cast_facts_hold(
+                            txn,
+                            spells,
+                            entry.id,
+                            &facts,
+                            caster.into(),
+                            true,
+                            &|_| None,
+                        )
                 };
                 applies.then_some(GrantKey::Effect {
                     effect: EffectKey::Resolved { id: e.id },
@@ -1235,55 +1321,39 @@ fn spell_granted_triggers(
         else {
             continue;
         };
-        if let SpellRuleGift::Trigger { ability } = &grant.gives
-            && txn.static_player(&grant.caster, source.controller, caster)
-            && grant
-                .from
-                .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
-            && triggers::cast_facts_hold(
-                txn,
-                &grant.spells,
-                entry.id,
-                &facts,
-                source.controller.into(),
-                txn.is_live(caster),
-                &|_| None,
-            )
-            && nth_cast(txn, grant, entry.id, caster, source.controller)?
-        {
-            grants.push((key.grant(0)?, ability));
+        let Some(ability) = grant.gives.trigger() else {
+            continue;
+        };
+        let grantor = key.grant(0)?;
+        let given = if let SpellRuleGift::Option(_) = &grant.gives {
+            // CR 702.78a, 702.78b: it comes with the cost this very gift
+            // offered, which the spell records.
+            let (face, origin) = grant_origin(txn, grantor)?;
+            (entry.declaration.chosen().iter()).any(|row| {
+                matches!(&row.option, cast::OptionRef::Granted(given)
+                    if given.is_from(origin, face))
+            })
+        } else {
+            txn.static_player(&grant.caster, source.controller, caster)
+                && grant
+                    .from
+                    .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
+                && triggers::cast_facts_hold(
+                    txn,
+                    &grant.spells,
+                    entry.id,
+                    &facts,
+                    source.controller.into(),
+                    txn.is_live(caster),
+                    &|_| None,
+                )
+                && spell_gifts::nth_cast(txn, grant, entry.id, caster, source.controller)?
+        };
+        if given {
+            grants.push((grantor, ability));
         }
     }
     Ok(grants)
-}
-/// CR 611.3a: whether the spell is the caster's `nth` cast this turn from
-/// the grant's zone, counting every cast of the turn up to and including
-/// it, whether or not the grantor was there.
-fn nth_cast(
-    txn: &RulesTxn,
-    grant: &SpellAbilityGrant,
-    cast: StackId,
-    caster: PlayerId,
-    controller: PlayerId,
-) -> Result<bool, String> {
-    let Some(nth) = grant.nth else {
-        return Ok(true);
-    };
-    let query = HistoryQuery::casts(
-        HistoryWindow::EventPrefix,
-        HistoryPlayer::EventPlayer,
-        HistoryCast {
-            from: grant.from,
-            ..HistoryCast::default()
-        },
-    );
-    let event = HistoryId::Cast(cast);
-    let context = HistoryContext {
-        event_player: Some(caster),
-        event: Some(&event),
-        ..HistoryContext::for_controller(controller)
-    };
-    Ok(txn.read_history(&query, context)? == i64::from(nth).into())
 }
 
 fn granted_abilities<'a>(
@@ -1357,12 +1427,12 @@ pub(in crate::engine) fn spell_rule_trigger(
             mtg_contracts::kir::Verb::InstallRule {
                 rule:
                     mtg_contracts::kir::InstallableRule::SpellRule(mtg_contracts::kir::SpellRule {
-                        gives: SpellRuleGift::Trigger { ability },
+                        gives,
                         ..
                     }),
                 ..
             },
-        )) => Ok(ability),
+        )) => (gives.trigger()).ok_or_else(|| "spell rule gives no trigger".into()),
         _ => Err("missing spell rule install step".into()),
     }
 }
@@ -1407,21 +1477,19 @@ fn static_granted_triggered(
     change: u32,
 ) -> Option<&mtg_contracts::TriggeredAbility> {
     match &static_ability.effect {
-        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-            match changes.get(change as usize) {
-                Some(Change::GrantAbility {
-                    ability: GrantedAbility::Triggered(ability),
-                }) => Some(ability),
-                _ => None,
-            }
-        }
+        mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+            changes,
+            ..
+        }) => match changes.get(change as usize) {
+            Some(Change::GrantAbility {
+                ability: GrantedAbility::Triggered(ability),
+            }) => Some(ability),
+            _ => None,
+        },
         mtg_contracts::kir::StaticEffect::Rule {
             rule: StaticRule::SpellAbility(grant),
             ..
-        } if change == 0 => match &grant.gives {
-            SpellRuleGift::Trigger { ability } => Some(ability),
-            _ => None,
-        },
+        } if change == 0 => grant.gives.trigger(),
         _ => None,
     }
 }
@@ -1432,25 +1500,28 @@ fn ability_rows<'a>(
     sources: Option<&'a [CardId]>,
 ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    // (timestamp, static before resolved, then a static removal before
-    // a static grant and resolved effects in creation order).
-    let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
+    // (timestamp, static before resolved, APNAP rank, static source, its
+    // removals before its grants); resolved effects in creation order.
+    type Place = (u64, u8, u8, Option<StaticSource>, bool);
+    let mut rows: Vec<(Place, AbilityRow<'a>)> = vec![];
     let mut forbidden: Vec<KeywordAbility> = vec![];
     let summary = txn.static_summary();
     if summary.unresolved || summary.layer_ability {
         for (timestamp, key, change_index, change) in
             txn.static_changes_keyed(object, Layer::Ability, sources)?
         {
-            // CR 613.7m: simultaneous sources go in APNAP order (one
-            // controller's ties are rejected at stabilization).
-            let rank = u64::from(txn.source_rank(key.source)) << 1;
+            // CR 613.7m: simultaneous sources go in APNAP order, one
+            // controller's in object-table order as in every other layer.
+            let rank = txn.source_rank(key.source);
+            let removing = (timestamp, 0, rank, Some(key.source), false);
+            let granting = (timestamp, 0, rank, Some(key.source), true);
             match change {
                 Change::AddKeywords { keywords } => {
-                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+                    rows.push((granting, AbilityRow::Grant(keywords)))
                 }
                 // CR 702.16a: a static names its colours (`kir::statics`).
                 Change::QualityProtection { qualities } => {
-                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Qualities(qualities)))
+                    rows.push((granting, AbilityRow::Qualities(qualities)))
                 }
                 Change::ColorProtection { colors } => {
                     let outside;
@@ -1482,26 +1553,24 @@ fn ability_rows<'a>(
                             mtg_contracts::fixed_color_protection::keyword_for_color(*color)
                                 .ok_or("protection colour")?;
                         let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
-                        rows.push(((timestamp, 0, rank | 1), grant));
+                        rows.push((granting, grant));
                     }
                 }
                 Change::GrantAbility { ability } => rows.push((
-                    (timestamp, 0, rank | 1),
+                    granting,
                     AbilityRow::GrantAbility(key.grant(change_index)?, ability.into()),
                 )),
                 Change::AbilitiesOf { of } => {
                     let borrowed = borrowed::abilities_of(txn, key, change_index, of)?;
                     rows.extend(borrowed.into_iter().map(|(grant, ability)| {
                         let row = AbilityRow::GrantAbility(grant, ability);
-                        ((timestamp, 0, rank | 1), row)
+                        (granting, row)
                     }));
                 }
                 Change::RemoveKeywords { keywords } => {
-                    rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
+                    rows.push((removing, AbilityRow::Remove(keywords)))
                 }
-                Change::RemoveAllAbilities { .. } => {
-                    rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
-                }
+                Change::RemoveAllAbilities => rows.push((removing, AbilityRow::RemoveAll)),
                 Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
                 _ => {}
             }
@@ -1513,7 +1582,7 @@ fn ability_rows<'a>(
     for stack in current.iter().flat_map(|o| &o.counters) {
         if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
             rows.push((
-                (stack.timestamp, 1, 0),
+                (stack.timestamp, 1, 0, None, false),
                 AbilityRow::Grant(std::slice::from_ref(keyword)),
             ));
         }
@@ -1529,14 +1598,14 @@ fn ability_rows<'a>(
         let timestamp = o
             .battlefield_entry_timestamp
             .ok_or("missing haste grant timestamp")?;
-        rows.push(((timestamp, 1, 0), AbilityRow::Grant(HASTE)));
+        rows.push(((timestamp, 1, 0, None, false), AbilityRow::Grant(HASTE)));
     }
     // CR 611.2c/613.1f/400.7: resolved effects affect only the captured
     // incarnation; source departure does not end an already resolved
     // EOT grant. In change order, so "loses all abilities and gains
     // flying" keeps its own grant (CR 613.7).
     for (effect, index, change) in txn.resolved_effect_changes(object) {
-        let order = (effect.timestamp, 1, 0);
+        let order = (effect.timestamp, 1, 0, None, false);
         match change {
             ResolvedChange::QualityProtection { qualities } => {
                 rows.push((order, AbilityRow::Qualities(qualities)))
@@ -1551,9 +1620,7 @@ fn ability_rows<'a>(
             ResolvedChange::ForbidKeywords { keywords } => {
                 forbidden.extend(keywords.iter().copied())
             }
-            // `except_own_grants` needs no reading here: the effect's
-            // own grants follow its removal in change order.
-            ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, AbilityRow::RemoveAll)),
+            ResolvedChange::RemoveAllAbilities => rows.push((order, AbilityRow::RemoveAll)),
             // CR 611.2c: the effect's grant, read from its face.
             ResolvedChange::GrantAbility { step } => {
                 let grant = GrantKey::Effect {
@@ -1571,6 +1638,32 @@ fn ability_rows<'a>(
         }
     }
     rows.sort_by_key(|(order, _)| *order);
+    // CR 613.7a, 613.8a: a granted static ability of the holder's own exists
+    // only if no removal takes the grant, so it applies after each of them,
+    // at the later of the holder's timestamp and the grant's.
+    let mut held = vec![];
+    for (place, row) in &rows {
+        match row {
+            AbilityRow::GrantAbility(_, GrantedRef::Keywords(ability)) => {
+                held.push((*place, *ability))
+            }
+            AbilityRow::RemoveAll => held.clear(),
+            _ => {}
+        }
+    }
+    if !held.is_empty()
+        && let Some(o) = current.filter(|o| o.present_on_battlefield())
+    {
+        let source = StaticSource::Object(object);
+        let timestamp = o.keyword_timestamp.ok_or("missing holder timestamp")?;
+        let own = (timestamp, 0, txn.source_rank(source), Some(source), true);
+        for (place, ability) in held {
+            if txn.condition_holds(o, Some(&ability.condition))? {
+                rows.push((place.max(own), AbilityRow::Grant(&ability.keywords)));
+            }
+        }
+        rows.sort_by_key(|(order, _)| *order);
+    }
     Ok((rows.into_iter().map(|(_, row)| row).collect(), forbidden))
 }
 fn static_exists(

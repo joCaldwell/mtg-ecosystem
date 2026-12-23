@@ -19,7 +19,7 @@ pub struct TargetUpdate {
     previous: Option<TargetUpdateId>,
     issuer_fact: Box<ObjectBefore>,
     issuer_modes: Option<u8>,
-    issuer_costs: Option<Vec<CastOptionKey>>,
+    issuer_costs: Option<Vec<ChosenOption>>,
     /// The issuing ability; absent for a spell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     issuer_ability: Option<Box<StackAbility>>,
@@ -165,7 +165,7 @@ fn retarget_request(
             spec,
             target.candidate(),
             TargetingSpell::Live(entry),
-            entry.target_players.get(slot).copied(),
+            entry.declaration.target_players.get(slot).copied(),
         )?;
         options.push(alternatives);
     }
@@ -309,8 +309,8 @@ fn commit_target_update(
         affected,
         previous,
         issuer_fact: Box::new(txn.source_facts(issuer)?),
-        issuer_modes: issuer.mode_mask,
-        issuer_costs: issuer.selected_additional_costs.clone(),
+        issuer_modes: issuer.declaration.modes,
+        issuer_costs: issuer.declaration.options.clone(),
         issuer_ability: StackAbility::of(issuer),
         source_block,
         affected_fact: Box::new(txn.source_facts(entry)?),
@@ -458,8 +458,8 @@ pub(in crate::engine) fn valid_target_update(
         return Ok(false);
     }
     if let Ok(entry) = txn.entry(id.issuer)
-        && (entry.mode_mask != update.issuer_modes
-            || entry.selected_additional_costs != update.issuer_costs
+        && (entry.declaration.modes != update.issuer_modes
+            || entry.declaration.options != update.issuer_costs
             || slot
                 .is_none_or(|slot| txn.bound_stack_target(entry, slot) != Some(&update.affected)))
     {
@@ -511,8 +511,8 @@ pub(in crate::engine) fn valid_target_update(
         update.affected,
         &update.affected_fact,
         update.affected_ability.as_deref(),
-        update.before.mode_mask,
-        update.before.costs.as_deref(),
+        update.before.declaration.modes,
+        update.before.declaration.options.as_deref(),
     )?;
     if let Some(program) = program {
         let original = match &update.affected_ability {
@@ -591,11 +591,11 @@ fn receipt_program<'a>(
     fact: &ObjectBefore,
     ability: Option<&'a StackAbility>,
     modes: Option<u8>,
-    costs: Option<&[CastOptionKey]>,
+    costs: Option<&'a [ChosenOption]>,
 ) -> Result<Option<&'a SpellProgram>, String> {
     let Some(ability) = ability else {
         let definition = txn.fact_definition(fact)?;
-        return state::spell_program(definition, modes, costs).map(Some);
+        return state::spell_program(definition, modes, costs.unwrap_or_default()).map(Some);
     };
     match state::ability_program(
         txn,

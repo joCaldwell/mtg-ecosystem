@@ -60,7 +60,7 @@
   -webkit-user-select: none;
   touch-action: manipulation;
   transform-origin: center;
-  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), translate 160ms cubic-bezier(.2, .7, .3, 1), inset-inline-start 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
+  transition: transform 260ms cubic-bezier(.22, .72, .28, 1), translate 260ms cubic-bezier(.22, .72, .28, 1), inset-inline-start 260ms cubic-bezier(.22, .72, .28, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
   /* One edge per card. A ring (--game-ring, its colour, and --game-ring-w)
      is the card's outline flush outside it, so it rounds concentrically with
      the print's corner; while one shows, the face's own stroke is off
@@ -70,6 +70,9 @@
   z-index: 1;
 }
 .slot[data-size='grid'] > .card { block-size: 100%; }
+/* Keep the light fixed above the table as the card turns. */
+:where(.slot[data-size='field']) > .card { box-shadow: 0 1px 1px #000c, 1px 3px 4px #0008, 3px 6px 9px #0006; }
+:where(.slot[data-size='field'][data-tapped]) > .card { box-shadow: 1px 0 1px #000c, 3px -1px 4px #0008, 6px -3px 9px #0006; }
 .slot[data-tapped] > .card {
   inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
   transform: rotate(90deg);
@@ -358,6 +361,8 @@
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - 2.1em) * 9999, 100vw);
   overflow-x: clip;
 }
+/* A mark's row of mana symbols shrinks to its card, but in the command zone, where marks may be wider. */
+.slot:not([data-size='mini']) > .badges .badgeShort { --game-mana-size: clamp(.4375rem, (var(--game-mark-room, 100vw) - 2.1em) / var(--game-mark-symbols, 1) - .125rem, 1rem); }
 /* Its stand-in where the name does not show: an attacked planeswalker's
  * symbol, while the arrow and it fit the card's visible share (4em). */
 .badgeWalker {
@@ -441,7 +446,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   box-shadow: 0 .25rem .75rem rgb(0 0 0 / .5);
   transform: translateX(calc(var(--game-under) * var(--game-sliver) * -1));
   filter: brightness(calc(1.2 - var(--game-under) * .1));
-  transition: transform 160ms cubic-bezier(.2, .7, .3, 1);
+  transition: transform 260ms cubic-bezier(.22, .72, .28, 1);
   --game-face-edge: transparent;
 }
 .slot[data-tapped] > .card > .under { transform: translateY(calc(var(--game-under) * var(--game-sliver))); }
@@ -543,6 +548,20 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   inset-inline-end: calc(var(--game-h) * .03);
   inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04);
 }
+/* Short mats keep the attack mark above the total, even on a tapped card. */
+[data-compact-mat] .slot > .stats {
+  min-inline-size: 0;
+  min-block-size: 1.35em;
+  padding-inline: .2em;
+  font-size: .625rem;
+}
+[data-opponent-mat] [data-overlap] .slot > .stats,
+[data-compact-mat] [data-overlap] > .slot > .stats { inset-inline: .125rem auto; }
+[data-compact-mat] .slot[data-tapped]:not([data-edge]) > .badges {
+  --game-mark-room: min(var(--game-h) - .25rem, var(--game-h) + var(--game-lane-wide, 0px));
+  max-inline-size: calc(var(--game-h) - .25rem);
+}
+[data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
 /* The seat this card attacks, top-left in the seat's colour; the card's
    edge takes the colour too. */
 .slot[data-tone='0'] { --game-seat: var(--game-seat-0); }
@@ -638,7 +657,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .card, .slot, .face::after, .face[data-art] > .image, .face[data-art] > .text { transition: none; }
+  .card, .slot, .under, .face::after, .face[data-art] > .image, .face[data-art] > .text { transition: none; }
 }
 @media (forced-colors: active) {
   .card[data-selected] { --game-ring: Highlight; }

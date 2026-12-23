@@ -79,6 +79,9 @@ use union::union_shape;
 pub struct Env<'a> {
     /// CR 607.2i: the cast options of the same printed face.
     pub cast_options: &'a [crate::CastOption],
+    /// The option given with the granted trigger that runs the program
+    /// ([`crate::CastOptionKey::Given`]).
+    pub given: Option<&'a crate::CastOption>,
     pub context: Context,
     /// Where the source's ability functions, distinct from its stack entry (CR 113.6).
     pub source_zone: FunctioningZone,
@@ -106,7 +109,7 @@ pub struct Env<'a> {
     /// CR 506.1, 500.2: the program runs only inside a combat phase: its
     /// trigger event or activation window says so
     /// ([`crate::kir::EventPattern::only_in_combat`],
-    /// [`crate::ActivationWindow::only_in_combat`]).
+    /// [`crate::PlayWindow::only_in_combat`]).
     pub in_combat: bool,
     /// CR 607.2d: the source's "as this enters, choose a creature type"
     /// answer is linked to this program, so a hidden-card or target filter
@@ -335,7 +338,7 @@ struct Walk<'a, 'e> {
     /// being checked. That body is performed once (CR 608.2d,
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
-    value_choice: Option<u32>,
+    value_choice: Option<(u32, Option<ValueKind>)>,
     /// CR 608.2d: the variable of the innermost resolution division whose
     /// body places (or moves) each chosen member's share.
     division: Option<u32>,

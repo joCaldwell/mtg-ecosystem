@@ -75,7 +75,7 @@ def parse_items(path: Path) -> tuple[list[str], list[dict]]:
             if it["kind"] == "impl": it["name"] = impl_name(it.get("buf", ""))
             close(it, ln_no) if cl.count("{") <= cl.count("}") else stack.append((depth, it, "{", "}", 0))
             return True
-        if ";" in cl and it["kind"] not in ("impl", "trait", "enum"): close(it, ln_no); return True
+        if cl.rstrip().endswith(";") and it["kind"] not in ("impl", "trait", "enum"): close(it, ln_no); return True
         return False
     for ln_no, raw in enumerate(lines, 1):
         cl = strip_line(raw, st, rust); sc = cl.strip()

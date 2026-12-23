@@ -96,7 +96,7 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
         if !modes.is_empty() {
             let d = g.req();
             if let [only] = modes {
-                assert_eq!(g.top().unwrap().mode_mask, Some(*only));
+                assert_eq!(g.top().unwrap().declaration.modes, Some(*only));
                 continue;
             }
             assert!(

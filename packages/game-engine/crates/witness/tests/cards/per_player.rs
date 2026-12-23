@@ -110,7 +110,7 @@ fn each_opponent_picks_one_target_that_player_controls() {
     exec(&mut g, "play 0 pay=1,2,3 prio; to_choice; t 4|5|-; pass 2");
     mtg_witness::reject_forged(
         &g,
-        |s| s["stack"][0]["target_players"][0] = u8::MAX.into(),
+        |s| s["stack"][0]["declaration"]["target_players"][0] = u8::MAX.into(),
         "target",
     );
     let stolen = g.obj(4);
@@ -291,7 +291,7 @@ fn each_opponents_graveyard_has_its_own_pick() {
     );
     mtg_witness::reject_forged(
         &g,
-        |s| s["stack"][0]["target_players"][0] = u8::MAX.into(),
+        |s| s["stack"][0]["declaration"]["target_players"][0] = u8::MAX.into(),
         "target",
     );
     exec(

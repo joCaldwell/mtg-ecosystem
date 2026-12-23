@@ -10,7 +10,14 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 31;
+
+// Step 31, from 30: query indexes for deck roster counts, pending inbox items,
+// and public deck discovery.
+const PERFORMANCE_INDEXES = `CREATE INDEX idx_proposals_deck_status ON proposals(deck_id, status);
+CREATE INDEX idx_proposal_items_proposal_status ON proposal_items(proposal_id, status);
+CREATE INDEX idx_document_edits_deck_status ON document_edits(deck_id, status);
+CREATE INDEX idx_decks_public_visibility ON decks(visibility, slug) WHERE visibility = 'public' AND slug IS NOT NULL;`;
 
 // Step 29, from 28: the board a game was launched from, kept only until its
 // server holds the match.
@@ -18,6 +25,38 @@ const GAME_BOARDS = `CREATE TABLE game_boards (
   game_id TEXT PRIMARY KEY REFERENCES game_launches(id) ON DELETE CASCADE,
   board_json TEXT NOT NULL CHECK(json_valid(board_json))
 );`;
+
+// A deleted game leaves the job that has its host delete it too. Only the
+// owner's removal of a reported game takes the job back (games.ts).
+const STOP_HANDOFF = `CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
+      BEGIN INSERT INTO game_stop_jobs(id,target_json)
+        VALUES(OLD.id,json_patch(json_object('id',OLD.id,'identity',json_extract(OLD.record_json,'$.identity')),
+          CASE WHEN json_type(OLD.record_json,'$.server') = 'text'
+            THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
+        ON CONFLICT(id) DO NOTHING;
+      END;`;
+
+// Step 30, from 29: "Report a problem". A row begins when the owner opens the
+// form, which fixes `answer`, and is a report once sent. It outlives the game's
+// own row, so it names no foreign key there and keeps its own stop target (id,
+// build, server). A report goes only with its account, and the game with it.
+const GAME_REPORTS = `CREATE TABLE game_reports (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  game_id TEXT NOT NULL,
+  target_json TEXT NOT NULL CHECK(json_valid(target_json)),
+  answer INTEGER NOT NULL,
+  note TEXT,
+  opened_at INTEGER NOT NULL,
+  sent_at INTEGER,
+  PRIMARY KEY(user_id, request_id)
+);
+CREATE INDEX idx_game_reports_game ON game_reports(game_id);
+CREATE TRIGGER game_reports_stop_handoff BEFORE DELETE ON game_reports
+      WHEN OLD.sent_at IS NOT NULL
+      BEGIN INSERT INTO game_stop_jobs(id,target_json) VALUES(OLD.game_id,OLD.target_json)
+        ON CONFLICT(id) DO NOTHING;
+      END;`;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -830,19 +869,14 @@ CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
         OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
       BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
 
-CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
-      WHEN json_extract(OLD.record_json,'$.consumers_stopped') IS NOT 1
-      BEGIN INSERT INTO game_stop_jobs(id,target_json)
-        VALUES(OLD.id,json_patch(json_object('id',OLD.id,'identity',json_extract(OLD.record_json,'$.identity')),
-          CASE WHEN json_type(OLD.record_json,'$.server') = 'text'
-            THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
-        ON CONFLICT(id) DO NOTHING;
-      END;
+${STOP_HANDOFF}
 ${GAME_BOARDS}
+${GAME_REPORTS}
 ${DISCOVERY}
 ${SAFETY}
 ${PLAYGROUPS}
 ${COMMENTS}
+${PERFORMANCE_INDEXES}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -873,16 +907,7 @@ function addGameServers(db: Database) {
         OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
         OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
         OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
-      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
-    DROP TRIGGER IF EXISTS game_launches_stop_handoff;
-    CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
-      WHEN json_extract(OLD.record_json,'$.consumers_stopped') IS NOT 1
-      BEGIN INSERT INTO game_stop_jobs(id,target_json)
-        VALUES(OLD.id,json_patch(json_object('id',OLD.id,'identity',json_extract(OLD.record_json,'$.identity')),
-          CASE WHEN json_type(OLD.record_json,'$.server') = 'text'
-            THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
-        ON CONFLICT(id) DO NOTHING;
-      END;`);
+      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;`);
 }
 
 // Step 23, from 22 (and from 21 after step 22).
@@ -971,6 +996,8 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
           for (const column of ART_COLUMNS) db.exec(`ALTER TABLE users ADD COLUMN avatar_${column} TEXT`);
         }
         if (from < 29) db.exec(GAME_BOARDS);
+        if (from < 30) db.exec(`DROP TRIGGER game_launches_stop_handoff; ${STOP_HANDOFF} ${GAME_REPORTS}`);
+        if (from < 31) db.exec(PERFORMANCE_INDEXES);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -982,7 +1009,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version or 21 to 28;
+// A file that already holds tables must say it is this version or 21 to 29;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -999,7 +1026,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

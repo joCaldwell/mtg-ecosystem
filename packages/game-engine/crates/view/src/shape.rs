@@ -62,6 +62,11 @@ pub enum Shape<S: Space = Viewer> {
         /// Life still due when this payment completes (CR 119.4, 601.2h).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         life: Option<Quantity>,
+        /// Damage the payer will be dealt by triggers of earlier taps, which
+        /// still wait or are on the stack (CR 603.3). No amount when it isn't
+        /// known. Only set while mana may be made.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        damage_due: Option<ManaEffect>,
         pool: ManaPool,
         step: PayStep,
     },
@@ -137,6 +142,7 @@ impl<S: Space> Shape<S> {
                 cost,
                 any_mana,
                 life,
+                damage_due,
                 pool,
                 step,
             } => Shape::Pay {
@@ -144,6 +150,7 @@ impl<S: Space> Shape<S> {
                 cost,
                 any_mana,
                 life,
+                damage_due,
                 pool,
                 step,
             },
@@ -385,6 +392,10 @@ pub enum PayStep {
         tap_payers: Vec<TapPayer>,
         /// Reservations in answer order with assigned symbols. No tap occurs until payment.
         tapped: Vec<TapPick>,
+        /// CR 701.67b: how many taps beyond `tapped` can still pay under
+        /// waterbend: the generic mana of its cost that is left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waterbend: Option<u32>,
         equivalent: bool,
     },
     Spend {
@@ -407,7 +418,8 @@ pub enum CreaturePayer {
     Other,
 }
 
-/// A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).
+/// A permanent that may tap to pay one of the listed ways (CR 701.67a,
+/// 702.51a, 702.126a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
@@ -429,8 +441,9 @@ pub struct TapPick {
 
 /// One way a tap pays: the keyword it pays under (CR 702.51a convoke: a
 /// creature, for generic or one of its colours; CR 702.126a improvise: an
-/// artifact, for generic) and the symbol it pays. Only a convoke tap
-/// convokes the spell (CR 702.51c).
+/// artifact, for generic; CR 701.67a waterbend: either, for the generic of the
+/// waterbend cost) and the symbol it pays. Only a convoke tap convokes the
+/// spell (CR 702.51c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPay {
@@ -512,6 +525,10 @@ pub enum ManaEffect {
     /// CR 118.3, 122.1: removes a fixed number of counters from the source
     /// itself.
     RemoveCounters,
+    /// CR 107.14: pays energy counters.
+    Energy {
+        amount: Quantity,
+    },
     Other,
 }
 

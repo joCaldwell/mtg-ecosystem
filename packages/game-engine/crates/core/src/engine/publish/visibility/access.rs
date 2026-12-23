@@ -192,8 +192,8 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     // public observation journal preserves legitimately announced identity.
     if txn.state.rules.stack.iter().any(|entry| {
         entry.source == Some(object.id)
-            && entry.cast_from == object.zone
-            && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
+            && (entry.source_facts.as_ref()).is_some_and(|fact| fact.zone == object.zone)
+            && matches!(object.zone, Zone::Hand { owner } if owner == entry.controller)
             && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
                     if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(|a| a.functioning_zone == FunctioningZone::Hand)))
     }) {

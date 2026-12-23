@@ -282,6 +282,13 @@ pub(super) fn try_lower_resolution_choice<'a>(
     Ok(taken)
 }
 
+fn option_duration(option: &ast::Effect) -> Option<&ast::Duration> {
+    match option {
+        ast::Effect::Pump(e) => e.duration.as_deref(),
+        _ => None,
+    }
+}
+
 /// CR 608.2d: "tap or untap target permanent". The controller chooses one
 /// of the options it is possible to perform as the instruction resolves;
 /// each option is one evaluated verb, so the kernel judges what is possible
@@ -299,11 +306,23 @@ pub(super) fn instruction_choice(
     if !(2..=usize::from(u8::MAX)).contains(&e.options.len()) {
         return Err(reject("options"));
     }
+    // CR 611.2a: a duration printed after the options is each option's own.
+    if e.duration.is_some()
+        && !e
+            .options
+            .iter()
+            .all(|o| option_duration(o) == e.duration.as_deref())
+    {
+        return Err(reject("duration"));
+    }
     let announced = cx.program.targets.len();
     let mut options = Vec::with_capacity(e.options.len());
     for option in &e.options {
         let Instruction::Kernel { node, .. } = lower_step(cx, option)?;
-        if !matches!(&node, kir::Node::Do(verb) if verb.is_evaluated()) || kir::reads_past(&node) {
+        if !matches!(&node, kir::Node::Do(verb)
+                if verb.is_evaluated() || matches!(verb, Verb::Continuous(_)))
+            || kir::reads_past(&node)
+        {
             return Err(reject("option"));
         }
         options.push(node);

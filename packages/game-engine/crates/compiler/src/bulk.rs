@@ -1,5 +1,8 @@
 //! Compile an accepted archive into one pinned, compact bulk artifact.
-use crate::coverage::{RecordAssessment, assess_record};
+use crate::{
+    coverage::{RecordAssessment, assess_record},
+    ingest::{CurrentEvidence, Line, VerifiedRow, archive_threads, fold_rows},
+};
 use mtg_contracts::{bulk_catalog::*, *};
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat};
 use serde::{Deserialize, Serialize};
@@ -104,95 +107,151 @@ type IntakeRows = (
     Vec<OutcomeRow>,
 );
 
-fn intake(
+/// Every row of an archive, assessed, in archive order.
+#[derive(Debug, Default, PartialEq)]
+struct AssessedRows {
+    definitions: Vec<Definition>,
+    rows: Vec<BulkIndexRow>,
+    counts: BTreeMap<BulkStatus, usize>,
+    outcomes: Vec<OutcomeRow>,
+}
+
+/// Read, verify and assess the rows after the header on `threads` threads.
+/// `hash` and `length` already cover the header.
+fn assess_rows(
     mut reader: impl BufRead,
-    mut bytes: Vec<u8>,
+    hash: &mut Sha256Sink,
+    mut length: u64,
+    evidence: &mut CurrentEvidence<'_>,
     archive: &AcceptedArchive,
-) -> Result<IntakeRows, String> {
-    let file_pin = &archive.file_sha256;
-    let mut hash = Sha256Sink::new();
-    let mut evidence = crate::ingest::CurrentEvidence::new(archive, bytes.len())?;
-    hash.update(&bytes);
-    let mut length = bytes.len() as u64;
-    let mut definitions = Vec::new();
-    let mut counts = BTreeMap::new();
-    let mut rows = Vec::new();
-    let mut outcomes = Vec::new();
+    threads: usize,
+) -> Result<AssessedRows, String> {
+    let mut assessed = AssessedRows::default();
     let mut ids = BTreeSet::new();
-    loop {
+    let read = |archive_line: usize| {
+        let mut bytes = Vec::new();
         let read = read_line(&mut reader, &mut bytes, ARCHIVE_MAX_LINE_BYTES)?;
         if read == 0 {
-            break;
+            return Ok(None);
         }
-        let archive_line = rows.len() + 2;
         length += read as u64;
-        if length > ARCHIVE_MAX_BYTES || rows.len() == ARCHIVE_MAX_RECORDS {
+        if length > ARCHIVE_MAX_BYTES || archive_line - 2 == ARCHIVE_MAX_RECORDS {
             return Err("archive size or record count limit exceeded".into());
         }
         hash.update(&bytes);
-        let raw = line_text(&bytes)?;
-        let verified = evidence.record(raw, read, archive_line)?;
-        let origin = &verified.origin;
-        let ast_sha256 = verified.ast_sha256.clone();
-        let id = &origin.oracle_identity;
-        if !ids.insert(id.clone()) {
-            return Err(format!(
-                "duplicate Oracle identity on archive line {archive_line}: {id}"
-            ));
-        }
-        let facts = BulkCardFacts::from_source(&verified.source)?;
-        let (status, reason_code, phase, location) = match assess_record(archive, &verified) {
-            RecordAssessment::Definition(definition) => {
-                definitions.push(definition);
-                (
-                    BulkStatus::LoweredValidated,
-                    None,
-                    OutcomePhase::Validate,
-                    None,
-                )
-            }
-            RecordAssessment::Gap {
-                status,
-                reason,
-                phase,
-                location,
-            } => {
-                if reason.is_empty()
-                    || reason.len() > REASON_MAX_BYTES
-                    || location
-                        .as_ref()
-                        .is_some_and(|l| l.is_empty() || l.len() > REASON_MAX_BYTES)
-                {
-                    return Err(format!(
-                        "coverage reason size on archive line {archive_line}"
-                    ));
-                }
-                (status, Some(reason), phase, location)
-            }
-        };
-        outcomes.push(OutcomeRow {
-            oracle_id: id.clone(),
-            source_index: origin.source_index,
-            archive_line,
-            status,
-            phase,
-            reason_code: reason_code.clone(),
-            location,
-        });
-        rows.push(BulkIndexRow {
-            oracle_id: id.clone(),
+        let row_bytes = line_text(&bytes)?.len();
+        let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+        Ok(Some(Line {
+            text: text.into(),
+            row_bytes,
+        }))
+    };
+    let work = |line: &Line<'_>, row: &VerifiedRow| {
+        let facts = BulkCardFacts::from_source(&row.source)?;
+        Ok::<_, String>((
             facts,
-            archive_line,
-            raw_row_sha256: sha256(&bytes),
-            record_sha256: sha256(raw.as_bytes()),
-            source_index: origin.source_index,
-            source_sha256: origin.source_sha256.clone(),
-            ast_sha256,
-            status,
-            reason_code,
-        });
-        *counts.entry(status).or_insert(0) += 1;
-    }
+            assess_record(archive, row),
+            sha256(line.text.as_bytes()),
+            sha256(line.row().as_bytes()),
+        ))
+    };
+    fold_rows(
+        evidence,
+        threads,
+        read,
+        work,
+        |archive_line, row, worked| {
+            let VerifiedRow {
+                origin, ast_sha256, ..
+            } = row;
+            let id = origin.oracle_identity;
+            if !ids.insert(id.clone()) {
+                return Err(format!(
+                    "duplicate Oracle identity on archive line {archive_line}: {id}"
+                ));
+            }
+            let (facts, assessment, raw_row_sha256, record_sha256) = worked?;
+            let (status, reason_code, phase, location) = match assessment {
+                RecordAssessment::Definition(definition) => {
+                    assessed.definitions.push(definition);
+                    (
+                        BulkStatus::LoweredValidated,
+                        None,
+                        OutcomePhase::Validate,
+                        None,
+                    )
+                }
+                RecordAssessment::Gap {
+                    status,
+                    reason,
+                    phase,
+                    location,
+                } => {
+                    if reason.is_empty()
+                        || reason.len() > REASON_MAX_BYTES
+                        || location
+                            .as_ref()
+                            .is_some_and(|l| l.is_empty() || l.len() > REASON_MAX_BYTES)
+                    {
+                        return Err(format!(
+                            "coverage reason size on archive line {archive_line}"
+                        ));
+                    }
+                    (status, Some(reason), phase, location)
+                }
+            };
+            assessed.outcomes.push(OutcomeRow {
+                oracle_id: id.clone(),
+                source_index: origin.source_index,
+                archive_line,
+                status,
+                phase,
+                reason_code: reason_code.clone(),
+                location,
+            });
+            assessed.rows.push(BulkIndexRow {
+                oracle_id: id,
+                facts,
+                archive_line,
+                raw_row_sha256,
+                record_sha256,
+                source_index: origin.source_index,
+                source_sha256: origin.source_sha256,
+                ast_sha256,
+                status,
+                reason_code,
+            });
+            *assessed.counts.entry(status).or_insert(0) += 1;
+            Ok(())
+        },
+    )
+    .map_err(|(_, reason)| reason)?;
+    Ok(assessed)
+}
+
+fn intake(
+    reader: impl BufRead,
+    header: &[u8],
+    archive: &AcceptedArchive,
+    threads: usize,
+) -> Result<IntakeRows, String> {
+    let file_pin = &archive.file_sha256;
+    let mut hash = Sha256Sink::new();
+    let mut evidence = CurrentEvidence::new(archive, header.len())?;
+    hash.update(header);
+    let AssessedRows {
+        mut definitions,
+        mut rows,
+        counts,
+        mut outcomes,
+    } = assess_rows(
+        reader,
+        &mut hash,
+        header.len() as u64,
+        &mut evidence,
+        archive,
+        threads,
+    )?;
     if hash.finalize_hex() != *file_pin {
         return Err("archive full-file SHA-256 mismatch".into());
     }
@@ -213,6 +272,7 @@ fn intake(
 /// final catalog validation; every other failure is the archive read.
 pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     let reader_error = IntakeError::Reader;
+    let threads = archive_threads().map_err(reader_error)?;
     let check = |metadata: fs::Metadata| {
         if !metadata.is_file() || metadata.len() > ARCHIVE_MAX_BYTES {
             return Err("invalid archive file or size".to_owned());
@@ -233,7 +293,7 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     let identity = crate::ingest::current_manifest(line_text(&header).map_err(reader_error)?)
         .map_err(reader_error)?;
     let (catalog, index, counts, outcomes) =
-        intake(reader, header, identity).map_err(reader_error)?;
+        intake(reader, &header, identity, threads).map_err(reader_error)?;
     catalog.validate().map_err(IntakeError::Compiler)?;
     Ok(Intake {
         identity,
@@ -756,18 +816,18 @@ mod tests {
         ]
         .concat();
         assert!(
-            intake(Cursor::new(row), hdr.clone(), &acc)
+            intake(Cursor::new(row), &hdr, &acc, 1)
                 .unwrap_err()
                 .starts_with("archive line 2:")
         );
         assert!(
-            intake(Cursor::new(b""), hdr.clone(), &acc)
+            intake(Cursor::new(b""), &hdr, &acc, 1)
                 .unwrap_err()
                 .contains("full-file SHA-256 mismatch")
         );
         acc.file_sha256 = sha256(&hdr);
         assert!(
-            intake(Cursor::new(b""), hdr, &acc)
+            intake(Cursor::new(b""), &hdr, &acc, 1)
                 .unwrap_err()
                 .contains("population, size or ordered digest mismatch")
         );
@@ -819,6 +879,50 @@ mod tests {
         assert!(stages.len() == 2 && stages.contains(&foreign));
         check_bundle(stages.iter().find(|s| **s != foreign).unwrap(), "");
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn rows_are_equal_at_any_thread_count() {
+        const UNSUPPORTED: &str =
+            include_str!("../../../tests/fixtures/cards/3c414ace-fd04-4fac-9379-24f5910f20e4.json");
+        const UNPARSED: &str =
+            include_str!("../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json");
+        let archive = accepted_manifest(crate::tests::CURRENT).unwrap();
+        let mut rows: Vec<String> = crate::fixtures::FILES
+            .iter()
+            .filter(|(name, _)| name.starts_with("cards/"))
+            .map(|&(_, raw)| raw)
+            .filter(|raw| ![UNSUPPORTED, UNPARSED].contains(raw))
+            .step_by(40)
+            .take(38)
+            .chain([UNSUPPORTED, UNPARSED])
+            .enumerate()
+            .map(|(index, raw)| {
+                let (before, after) = raw.split_once("\"sourceIndex\":").unwrap();
+                let after = after.trim_start_matches(|c: char| c.is_ascii_digit());
+                format!("{before}\"sourceIndex\":{index}{after}")
+            })
+            .collect();
+        let assess = |rows: &[String], threads| {
+            let mut evidence = CurrentEvidence::new(archive, 0).unwrap();
+            let text = Cursor::new(rows.concat());
+            let hash = &mut Sha256Sink::new();
+            assess_rows(text, hash, 0, &mut evidence, archive, threads)
+        };
+        let one = assess(&rows, 1).unwrap();
+        assert_eq!((one.rows.len(), one.definitions.len()), (40, 38));
+        assert!(one == assess(&rows, 4).unwrap());
+        // The first damaged line in archive order is the error.
+        for index in [30, 7] {
+            rows[index] = rows[index].replacen("\"sourceSha256\":\"", "\"sourceSha256\":\"0", 1);
+        }
+        for threads in [1, 4] {
+            let error = assess(&rows, threads).unwrap_err();
+            assert_eq!(
+                error,
+                "archive line 9: printed.P2/source: source SHA-256 mismatch"
+            );
+        }
     }
 
     const PAUSE_AT: &str = "MTG_TEST_BULK_PAUSE_AT";

@@ -11,22 +11,23 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, HeldKeywords, Layer,
+    SubtypeFamily, SubtypesValue, Supertype,
 };
-pub use continuous::{CombatScope, ContinuousKind, Until};
+pub use continuous::{CombatScope, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
     PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, ClearedStatus, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
     LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
 pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, ReplacedKind,
+    DelayedEvent, EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind,
     Replacement, ReplacementUses,
 };
 pub use tokens::{TokenPart, TokenSpec};
@@ -135,11 +136,31 @@ pub enum Verb {
         statics: Vec<crate::StaticAbility>,
     },
     /// CR 500.8: `phases`, in order, directly after the current phase.
-    /// With `during`, only while the current phase is of that kind ("after
-    /// this main phase"); otherwise nothing is added.
+    /// "After this main phase" is a [`Cond::CurrentPhase`] around it.
     AddPhases {
-        during: Option<AddedPhase>,
-        phases: Vec<AddedPhase>,
+        phases: Vec<PhaseKind>,
+    },
+    /// CR 500.7: each of these players takes `count` extra turns after this
+    /// one. The turn added last is taken first.
+    AddTurns {
+        player: PlayerExpr,
+        count: u32,
+    },
+    /// CR 614.10: each of these players skips `what` as it would next begin
+    /// for them. One that begins first uses nothing up (CR 614.10a).
+    Skip {
+        player: PlayerExpr,
+        what: TurnPart,
+        times: SkipTimes,
+        during: SkipDuring,
+    },
+    /// CR 725.1: every object on the stack is exiled, this one included, and
+    /// the turn goes straight to its cleanup step once the instructions after
+    /// this one are done.
+    EndTurn {},
+    /// CR 732.1: it becomes day or night for the whole game.
+    SetDayNight {
+        to: DayNight,
     },
     Fight {
         first: Ref,
@@ -175,6 +196,12 @@ pub enum Verb {
     /// event, so an attachment whose host is in the set phases out
     /// indirectly with it.
     PhaseOut {
+        what: SetExpr,
+    },
+    /// CR 701.12a-b, 611.2a: the two permanents of `what` each come under
+    /// the control of the other's controller, with one timestamp and no end.
+    /// Nothing happens unless both are there under different controllers.
+    ExchangeControl {
         what: SetExpr,
     },
     /// CR 120.6, 506.4: the permanents lose a status that is no
@@ -251,6 +278,9 @@ pub enum Verb {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<AttackEntry>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 701.17.
     Mill {
@@ -374,11 +404,7 @@ pub enum Verb {
     /// CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its
     /// changes apply, each in its own layer, to the set captured as the verb
     /// is performed, for the stated duration.
-    Continuous {
-        what: SetExpr,
-        changes: Vec<Change>,
-        until: Until,
-    },
+    Continuous(Lasting<Fixed>),
     /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
     /// scope is one object (`One`) or every legal member of a variable
     /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
@@ -397,10 +423,10 @@ pub enum Verb {
         rule: InstallableRule,
         until: Until,
     },
-    /// CR 701.27.
+    /// CR 701.27a: every member turns its other printed face up together;
+    /// one that can't is skipped.
     ChangeFace {
-        what: Ref,
-        change: FaceChange,
+        what: SetExpr,
     },
     /// CR 701.22a, 701.25a: privately partition a library prefix. Order
     /// the unchosen cards on top and send the chosen cards to `destination`.
@@ -432,6 +458,39 @@ pub(crate) enum VerbFamily {
     Library,
     Mana,
     Modify,
+}
+
+/// How many occurrences a skip takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SkipTimes {
+    Next { count: u32 },
+    All,
+}
+
+/// Which occurrences a skip waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipDuring {
+    Any,
+    ThisTurn,
+    /// The player's next turn that begins.
+    NextTurn,
+}
+
+impl TurnPart {
+    /// Whether an effect can skip this so. A turn is in no other turn, every
+    /// one of something needs an end, and only a static skips extra turns.
+    pub fn skipped_by_effect(self, times: SkipTimes, during: SkipDuring) -> bool {
+        match (self, times) {
+            (Self::ExtraTurn, _)
+            | (_, SkipTimes::Next { count: 0 })
+            | (Self::Turn, SkipTimes::All) => false,
+            (Self::Turn, _) => during == SkipDuring::Any,
+            (_, SkipTimes::All) => during != SkipDuring::Any,
+            _ => true,
+        }
+    }
 }
 
 impl Verb {
@@ -573,12 +632,21 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
-    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
-    /// 613.4c-d, 514.2).
+    pub fn continuous(what: SetExpr, until: Until, changes: Vec<Change>) -> Self {
+        Self::Continuous(Lasting {
+            hold: Fixed { what, until },
+            changes,
+        })
+    }
+
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for an
+    /// admitted duration (CR 611.2a-c, 613.1f, 613.4c-d, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
-            Self::Continuous { what, changes, .. } => match changes.as_slice() {
+            Self::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                changes,
+            }) => match changes.as_slice() {
                 [change]
                     if change.grants_unquoted()
                         || matches!(
@@ -598,20 +666,21 @@ impl Verb {
     /// no announced target, so it changes every object of its set alike.
     /// Returns that set.
     pub fn uniform_continuous(&self) -> Option<&SetExpr> {
-        let Self::Continuous {
-            what,
+        let Self::Continuous(Lasting {
+            hold: Fixed { what, until },
             changes,
-            until,
-        } = self
+        }) = self
         else {
             return None;
         };
         // The changes alone, on a set that names no target.
-        let changes_only = Node::Do(Self::Continuous {
-            what: SetExpr::source(),
+        let changes_only = Node::Do(Self::Continuous(Lasting {
+            hold: Fixed {
+                what: SetExpr::source(),
+                until: until.clone(),
+            },
             changes: changes.clone(),
-            until: until.clone(),
-        });
+        }));
         target_slots(&changes_only).is_empty().then_some(what)
     }
 
@@ -628,6 +697,8 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::ChangeFace { what }
+            | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy {
                 what,
@@ -732,19 +803,6 @@ impl Verb {
         }
     }
 
-    /// A continuous effect's duration admitted by its kind; `None` for any
-    /// other verb.
-    pub fn continuous_admits_until(&self) -> Option<bool> {
-        match self {
-            Self::Continuous {
-                what,
-                changes,
-                until,
-            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
-            _ => None,
-        }
-    }
-
     pub(crate) fn family(&self) -> VerbFamily {
         use VerbFamily as F;
         match self {
@@ -757,6 +815,10 @@ impl Verb {
             | Self::CreateEmblem { .. }
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
+            | Self::AddTurns { .. }
+            | Self::Skip { .. }
+            | Self::EndTurn {}
+            | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
@@ -787,10 +849,11 @@ impl Verb {
             | Self::Shuffle { .. }
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
-            Self::Continuous { .. }
+            Self::Continuous(_)
             | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
+            | Self::ExchangeControl { .. }
             | Self::Attach { .. } => F::Modify,
         }
     }
@@ -816,11 +879,25 @@ pub enum PlayerResult {
     Loses,
 }
 
-/// A phase kind [`Verb::AddPhases`] adds or anchors to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// CR 732.1: the designation the whole game has; none until one is set.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-pub enum AddedPhase {
-    /// CR 505.1a: an added main phase is a postcombat main phase.
+pub enum DayNight {
+    Day,
+    Night,
+}
+
+/// A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseKind {
+    /// CR 501.1: an added one has its untap, upkeep and draw steps.
+    Beginning,
+    /// CR 505.1a: either main phase; an added one is a postcombat main phase.
     Main,
     Combat,
 }

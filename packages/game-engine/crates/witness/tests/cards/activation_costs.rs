@@ -41,7 +41,7 @@ fn act_lock(g: &mut Game, id: u32, ability: u32, target: Option<u32>, cost: &str
     Driver::action(g, action);
     if let Some(t) = target {
         g.req();
-        assert!(g.state.rules.stack.last().unwrap().cost_lock.is_none());
+        assert!(g.state.rules.stack.last().unwrap().payment.lock.is_none());
         exec(g, &format!("restore; recover; t {t}"));
     }
     exec(g, &format!("req; restore; recover; chk cost={cost}"));

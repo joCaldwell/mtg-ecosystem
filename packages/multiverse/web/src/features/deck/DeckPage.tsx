@@ -1,3 +1,4 @@
+import { GuestRecovery } from "./GuestSave.tsx";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 // The deck view. The list stays in place beside the side panel, including
@@ -6,12 +7,12 @@ import { useQuery } from "../../api/useQuery.ts";
 // deck through the two stores — and owns the keyboard shortcuts, since they
 // cut across regions.
 
-import { useCallback, useEffect, useMemo } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo } from "react";
 import { href, navigate } from "../../app/routes.ts";
 import { CardOpenProvider, useCardLookup } from "../../mtg/index.ts";
 import { Button, ButtonLink, EmptyState, ErrorPanel, Icon, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
 import { DeckBody } from "./DeckBody.tsx";
-import { DeckDialogs } from "./dialogs/DeckDialogs.tsx";
+const DeckDialogs = lazy(() => import("./dialogs/DeckDialogs.tsx").then(m => ({ default: m.DeckDialogs })));
 import { DeckHeader } from "./DeckHeader.tsx";
 import { DeckProvider, useDeck, useDeckState } from "./DeckStore.tsx";
 import { DeckToolbar } from "./DeckToolbar.tsx";
@@ -74,7 +75,7 @@ function DeckScreen() {
     }
   }, [ui.openDialog, state.deck.id]);
   // Only this deck's and the global memories can mark its rows (contract §7).
-  const memories = useQuery(() => api.deckMemories(state.deck.id), [state.deck.id], { resources: ["memories"], deckId: state.deck.id });
+  const memories = useQuery(() => state.deck.id < 0 ? Promise.resolve(null) : api.deckMemories(state.deck.id), [state.deck.id], { resources: ["memories"], deckId: state.deck.id });
   const waitingChanges = useMemo(() => waitingDeckChanges(state), [state]);
   const reviewAdds = useMemo(() => ui.reviewing ? waitingChanges.flatMap(change => change.adds) : undefined, [ui.reviewing, waitingChanges]);
   const reviewCuts = useMemo(() => ui.reviewing
@@ -139,6 +140,7 @@ function DeckScreen() {
           <div data-deck-compact className={styles.compact}><DeckHeader compact review={review} /></div>
           <div ref={hero} data-deck-hero><DeckHeader review={review} /></div>
           <div data-deck-workspace className={styles.workspace}>
+            {state.deck.id < 0 && <GuestRecovery />}
             <DeckBody
               toolbar={<DeckToolbar />}
               list={
@@ -155,7 +157,7 @@ function DeckScreen() {
                           target="_blank" rel="noopener noreferrer" aria-label={`View on EDHREC for ${leader.name} (opens in a new tab)`}>
                           View on EDHREC
                         </ButtonLink>
-                        <ButtonLink icon={<Icon name="bot" />} href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</ButtonLink>
+                        {state.deck.id > 0 && <ButtonLink icon={<Icon name="bot" />} href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</ButtonLink>}
                       </>}
                     </>} />
                   {editable && <SelectionBar />}
@@ -165,7 +167,7 @@ function DeckScreen() {
             />
           </div>
           <div className={styles.scrollTail} aria-hidden="true" />
-          <DeckDialogs />
+          {ui.dialog && <Suspense fallback={null}><DeckDialogs /></Suspense>}
         </div>
       </DeckViewProvider>
     </CardOpenProvider>

@@ -201,6 +201,7 @@ impl RulesTxn {
                         copy: None,
                         copy_ends: None,
                         merged: Vec::new(),
+                        bestowed: false,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
                         entry_haste: false,
@@ -235,11 +236,12 @@ impl RulesTxn {
                 retained_auxiliary_charge: 0,
                 revision: 0,
                 rule_steps: 0,
+                room: capacities::ROOMS[0],
                 players: (0..4)
                     .map(|p| Player {
                         temptations: Quantity::zero(),
                         counters: BTreeMap::new(),
-                        upkeeps: 0,
+                        steps: StepCounts::default(),
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
                         mana: BTreeMap::new(),
@@ -265,6 +267,7 @@ impl RulesTxn {
                 next_batch_id: 0,
                 next_event_sequence: 0,
                 cold: Shared::new(ColdRules {
+                    turn_order: TurnOrder::from_seat(PlayerId(0)),
                     mana_ability_uses: Shared::default(),
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
@@ -312,9 +315,11 @@ impl RulesTxn {
                     losing_players: vec![],
                     cards: Arc::new(cards),
                     monarch: None,
+                    day_night: None,
+                    previous_turn_owner: None,
                     citys_blessing: BTreeSet::new(),
                     original_seating: (0..4).map(PlayerId).collect(),
-                    play_permission_uses: std::array::from_fn(|_| vec![]),
+                    cast_uses: std::array::from_fn(|_| vec![]),
                     commanders: Shared::new(CommanderLedger::new()),
                     commander_returns: BTreeSet::new(),
                     pending_concessions: vec![],
@@ -362,6 +367,7 @@ impl RulesTxn {
             let rules = game.rules_mut();
             rules.active = Some(starting);
             rules.turn_owner = starting;
+            rules.turn_order = TurnOrder::from_seat(starting);
             rules.priority = starting;
             rules.frame = Frame::Setup;
         }
@@ -369,6 +375,7 @@ impl RulesTxn {
         if let Some(PreparedMatch::Board(loaded)) = &game.prepared.match_source {
             let loaded = loaded.clone();
             board::load(&mut game, &loaded)?;
+            day_night::follow(&mut game)?;
         }
         game.grant_ascend()?;
         game.refresh_visibility()?;

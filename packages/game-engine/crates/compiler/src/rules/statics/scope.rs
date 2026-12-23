@@ -89,11 +89,14 @@ pub(super) fn host_filter_fold(
     let mut abilities = lower_static(effect, site)?;
     for a in &mut abilities {
         let affects = match &mut a.effect {
-            StaticEffect::Continuous {
-                affects,
-                condition: None,
+            StaticEffect::Continuous(kir::Lasting {
+                hold:
+                    kir::Open {
+                        scope: affects,
+                        condition: None,
+                    },
                 ..
-            }
+            })
             | StaticEffect::Rule {
                 rule: StaticRule::Combat { affects, .. },
                 condition: None,
@@ -118,7 +121,10 @@ pub(super) fn same_host(
 ) -> Vec<StaticAbility> {
     fn host(effect: &mut StaticEffect) -> Option<&mut Scope> {
         match effect {
-            StaticEffect::Continuous { affects, .. }
+            StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open { scope: affects, .. },
+                ..
+            })
             | StaticEffect::Rule {
                 rule: StaticRule::Combat { affects, .. },
                 ..
@@ -162,7 +168,11 @@ pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope,
     if spell {
         spell_class(&mut filter)?;
     }
-    Ok(Scope::matching(static_filter(&filter)?))
+    // CR 110.4b: "a permanent spell" is one that would become a permanent.
+    let permanent = (filter.permanent.take_if(|_| spell)).map(|_| kir::Atom::permanent_card());
+    let mut pred = static_filter(&filter)?;
+    pred.0.extend(permanent);
+    Ok(Scope::matching(pred))
 }
 
 /// CR 109.2: a spell rule's subject and each of its alternatives at any

@@ -1,6 +1,6 @@
 //! Viewer-independent object projection core and ability source metadata.
 use super::*;
-use crate::query::production::token_mana_text;
+use crate::query::production::{mana_text, may_change_itself};
 
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone, PartialEq, Eq)]
@@ -20,11 +20,14 @@ pub(super) struct ObjectCore {
     pub(super) keywords: Vec<String>,
     pub(super) protection_qualities: Vec<String>,
     pub(super) keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
+    pub(super) printed_abilities_lost: bool,
+    pub(super) basic_land_types_set: bool,
     pub(super) granted: Vec<(ability_layers::GrantKey, GrantedRow)>,
     pub(super) statics: Vec<mtg_view::VisibleStatic>,
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
     pub(super) activation_ban: Option<mtg_view::VisibleActivationBan>,
     pub(super) token: Option<VisibleToken>,
+    pub(super) mana_text: Option<mtg_view::ManaText>,
     pub(super) copied_oracle_id: Option<String>,
     pub(super) copy_exceptions: Option<mtg_view::VisibleCopyExceptions>,
     pub(super) gained: Vec<mtg_view::VisibleGainedAbility>,
@@ -41,6 +44,18 @@ impl RulesTxn {
         object: ObjectId,
     ) -> Result<&str, String> {
         visible_ability_oracle_id(self, object)
+    }
+
+    /// CR 113.7a, 608.2h: the card an ability's source is named as: once it
+    /// has left, the one whose values `kept` last saw it with, not the card
+    /// it was a copy on; empty for a token no card made.
+    #[inline]
+    pub(in crate::engine) fn kept_ability_oracle_id(
+        &self,
+        object: ObjectId,
+        kept: Option<&ObjectBefore>,
+    ) -> Result<String, String> {
+        kept_ability_oracle_id(self, object, kept)
     }
 
     /// CR 111.4: the name of a token source whose published `oracle_id` is
@@ -202,6 +217,21 @@ fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, S
         &original.oracle_id
     })
 }
+fn kept_ability_oracle_id(
+    txn: &RulesTxn,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> Result<String, String> {
+    if let Some(facts) = kept.filter(|_| txn.current(object).is_err()) {
+        let values = txn.copiable_values(facts.view())?;
+        // CR 708.9: one that was face down is named as it was revealed, and a
+        // copy of a face-down permanent, whose values name no card, as itself.
+        if values.card.is_some() {
+            return Ok(txn.copied_oracle_id(&values)?.unwrap_or_default());
+        }
+    }
+    visible_ability_oracle_id(txn, object).map(str::to_owned)
+}
 fn visible_ability_source_name<'txn>(
     txn: &'txn RulesTxn,
     oracle_id: &str,
@@ -300,8 +330,12 @@ fn object_core(
     // CR 702.26b, 708.2, 613.1f: the same active printed text feeds
     // static rows and the predefined-token proof for every viewer.
     let face_up = object.present_on_battlefield() && object.face_down.is_none();
-    let printed_active =
-        face_up && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
+    let printed_abilities_lost =
+        face_up && txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
+    let basic_land_types_set = face_up
+        && txn.land_type_setters(static_sources)
+        && txn.type_layer(object.id)?.rules_text_removed;
+    let printed_active = face_up && !printed_abilities_lost;
     // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
     // what a copy effect it has now reads, or a token or spell copy's saved
     // card.
@@ -334,9 +368,6 @@ fn object_core(
                 .copied()
                 .map(mtg_view::keyword_wire)
                 .collect(),
-            mana_text: (face_up && recipe)
-                .then(|| token_mana_text(definition))
-                .flatten(),
             predefined: if printed_active
                 && recipe
                 && !(definition.mana_abilities.is_empty() && definition.activated.is_empty())
@@ -356,6 +387,22 @@ fn object_core(
     } else {
         None
     };
+    // CR 731.2a: a merged permanent, or a copy of one, has text that no card
+    // it names gives whole.
+    let merged = face_up
+        && (!object.merged.is_empty() || copiable_identity::has_merged_values(txn, object)?);
+    let recipe = token.is_some() && copied_oracle_id.is_none();
+    // A copy that names no card looks like a recipe token, whose proof lets a
+    // reader take its own statics as settled.
+    let unnamed_copy = merged && recipe && object.merged.is_empty();
+    let mana_text = (face_up && (recipe || merged)).then(|| {
+        let mut statics = definition.static_abilities.iter();
+        if unnamed_copy && statics.any(|ability| may_change_itself(&ability.effect)) {
+            mtg_view::ManaText::Unproved
+        } else {
+            mana_text(definition, merged)
+        }
+    });
     let copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
@@ -427,6 +474,8 @@ fn object_core(
         keywords,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         restrictions: if object.present_on_battlefield() {
             let current = txn.creature_restrictions(object.id, static_sources)?;
             [
@@ -448,6 +497,7 @@ fn object_core(
             .activation_ban_with_sources(object.id, static_sources)?
             .map(Into::into),
         token,
+        mana_text,
         copied_oracle_id,
         // CR 707.9a: abilities copy exceptions added, by their printed card.
         gained: txn
@@ -458,10 +508,11 @@ fn object_core(
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, ability)| {
+            .filter_map(|(grant, ability)| {
+                Some((grant, effects::display::granted_ability_meta(ability)?))
+            })
+            .map(|(grant, (kind, mana_reads_pt, mana_tap_trigger))| {
                 let own = ability_layers::grant_source(txn, grant) == Some(object.id);
-                let (kind, mana_reads_pt, mana_tap_trigger) =
-                    effects::display::granted_ability_meta(ability);
                 let (grantor_oracle_id, grantor_face) = match grant {
                     GrantedAbilityId::Static { grantor, .. } => {
                         let oracle = txn

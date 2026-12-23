@@ -41,6 +41,11 @@ pub(super) fn lower(
             return Err(operand("play_permission", field));
         }
     }
+    if permission.timing.is_some() {
+        let until = until(cx, duration)?;
+        return install::flash(cx, permission, until)
+            .unwrap_or_else(|| Err(operand("play_permission", "timing")));
+    }
     let ast::CardPlayInstruction {
         who,
         action,

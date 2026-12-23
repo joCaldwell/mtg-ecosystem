@@ -16,18 +16,115 @@ pub(super) fn every_creature_type(change: &ast::TypeChange) -> bool {
 /// CR 604.3, 702.73a: "This object is every creature type" as a
 /// characteristic-defining ability of the object itself. It functions in
 /// every zone, so it is a printed characteristic rather than a static
-/// ability. `None` means the block is some other static.
-pub(crate) fn every_creature_type_cda(effect: &ast::StaticEffect) -> Option<Result<(), Failure>> {
-    let ast::StaticEffect::CdaTypes(x) = effect else {
-        return None;
+/// ability.
+pub(crate) fn every_creature_type_cda(effect: &ast::StaticEffect) -> bool {
+    matches!(effect, ast::StaticEffect::CdaTypes(x)
+        if crate::references::names_source(&x.what) && every_creature_type(&x.change))
+}
+
+/// CR 604.3, 604.3a: the colors or subtypes a card defines for itself.
+/// `None` means the block is some other static.
+pub(crate) fn defined_characteristic(
+    effect: &ast::StaticEffect,
+) -> Option<Result<Change, Failure>> {
+    use ast::TypeChangeSubtypesItemTypes::All;
+    let (what, reason) = match effect {
+        ast::StaticEffect::CdaColors(x) => (&x.what, "cda-colors"),
+        ast::StaticEffect::CdaTypes(x) => (&x.what, "cda-types"),
+        _ => return None,
     };
-    Some(
-        if crate::references::names_source(&x.what) && every_creature_type(&x.change) {
-            Ok(())
-        } else {
-            Err(gap("cda-types"))
+    if !crate::references::names_source(what) {
+        return Some(Err(gap(reason)));
+    }
+    Some(match effect {
+        ast::StaticEffect::CdaColors(x) => {
+            super::modify::static_colors(&x.colors).map(|colors| Change::Colors {
+                op: super::super::verbs::change_op(x.operation),
+                colors,
+            })
+        }
+        ast::StaticEffect::CdaTypes(x) => match &*x.change {
+            // CR 205.3i: "is every nonbasic land type".
+            ast::TypeChange {
+                card_types: None,
+                subtypes: Some(items),
+                chosen_subtype: None,
+                supertypes: None,
+            } if matches!(items.as_slice(), [item]
+                if item.family == ast::SubtypeFamily::Land
+                    && item.operation != ast::TypeChangeCardTypesOperation::Remove
+                    && matches!(&*item.types, All(all) if all.basic == Some(false))) =>
+            {
+                Ok(Change::Subtypes {
+                    op: kir::ChangeOp::Add,
+                    family: kir::SubtypeFamily::Land,
+                    subtypes: kir::SubtypesValue::list(kir::nonbasic_land_types()),
+                })
+            }
+            change => match type_changes::of_chosen_type(change) {
+                Some(change) => Ok(change),
+                None => type_changes::lower(change, &|_| gap(reason), &mut |_| None).and_then(
+                    |changes| match changes.as_slice() {
+                        [
+                            one @ Change::Subtypes {
+                                op: kir::ChangeOp::Add,
+                                ..
+                            },
+                        ] => Ok(one.clone()),
+                        _ => Err(gap(reason)),
+                    },
+                ),
+            },
         },
-    )
+        _ => Err(gap(reason)),
+    })
+}
+
+/// CR 604.3: a defining ability works in every zone, so what it lists is
+/// part of the card's own values; what its permanent chose on entry exists
+/// only on the battlefield. A permanent card keeps the ability as well,
+/// since it outlasts a merge under another card (CR 702.140e). No land type
+/// needs that: the card on top decides whether the permanent is a land.
+pub(crate) fn define(change: Change, definition: &mut Definition) -> Option<StaticAbility> {
+    let c = &mut definition.characteristics;
+    match &change {
+        Change::Colors {
+            op,
+            colors: kir::ColorsValue::Listed { colors },
+        } => {
+            if *op == kir::ChangeOp::Set {
+                c.colors.clear();
+            }
+            c.colors.extend(colors);
+            c.colors.sort_unstable();
+            c.colors.dedup();
+        }
+        Change::Subtypes {
+            subtypes: kir::SubtypesValue::Listed { subtypes },
+            ..
+        } => {
+            for subtype in subtypes {
+                if !c.subtypes.contains(subtype) {
+                    c.subtypes.push(subtype.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    let land =
+        matches!(&change, Change::Subtypes { family, .. } if *family == kir::SubtypeFamily::Land);
+    (!land && !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)).then(|| {
+        ability(
+            FunctioningZone::Battlefield,
+            StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open {
+                    scope: Scope::Source,
+                    condition: None,
+                },
+                changes: vec![change],
+            }),
+        )
+    })
 }
 
 /// CR 604.3, 208.2a, 613.4a: "[This creature's] power [and/or toughness]

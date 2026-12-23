@@ -1,3 +1,4 @@
+import { guestMode } from "./guest-mode.ts";
 import { useEffect, useState } from "react";
 import { api } from "./client.ts";
 
@@ -8,6 +9,7 @@ let cached: Promise<ReadonlySet<string> | null> | undefined;
 export function usePlayable(): ReadonlySet<string> | null {
   const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
   useEffect(() => {
+    if (guestMode) return;
     let current = true;
     cached ??= api.playableCards().then(list => new Set(list.oracle_ids), () => { cached = undefined; return null; });
     void cached.then(value => { if (current) setIds(value); });

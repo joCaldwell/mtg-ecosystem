@@ -25,10 +25,10 @@ pub(crate) struct Scope {
 /// answer in KIR.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EventRoles {
-    players: u16,
-    objects: u16,
-    battlefield_objects: u16,
-    source_objects: u16,
+    players: u32,
+    objects: u32,
+    battlefield_objects: u32,
+    source_objects: u32,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
     /// CR 607.2d: the event's mana is of the color the source chose.
@@ -41,12 +41,12 @@ impl EventRoles {
         let players = kir::EventPlayerRole::ALL
             .into_iter()
             .filter(|&role| pattern.supplies_player(role))
-            .fold(0, |bits, role| bits | (1 << role as u16));
+            .fold(0, |bits, role| bits | (1 << role as u32));
         let mut objects = 0;
         let mut battlefield_objects = 0;
         let mut source_objects = 0;
         for role in kir::EventObjectRole::ALL {
-            let bit = 1 << role as u16;
+            let bit = 1 << role as u32;
             if pattern.supplies_battlefield_object(role) {
                 battlefield_objects |= bit;
             }
@@ -85,15 +85,15 @@ impl EventRoles {
     }
 
     pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {
-        self.objects & (1 << role as u16) != 0
+        self.objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
-        self.battlefield_objects & (1 << role as u16) != 0
+        self.battlefield_objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
-        self.source_objects & (1 << role as u16) != 0
+        self.source_objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn your_dead(self) -> bool {
@@ -109,7 +109,7 @@ impl EventRoles {
     }
 
     pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {
-        self.players & (1 << role as u16) != 0
+        self.players & (1 << role as u32) != 0
     }
 }
 

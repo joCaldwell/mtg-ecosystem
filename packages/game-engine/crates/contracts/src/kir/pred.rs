@@ -255,6 +255,19 @@ impl Atom {
         matches!(self, Self::Attacking { defender: Some(test) } if !test.filter_readable())
     }
 
+    /// CR 702.78a: "that shares a color with it", of the source.
+    pub fn shares_source_color(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::Color,
+                set: SetExpr::One {
+                    object: Ref::Source
+                }
+            }
+        )
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(
@@ -378,12 +391,7 @@ impl Pred {
             words.push(match atom {
                 Atom::Legendary => "legendary".into(),
                 Atom::Basic => "basic".into(),
-                Atom::Subtype { subtype } if words.is_empty() => match subtype.as_str() {
-                    "Elf" => "Elves".into(),
-                    "Dwarf" => "Dwarves".into(),
-                    "Plains" | "Fish" | "Sheep" => subtype.clone(),
-                    _ => format!("{subtype}s"),
-                },
+                Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
                 Atom::Subtype { subtype } => subtype.clone(),
                 Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
                 Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
@@ -809,6 +817,7 @@ pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
             minuend,
             subtrahend,
         } => bound_reads_announced_x(minuend) || bound_reads_announced_x(subtrahend),
+        Amount::Times { of, .. } => bound_reads_announced_x(of),
         _ => value.is_announced_x(),
     }
 }

@@ -567,7 +567,7 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         return Ok(Destination::Battlefield {
-            face_down: None,
+            face: kir::EntryFace::Front,
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
@@ -768,15 +768,19 @@ pub(super) fn earlier_move(
         }
         // CR 122.6, 508.4: the counters the chosen card enters with, and
         // whether it enters attacking.
-        let (entered, attacks) = modifiers?;
+        let (entered, attacks, face) = modifiers?;
+        // CR 712.11: a text says "transformed" of its own card.
+        if face != kir::EntryFace::Front {
+            return Err(step("move-zone", "entry_modifier"));
+        }
         match destination(cx, movement)? {
             Destination::Battlefield {
-                face_down,
+                face,
                 controller,
                 tapped,
                 ..
             } => Ok(Destination::Battlefield {
-                face_down,
+                face,
                 controller,
                 tapped,
                 counters: entered,

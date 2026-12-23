@@ -15,7 +15,8 @@ use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, Take, TokenPart, TokenSpec,
+    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take,
+    TokenPart, TokenSpec,
 };
 
 mod taken;
@@ -63,7 +64,12 @@ fn keyed_rows(
     })
 }
 
-fn insert_row(txn: &mut RulesTxn, creator: StackId, row: ResolutionTrigger) -> Result<(), String> {
+fn insert_row(
+    txn: &mut RulesTxn,
+    creator: StackId,
+    mut row: ResolutionTrigger,
+) -> Result<(), String> {
+    row.begun = row.begun_now(txn)?;
     let rows = txn
         .rules_mut()
         .resolution_triggers
@@ -160,34 +166,19 @@ pub struct ResolutionTrigger {
     cursor: u32,
     first_batch: u64,
     turn: u64,
-    /// CR 500.8: the index of the registering phase in its turn's
-    /// `schedule.begun`.
-    phase: u32,
-    step: TurnStep,
-    turn_owner: PlayerId,
-    controller_upkeeps: u64,
+    /// For a watch for a step: how many it watches for had begun when it was
+    /// created, or when the turn it names began. `None` until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    begun: Option<u64>,
+    /// CR 603.7c: the extra turn a `NamedTurn::That` watch waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    names: Option<ExtraTurnId>,
     /// CR 603.7c: what the trigger took from its creator, in the order its
     /// node names them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     taken: Vec<Taken>,
     firing: Option<Firing>,
     retired: bool,
-}
-
-/// Whether `step` has begun in `turn` after `from` (a phase index and step
-/// of the same turn; the turn's start when `None`), through its current
-/// step. `step` must begin once in every phase of its kind.
-fn began_since(turn: &TurnState, from: Option<(usize, TurnStep)>, step: TurnStep) -> bool {
-    let current = turn.schedule.current();
-    turn.schedule
-        .begun
-        .iter()
-        .enumerate()
-        .any(|(index, entry)| {
-            entry.phase == step.phase()
-                && (index < current || turn.step >= step)
-                && from.is_none_or(|(phase, at)| index > phase || (index == phase && step > at))
-        })
 }
 
 /// CR 609.7a: what each waiting delayed trigger refers to: its source, as
@@ -243,7 +234,7 @@ impl CreatorProgram {
                 let program = txn.program_for(entry)?;
                 let alternate = alternative_program(txn.stack_definition(entry)?);
                 Ok(Self::Spell {
-                    mode: entry.mode_mask,
+                    mode: entry.declaration.modes,
                     alternate: alternate.is_some_and(|other| std::ptr::eq(program, other)),
                 })
             }
@@ -336,7 +327,7 @@ impl CreatorProgram {
             {
                 kir::GrantedAbility::Activated(a) => Some(&a.program),
                 kir::GrantedAbility::Triggered(a) => Some(&a.program),
-                kir::GrantedAbility::Mana(_) => None,
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => None,
             },
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)
@@ -377,10 +368,34 @@ impl ResolutionTrigger {
             .ok_or_else(|| "resolution trigger has no source key".into())
     }
 
-    /// CR 603.7b–c: a "this turn" watch ends with its registering turn.
+    /// CR 603.7b–c: a watch for a step of one turn ends with that turn, or
+    /// when that turn is skipped (CR 614.10).
     fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
         self.turn < turn
-            && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. }) if event.this_turn)
+            && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. })
+                if event.turn.is_some_and(|named| self.turn_is_over(named, &txn.state.rules)))
+    }
+
+    /// Whether the turn this watch names is neither the current one nor
+    /// still to come.
+    fn turn_is_over(&self, named: NamedTurn, rules: &RulesState) -> bool {
+        match named {
+            NamedTurn::This => self.turn < rules.turn.number,
+            NamedTurn::Next => self.turn.saturating_add(1) < rules.turn.number,
+            NamedTurn::That => {
+                rules.turn.extra != self.names
+                    && (rules.turn_order.waiting.iter()).all(|turn| Some(turn.id) != self.names)
+            }
+        }
+    }
+
+    /// Whether `turn` is the one this watch names.
+    fn turn_is_named(&self, named: NamedTurn, turn: &TurnState) -> bool {
+        match named {
+            NamedTurn::This => turn.number == self.turn,
+            NamedTurn::Next => self.turn.checked_add(1) == Some(turn.number),
+            NamedTurn::That => turn.extra.is_some() && turn.extra == self.names,
+        }
     }
 
     fn observes_step(
@@ -393,8 +408,7 @@ impl ResolutionTrigger {
             return false;
         };
         occurrence.batch >= self.first_batch
-            && turn.position() > self.position()
-            && (!event.next_turn_only || self.turn.checked_add(1) == Some(turn.number))
+            && (event.turn).is_none_or(|named| self.turn_is_named(named, turn))
             && triggers::step_pattern_holds(&event.pattern, witness, self.controller.into())
     }
 
@@ -436,60 +450,25 @@ impl ResolutionTrigger {
             )
     }
 
-    /// The registration point in game order (`TurnState::position`).
-    fn position(&self) -> (u64, usize, TurnStep) {
-        (self.turn, self.phase as usize, self.step)
-    }
-
-    /// CR 503.1a, 511.2, 513.2, 603.7b: whether the watched step has begun
-    /// since registration. Each checked step begins once in every phase of
-    /// its kind, and every turn has each printed phase. Past the
-    /// registering turn only the current turn's phases are known, so a step
-    /// left in that turn's rest is not counted: the answer may be false for
-    /// a step that did begin, never true for one that didn't. A
-    /// controller's committed upkeep count tells that player's turns apart
-    /// as the seating changes.
-    fn step_watch_reached(&self, event: &DelayedEvent, rules: &RulesState) -> Result<bool, String> {
-        let EventPattern::StepBegins { step, active } = &event.pattern else {
-            return Err("unsupported delayed trigger event".into());
+    /// How many of the steps this watch waits for have begun; `None` when it
+    /// waits for no step, or for one of a turn that isn't the current one.
+    fn begun_now(&self, txn: &RulesTxn) -> Result<Option<u64>, String> {
+        let Node::Delayed { event, .. } = txn.resolution_trigger_node(self)? else {
+            return Ok(None);
         };
-        let step = triggers::beginning_step(*step);
-        let now = &rules.turn;
-        let since_registration = Some((self.phase as usize, self.step));
-        if *active == PlayerExpr::EachPlayer {
-            let first = self.turn.saturating_add(u64::from(event.next_turn_only));
-            return Ok(if now.number > first.saturating_add(1) {
-                true
-            } else if now.number == first.saturating_add(1) {
-                event.next_turn_only || began_since(now, None, step)
-            } else if now.number == first && !event.next_turn_only {
-                began_since(now, since_registration, step)
-            } else {
-                now.number == first && began_since(now, None, step)
-            });
+        let EventPattern::StepBegins { step, active } = &event.pattern else {
+            return Ok(None);
+        };
+        let rules = &txn.state.rules;
+        if (event.turn).is_some_and(|named| !self.turn_is_named(named, &rules.turn)) {
+            return Ok(None);
         }
-        if now.number == self.turn {
-            return Ok(
-                rules.turn_owner == self.controller && began_since(now, since_registration, step)
-            );
-        }
-        // The upkeep count once the registering turn's upkeep began.
-        let registered_before_upkeep =
-            self.turn_owner == self.controller && self.step < TurnStep::Upkeep;
-        let base = self
-            .controller_upkeeps
-            .saturating_add(u64::from(registered_before_upkeep));
-        let later = rules.players[usize::from(self.controller.0)]
-            .upkeeps
-            .saturating_sub(base);
-        // In the controller's untap step the count still names their
-        // previous turn, which has ended.
-        let in_counted_turn = rules.turn_owner == self.controller && now.step != TurnStep::Untap;
-        Ok(if in_counted_turn {
-            later >= 2 || (later == 1 && began_since(now, None, step))
+        let begun = |player: &state::Player| player.steps.of(*step);
+        Ok(Some(if *active == PlayerExpr::EachPlayer {
+            rules.players.iter().map(begun).sum()
         } else {
-            later >= 1
-        })
+            begun(&rules.players[usize::from(self.controller.0)])
+        }))
     }
 
     /// The event a live row fired on.
@@ -603,11 +582,11 @@ impl RulesTxn {
         opening_hand_revealed(self, object)
     }
 
-    /// CR 103.8: the first turn's owner is fixed when setup finishes; the
-    /// rows setup registered get that owner.
+    /// CR 603.7c: every watch that names the turn beginning now waits from
+    /// here for that turn's step.
     #[inline]
-    pub(super) fn stamp_opening_hand_turn_owner(&mut self, owner: PlayerId) {
-        stamp_opening_hand_turn_owner(self, owner)
+    pub(super) fn start_named_turn_watches(&mut self) {
+        start_named_turn_watches(self)
     }
 
     /// CR 603.7c, 608.3, 702.88a: capture the incarnation a resolving
@@ -732,7 +711,10 @@ fn resolution_trigger_root<'a>(
     row: &'a ResolutionTrigger,
 ) -> Result<&'a Node, String> {
     if row.creator_program == CreatorProgram::PermanentCompletion {
-        return Ok(&permanent_completion(creator_definition(txn, row)?)?.delayed);
+        return (permanent_completion(creator_definition(txn, row)?)?
+            .delayed
+            .as_ref())
+        .ok_or_else(|| "missing completion delayed trigger".into());
     }
     if row.creator_program == CreatorProgram::SpellStatic {
         return creator_definition(txn, row)?
@@ -835,7 +817,7 @@ fn register_resolution_trigger(
             txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
         ),
     };
-    let row = ResolutionTrigger {
+    let mut row = ResolutionTrigger {
         origin,
         source_key,
         source_transforms,
@@ -844,21 +826,26 @@ fn register_resolution_trigger(
         cursor: frame.cursor,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
-        phase: txn.state.rules.turn.schedule.current() as u32,
-        step: txn.state.rules.turn.step,
-        turn_owner: txn.state.rules.turn_owner,
-        controller_upkeeps: txn.state.rules.players[usize::from(entry.controller.0)].upkeeps,
+        begun: None,
+        names: None,
         taken,
         firing: None,
         retired: false,
     };
+    // The instruction just before added that turn
+    // (`tiers::executes::programs::validate_resolution_followups`).
+    if matches!(txn.resolution_trigger_node(&row)?, Node::Delayed { event, .. }
+        if event.turn == Some(NamedTurn::That))
+    {
+        row.names = txn.state.rules.turn_order.last_added();
+    }
     insert_row(txn, frame.stack_id, row)?;
     txn.check_history_capacity()?;
     Ok(key)
 }
-/// CR 612: the program the face's announced alternative gives the spell.
+/// The program one of the face's options gives the spell.
 fn alternative_program(definition: &Definition) -> Option<&SpellProgram> {
-    definition.alternative()?.1.program()
+    Some(optional_costs::other_program(definition)?.1)
 }
 /// CR 702.109a, 702.152a: the completion the resolved spell's paid
 /// alternative cost set up, read from the face it resolved as.
@@ -897,10 +884,8 @@ fn register_spell_departure(
         cursor: 0,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
-        phase: txn.state.rules.turn.schedule.current() as u32,
-        step: txn.state.rules.turn.step,
-        turn_owner: txn.state.rules.turn_owner,
-        controller_upkeeps: txn.state.rules.players[usize::from(controller.0)].upkeeps,
+        begun: None,
+        names: None,
         taken: vec![Taken::became(0, &movement, controller)],
         origin: Origin::Card(Box::new(source_facts)),
         firing: None,
@@ -941,10 +926,8 @@ fn reveal_opening_hand_card(
         cursor: 0,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
-        phase: txn.state.rules.turn.schedule.current() as u32,
-        step: txn.state.rules.turn.step,
-        turn_owner: txn.state.rules.turn_owner,
-        controller_upkeeps: txn.state.rules.players[usize::from(player.0)].upkeeps,
+        begun: None,
+        names: None,
         origin: Origin::Card(Box::new(source_facts)),
         taken: vec![],
         firing: None,
@@ -964,11 +947,19 @@ fn opening_hand_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
             row.creator_program == CreatorProgram::OpeningHand && row.source() == Some(object)
         })
 }
-fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
-    for row in txn.rules_mut().resolution_triggers.values_mut().flatten() {
-        if row.creator_program == CreatorProgram::OpeningHand {
-            row.turn_owner = owner;
-        }
+fn start_named_turn_watches(txn: &mut RulesTxn) {
+    let begins: Vec<_> = keyed_rows(&txn.state.rules.resolution_triggers)
+        .filter(|(_, row)| !row.retired && row.begun.is_none())
+        .filter_map(|(key, row)| Some((key, row.begun_now(txn).ok()??)))
+        .collect();
+    if begins.is_empty() {
+        return;
+    }
+    let rows = &mut txn.rules_mut().resolution_triggers;
+    for (key, begun) in begins {
+        row_mut(rows, key)
+            .expect("collected from the same table")
+            .begun = Some(begun);
     }
 }
 fn create_delayed_trigger(
@@ -1033,6 +1024,14 @@ fn collect_reflexive_performed(
     }
     let entries = taken::take_reflexive(txn, &frame)?;
     let key = txn.register_resolution_trigger(&frame, entries)?;
+    // Day and night may have turned permanents since (CR 702.145c), so the
+    // row names the batch after its event, not the next one.
+    if let Some(row) = row_mut(&mut txn.rules_mut().resolution_triggers, key) {
+        row.first_batch = event
+            .batch
+            .checked_add(1)
+            .ok_or("batch ID resource limit")?;
+    }
     let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
@@ -1209,7 +1208,7 @@ pub(super) fn created_members_match(
     // with, at its first incarnation.
     created
         .iter()
-        .all(|id| id.incarnation == 0 && txn.token_face_admitted(*id))
+        .all(|id| id.incarnation == 0 && faces::token_admitted(txn, *id))
         && rules
             .tokens
             .iter()
@@ -1472,18 +1471,16 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         if creator.0 >= rules.next_stack_id
             || row.first_batch > rules.next_batch_id
             || row.turn == 0
-            || row.position() > rules.turn.position()
-            || (row.turn == rules.turn.number
-                && rules
-                    .turn
-                    .schedule
-                    .begun
-                    .get(row.phase as usize)
-                    .is_none_or(|entry| entry.phase != row.step.phase()))
-            || !seated(row.turn_owner)
-            || (row.turn == rules.turn.number && row.turn_owner != rules.turn_owner)
+            || row.turn > rules.turn.number
             || !seated(row.controller)
-            || row.controller_upkeeps > rules.players[usize::from(row.controller.0)].upkeeps
+            || (!row.retired
+                // CR 603.7b: it triggers as soon as a step it waits for begins.
+                && match (row.begun, row.begun_now(txn)?) {
+                    (None, None) => false,
+                    (Some(then), Some(now)) => (then < now) != row.firing.is_some(),
+                    (Some(_), None) => row.firing.is_none(),
+                    (None, Some(_)) => true,
+                })
             || (row.firing.is_none() && row.retired != (expired || !txn.is_live(row.controller)))
             || in_flight.contains(&key) != (row.firing.is_some() && !row.retired)
         {
@@ -1502,7 +1499,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .is_none_or(|card| card.owner != facts.owner)
                 || !seated(facts.controller)
                 || !seated(facts.default_controller)
-                // CR 712.15: only a transforming card changes face or count.
+                // CR 712.7: only a double-faced card changes face or count.
                 || (row.source_transforms > 0
                     && !txn.physical_definition(source.card)?.transforms())
                 || rules.objects.get(&source.card).is_some_and(|object| {
@@ -1553,7 +1550,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 || entry.controller != row.controller
                 || CreatorProgram::of(txn, entry)? != row.creator_program
                 // CR 707.10: a copy was never cast or activated, so paid nothing.
-                || (entry.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
+                || (entry.payment.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
                 || !rules.resumes(creator))
         {
             return Err("resolution trigger creator invocation invariant".into());
@@ -1573,6 +1570,11 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 validate_death_watch(txn, row, (event, take))?;
             }
             Node::Delayed { event, .. } => {
+                if row.names.is_some() != (event.turn == Some(NamedTurn::That))
+                    || row.names.is_some_and(|id| id.0 >= rules.turn_order.next_id)
+                {
+                    return Err("delayed trigger names no added turn".into());
+                }
                 if let Some(firing) = &row.firing {
                     let (
                         TriggerOccurrenceId::Batch(event_id),
@@ -1590,16 +1592,13 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     // turn progress recorded in the restored state.
                     if !seated(*owner)
                         || active.is_some_and(|p| p != *owner)
-                        || (turn.number == row.turn && *owner != row.turn_owner)
                         || (turn.number == rules.turn.number && *owner != rules.turn_owner)
-                        || turn.position() > rules.turn.position()
+                        || turn.number > rules.turn.number
                         || event_id.batch >= rules.next_batch_id
                         || !row.observes_step(event, event_id, &firing.witness)
                     {
                         return Err("delayed trigger step evidence invariant".into());
                     }
-                } else if !row.retired && row.step_watch_reached(event, rules)? {
-                    return Err("delayed trigger already passed its matching step".into());
                 }
             }
             Node::Reflexive {

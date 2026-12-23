@@ -147,12 +147,12 @@ impl PendingInput {
             .map(|outcome| outcome.payments)
             .ok_or_else(|| "unknown cost outcome".into())
     }
-    pub(in crate::engine) fn additional_costs(&self) -> Result<Vec<String>, String> {
+    pub(in crate::engine) fn cast_options(&self) -> Result<Vec<u32>, String> {
         self.rows()?
             .into_iter()
             .map(|c| match c {
-                Candidate::AdditionalCost { id, .. } => Ok(id.clone()),
-                _ => Err("expected additional cost".into()),
+                Candidate::CastOption { option, .. } => Ok(*option),
+                _ => Err("expected cast option".into()),
             })
             .collect()
     }

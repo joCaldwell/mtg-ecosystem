@@ -21,7 +21,7 @@ static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
 // in this game. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
 fn listings(txn: &RulesTxn) -> &[Definition] {
-    use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
+    use mtg_contracts::kir::{Destination, EntryFace, FaceDownEntry, Node, Verb};
     txn.prepared.listings.get_or_init(|| {
         let programs = (txn.prepared.cards_with_text().into_iter())
             .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
@@ -33,8 +33,8 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
                 if let Node::Do(Verb::Move {
                     to:
                         Destination::Battlefield {
-                            face_down:
-                                Some(FaceDownEntry {
+                            face:
+                                EntryFace::FaceDown(FaceDownEntry {
                                     listing: Some(listing),
                                     ward: false,
                                 }),
@@ -113,7 +113,7 @@ pub(super) fn commit_entry(
                 *object,
                 events::EntryOverride {
                     controller: Some(controller).filter(|player| owner != *player),
-                    face_down: Some(origin),
+                    face: faces::EnteringFace::Down(origin),
                     ..Default::default()
                 },
             )
@@ -539,6 +539,7 @@ fn special_action_cost(
         }
         // CR 702.143a: foretell, from its owner's hand during their turn.
         // CR 702.62a: suspend, any time its owner could begin to cast it.
+        // CR 702.170a: plot, in their main phase while the stack is empty.
         SpecialActionKind::ExileFromHand => {
             let action = definition
                 .hand_exile
@@ -555,10 +556,19 @@ fn special_action_cost(
                         return Err("exile action requires its owner's turn".into());
                     }
                     HandExileTiming::OwnersTurn => {}
+                    HandExileTiming::OwnersMainPhase => {
+                        if !txn.main_phase_action(player) {
+                            return Err(casting::OUT_OF_TIME.into());
+                        }
+                    }
                     HandExileTiming::CouldBeginToCast => {
                         txn.validate_cast_permission(player)?;
-                        casting::begin_cast_values(txn, player, o, CardFace::Front, definition)
+                        let face = (CardFace::Front, false);
+                        casting::begin_cast_values(txn, player, o, face, definition)
                             .map_err(|error| error.to_string())?;
+                        if !casting::in_time(txn, player, o, face, definition)? {
+                            return Err(casting::OUT_OF_TIME.into());
+                        }
                     }
                 }
             }
@@ -730,7 +740,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                         proposed: match payment.kind {
                             SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
                                 object: payment.object,
-                                change: mtg_contracts::kir::FaceChange::RevealFront,
+                                change: FaceChange::RevealFront,
                             },
                             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                                 object: payment.object,

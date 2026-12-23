@@ -9,6 +9,7 @@ const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const GIRD_FOR_BATTLE: &str = record!("bc72d463-8818-4c19-bd5a-f47841d1adb0");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
+const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
 const FAITHFUL_WATCHDOG: &str = record!("139fb542-89fd-4b9e-87e6-ec925bcca93a");
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 const CAVERN_OF_SOULS: &str = record!("89ca686a-7c72-4d8f-9290-e89635624a83");
@@ -91,6 +92,10 @@ fn replacements_that_do_something_else_instead() {
     const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
     const REST: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
     const GHOUL: &str = record!("67d55b4f-944e-4376-93ed-1a240bca1eae");
+    const NECROMANCER: &str = record!("d1a6aa5f-2ad6-4bc7-82f0-4262f66af730");
+    const TAKER: &str = record!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+    const ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
+    const HEART: &str = record!("21d700e8-0255-418e-96a0-6fe05b3f836d");
     mtg_witness::run_cases(&[
         (
             "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
@@ -140,6 +145,20 @@ fn replacements_that_do_something_else_instead() {
             "any; 0B Silversmote Ghoul; 0B Wild Cantor; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
             "act 0; mana 1; req; chk reason=0:Replacement; concede 0; req; recover",
             "live 0=n; stack=0; tok 1=0",
+        ),
+        (
+            "a cost whose permanent leaves with its owner takes the activation back",
+            &[NECROMANCER, KALITAS, REST],
+            "any; 1>0B Apprentice Necromancer; 0B Swamp; 0G Grizzly Bears; 2B Kalitas, Traitor of Ghet; 2B Rest in Peace; libs Island*4",
+            "act 0; t 2; mana 1; pay -; pick 0; req; chk reason=0:Replacement; concede 1; req; recover; settle",
+            "stack=0; tap 1=n; zone 2=G0; tok 2=0",
+        ),
+        (
+            "a permanent returned during a payment still enters when the payer leaves",
+            &[TAKER, ALTAR, HEART],
+            "any; 0H Hostage Taker; 0B Island*3; 0B Swamp; 0B Phyrexian Altar; 1B Coldsteel Heart; 1B Grizzly Bears; 0H Grizzly Bears; 0B Forest*2; libs Island*4",
+            "cast 0; pay 1..=4; choice; t 6; settle; cast 8; mana 5; pickc 0; req; concede 0; req; recover; col G; settle",
+            "live 0=n; stack=0; zone 6=B; tap 6=y",
         ),
         (
             "each replaced draw looks at three cards and puts one into the hand",
@@ -197,7 +216,6 @@ fn printed_life_loss_mill_and_counter_replacements() {
     const BLOODLETTER: &str = record!("469956a2-7cd4-4695-b8f4-c841526f160d");
     const BRUVAC: &str = record!("274b999f-f193-48fd-9a4a-0fdaf535e6c3");
     const CONSTRICTOR: &str = record!("c9404d7d-a026-4082-9fcb-1ab571a136b5");
-    const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
     const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
     const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
     const ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
@@ -287,6 +305,54 @@ fn counter_replacements_ordering_origin_apnap_and_concession() {
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     exec(&mut g, "settle; chk ctr 0:loyalty=10");
 
+    // CR 614.5, 616.1f, 616.2: "enters with an additional counter" is one more
+    // effect to order, and gives a doubler its first counter to double.
+    let watchdog = "any; 0H Faithful Watchdog; 0B Forest; 0B Plains; 0B Grumgully, the Generous; 0B Doubling Season; libs Island*6";
+    let ordered = [3, 4].map(|first| {
+        format!(
+            "play 0 pay=1,2 prio; choice; chk reason=0:Replacement; restore; pickc {first}; settle"
+        )
+    });
+    let cards = &[
+        super::counted_amounts::GRUMGULLY,
+        FAITHFUL_WATCHDOG,
+        DOUBLING_SEASON,
+    ];
+    mtg_witness::run_cases(&[
+        (
+            "a creature with no counters gets one, then it is doubled",
+            cards,
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Grumgully, the Generous; 0B Doubling Season; libs Island*6",
+            "play 0 pay=1,2 check",
+            "ctr 0:+1=2",
+        ),
+        (
+            "add, then double",
+            cards,
+            watchdog,
+            &ordered[0],
+            "ctr 0:+1=8",
+        ),
+        (
+            "double, then add",
+            cards,
+            watchdog,
+            &ordered[1],
+            "ctr 0:+1=7",
+        ),
+        (
+            "an opponent's halving gives two in either order, so nothing is asked",
+            &[
+                super::counted_amounts::GRUMGULLY,
+                FAITHFUL_WATCHDOG,
+                VORINCLEX,
+            ],
+            "any; 0H Faithful Watchdog; 0B Forest; 0B Plains; 0B Grumgully, the Generous; 1B Vorinclex, Monstrous Raider; libs Island*6",
+            "play 0 pay=1,2 check",
+            "ctr 0:+1=2",
+        ),
+    ]);
+
     // Gird for Battle: APNAP replacement ordering + concession mid-replacement rebuilds suspended order.
     let mut g = setup(
         &[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON],
@@ -332,7 +398,17 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         exec(&mut g, "finish_undo");
         g.req();
         if ok {
-            assert!(g.state.rules.stack.last().unwrap().mana_uncounterable);
+            assert!(
+                g.state
+                    .rules
+                    .stack
+                    .last()
+                    .unwrap()
+                    .cast
+                    .as_ref()
+                    .unwrap()
+                    .mana_uncounterable
+            );
         } else {
             check(&g, "stack=0");
         }

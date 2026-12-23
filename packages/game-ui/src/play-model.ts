@@ -66,8 +66,8 @@ export interface PlayBadge {
   readonly adjustable?: boolean;
   /** Something the card no longer has, such as a lost keyword: struck through. */
   readonly struck?: boolean;
-  /** Part of the decision being answered, such as a target's number: it
-   * comes before the counters, so it folds last. */
+  /** Part of the decision being answered, such as a target's number, or a
+   * block that stands: it comes before the counters, so it folds last. */
   readonly choice?: boolean;
 }
 
@@ -123,6 +123,8 @@ export interface PlayCard {
   readonly committed?: boolean;
   /** Shown as a card back on the table; `face` is what every player sees. */
   readonly faceDown?: boolean;
+  /** When a back is shown, this card belongs to the viewer's deck. */
+  readonly sleeved?: boolean;
   /** Treated as though it does not exist (CR 702.26b): drawn as a ghost. */
   readonly phasedOut?: boolean;
   /** A face-down card's real face, when this viewer may see it. Only the
@@ -157,6 +159,8 @@ export interface PlayCard {
 export interface PlayCovered {
   readonly face: PlayFace;
   readonly faceDown?: boolean;
+  /** When a back is shown, this card belongs to the viewer's deck. */
+  readonly sleeved?: boolean;
   readonly hiddenFace?: PlayFace | null;
   /** What the host says of it, such as "Commander". */
   readonly tag?: string;
@@ -196,6 +200,8 @@ export interface PlayStackInfo {
   /** Positions in `lines` of X and the extra costs paid, in the order to say
    * them: a short line says them first, and a stack row never cuts them. */
   readonly paid?: readonly number[];
+  /** The `lines` a trigger's event gave it, but those of its own source: a question it asks says them too. */
+  readonly saw?: readonly string[];
   /** Not yet fully announced, in the host's words for its kind, such as
    * "Being cast" (CR 601.2): a dashed ghost with the words beside it. */
   readonly casting?: string | undefined;
@@ -282,6 +288,8 @@ export interface PlayPile {
   readonly id: string;
   readonly label: string;
   readonly count: number;
+  /** Use the viewer’s sleeve for the hidden top of their library. */
+  readonly sleeved?: boolean;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
   /** Right-click and the menu key open the top card's own menu, as on any
@@ -333,10 +341,27 @@ export interface PlayPlayer {
   readonly hint?: string;
   /** This player takes the current turn. */
   readonly active?: boolean;
+  /** What the viewer is still to skip, as `PlaySeat.skips`. */
+  readonly skips?: readonly string[];
+  /** What combat damage will do to the viewer, as `PlaySeat.forecast`. */
+  readonly forecast?: PlayForecast | null;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
   /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
   readonly out?: PlaySeat['out'];
+}
+
+/** What combat damage will do to a player, in the host's words. */
+export interface PlayForecast {
+  /** Quieter, before the total: "→" for the life to come, or "Poison". */
+  readonly lead?: string;
+  /** The total to come, or "Lethal". */
+  readonly total: string;
+  readonly lethal?: boolean;
+  /** The line below, such as "6 if unblocked". */
+  readonly note: string;
+  /** All of it as a sentence, for a screen reader. */
+  readonly label: string;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -372,6 +397,10 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
+  /** What combat damage will do to this player, at the end of the chip. Null
+   * says one may come: while the seat is offered, its room is kept, so the
+   * offer holds still as it does. */
+  readonly forecast?: PlayForecast | null;
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** Set once the player has left the game: the seat shrinks to a pill
@@ -380,6 +409,9 @@ export interface PlaySeat {
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
   readonly active?: boolean;
+  /** What this player is still to skip, each in the host's words, such as
+   * "Skips next turn": a tag each, after their poison and crowns. */
+  readonly skips?: readonly string[];
   /** The table waits on this player now, such as for a priority answer:
    * the chip carries an Acting tag in its colour at the end of its
    * counters' line, which moves nothing else on the chip. */

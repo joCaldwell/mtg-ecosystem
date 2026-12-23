@@ -112,6 +112,12 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
+        if let Reason::ManaColor { .. } = d.reason {
+            next = Answer::Pick {
+                picks: vec![vec![0]],
+            };
+            continue;
+        }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
             return view;
         };
@@ -257,6 +263,14 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
         record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
     ];
+    let manabarbs = record!("0f1afedd-c60f-454f-b84a-c8117aec0128");
+    let brass = record!("f25351e3-539b-4bbc-b92d-6480acf4d722");
+    let hub = record!("61c89b11-65c9-4fda-bbcd-d84de25df801");
+    let tomb = [
+        confluence,
+        record!("23467047-6dba-4498-b783-1ebc4f74b8c2"),
+        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+    ];
     let vernal = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
     let reads_power = [
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
@@ -282,8 +296,21 @@ fn payment_advice_pays_what_it_names() {
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
         THINK_TWICE,
     ];
+    let shocks = [
+        record!("22c044ad-77d7-4c93-953d-e2daa9686ff7"),
+        record!("20283c4a-f1f0-42f0-bc08-6da87474426b"),
+        record!("f1750962-a87c-49f6-b731-02ae971ac6ea"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ];
     let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; act 2; \
         t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; to_turn 0; to_main 0; cast 1";
+    let asked = [
+        record!("cf14d4e5-5965-45ad-97f7-26facf2884b5"),
+        record!("bf71c210-8fef-4eda-a943-8c52cbae6159"),
+        record!("8b755881-a72d-4e21-a369-d2924eb4585a"),
+        record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a"),
+    ];
+    let grow = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1";
     for (cards, board, steps, after) in [
         (
             &[
@@ -520,7 +547,7 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
-            &[heron, record!("0f1afedd-c60f-454f-b84a-c8117aec0128")][..],
+            &[heron, manabarbs][..],
             "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Colossal Dreadmaw; 0B Island*4; 0B Forest*2; \
              0B Manabarbs; libs Forest*6",
             "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
@@ -532,6 +559,27 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Grizzly Bears; 0B Simic Growth Chamber; 0B Forest*2; 1B Mana Flare",
             "cast 0",
             "chk tap 1=n",
+        ),
+        (
+            // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
+            &asked[..],
+            "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
+            grow,
+            "",
+        ),
+        (
+            // CR 107.4b: whatever color it asks for pays generic.
+            &asked[..],
+            "any; 0H Fertile Ground; 0H Bonded Horncrest; 0B Forest*2; 0B Mountain; libs Forest*6",
+            grow,
+            "",
+        ),
+        (
+            // CR 107.14: one energy, so only one Hub makes {B}.
+            &[hub, record!("feb244f8-bcb1-44cf-9940-2719221a7309")][..],
+            "any; 0H Aether Hub; 0H Vampire Nighthawk; 0B Aether Hub; 0B Swamp",
+            "land 0; settle; cast 1",
+            "",
         ),
         (
             &[
@@ -663,6 +711,48 @@ fn payment_advice_pays_what_it_names() {
             "play 0 pay=4; use 3 t=0 pay=5,6,7; cast 1",
             "chk tap 0=n",
         ),
+        (
+            &[manabarbs][..],
+            "any; life 0=3; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0",
+            "",
+        ),
+        (
+            // The Tomb and a Confluence would cost all 3 life.
+            &tomb[..],
+            "any; life 0=3; 0H Raise the Alarm; 0B Ancient Tomb; 0B Mana Confluence*2",
+            "cast 0",
+            "chk life 0=1",
+        ),
+        (
+            // Only the Pool makes {G}, though the Fountain is no better for {U}.
+            &shocks[..3],
+            "any; 0H Kiora's Follower; 0B Breeding Pool; 0B Hallowed Fountain",
+            "cast 0",
+            "chk tap 1=y; chk tap 2=y",
+        ),
+        (
+            &shocks[..],
+            "any; 0H Kiora's Follower; 0B Breeding Pool; 0B Hallowed Fountain; 0B Lotus Petal",
+            "cast 0",
+            "chk tap 1=y; chk tap 2=y; chk zone 3=B",
+        ),
+        (
+            // CR 702.140e: the Adventure card's text under the Heron makes no mana.
+            &[heron, record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b")][..],
+            "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Brazen Borrower; 0B Island*4; 0B Forest*2; \
+             libs Forest*6",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
+            "",
+        ),
+        (
+            // Nor does a token's.
+            &[heron, record!("5b2364d7-a811-4595-a1b4-224c70555ffa")][..],
+            "any; 0H Raise the Alarm; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Plains*2; 0B Island*4; \
+             0B Forest*2; libs Forest*6",
+            "play 0 pay=3,4; cast 1; add_cost mutate; t T0; pay 5..=8; choice; inst 0; settle_order; cast 2",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -742,6 +832,25 @@ fn payment_advice_pays_what_it_names() {
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
     }
+    // CR 107.4b: the land that asks and one more make {2}{G}, but no {C}.
+    for (spell, fill) in [("Cultivate", Some(2)), ("Matter Reshaper", None)] {
+        let board = "0B Forest*2; 0B Mountain; libs Forest*6";
+        let mut g = setup(
+            &asked,
+            &format!("any; 0H Fertile Ground; 0H {spell}; {board}"),
+        );
+        exec(&mut g, grow);
+        let view = read(&mut g, 0);
+        let plan = advice(&g, &view).map(|advice| match advice {
+            PaymentAdvice::Plan { activations, .. } => activations,
+            PaymentAdvice::Answer { .. } => panic!("{spell}"),
+        });
+        let plan = plan.map(|plan| plan.into_iter().map(Into::into).collect::<Vec<_>>());
+        let fills = plan.map(|plan| staged(&g, &view, &[], &plan, &[]).fill);
+        let asks = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
+        assert!(fills.iter().flatten().any(|s| s.source == asks) == fill.is_some());
+        assert_eq!(fills.map(|fill| fill.len()), fill, "{spell}");
+    }
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
     let mut g = setup(&chosen_tap, board);
@@ -783,13 +892,44 @@ fn payment_advice_pays_what_it_names() {
         assert_eq!(advice, None, "{board}");
     }
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
-    // seat's to pick.
-    for life in [1, 2] {
-        let board = format!("any; life 0={life}; 0H Grizzly Bears; 0B Mana Confluence*2");
-        let mut g = setup(&[confluence], &board);
+    // seat's to pick, by their own ability or a trigger on the tap.
+    for (cards, board) in [
+        (
+            &[confluence][..],
+            "life 0=1; 0H Grizzly Bears; 0B Mana Confluence*2",
+        ),
+        (
+            &[confluence],
+            "life 0=2; 0H Grizzly Bears; 0B Mana Confluence*2",
+        ),
+        (
+            &[manabarbs],
+            "life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+        ),
+        (
+            &[manabarbs],
+            "life 0=2; 0H Llanowar Elves; 0B Forest; 0B Manabarbs*2",
+        ),
+        (&[brass], "life 0=1; 0H Llanowar Elves; 0B City of Brass"),
+    ] {
+        let mut g = setup(cards, &format!("any; {board}"));
         exec(&mut g, "cast 0; req");
         assert_no_advice(&g, PlayerId(0));
     }
+    // CR 107.14: energy is no permanent, so a Forest pays the rest.
+    let mut g = setup(&[hub], "any; 0H Aether Hub; 0H Grizzly Bears; 0B Forest");
+    exec(&mut g, "land 0; settle; cast 1");
+    let view = read(&mut g, 0);
+    let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let picks = [step(handle(0), 1, Some(4))];
+    let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
+    let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+    let Some(PaymentAdvice::Plan { activations, .. }) =
+        advice_around(&g.prepared.catalog, &view, &staging)
+    else {
+        panic!("expected plan")
+    };
+    assert!(matches!(&activations[..], [forest] if forest.source == handle(2)));
     // CR 614.1a: the Caves deal the doubled damage.
     let board = "any; life 0=2; 0H Raise the Alarm; 0B Caves of Koilos; 0B Swamp; 1B Dictate of the Twin Gods";
     let mut g = setup(&doubled, board);
@@ -836,6 +976,31 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Exterminate!; 0B Woodland Changeling*2; 0B Cryptolith Rite; 0B Swamp*3",
             "cast 0; add_cost replicate,replicate; t 1; mana 1; col B; req",
         ),
+        // CR 603.3, 704.5a: the damage of an earlier tap still waits for the
+        // spell, or is on the stack.
+        (
+            &[manabarbs][..],
+            "any; life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0; mana 1; req",
+        ),
+        (
+            &[manabarbs, doubled[1]][..],
+            "any; life 0=2; 0H Raise the Alarm; 0B Plains*2; 1B Manabarbs",
+            "mana 1; req; cast 0; req",
+        ),
+        (
+            // CR 707.2: a Clone of the merged Vorinclex shows only the Heron
+            // on top, but taps lands for more all the same.
+            &[
+                heron,
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+                record!("dbf0ad03-ab31-49d2-89b1-05b45948a61f"),
+            ][..],
+            "any; 0H Clone; 0H Grizzly Bears; 0B Island*4; 0B Forest*2; 1H Dreamtail Heron; \
+             1B Vorinclex, Voice of Hunger; 1B Island*4; libs Forest*6",
+            "to_main 1; cast 8; add_cost mutate; t 9; pay 10..=13; choice; inst 0; settle_order; to_main 0; \
+             play 0 pay=2..=5 prio; choice; pickc 9; settle_order; cast 1; req",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -851,7 +1016,7 @@ fn payment_advice_pays_what_it_names() {
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
 #[test]
-fn mana_hints_for_filter_lands_and_ward() {
+fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
     let filter = &[
         record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
@@ -860,25 +1025,36 @@ fn mana_hints_for_filter_lands_and_ward() {
     let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
     let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
     let funded = format!("{alone}; 0B Forest");
-    for (cards, board, steps, short) in [
-        (filter, alone, "cast 0", true),
-        (filter, &funded, "cast 0", false),
+    let short = || Some(ManaHint::Insufficient);
+    let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
+    let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
+    let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    for (cards, board, steps, hint) in [
+        (filter, alone, "cast 0", short()),
+        (filter, &funded, "cast 0", None),
+        (
+            ballista,
+            "0H Walking Ballista; 0B Forest*5",
+            "cast 0",
+            highest(2),
+        ),
+        (
+            mutation,
+            "0H Biomass Mutation; 0B Forest*5",
+            "cast 0",
+            highest(3),
+        ),
         (
             ward,
             "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
             "cast 0; t 2; pay 1; choice; opt y",
-            true,
+            short(),
         ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
-        assert!(matches!(d.shape, Shape::Pay { .. }));
-        assert_eq!(
-            d.mana_hint,
-            short.then_some(ManaHint::Insufficient),
-            "{board}"
-        );
+        assert_eq!(d.mana_hint, hint, "{board}");
         assert_recoverable((&g).into());
     }
 }
@@ -910,6 +1086,13 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
+        record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
+        record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
+        record!("579cbd92-797f-4cdf-91ed-fca7a523eae5"),
+        record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
+        record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
+        record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
+        record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -919,6 +1102,9 @@ fn mana_hints_match_the_payment_that_follows() {
     let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
     let zealot = "0H Ash Zealot; 0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let down = "cast_down 0; pay 1..=3; settle_stack";
+    let ranks = "0H Endless Ranks of the Dead; 0B Sol Ring";
+    let own_ban = format!("{ranks}; 0B Clarion Conqueror");
+    let their_ban = format!("{ranks}; 1B Clarion Conqueror; 0B Grizzly Bears");
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
         (&regent, "", "cast 0", false),
@@ -954,13 +1140,17 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; add_cost evoke",
             false,
         ),
+        // CR 702.140a: mutate isn't offered without a creature to target.
+        ("0H Dreamtail Heron; 0B Island*4", "", "cast 0", true),
+        (zealot, "", "cast 0", true),
+        ("0G Think Twice; 0B Island*2", "", "cast 0", true),
+        ("0G Think Twice; 0B Island*3", "", "cast 0", false),
         (
-            "0H Dreamtail Heron; 0B Island*4",
+            "0H Safehold Elite; 0B Mountain*2",
             "",
-            "cast 0; add_cost -",
+            "cast 0; hyb W",
             true,
         ),
-        (zealot, "", "cast 0", true),
         // CR 609.4b: any color pays for an opponent's exiled card.
         (stolen, "to Main", "cast 0", true),
         (&format!("{stolen}*2"), "to Main", "cast 0", false),
@@ -988,13 +1178,34 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             false,
         ),
+        // CR 119.4: mana abilities gain the life flashback pays.
+        (
+            "life 0=2; 0G Deep Analysis; 0B Island; 0B Pristine Talisman*2",
+            "",
+            "cast 0; t p0",
+            false,
+        ),
+        // CR 605.3b, 611.3a: the Tower can sacrifice what bans the Ring.
+        (
+            &format!("{own_ban}; 0B Phyrexian Tower"),
+            "",
+            "cast 0; mana 3.1; pickc 2; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
+        ),
+        (&format!("{own_ban}; 0B Swamp*2"), "", "cast 0", true),
+        (
+            &format!("{their_ban}; 0B Phyrexian Tower"),
+            "",
+            "cast 0",
+            true,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
         let card = g.handle_for(d.player, g.obj(0)).unwrap();
         let mut offers = (0u32..).zip(&d.candidates).filter(|(_, c)| match c {
-            Candidate::AdditionalCost { .. } => true,
+            Candidate::CastOption { .. } => true,
             Candidate::Action {
                 action:
                     Action::Cast { card: o }
@@ -1021,6 +1232,28 @@ fn mana_hints_match_the_payment_that_follows() {
         assert_eq!(hint, insufficient, "{board}");
         assert_recoverable((&g).into());
     }
+}
+
+/// CR 119.7, 605.3a: a mana ability can end what forbids paying life.
+#[test]
+fn life_a_mana_ability_opens_is_not_marked_short() {
+    use mtg_core::ManaHint;
+    let mut g = setup(
+        &[
+            record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60"),
+            record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6"),
+            record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        ],
+        "any; 0H Vault Skirge; 0B Platinum Emperion; 0B Phyrexian Tower; libs Island*6",
+    );
+    exec(&mut g, "cast 0");
+    let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+    let (short, only) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    exec(
+        &mut g,
+        "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",
+    );
 }
 
 /// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left

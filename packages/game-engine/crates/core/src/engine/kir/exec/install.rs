@@ -14,8 +14,9 @@ impl RulesTxn {
         frame: &Resolving,
         task: Option<&Task>,
         rule: &InstallableRule,
+        until: &Until,
     ) -> Result<Vec<ResolvedEffectKind>, String> {
-        installed_rule_kinds(self, frame, task, rule)
+        installed_rule_kinds(self, frame, task, rule, until)
     }
 
     /// Commit all effects of one instruction before advancing resolution.
@@ -98,15 +99,21 @@ fn installed_rule_kinds(
     frame: &Resolving,
     task: Option<&Task>,
     rule: &InstallableRule,
+    until: &Until,
 ) -> Result<Vec<ResolvedEffectKind>, String> {
     let kind = match rule {
         InstallableRule::Player(PlayerRestriction { player, action }) => {
-            installed_players(txn, frame, task, player)?.map(|players| {
-                ResolvedEffectKind::PlayerRestriction {
-                    players,
-                    action: action.clone(),
-                }
-            })
+            let players = installed_players(txn, frame, task, player)?.unwrap_or_default();
+            let kind = |players: &[PlayerId]| ResolvedEffectKind::PlayerRestriction {
+                players: players.to_vec(),
+                action: action.clone(),
+            };
+            // "During that player's next turn": each waits for their own.
+            let at_once = match until {
+                Until::DuringNextTurn => 1,
+                _ => players.len().max(1),
+            };
+            return Ok(players.chunks(at_once).map(kind).collect());
         }
         InstallableRule::PlayerKeywords { player, keywords } => {
             installed_players(txn, frame, task, player)?.map(|players| {
@@ -162,7 +169,7 @@ fn installed_rule_kinds(
                     spells: rule.spells.clone(),
                     from: rule.from,
                     next: rule.next,
-                    gives: match rule.gives {
+                    gives: match &rule.gives {
                         SpellRuleGift::Trigger { .. } => SpellGift::Trigger {
                             step: txn.grant_step(frame.stack_id, |step| {
                                 matches!(step, Verb::InstallRule {
@@ -171,7 +178,20 @@ fn installed_rule_kinds(
                             })?,
                         },
                         SpellRuleGift::CantBeCountered => SpellGift::CantBeCountered,
-                        SpellRuleGift::TapPayment { keyword } => SpellGift::TapPayment { keyword },
+                        SpellRuleGift::TapPayment { keyword } => {
+                            SpellGift::TapPayment { keyword: *keyword }
+                        }
+                        SpellRuleGift::AsThoughFlash => SpellGift::AsThoughFlash,
+                        SpellRuleGift::Cost { change, multiplier } => SpellGift::Cost {
+                            change: change.clone(),
+                            times: (multiplier.as_ref())
+                                .map(|by| txn.kernel_amount(frame, by))
+                                .transpose()?
+                                .map(|times| times.max(Quantity::zero())),
+                        },
+                        SpellRuleGift::Option(_) => {
+                            return Err("unaudited installed cast option".into());
+                        }
                     },
                     spent_by: None,
                 }),
@@ -238,6 +258,6 @@ fn kernel_install_rule(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    let kinds = txn.installed_rule_kinds(&frame, None, rule)?;
+    let kinds = txn.installed_rule_kinds(&frame, None, rule, until)?;
     txn.commit_rule_effects(frame, kinds, until, source_block)
 }

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { settledBox } from './bar-flow.ts';
 import { FIT, RATIO } from './play-fit.ts';
+import { writing } from './play-dismiss.ts';
 import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PreviewDock } from './PlayPreview.tsx';
@@ -276,7 +277,7 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
-    if (stageOpen && wasOpen.current === false)
+    if (stageOpen && wasOpen.current === false && !writing(stageRef.current?.ownerDocument))
       (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *)') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
@@ -313,8 +314,10 @@ export function useStageBox({ layout, stageBarRef, promptRef, staged, leaving, o
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
         .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
+      // What the widest preview, which may also cover the rail, takes of the box's right side.
+      const aside = previewMost(frame.ownerDocument.documentElement.clientWidth) + FIT.pad * 2 - (outer.right - field.right);
       // Over the seats, veiled meanwhile, is room for more than the box holds.
-      const next = { left, width: field.width, top, height: Math.max(0, floor - field.top), '--game-stage-head': `${Math.max(0, top - FIT.pad)}px`,
+      const next = { left, width: field.width, top, height: Math.max(0, floor - field.top), '--game-stage-head': `${Math.max(0, top - FIT.pad)}px`, '--game-stage-aside': `${Math.max(0, aside)}px`,
         ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} } as CSSProperties;
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };

@@ -8,7 +8,7 @@
 use super::*;
 use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals, SearchBounds};
 use crate::engine::replacement::ReplacementChoice;
-use mtg_contracts::kir::{SearchSpec, SelectionZone};
+use mtg_contracts::kir::{EntryFace, SearchSpec, SelectionZone};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -778,7 +778,8 @@ fn entry_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [Obj
         Destination::OneTappedRestOwnerHand => &found[..found.len().min(1)],
         // CR 701.40a, g: a face-down entry reads no front face.
         Destination::Battlefield {
-            face_down: Some(_), ..
+            face: EntryFace::FaceDown(_),
+            ..
         } => &[],
         _ => found,
     }
@@ -856,7 +857,7 @@ fn settle_found_cards(
         &[]
     };
     let face_down = match destination {
-        Destination::Battlefield { face_down, .. } => face_down.as_ref(),
+        Destination::Battlefield { face, .. } => face.face_down(),
         _ => None,
     };
     let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield && face_down.is_none() {
@@ -864,11 +865,12 @@ fn settle_found_cards(
             RulesTxn::entry_cards(destination, found),
             &answers.hosts,
             None,
+            faces::EnteringFace::Front,
         )?
     } else {
         found.iter().map(|o| (*o, None)).collect()
     };
-    let mut result = search.battlefield_result().then(|| StepResult {
+    let mut result = search.result_zone().map(|_| StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     });
@@ -894,7 +896,7 @@ fn settle_found_cards(
             cause,
             Some(player),
             &entering,
-            (tapped, attacking),
+            (tapped, attacking, faces::EnteringFace::Front),
             &[],
             None,
             &answers.paid,
@@ -969,7 +971,8 @@ fn settle_found_cards(
     record_entered(txn, &mut result, &batch, found, Some(player));
     txn.complete_evaluated(task, result, [InstructionOutcome::SetMoved { movements }])
 }
-/// CR 400.7j, 401.2, 614.6: only the chosen cards that actually entered,
+/// CR 400.7j, 401.2, 614.6: only the chosen cards that actually arrived in
+/// a public zone,
 /// each under `searcher` or, for a group search, its owner (CR 110.2a).
 /// No pre-move facts or other cards from the library.
 fn record_entered(
@@ -984,7 +987,7 @@ fn record_entered(
     };
     for occurrence in &batch.occurrences {
         if let Some(movement) = &occurrence.actual.movement
-            && movement.destination == Zone::Battlefield
+            && matches!(movement.destination, Zone::Battlefield | Zone::Exile)
             && found.contains(&movement.previous)
         {
             let player =
@@ -1008,7 +1011,7 @@ fn settle_group(
         Destination::Battlefield {
             tapped,
             attacking: None,
-            face_down: None,
+            face: EntryFace::Front,
             counters,
             ..
         } if counters.is_empty() => *tapped,
@@ -1022,12 +1025,17 @@ fn settle_group(
             .iter()
             .find(|(answered, _)| answered == owner)
             .map_or(&none, |(_, answers)| answers);
-        entering.extend(txn.search_entrants(cards, &answers.hosts, None)?);
+        entering.extend(txn.search_entrants(
+            cards,
+            &answers.hosts,
+            None,
+            faces::EnteringFace::Front,
+        )?);
         found.extend_from_slice(cards);
         paid.extend_from_slice(&answers.paid);
         revealed.extend_from_slice(&answers.revealed);
     }
-    let mut result = search.battlefield_result().then(|| StepResult {
+    let mut result = search.result_zone().map(|_| StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     });
@@ -1043,7 +1051,7 @@ fn settle_group(
         cause,
         None,
         &entering,
-        (tapped, None),
+        (tapped, None, faces::EnteringFace::Front),
         &[],
         None,
         &paid,
@@ -1075,6 +1083,7 @@ fn search_entry_question(
         &answers.paid,
         &answers.revealed,
         None,
+        faces::EnteringFace::Front,
     )
 }
 #[allow(clippy::too_many_arguments)]

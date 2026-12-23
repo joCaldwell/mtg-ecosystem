@@ -44,7 +44,7 @@ export function parseRoute(pathname: string, search = ""): Route {
   }
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) return { page: "live-game", gameId: liveGame[1] };
-  const playtest = path.match(/^\/deck\/(\d+)\/playtest$/);
+  const playtest = path.match(/^\/deck\/(-?[1-9]\d*)\/playtest$/);
   if (playtest) return { page: "playtest", deckId: Number(playtest[1]) };
   const group = path.match(/^\/playgroups\/([1-9]\d{0,14})$/);
   if (group) return { page: "playgroup", id: Number(group[1]) };
@@ -52,7 +52,7 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (join) return { page: "join", code: join[1] };
   const review = path.match(/^\/deck\/(\d+)\/review$/);
   if (review) return { page: "review", deckId: Number(review[1]) };
-  const deck = path.match(/^\/deck\/(\d+)$/);
+  const deck = path.match(/^\/deck\/(-?[1-9]\d*)$/);
   if (deck) return { page: "deck", deckId: Number(deck[1]), ...(new URLSearchParams(search).get("import") === "1" ? { importing: true } : {}) };
   if (path === "/inbox") {
     const entry = new URLSearchParams(search).get("entry");

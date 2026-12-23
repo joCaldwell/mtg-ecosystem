@@ -7,7 +7,10 @@ use crate::query::production::{BoardReads, moves_no_counter, pred_reads_pt, tap_
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
 use mtg_contracts::CostTerm;
-use mtg_contracts::kir::{Amount, Atom, EventPattern, ProducedType, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, EventPattern, Node, PlayerAction, PlayerRestriction, ProducedType, Ref, SetExpr,
+    StaticRule, Verb, ZoneExpr,
+};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
@@ -306,6 +309,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         .flat_map(|(_, abilities)| abilities)
         .flat_map(|(_, ability)| &ability.costs.0)
         .any(|term| matches!(term, CostTerm::PlaceCounters { .. }));
+    whole.holding.retain(|object| object.controller == player);
     let board = whole.reads;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
@@ -325,7 +329,8 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     }
     let mut groups = vec![];
     for (id, abilities) in sources {
-        // CR 602.5: a published ban outlasts this payment.
+        // CR 602.5: a published ban outlasts this payment, unless its holder
+        // can leave (below), and only an ability usable now can take it first.
         if txn.activation_forbidden(player, id, true).ok()? {
             continue;
         }
@@ -351,6 +356,11 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                     && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
             {
                 continue;
+            }
+            if !whole.holding.is_empty()
+                && takes_any(txn, player, id, &ability.costs, &whole.holding)?
+            {
+                return None;
             }
             let mut output = production_bound(txn, player, id, &ability.production, board)?;
             let mut extra = Bound::default();
@@ -441,6 +451,66 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     };
     ceiling.wide = Rc::new(ceiling.sum(&vec![true; ceiling.rules.len()])?);
     Some(ceiling)
+}
+
+/// CR 605.3b, 611.3a: whether paying these costs can take one of `holders`
+/// off the battlefield, which ends its statics before the next activation.
+fn takes_any(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    costs: &ActivationCost,
+    holders: &[&Object],
+) -> Option<bool> {
+    for term in &costs.0 {
+        let CostTerm::Object { cost } = term else {
+            continue;
+        };
+        let taken = match cost {
+            ObjectCost::Source { .. } => vec![source],
+            ObjectCost::Chosen(cost) if matches!(cost.action, Sacrifice | ReturnToHand) => txn
+                .eligible_cost_objects(player, source, cost, costs.taps_source(), true)
+                .ok()?,
+            ObjectCost::Chosen(_) => continue,
+        };
+        if holders.iter().any(|holder| taken.contains(&holder.id)) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// CR 601.2g-h, 119.4, 119.8: whether a mana ability `player` has could let
+/// them pay life they can't pay now, by gaining some or by taking their own
+/// permanent that says they can't lose life.
+pub(in crate::engine) fn life_may_open(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
+    let bans = effects::live_battlefield_rules(txn, None, |rule| {
+        matches!(rule, StaticRule::PlayerRestriction(_))
+    });
+    let holders: Vec<&Object> = (bans.ok()?.into_iter())
+        .filter(|(source, rule)| {
+            source.controller == player
+                && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
+                    player: who,
+                    action: PlayerAction::LoseLife,
+                }) if txn.static_player(who, player, player))
+        })
+        .map(|(source, _)| source)
+        .collect();
+    for object in txn.state.rules.objects.values() {
+        if !object.present_on_battlefield() || object.controller != player {
+            continue;
+        }
+        for (_, ability) in txn.current_mana_abilities(object.id).ok()? {
+            let gains = |rider: &Node| matches!(rider, Node::Do(Verb::GainLife { .. }));
+            if ability.riders.iter().any(gains)
+                || takes_any(txn, player, object.id, &ability.costs, &holders)?
+            {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
 }
 
 /// CR 602.5b, 122.1: how often a payment could use an ability that neither

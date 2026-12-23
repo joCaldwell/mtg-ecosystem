@@ -63,7 +63,7 @@ export interface SplitStep {
   readonly max: string | null;
   /** Core's gates and the group's room allow one more. */
   readonly up: boolean;
-  /** The draft holding `next`, capped at the room left. */
+  /** The draft holding `next`, capped at the room left; `''` empties it. */
   readonly to: (next: string) => LocalDraft;
 }
 
@@ -71,7 +71,9 @@ export interface SplitStep {
  * only sums what is left; core judges the answer. */
 export function splitAmounts(request: DecisionRequest, control: Quantities, draft: LocalDraft) {
   const shape = request.shape;
-  const value = (id: string) => BigInt(draftValue(draft, id) || '0');
+  const least = new Map(control.fields.map((field, i) => [field.id, (shape.shape === 'distribute' && shape.buckets[i]?.min) || '0']));
+  // An emptied amount still keeps room for its least.
+  const value = (id: string) => BigInt(draftValue(draft, id) || least.get(id)!);
   const sum = (fields: readonly { id: string }[]) => fields.reduce((n, field) => n + value(field.id), 0n);
   const groups = control.groups ?? [];
   const left = (group: number | undefined) => group !== undefined && groups[group]
@@ -84,10 +86,11 @@ export function splitAmounts(request: DecisionRequest, control: Quantities, draf
     const gated = shape.shape === 'distribute' && value(field.id) === 0n && shape.gates.some((gate) => gate.bucket === i
       && gate.requires.some(([at, least]) => value(String(at)) < BigInt(least)));
     return {
-      min: shape.shape === 'distribute' ? shape.buckets[i]?.min ?? '0' : '0',
+      min: least.get(field.id)!,
       max: field.maximum ?? (field.group !== undefined ? groups[field.group]?.total : control.total) ?? null,
-      up: !gated && (room === null || room > 0n),
+      up: !gated && (room === null || room > 0n || (least.get(field.id) !== '0' && !draftValue(draft, field.id))),
       to: (next) => {
+        if (!next) return setDraftValue(draft, field.id, '');
         const cap = room === null ? null : value(field.id) + room;
         return setDraftValue(draft, field.id, String(cap !== null && BigInt(next) > cap ? cap : BigInt(next)));
       },
@@ -96,7 +99,7 @@ export function splitAmounts(request: DecisionRequest, control: Quantities, draf
   return { value, steps, room: rooms.length ? rooms.reduce((n, room) => n + (room > 0n ? room : 0n), 0n) : null };
 }
 
-export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, disabled, inPlace }: {
+export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, highest, disabled, inPlace }: {
   readonly request: DecisionRequest;
   readonly labels: readonly Label[];
   readonly context: DecisionContext | null | undefined;
@@ -110,6 +113,8 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   readonly owner?: (option: Option) => string | null;
   /** What X pays, beside it (`xCost`). */
   readonly cost?: string | null | undefined;
+  /** The highest X the player can pay for, as core counts it. */
+  readonly highest?: string | null | undefined;
   readonly disabled: boolean;
   /** A split's amounts the table steps on their cards; the bar leaves them out. */
   readonly inPlace?: ReadonlySet<string> | undefined;
@@ -125,9 +130,10 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
       const name = reason.reason === 'announce_x' ? 'X' : null;
       return done(<>
-        <TableActionStepper label={control.title} value={draft.quantity || min} min={min} max={max} disabled={disabled}
+        <TableActionStepper label={control.title} value={draft.quantity} min={min} max={max} disabled={disabled} blankable
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
         {cost && <TableActionNote>Costs <PlayManaText text={cost} /></TableActionNote>}
+        {highest && <TableActionNote>You can pay for up to {highest}</TableActionNote>}
       </>, false, max === null ? null : `up to ${max}`);
     }
     case 'quantities': {
@@ -144,8 +150,8 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         const restricted = spend && field.id.startsWith('restricted:');
         const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
         return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
-          media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={min} max={most}
-          up={up} disabled={disabled}
+          media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={min === '0' ? String(value(field.id)) : draftValue(draft, field.id)} min={min} max={most}
+          up={up} disabled={disabled} blankable={min !== '0'}
           onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : <PlayManaText text={name(field)} />}</TableActionStepper>;
       };
       const shown = control.fields.flatMap((field, i) => inPlace?.has(field.id) ? [] : [[field, i] as const]);

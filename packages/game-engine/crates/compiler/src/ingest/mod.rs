@@ -3,11 +3,13 @@
 use super::*;
 
 mod printed;
+mod rows;
 mod schema5;
 
 /// CR 709.5a: the one shared type line an admitted Room prints on each half.
 pub(crate) const ROOM_TYPE_LINE: &str = "Enchantment — Room";
 
+pub(crate) use rows::{Line, archive_threads, fold_rows};
 pub(crate) use schema5::{
     CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
     verify_pinned_fixture,
@@ -72,6 +74,18 @@ pub(crate) struct SourceLine {
     pub(crate) text: String,
     pub(crate) ok: bool,
     pub(crate) ability: serde_json::Value,
+}
+
+impl ParseResult {
+    /// This parse with other lines and their aggregate.
+    pub(crate) fn with(&self, lines: Vec<SourceLine>, abilities: Box<RawValue>) -> Self {
+        Self {
+            _name: self._name.clone(),
+            ok: self.ok,
+            lines,
+            abilities,
+        }
+    }
 }
 
 impl SourceLine {
@@ -347,7 +361,10 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         if !subtypes.split_whitespace().any(|s| s == "Saga") {
             continue;
         }
-        if layout != FaceLayout::Single {
+        if !matches!(
+            layout,
+            FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+        ) {
             return Err(unsupported("source.layout", "layout:multiface_saga"));
         }
         if face.oracle_text.lines().any(|line| {
@@ -365,7 +382,11 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         .ok_or_else(|| invalid("astSha256", "missing successful AST hash"))?;
     let mut faces = Vec::with_capacity(printed.len());
     for (index, source) in printed.into_iter().enumerate() {
-        if (layout != FaceLayout::Single && source.loyalty.is_some())
+        if (source.loyalty.is_some()
+            && !matches!(
+                layout,
+                FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            ))
             || source.defense.is_some()
             || source.color_indicator.as_ref().is_some_and(|colors| {
                 colors.is_empty()

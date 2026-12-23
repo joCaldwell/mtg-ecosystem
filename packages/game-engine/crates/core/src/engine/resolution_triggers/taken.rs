@@ -300,7 +300,8 @@ pub(super) fn validate_taken(
                     && members.next().is_some_and(|next| {
                         next.card == source.card
                             && source.incarnation.checked_add(1) == Some(next.incarnation)
-                            && next.face.is_front()
+                            // CR 712.6a: only a permanent shows its back.
+                            && (next.face.is_front() || reached == Zone::Battlefield)
                     })
                     && members.next().is_none()
             }

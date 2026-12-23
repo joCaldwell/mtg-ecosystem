@@ -176,10 +176,15 @@ pub enum BatchCause {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
+        /// See [`casting::land_permission`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<cast_uses::StaticPlace>,
     },
     TurnProgression,
     UntapStep,
     PrecombatMainLore,
+    /// CR 502.2, 702.145c-g: the untap step's check, daybound and nightbound.
+    DayNight,
     DrawStep {
         player: PlayerId,
     },
@@ -283,6 +288,7 @@ impl BatchCause {
             | Self::TurnProgression
             | Self::UntapStep
             | Self::PrecombatMainLore
+            | Self::DayNight
             | Self::Departure { .. }
             | Self::ControlReconciliation
             | Self::Fixture => None,
@@ -304,6 +310,7 @@ impl BatchCause {
             Self::TurnProgression => &["106.4", "500.5", "800.4j"],
             Self::UntapStep => &["502.3", "502.4"],
             Self::PrecombatMainLore => &["505.4", "715.3c"],
+            Self::DayNight => &["502.2", "702.145", "732.1"],
             Self::DrawStep { .. } => &["504.1", "400.7"],
             Self::InstructionDraw { .. } => &["121.1", "121.2", "400.7", "608.2"],
             Self::ManaActivation { .. } => &["106.3", "305.6", "605.3b"],
@@ -356,6 +363,9 @@ pub struct ObjectBefore {
     /// CR 731.2: `Object::merged` as last known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<ObjectId>,
+    /// CR 702.103b: `Object::bestowed` as last known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bestowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -464,6 +474,7 @@ impl ObjectBefore {
             copy,
             copy_ends,
             merged,
+            bestowed,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -516,6 +527,7 @@ impl ObjectBefore {
             copy,
             copy_ends,
             merged,
+            bestowed,
             marked_damage,
             deathtouch_damage,
             entry_haste,
@@ -718,10 +730,11 @@ pub(super) struct EntryOverride<'a> {
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 708.3: apply face-down values before entry.
-    pub(super) face_down: Option<FaceDown>,
+    pub(super) face: faces::EnteringFace,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
+    /// CR 702.103b: it enters as a bestowed Aura.
+    pub(super) bestowed: bool,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];
@@ -791,8 +804,9 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        /// Source block of a checked CR 611.2e Move on the current task.
-        entry_effect: Option<(ObjectId, u32)>,
+        /// Source block of a checked CR 611.2e Move on the current task,
+        /// which moves every entrant of this batch.
+        entry_effect: Option<u32>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -806,12 +820,9 @@ impl<'a> BatchAuthority<'a> {
         }
     }
 
-    fn entry_effect(self, entrant: ObjectId) -> Option<u32> {
+    fn entry_effect(self) -> Option<u32> {
         match self {
-            Self::BattlefieldEntry {
-                entry_effect: Some((source, block)),
-                ..
-            } if source == entrant => Some(block),
+            Self::BattlefieldEntry { entry_effect, .. } => entry_effect,
             _ => None,
         }
     }
@@ -1110,6 +1121,10 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
+        ProposedEvent::SetDayNight { .. } => {
+            let keys = BTreeSet::from([FactKey::Turn]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::ClearMana { player } => {
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)

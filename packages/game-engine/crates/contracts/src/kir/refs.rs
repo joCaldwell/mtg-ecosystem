@@ -59,6 +59,8 @@ pub enum EventObjectRole {
     ZoneChangeSuccessor,
     /// CR 708.8: the permanent turned face up, with its normal values.
     TurnedFaceUp,
+    /// CR 701.27f: the permanent that turned over, as it was right after.
+    Transformed,
     /// CR 614.6: the permanent an effect kept from being destroyed.
     Spared,
     /// CR 603.2: the permanent the event happened to, where no other role
@@ -68,7 +70,7 @@ pub enum EventObjectRole {
 }
 
 impl EventObjectRole {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -83,6 +85,7 @@ impl EventObjectRole {
         Self::LeftBattlefield,
         Self::ZoneChangeSuccessor,
         Self::TurnedFaceUp,
+        Self::Transformed,
         Self::Spared,
         Self::Subject,
     ];
@@ -247,6 +250,11 @@ pub enum Ref {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         side: Option<Side>,
     },
+    /// CR 601.2b, 702.174a: the opponent the caster chose to pay an option of
+    /// the card ([`crate::CastOption::opponent`]), for the spell and for the
+    /// enters trigger of the permanent it became.
+    #[serde(deserialize_with = "no_operands")]
+    ChosenOpponent,
     /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].
     BoundVar {
         id: u32,

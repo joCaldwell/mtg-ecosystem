@@ -27,6 +27,7 @@ fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
             g.player_restrictions(PlayerId(s))
                 == [PlayerAction::Cast {
                     spells: spells.clone(),
+                    after: 0,
                 }]
         })
         .collect()

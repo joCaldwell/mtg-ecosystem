@@ -59,6 +59,7 @@ mod check;
 mod condition;
 mod events;
 mod history;
+mod lasting;
 mod nodes;
 mod pred;
 mod refs;
@@ -74,6 +75,7 @@ pub use check::*;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
 pub use events::*;
 pub use history::*;
+pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
 pub use pred::*;
 pub use refs::*;
@@ -84,10 +86,12 @@ pub use tiers::*;
 pub(crate) use tiers::{inspect_executable_source, validate_detached};
 pub use verbs::*;
 mod creature_types;
+mod subtype_plural;
 pub use creature_types::{
     CreatureType, basic_land_types, is_basic_land_type, is_creature_subtype, is_land_subtype,
-    land_subtype_named, subtype_card_type,
+    land_subtype_named, nonbasic_land_types, subtype_card_type,
 };
+pub use subtype_plural::subtype_plural;
 
 // ---------------------------------------------------------------------------
 // Constructors
@@ -121,6 +125,9 @@ impl Context {
 macro_rules! kernel {
     ($verb:ident { $($fields:tt)* }) => {
         Some($crate::kir::Verb::$verb { $($fields)* })
+    };
+    ($verb:ident ( $($fields:tt)* )) => {
+        Some($crate::kir::Verb::$verb($($fields)*))
     };
 }
 

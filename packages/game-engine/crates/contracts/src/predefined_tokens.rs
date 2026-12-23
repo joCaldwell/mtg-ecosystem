@@ -24,6 +24,7 @@ pub enum PredefinedToken {
     Mutagen,
     Vibranium,
     Heartwood,
+    Incubator,
 }
 
 /// CR 111.3, 707.2: the ability lists of a token's text, in printed order.
@@ -106,6 +107,9 @@ pub struct TokenRecipe {
     /// when the compiler could not tell which quote an ability came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<SourceLabels>,
+    /// CR 111.10i, 712.2: the back face of a transforming double-faced token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<Box<TokenRecipe>>,
 }
 
 impl TokenRecipe {
@@ -124,6 +128,7 @@ impl TokenRecipe {
             toughness: None,
             abilities: PrintedAbilities::default(),
             labels: None,
+            back: None,
         }
     }
 
@@ -187,6 +192,7 @@ impl TokenRecipe {
             toughness,
             abilities,
             labels: _,
+            back,
         } = self;
         let stat = |printed: &Option<Amount>, saved: &Option<Amount>| match (printed, saved) {
             (Some(printed), Some(saved)) if printed.as_fixed().is_none() => {
@@ -205,6 +211,7 @@ impl TokenRecipe {
             && stat(power, &created.power)
             && stat(toughness, &created.toughness)
             && *abilities == created.abilities
+            && *back == created.back
     }
 
     fn with(mut self, abilities: PrintedAbilities) -> Self {
@@ -262,6 +269,13 @@ impl TokenRecipe {
             .as_ref()
             .or_else(|| PredefinedToken::row(self)?.labels.as_ref())
             .cloned();
+        // CR 202.3b, 712.6d: no token face has a mana cost.
+        if let Some(back) = &self.back {
+            let mut back = back.definition(definition.oracle_id.clone());
+            back.characteristics.front_face_mana_value = Some(Quantity::zero());
+            definition.layout = FaceLayout::Transforming;
+            definition.back_face = Some(Box::new(back));
+        }
         definition
     }
 
@@ -274,6 +288,7 @@ impl TokenRecipe {
     /// - Distinct real colors (CR 105.1); distinct keywords, none whose rules
     ///   a token recipe does not carry (flash, flanking, the unreviewed
     ///   protections); statics as `statics_reviewed` admits.
+    /// - A back face with fixed characteristics and no ability.
     pub fn validate(&self) -> Result<(), String> {
         let creature = self.is_creature();
         let types_ok = match self.kind {
@@ -294,6 +309,12 @@ impl TokenRecipe {
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
             || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
             || !self.statics_reviewed()
+            || self.back.as_ref().is_some_and(|back| {
+                back.back.is_some()
+                    || !back.evaluated()
+                    || !back.abilities.is_empty()
+                    || back.validate().is_err()
+            })
             || self.labels.as_ref().is_some_and(|labels| {
                 !kir::tiers::labels_fit(&self.definition(String::new()), labels)
             })
@@ -333,7 +354,7 @@ impl TokenRecipe {
             match (ability.functioning_zone, &ability.effect) {
                 (
                     FunctioningZone::Battlefield,
-                    StaticEffect::Continuous { .. } | StaticEffect::Rule { .. },
+                    StaticEffect::Continuous(_) | StaticEffect::Rule { .. },
                 ) => true,
                 (FunctioningZone::Any, StaticEffect::DefinePowerToughness { .. }) => {
                     defining += 1;
@@ -364,8 +385,7 @@ impl Row {
 }
 
 /// CR 111.10: one row per entry whose whole definition existing KIR
-/// expresses, citing its rule. Refused by name in the compiler: Incubator
-/// (111.10i, a double-faced token), the Roles (111.10j-r, Auras that attach
+/// expresses, citing its rule. Refused by name in the compiler: the Roles (111.10j-r, Auras that attach
 /// as they're created) and Map (111.10s: "target creature you control
 /// explores" has no executed participant).
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
@@ -477,6 +497,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                             action: ChosenCostAction::Discard,
                             filter: kir::Pred(vec![]),
                             count: CostQuantity::fixed(1),
+                            random: false,
                             minimum_power: None,
                             another: false,
                         }),
@@ -559,7 +580,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 tapped: true,
                                 counters: vec![],
                                 attacking: None,
-                                face_down: None,
+                                face: kir::EntryFace::Front,
                             },
                             group: None,
                             reveal: false,
@@ -573,6 +594,32 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             &[
                 "{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
             ],
+        ),
+        // CR 111.10i.
+        row(
+            P::Incubator,
+            TokenRecipe {
+                back: Some(Box::new(TokenRecipe {
+                    additional_types: vec![Artifact],
+                    ..TokenRecipe::creature(
+                        vec![],
+                        vec!["Phyrexian".into()],
+                        Quantity::zero(),
+                        Quantity::zero(),
+                    )
+                })),
+                ..TokenRecipe::of(Artifact, &["Incubator"]).with(activated(
+                    [generic(2)],
+                    SpellTiming::Instant,
+                    vec![],
+                    [Verb::ChangeFace {
+                        what: kir::SetExpr::One {
+                            object: kir::Ref::Source,
+                        },
+                    }],
+                ))
+            },
+            &["{2}: Transform this token."],
         ),
         // CR 111.10v.
         row(
@@ -699,6 +746,7 @@ fn token_definition(
         source_labels: None,
         cast_options: vec![],
         only_from_graveyard: false,
+        cast_restriction: None,
         face_down: None,
         rebound: None,
         delve: false,
@@ -841,6 +889,7 @@ fn activated_ability(
         keyword: None,
         name: None,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],

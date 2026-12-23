@@ -95,6 +95,7 @@ impl SpellProgram {
                         t.domain.is_player()
                             || t.domain.is_battlefield_permanent()
                             || t.route() == Some(Route::Entity)
+                            || (t.route() == Some(Route::Stack) && !t.announcement.optional)
                     }
             })
             && (modal_spell || self.uses_mixed_entity_targets())
@@ -261,11 +262,14 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
             }
             _ => return None,
         },
-        Verb::Continuous {
-            what: SetExpr::One { object },
+        Verb::Continuous(kir::Lasting {
+            hold:
+                kir::Fixed {
+                    what: SetExpr::One { object },
+                    until: kir::Until::EndOfTurn,
+                },
             changes,
-            until: kir::Until::EndOfTurn,
-        } => {
+        }) => {
             let independent = match changes.as_mut_slice() {
                 [Change::PowerToughness { power, toughness }] => {
                     normalize_group_amount(power) && normalize_group_amount(toughness)
@@ -459,7 +463,7 @@ fn validate_counted_target_group(
                     | kir::Verb::Untap { .. }
                     | kir::Verb::PutCounters { .. }
                     | kir::Verb::Damage { .. }
-                    | kir::Verb::Continuous { .. }
+                    | kir::Verb::Continuous(_)
                     | kir::Verb::SetCombatRules { .. }
             )
         )

@@ -70,7 +70,9 @@ fn command_casts_charge_exact_tax_failed_cast_reverses_and_forgeries_reject() {
     assert!(g.object_id(c(0)) == Some(returned) && !g.state.rules.objects[&c(2)].tapped);
     assert_eq!(tax(&g, 0, 0), q(2));
     g.play_spell(0).pay(&[2, 3, 4]).to_priority();
-    assert!(tax(&g, 0, 0) == q(4) && g.top().unwrap().paid.as_ref().unwrap().generic == q(2));
+    assert!(
+        tax(&g, 0, 0) == q(4) && g.top().unwrap().payment.paid.as_ref().unwrap().generic == q(2)
+    );
     pass_round(&mut g);
 }
 
@@ -147,6 +149,14 @@ fn commander_and_life_loss_candidates_commit_one_simultaneous_wave() {
         (p(3), PlayerLossReason::FailedDraw),
     ];
     assert!(waves[0].player_losses().eq(want));
+    for seat in 0..4 {
+        let view = g.observe_seat(seat).view;
+        let lost = view
+            .players
+            .iter()
+            .filter_map(|x| Some((x.player, x.lost?)));
+        assert!(lost.eq(want));
+    }
     let cd = CommanderDamageBefore {
         commander: c(0),
         recipient: p(1),

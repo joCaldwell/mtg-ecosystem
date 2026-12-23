@@ -108,8 +108,9 @@ pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_ope
 pub(super) use condition::compare_fixed;
 use condition::{OwnRead, Siblings, acts_only_on, negates_target};
 pub(crate) use condition::{decision_read, decision_sentence, required_action};
+pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
-use instead::{Instead, instead, names_only_the_originals, names_result_of, referent};
+use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
 pub(super) use optional::{keeps_objects, optional_or};
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, with_decider};
@@ -118,7 +119,7 @@ use payments::{payment_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_triggered};
+pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -231,8 +232,8 @@ pub(super) struct Site<'a> {
     /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
-    /// The spell's one preceding optional placement declaration.
-    pub optional_placement: bool,
+    /// The spell's only optional cost is one an earlier sentence prints.
+    pub optional_sentence: bool,
     /// The block's bound-variable ids.
     pub vars: &'a VarIds,
     /// A non-modal triggered block's lowered event and functioning zone,

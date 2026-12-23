@@ -65,10 +65,11 @@ export function useSlide(scope: { readonly current: HTMLElement | null }, order:
       const dx = source.x - card.x - lane, dy = source.y - card.y;
       return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ slot: card.slot, node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
     });
-    sliding.current = [...shifts].map(([slot, shift]) => shift ? slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE }) : undefined);
+    const slide = { duration: 260, easing: 'cubic-bezier(.22, .72, .28, 1)', id: SLIDE };
+    sliding.current = [...shifts].map(([slot, shift]) => shift ? slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], slide) : undefined);
     for (const { slot, node, dx, dy, from: was, to: now } of turns) {
-      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out', id: SLIDE });
-      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out', id: SLIDE });
+      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], slide);
+      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], slide);
     }
   });
 }

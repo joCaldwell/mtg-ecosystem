@@ -13,43 +13,6 @@ impl RulesTxn {
     pub(crate) fn validate_state(&self) -> Result<(), RuleError> {
         validate_state(self)
     }
-
-    /// Whether the incarnation `id` can have entered its zone with the face
-    /// its id records. The object, transformed-object and ability-source
-    /// checks all read this one answer; what only a live object can show
-    /// (its zone, face-down exile, a permanent's kind) stays with them.
-    /// - Every card and token can enter front face up.
-    /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
-    ///   double-faced card's back face and an Adventure are chosen as the
-    ///   card is cast or played.
-    /// - CR 702.102a: a split card with fuse cast fused (stack only).
-    /// - CR 702.146b, 712.8a: a transforming card cast transformed (its
-    ///   disturb cost) is a spell, then a permanent, with its back face up.
-    /// - CR 707.8a: a token copy of a double-faced permanent with its back
-    ///   face up enters with its back face up.
-    ///
-    /// No effect on main puts a card onto the battlefield transformed
-    /// (CR 712.11a): a move keeps the moved card's face except a land
-    /// played as its back face, a modal double-faced card's choice above.
-    #[inline]
-    pub(crate) fn entered_face_admitted(&self, id: ObjectId) -> Result<bool, String> {
-        entered_face_admitted(self, id)
-    }
-}
-
-fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
-    if id.face == CardFace::Front {
-        return Ok(true);
-    }
-    let root = txn.physical_definition(id.card)?;
-    if id.face == CardFace::Fused {
-        return Ok(root.fused.is_some());
-    }
-    Ok(matches!(
-        root.layout,
-        FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-    ) || root.transformed_cast().is_some()
-        || txn.token_face_admitted(id))
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
@@ -131,7 +94,7 @@ pub(in crate::engine) fn validate_object_row(
         return Err("invalid battlefield entry turn".into());
     }
     if !object.id.face.is_front() {
-        if !txn.entered_face_admitted(object.id)? {
+        if !faces::arrived_admitted(txn, object.id, object.zone == Zone::Battlefield)? {
             return Err("snapshot has an impossible back face for its zone".into());
         }
         let card = txn.copiable_definition(object.id)?;
@@ -150,18 +113,7 @@ pub(in crate::engine) fn validate_object_row(
             return Err("snapshot has an impossible back face for its zone".into());
         }
     }
-    if object.transforms > 0
-        && (object.zone != Zone::Battlefield
-            || object.exiled_face_down.is_some()
-            || !txn.entered_face_admitted(object.id)?
-            || !physical.supports_permanent_face_change()
-            || physical.face(object.face()).is_none_or(|face| {
-                matches!(
-                    face.characteristics.kind,
-                    CardKind::Instant | CardKind::Sorcery
-                )
-            }))
-    {
+    if !faces::turns_admitted(txn, object)? {
         return Err("snapshot has an impossible transformed object".into());
     }
     if let Some(origin) = object.face_down {
@@ -253,6 +205,11 @@ pub(in crate::engine) fn validate_object_row(
     }) {
         return Err("snapshot has an impossible entry choice".into());
     }
+    // CR 702.103b, f: only an attached permanent is bestowed. It stays so as a
+    // copy of a card without bestow (CR 613.1a, d).
+    if object.bestowed && (object.zone != Zone::Battlefield || object.attached_to.is_none()) {
+        return Err("snapshot has an impossible bestowed object".into());
+    }
     if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
         return Err("snapshot has a face-down card outside exile".into());
     }
@@ -265,19 +222,18 @@ pub(in crate::engine) fn validate_object_row(
                     grant.action == mtg_contracts::kir::PlayAction::Play
                         && grant.after_turn.is_none()
                         && object.exiled_face_down.is_none()
-                        && physical.layout == FaceLayout::Adventurer
                 }
-                ExileDesignation::Foretold => {
+                ExileDesignation::Foretold
+                | ExileDesignation::Plotted
+                | ExileDesignation::Warped => {
                     grant.action == mtg_contracts::kir::PlayAction::Cast
                         && grant.after_turn.is_some()
                         && object.exiled_face_down.is_some()
+                            == (grant.designation == ExileDesignation::Foretold)
                         && object.controller == grant.player
-                        && physical
-                            .hand_exile
-                            .as_ref()
-                            .is_some_and(|action| action.designation() == Some(grant.designation))
                 }
-            })
+            }
+            || !casting::designates(physical, grant.designation))
     {
         return Err("snapshot has an impossible exile permission".into());
     }
@@ -288,7 +244,7 @@ pub(in crate::engine) fn validate_object_row(
                 || s.rules
                     .players
                     .get(object.controller.0 as usize)
-                    .is_none_or(|p| n > p.upkeeps)
+                    .is_none_or(|p| n > p.steps.upkeeps())
             {
                 return Err("invalid upkeep control history".into());
             }
@@ -420,6 +376,9 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot blessing holder is absent".into());
     }
+    if (s.rules.previous_turn_owner).is_some_and(|p| usize::from(p.0) >= s.rules.players.len()) {
+        return Err("snapshot previous turn owner is absent".into());
+    }
     if s.rules.monarch.is_some_and(|player| {
         s.rules
             .players
@@ -443,7 +402,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         } else if definition.transforms() {
             // CR 113.7a, 400.7: the source is the incarnation that existed
             // when the ability was created, with the face it entered with.
-            !txn.entered_face_admitted(entry.source_id()?)?
+            !faces::arrived_admitted(txn, entry.source_id()?, true)?
                 || txn
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)
@@ -459,41 +418,38 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible ability face".into());
         }
     }
-    // CR 702.30a: a player has at most one upkeep per turn (object checks ran in the fused scan).
-    if s.rules
-        .players
-        .iter()
-        .any(|p| p.upkeeps > s.rules.turn.number)
-    {
-        return Err("invalid upkeep control history".into());
-    }
-    // CR 500.1, 500.8: the turn's printed phases come in order from its
-    // beginning phase, the current phase holds the current step, and only
-    // combat and main phases are added.
+    // CR 500.1, 500.8: the turn has each printed phase once and in order,
+    // the current phase holds the current step, and no added phase is a
+    // precombat main or an ending phase. CR 614.10, 725.1d: only a combat phase
+    // that would have begun can be missing, unless an effect ended the turn.
     let schedule = &s.rules.turn.schedule;
-    let printed = schedule
-        .begun
-        .iter()
-        .filter(|entry| !entry.added)
-        .collect::<Vec<_>>();
-    let addable = |phase: &Phase| matches!(phase, Phase::Combat | Phase::PostcombatMain);
-    if printed.last().is_none_or(|last| {
-        PhaseSchedule::printed_through(last.phase.first_step())
-            .begun
-            .iter()
-            .ne(printed.iter().copied())
-    }) || schedule
-        .begun
-        .last()
-        .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+    let split = |phases: &[TurnPhase]| -> (Vec<TurnPhase>, Vec<TurnPhase>) {
+        phases.iter().partition(|entry| entry.added)
+    };
+    let (mut added, begun) = split(&schedule.begun);
+    let (more, to_come) = split(&schedule.to_come);
+    added.extend(more);
+    let mut printed = PhaseSchedule::printed_at(TurnStep::Cleanup).begun;
+    let in_order = printed.ends_with(&to_come) && {
+        printed.truncate(printed.len() - to_come.len());
+        let ended = s.rules.turn.ending || s.rules.turn.step == TurnStep::Cleanup;
+        printed.retain(|entry| begun.contains(entry) || !(ended || entry.phase == Phase::Combat));
+        printed == begun
+    };
+    if !in_order
+        || s.rules.turn.ending && !schedule.to_come.iter().all(|e| e.phase == Phase::Ending)
         || schedule
             .begun
+            .last()
+            .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+        || added
             .iter()
-            .any(|entry| entry.added && !addable(&entry.phase))
-        || !schedule.to_come.iter().all(addable)
+            .any(|entry| matches!(entry.phase, Phase::PrecombatMain | Phase::Ending))
     {
         return Err("turn phase schedule invariant".into());
     }
+    s.rules.turn.validate_skipped()?;
+    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {
@@ -511,7 +467,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     if s.rules.players.len() != 4
         || s.knowledge.visibility.len() != 4
         || s.rules.turn_owner.0 >= 4
-        || !(1..=s.rules.turn.number).contains(&s.rules.turn.round)
+        || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
         || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
         || s.rules.priority.0 >= 4
@@ -701,17 +657,18 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::PlayerTargets { .. }
                     | Frame::Mana { .. }
                     | Frame::SpendMana { .. }
-                    | Frame::SacrificeCost { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { .. }
             ) || (matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::Finished { .. } | Frame::Fault { .. }
-            ) && stack.paid.is_none()
+            ) && stack.payment.paid.is_none()
                 && !txn.is_spell_copy(stack)));
         // CR 601.2c, 601.2f, 602.2b: targets are bound before the cost
         // locks, so a locked entry keeps them even when the game ends unpaid.
-        if (!incomplete_top || stack.cost_lock.is_some() || !stack.target_players.is_empty())
+        if (!incomplete_top
+            || stack.payment.lock.is_some()
+            || !stack.declaration.target_players.is_empty())
             && !txn.announced_target_count_valid(program, stack)?
         {
             return Err("snapshot announced target invariant".into());
@@ -747,7 +704,6 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_battlefield_entry()?;
     txn.validate_replacement_order()?;
     txn.validate_pending_batch()?;
-    txn.validate_sacrifice_state()?;
     txn.validate_nested_mana_frame(&s.rules.frame)?;
     // Paid mana damage can retain the resolving instruction even after its
     // payer departs and the activation no longer has a live mana window.
@@ -775,25 +731,23 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::PlayerTargets { cast }
         | Frame::Mana { cast }
         | Frame::SpendMana { cast }
-        | Frame::SacrificeCost { cast }
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
-            let prior_top = match top.cast_from {
-                Zone::Library { owner } if cast.origin.is_spell() && cast.pile_slot == Some(0) => {
+            let prior_top = match top.cast_zone() {
+                Some(Zone::Library { owner }) if cast.pile_slot == Some(0) => {
                     Some((owner, cast.original_object))
                 }
                 _ => None,
             };
-            let pile = match top.cast_from {
-                Zone::Graveyard { owner } => Some((owner, txn.graveyard(owner).len())),
-                Zone::Library { owner } => Some((
+            let pile = match top.cast_zone() {
+                Some(Zone::Graveyard { owner }) => Some((owner, txn.graveyard(owner).len())),
+                Some(Zone::Library { owner }) => Some((
                     owner,
                     s.rules.libraries.get(&owner).map_or(0, |pile| pile.len()),
                 )),
                 _ => None,
-            }
-            .filter(|_| cast.origin.is_spell());
+            };
             let valid_pile_slot = match pile {
                 Some((owner, len)) => {
                     s.rules
@@ -804,10 +758,10 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 }
                 None => cast.pile_slot.is_none(),
             };
-            if (!cast.sacrifices.is_empty()
+            if (!cast.picks.is_empty()
                 && !matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
-                    Frame::Payment { order: Some(_), .. }
+                    Frame::ChosenObjectCost { .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_pile_slot
@@ -820,14 +774,13 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 } else {
                     cast.original_object != top.source_id()?
                 }
-                || top.paid.is_some()
+                || top.payment.paid.is_some()
                 || !cast_from::valid(txn, cast, top)?
                 || (cast.revealed_hand_consumed
-                    && !(cast.origin.is_spell()
-                        && top.cast_from
-                            == (Zone::Hand {
-                                owner: s.rules.cards[&top.source_id()?.card].owner,
-                            })))
+                    && top.cast_zone()
+                        != Some(Zone::Hand {
+                            owner: s.rules.cards[&top.source_id()?.card].owner,
+                        }))
             {
                 return Err("snapshot casting frame invariant".into());
             }
@@ -860,9 +813,7 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             if cast.delve.is_some() || cast.tap_payment.is_some() {
                 let valid_stage = match stage {
                     Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. }
-                    | Frame::SacrificeCost { .. }
-                    | Frame::ChosenObjectCost { .. } => true,
+                    Frame::SpendMana { .. } | Frame::ChosenObjectCost { .. } => true,
                     _ => false,
                 };
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
@@ -908,7 +859,6 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::Mana { .. }
                     | Frame::SpendMana { .. }
-                    | Frame::SacrificeCost { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { .. }
             ) && !txn.announced_target_count_valid(txn.program()?, top)?
@@ -927,8 +877,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             if matches!(stage, Frame::Payment { order: None, .. })
                 && cast.spending.is_some()
                 && (cast.origin.is_spell()
-                    || top.total_cost != zero_mana_cost()
-                    || txn.locked_activation_chosen(top)?.is_some())
+                    || top.payment.total != zero_mana_cost()
+                    || chosen_cost::asks_objects(txn, top)?)
             {
                 return Err("snapshot payment lacks its bound order".into());
             }

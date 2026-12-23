@@ -1,5 +1,5 @@
 //! Cast-triggered keyword lowerers: storm, gravestorm, replicate, casualty,
-//! demonstrate, cascade, extort, prowess (CR 702).
+//! conspire, demonstrate, cascade, extort, prowess (CR 702).
 use super::*;
 
 /// CR 707.10: `copier` copies the frozen cast spell and may retarget the copies.
@@ -53,7 +53,7 @@ fn own_cast() -> EventPattern {
     }
 }
 
-/// CR 702.56a, 702.153a: when you cast this spell, if `cost` was paid, copy
+/// CR 702.56a, 702.78a, 702.153a: when you cast this spell, if `cost` was paid, copy
 /// it once for each payment. The count is the cast's, so it stands after the
 /// spell leaves the stack.
 pub(in crate::compose) fn paid_copies(
@@ -65,6 +65,23 @@ pub(in crate::compose) fn paid_copies(
     trigger_on_if(
         own_cast(),
         Some(was_paid(keyword)),
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(copies, block)]),
+    )
+}
+
+/// The trigger of [`paid_copies`] for a cost a permanent gives the spell. The
+/// gift triggers only if its own option was paid, so nothing is asked here.
+pub(super) fn given_copies(cost: &CastOption, block: u32) -> TriggeredAbility {
+    let count = if cost.repeats() {
+        Amount::CostPayments {
+            options: vec![mtg_contracts::CastOptionKey::Given],
+        }
+    } else {
+        Amount::fixed(1)
+    };
+    let copies = cast_copies(PlayerExpr::you(Context::Triggered), count);
+    trigger_on(
+        own_cast(),
         SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(copies, block)]),
     )
 }

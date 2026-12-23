@@ -9,7 +9,6 @@ use mtg_contracts::{
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
-pub const TOKEN_CAPACITY: u32 = capacities::TOKEN_CAPACITY;
 pub(super) const TOKEN_ID_START: u32 = 1 << 31;
 pub(super) fn quantity_is_zero(n: &Quantity) -> bool {
     *n == Quantity::zero()
@@ -376,41 +375,38 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
 
 /// See [`RulesTxn::token_copy_view`].
 fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, String> {
-    let view = |values: CopiableValues<'_, '_>, face_down, copy| {
-        Ok(TokenCopyView {
-            copied_oracle_id: txn.copied_oracle_id(&values)?,
-            definition: values.changed_definition(),
-            face: values.face,
-            face_down,
-            copy,
-        })
+    let facts = match txn.current(original) {
+        Ok(live) => CopiedOriginal {
+            object: original,
+            transforms: live.transforms,
+            face_down: live.face_down,
+            copy: txn.effective_copy(live).cloned(),
+        },
+        Err(_) => departed_original(txn, original)?,
     };
-    if let Ok(live) = txn.current(original) {
-        return view(
-            txn.copiable_values(CopiableView::Live(original))?,
-            live.face_down,
-            txn.effective_copy(live)
-                .map(|copy| txn.frozen_copy(CopiableView::Live(original), copy))
-                .transpose()?,
-        );
-    }
-    let facts = departed_original(txn, original)?;
     let values = facts.view();
     let kept = (facts.copy.as_ref())
         .map(|copy| txn.frozen_copy(values, copy))
         .transpose()?;
-    view(txn.copiable_values(values)?, facts.face_down, kept)
+    let values = txn.copiable_values(values)?;
+    Ok(TokenCopyView {
+        copied_oracle_id: txn.copied_oracle_id(&values)?,
+        definition: values.changed_definition(),
+        face: values.face,
+        face_down: facts.face_down,
+        copy: kept,
+    })
 }
 
-/// A copy's original that is no longer there, as it last was.
-pub(super) struct DepartedOriginal {
+/// A copy's original, as it is or as it last was.
+pub(super) struct CopiedOriginal {
     object: ObjectId,
     transforms: u32,
     pub(super) face_down: Option<FaceDown>,
     pub(super) copy: Option<CopiedValues>,
 }
 
-impl DepartedOriginal {
+impl CopiedOriginal {
     pub(super) fn view(&self) -> CopiableView<'_> {
         CopiableView::Fact {
             source: self.object,
@@ -429,7 +425,7 @@ impl DepartedOriginal {
 pub(super) fn departed_original(
     txn: &RulesTxn,
     original: ObjectId,
-) -> Result<DepartedOriginal, String> {
+) -> Result<CopiedOriginal, String> {
     let last = txn.state.rules.history.departed_object(original);
     let (transforms, face_down, copy) = if let Some(last) = last {
         (last.transforms, last.face_down, last.copy.clone())
@@ -440,7 +436,7 @@ pub(super) fn departed_original(
         }
         (facts.transforms, facts.face_down, facts.copy)
     };
-    Ok(DepartedOriginal {
+    Ok(CopiedOriginal {
         object: original,
         transforms,
         face_down,
@@ -473,11 +469,7 @@ pub(super) fn creator_program_holds(
         return Ok(false);
     };
     let face = txn.face_definition(origin.key)?;
-    Ok(face
-        .spell_programs()
-        .chain(face.triggered.iter().flat_map(|a| a.programs()))
-        .chain(face.activated.iter().flat_map(|a| a.programs()))
-        .any(&mut *holds)
+    Ok(face.face_programs().into_iter().any(&mut *holds)
         || face
             .replacement_bodies()
             .into_iter()
@@ -493,14 +485,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn token_copy_view(&self, original: ObjectId) -> Result<TokenCopyView, String> {
         token_copy_view(self, original)
-    }
-
-    /// CR 707.8a: a token enters front face up, unless it copies a two-faced
-    /// card whose back face was up. Restore, the state invariants and the
-    /// created-token match all read this one rule.
-    #[inline]
-    pub(super) fn token_face_admitted(&self, id: ObjectId) -> bool {
-        token_face_admitted(self, id)
     }
 
     #[inline]
@@ -570,7 +554,12 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        entry: (CardFace, bool, Option<EntryAttack>),
+        entry: (
+            CardFace,
+            bool,
+            Option<EntryAttack>,
+            &[(mtg_contracts::kir::CounterKind, Quantity)],
+        ),
         paying: &mut Quantity,
     ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
         enter_token(self, arg0, card, controller, identity, entry, paying)
@@ -604,7 +593,7 @@ impl RulesTxn {
         source: ObjectId,
         count: u32,
         spec: &TokenCreationSpec,
-        entry: (bool, Option<EntryAttack>),
+        entry: (bool, Option<EntryAttack>, &[CounterAmount]),
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
         apply_token_creation(self, controller, source, count, spec, entry, common)
@@ -677,8 +666,8 @@ fn check_stack_capacity(txn: &mut RulesTxn, additional: usize) -> Result<(), Str
     }
     Ok(())
 }
-fn token_capacity(_txn: &RulesTxn) -> u32 {
-    capacities::TOKEN_CAPACITY
+fn token_capacity(txn: &RulesTxn) -> u32 {
+    txn.state.rules.room
 }
 fn allocated_capacity_count(txn: &RulesTxn) -> usize {
     {
@@ -691,8 +680,8 @@ fn allocated_capacity_count(txn: &RulesTxn) -> usize {
             .count()
     }
 }
-fn event_group_limit(_txn: &RulesTxn) -> usize {
-    capacities::EVENT_GROUP_LIMIT
+fn event_group_limit(txn: &RulesTxn) -> usize {
+    capacities::PER_ROOM * txn.state.rules.room as usize
 }
 fn check_token_capacity(txn: &mut RulesTxn, requested: u32) -> Result<(), String> {
     let created =
@@ -747,16 +736,6 @@ fn insert_token_definition(
         txn.card_index.cards = txn.state.rules.cards.clone();
     }
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
-}
-fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
-    id.face == CardFace::Front
-        || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
-            matches!(token.spec, TokenTemplate::TokenCopy { .. })
-                && matches!(
-                    token.definition.as_ref().map(|d| d.layout),
-                    Some(FaceLayout::Transforming | FaceLayout::ModalDoubleFaced)
-                )
-        })
 }
 
 /// CR 303.4f-g, 119.4, 614.12a, 701.20a: the token's own entry questions,
@@ -851,7 +830,12 @@ fn enter_token(
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    (face, tapped, attacking): (CardFace, bool, Option<EntryAttack>),
+    (face, tapped, attacking, counters): (
+        CardFace,
+        bool,
+        Option<EntryAttack>,
+        &[(mtg_contracts::kir::CounterKind, Quantity)],
+    ),
     paying: &mut Quantity,
 ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
@@ -863,6 +847,7 @@ fn enter_token(
     };
     let mut modifiers = battlefield_entry::EntryModifiers {
         tapped,
+        counters,
         ..Default::default()
     };
     let draft = prior.new_zone_object(
@@ -957,6 +942,9 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
         rooms::settle_doors(txn, id, cast)?;
     }
     let entered = entry != Entry::PhasedIn;
+    if entered {
+        day_night::settle_entry(txn, id)?;
+    }
     if !txn.current(id)?.designations.prepared {
         return Ok(());
     }
@@ -1221,7 +1209,7 @@ fn apply_token_creation(
     source: ObjectId,
     count: u32,
     spec: &TokenCreationSpec,
-    (tapped, attacking): (bool, Option<EntryAttack>),
+    (tapped, attacking, counters): (bool, Option<EntryAttack>, &[CounterAmount]),
     common: Option<&RulesTxn>,
 ) -> Result<EventFacts, String> {
     if !txn.is_live(controller) || count == 0 {
@@ -1268,6 +1256,9 @@ fn apply_token_creation(
         }
         None => (None, CardFace::Front, None, None, None),
     };
+    let counters: Vec<_> = (counters.iter())
+        .map(|given| (given.counter.clone(), given.amount.clone()))
+        .collect();
     let mut objects = Vec::new();
     let mut attackers = Vec::new();
     let mut paying = Quantity::zero();
@@ -1299,7 +1290,7 @@ fn apply_token_creation(
                 replaced_by: None,
                 definition: Some(definition),
             },
-            (face, tapped, attacking),
+            (face, tapped, attacking, &counters),
             &mut paying,
         )? {
             objects.push(object);
@@ -1418,6 +1409,9 @@ pub(super) fn validate_row_counters(txn: &RulesTxn, o: &Object) -> Result<(), St
     Ok(())
 }
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
+    if !capacities::ROOMS.contains(&txn.state.rules.room) {
+        return Err("snapshot room invariant".into());
+    }
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
         || txn.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
     {
@@ -1511,9 +1505,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     .filter_map(|face| definition.face(face))
                     .flat_map(|face| &face.static_abilities)
                     .filter_map(|ability| match &ability.effect {
-                        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-                            Some(changes)
-                        }
+                        mtg_contracts::kir::StaticEffect::Continuous(
+                            mtg_contracts::kir::Lasting { changes, .. },
+                        ) => Some(changes),
                         _ => None,
                     })
                     .flatten()
@@ -1630,7 +1624,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                 .rules
                                 .objects
                                 .get(id)
-                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                                .is_none_or(|object| faces::token_admitted(txn, object.id)) =>
                         {
                             copied
                         }

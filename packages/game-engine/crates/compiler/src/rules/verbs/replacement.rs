@@ -21,9 +21,17 @@ pub(crate) enum MoveExile<'a> {
 pub(crate) fn move_exile(
     effect: &ast::EffectCreateReplacement,
 ) -> Result<MoveExile<'_>, &'static str> {
+    let (replacement, duration) = plain(effect).ok_or("replacement")?;
+    move_replaced(replacement, duration)
+}
+
+/// [`move_exile`] of the replacement itself, which a static ability may state.
+pub(crate) fn move_replaced<'a>(
+    replacement: &'a ast::ReplacementInstruction,
+    duration: Option<&ast::Duration>,
+) -> Result<MoveExile<'a>, &'static str> {
     use ast::ObjectFilterZoneChangeHistoryFrom as From;
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let (replacement, duration) = plain(effect).ok_or("replacement")?;
     let ast::ReplacementInstruction {
         event,
         occurrence,

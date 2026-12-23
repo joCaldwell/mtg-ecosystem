@@ -259,6 +259,7 @@ impl Walk<'_, '_> {
                     | Ref::Target { .. }
                     | Ref::EventPlayer { .. }
                     | Ref::BoundVar { .. }
+                    | Ref::ChosenOpponent
             ),
             PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => matches!(
                 object,

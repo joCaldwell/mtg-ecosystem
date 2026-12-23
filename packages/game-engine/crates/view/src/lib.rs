@@ -23,7 +23,7 @@ mod intent;
 pub use intent::TestRulesSpace;
 pub mod declare;
 mod pick_search;
-pub use pick_search::{first_legal_pick, pick_feasible, pick_permits};
+pub use pick_search::{first_legal_pick, greedy, pick_feasible, pick_permits};
 mod pay_options;
 mod pay_split;
 mod pay_staged;
@@ -32,6 +32,6 @@ pub use pay_options::equivalent_payments;
 pub use pay_split::ManaRun;
 pub use pay_staged::{
     Around, Debt, FundedSource, MadeMana, ManaFrom, ManaUses, PaidMana, PaymentProgress,
-    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, UsableMana, only_spend,
+    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, SureMana, UsableMana, only_spend,
 };
 pub use payment_choices::distinct_payment_choices;

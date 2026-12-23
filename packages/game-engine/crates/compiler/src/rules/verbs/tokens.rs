@@ -27,6 +27,7 @@ pub(super) fn lower(
         parts: vec![kir::TokenPart { count, token }],
         tapped,
         attacking,
+        counters: vec![],
     };
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
@@ -98,6 +99,7 @@ fn copy_of(
         }],
         tapped: *tapped == Some(true),
         attacking,
+        counters: vec![],
     }))
 }
 

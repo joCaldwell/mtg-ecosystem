@@ -1,0 +1,267 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { usePlay } from './play-context.ts';
+import type { PlayCandidate } from './play-adapter.ts';
+import { amountIsZero, spokenMana, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor } from './play-model.ts';
+import { PlayEffectMarks } from './PlayEffects.tsx';
+import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
+import { PlayManaText } from './PlayMana.tsx';
+import { PlayIcon } from './PlayIcon.tsx';
+import { seenFaceDown } from './play-badges.ts';
+import type { PlayCardSize } from './PlayCard.tsx';
+import styles from './PlayCard.module.css';
+
+/** The card a mark names: whole, or not shown where a mark of so many letters is wider than its card. */
+function Named({ name, letters }: { name: string; letters: number }) {
+  return <span className={styles.badgeNamed} style={{ '--game-mark-letters': letters } as CSSProperties}>{`\u00a0${name}`}</span>;
+}
+
+/** An attack's few words: the arrow with its seat, or with the planeswalker's
+ * name where it fits, else the planeswalker symbol (the title has its name). */
+function Aim({ attack }: { attack: PlayAttack }) {
+  const short = attack.short, name = /^→ (\D.*)$/u.exec(short)?.[1];
+  if (!name) return <PlayArrowText text={short} />;
+  return <><PlayArrow /><Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
+    style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
+}
+
+/** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
+ * order, for badges outside a card such as player counters; `hover` shows
+ * them only under the pointer, out of the tab order (a panel steps them by
+ * keyboard). */
+export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = false, className }: {
+  badge: PlayBadge;
+  onAdjust?: ((delta: number) => void) | undefined;
+  focusable?: boolean;
+  hover?: boolean;
+  className?: string | undefined;
+}) {
+  const adjust = badge.adjustable && onAdjust, plain = badge.short.replace(/\{[^{}]+\}/g, ''), symbols = badge.short.match(/\{[^{}]+\}/g)?.length ?? 0;
+  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat} data-choice={badge.choice ? '' : undefined}
+    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
+    data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
+    {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
+      onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
+    <span className={styles.badgeBody} title={spokenMana(badge.label)}>
+      {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
+      {badge.short && <span className={styles.badgeShort} style={symbols ? { '--game-mark-symbols': symbols } as CSSProperties : undefined}><PlayManaText text={badge.short} />
+        {/* A symbol is as wide as 3.4 letters. */}
+        {badge.named && <Named name={badge.named} letters={`${plain}${badge.named}${badge.value ?? ''}`.length + symbols * 3.4} />}</span>}
+      {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
+      {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
+    </span>
+    {adjust && <button type="button" className={styles.step} aria-label={`Add one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
+      onClick={(e) => { e.stopPropagation(); onAdjust(1); }}><PlayIcon name="plus" /></button>}
+  </span>;
+}
+
+/** A covered card's name as this viewer may know it. */
+export const coveredName = ({ face, faceDown, hiddenFace }: PlayCovered) => faceDown && hiddenFace ? `${hiddenFace.name} (face down)` : face.name;
+
+export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
+  spent = 0, suggest: readonly string[] = []): string {
+  return [
+    candidate ? candidate.dark ? candidate.label : `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
+    selected ? 'Selected' : null,
+    count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
+    card.onStack ? `controlled by ${card.onStack.controller}` : null,
+    spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
+    suggest.length ? `auto-pay would use it for ${[...new Set(suggest.map((s) => /^\d+$/.test(s) ? 'generic' : s))].join(' ')}` : null,
+    card.tapped ? 'tapped' : null,
+    card.token ? 'token' : null,
+    card.covered?.length ? `merged with ${card.covered.map(coveredName).join(', ')}` : null,
+    attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
+      : card.attack ? card.attack.label : null,
+    ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
+    ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
+    ...lockedDoors(card).map((door) => `${door.name} locked`),
+    card.manualStats ? `set to ${card.manualStats}` : null,
+    // A preview fact can also be a mark, such as Ring-bearer. Speak it once.
+    ...(card.facts ?? []).filter((fact) => !card.marks?.some((m) => m.value === undefined && m.label === fact)),
+  ].filter(Boolean).join(', ');
+}
+
+export function lockedDoors(card: PlayCard): readonly PlayDoor[] {
+  return card.faceDown ? [] : card.doors?.filter((door) => door.locked) ?? [];
+}
+
+/** A Room's locked doors (PlayCard.doors) over its art: each locked half dims
+ * under a lock. The left door is the lower half, as a Room's print lies on
+ * its side. A half `open` names (PlayAdapter.door) is a button for that. */
+export function PlayDoors({ card, open, onOpen }: { card: PlayCard; open?: (half: 0 | 1) => string | null; onOpen?: (half: 0 | 1) => void }) {
+  if (!lockedDoors(card).length) return null;
+  return <span className={styles.doors}>
+    {card.doors!.map((door, i) => {
+      if (!door.locked) return null;
+      const half = i as 0 | 1, label = open?.(half);
+      const lock = <span className={styles.lock} aria-hidden="true"><PlayIcon name="lock" /></span>;
+      return label && onOpen
+        ? <button key={i} type="button" className={styles.door} data-half={half} tabIndex={-1} aria-label={label} title={label}
+          onClick={(e) => { e.stopPropagation(); onOpen(half); }} onDoubleClick={(e) => e.stopPropagation()}>{lock}</button>
+        : <span key={i} className={styles.door} data-half={half} title={`${door.name}, locked`}>{lock}</span>;
+    })}
+  </span>;
+}
+
+/** Marks a face-down card shown face up to a viewer who may look at it: a
+ * folded corner of its back. */
+export function FaceDownMark() {
+  return <span className={styles.downMark} title="Face down: only you can see it" aria-hidden="true" />;
+}
+
+/** Measures a card's badge strip (text-face row, art-face column, or split
+ * edge column) and marks overflowing badges `[data-over]` for the fold chip. */
+function useCardBadgesFit(
+  badgesRef: RefObject<HTMLDivElement | null>,
+  folds: boolean,
+  column: boolean,
+  edge: boolean,
+  badgeKey: string,
+  stats: string | null | undefined,
+): number {
+  const [folded, setFolded] = useState(0);
+  useLayoutEffect(() => {
+    const row = badgesRef.current;
+    if (!folds || !row) { setFolded(0); return; }
+    function fit(row: HTMLElement) {
+      // Each counter folds on its own, not the counters button whole.
+      for (const item of row.querySelectorAll('[data-over]')) item.removeAttribute('data-over');
+      const items = [...row.children].flatMap((item) => item.hasAttribute('data-counters') ? [...item.children] : [item])
+        .filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
+      const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
+      // The fold chip's width is fixed (.fold), so each fit needs one pass.
+      const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
+      // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
+      const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
+      const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || (column && (item.hasAttribute('data-identity') || (!edge && item.hasAttribute('data-choice')))));
+      const rest = items.filter((item) => !kept.includes(item));
+      let over: HTMLElement[];
+      if (column) {
+        // A column (an art face's, or the edge's): its count and aim (and on
+        // an art face the decision's marks) show; another badge (on the edge the power/toughness too) wider than
+        // the column folds, and from the first that passes its height (less the
+        // chip's, a badge high), the rest.
+        const high = parseFloat(style.maxBlockSize) + .5;
+        const fits = (room: number) => {
+          let used = kept.reduce((sum, item) => sum + item.offsetHeight + gap, -gap);
+          return rest.filter((item) => item.offsetWidth > wide || (used += item.offsetHeight + gap) > room);
+        };
+        over = fits(high);
+        if (over.length) over = fits(high - gap - Math.max(...items.map((item) => item.offsetHeight)));
+      } else {
+        const widths = rest.map((item) => item.offsetWidth);
+        let used = kept.reduce((sum, item) => sum + item.offsetWidth + gap, 0), shown = rest.length;
+        if (widths.reduce((sum, w) => sum + w, used + gap * (rest.length - 1)) > wide) {
+          for (shown = 0; shown < rest.length && used + widths[shown]! + chip <= wide; shown++) used += widths[shown]! + gap;
+        }
+        over = rest.slice(shown);
+      }
+      for (const item of over) item.setAttribute('data-over', '');
+      for (const group of row.querySelectorAll(':scope > [data-counters]')) if (![...group.children].some((c) => !c.hasAttribute('data-over'))) group.setAttribute('data-over', '');
+      setFolded(over.length);
+    }
+    fit(row);
+    const resize = new ResizeObserver(() => fit(row));
+    resize.observe(row.parentElement!);
+    return () => {
+      resize.disconnect();
+      for (const item of row.querySelectorAll('[data-over]')) item.removeAttribute('data-over');
+    };
+  }, [folds, column, edge, badgeKey, stats]);
+  return folded;
+}
+
+/** Card corner marks, badges (aim, stack count, counters, marks, effects,
+ * attachments, fold chip) and power/toughness pill. */
+export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showText, coveredCount, tuckedCount, counterButton, counting, editCounters, cardRef }: {
+  card: PlayCard;
+  size: PlayCardSize;
+  ids: readonly string[];
+  attacks?: readonly PlayAttackCount[] | undefined;
+  spent: number;
+  edge: boolean;
+  showText: boolean;
+  coveredCount: number;
+  tuckedCount: number;
+  counterButton: boolean;
+  counting: boolean;
+  editCounters: () => void;
+  cardRef: RefObject<HTMLDivElement | null>;
+}) {
+  const play = usePlay();
+  // A text face has no halves to dim: each locked door is a mark instead.
+  const doorMarks = showText ? lockedDoors(card).map((door): PlayBadge => ({ key: `door:${door.name}`, short: door.name, icon: 'lock', label: `${door.name}, locked` })) : [];
+  const counters = card.counters ?? [], marks = [...play.settings.cardMarks === false ? [] : card.marks ?? [], ...doorMarks];
+  const mark = (badge: PlayBadge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />;
+  // Effect marks for every card in the stack, each effect once.
+  const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];
+  const stats = card.liveStats ?? card.manualStats;
+  const attack = card.attack;
+  // The player it is attached to wears the attack's place when it attacks no one.
+  const enchanting = attack ? null : card.enchanting;
+  const aim = attacks && attacks.length > 1
+    ? <span className={styles.attack} data-aim="" data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+      {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+        <PlayArrowText text={a.short.replace(/\s+/g, '')} /> ×{count}
+      </span>)}
+    </span>
+    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
+      : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
+        <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
+      </span> : null;
+  // A text-only face holds its badges in one row in its foot, an art face in
+  // a column under its top, and a split's tapped part in a column on its edge:
+  // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
+  // the preview, so marks (such as tax) give way before counters, and those before the decision's own, which an art face's column keeps. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
+  const badgesRef = useRef<HTMLDivElement>(null);
+  // The sizes whose badges sit beside the card (not in it, not hidden).
+  const beside = size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
+  const oneRow = showText && beside, column = !showText && beside || edge;
+  const folds = oneRow || column;
+  const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', coveredCount, tuckedCount, ids.length, spent,
+    marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
+  const folded = useCardBadgesFit(badgesRef, folds, column, edge, badgeKey, stats);
+  // On a split's edge the power/toughness is the column's first badge, folding like the rest.
+  const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
+  return <>
+    {/* Badges have one place each, clear of the name line. Bottom-right:
+        power/toughness. Lower-left, in one column that starts above the
+        power/toughness line: how many cards are merged, the seat this card attacks (or the player it
+        is attached to), the stack count, the decision's marks, counters (the
+        counter pills open the counter panel), other marks, then how many cards are attached,
+        which peek out above it anyway. A
+        token is a small mark in the top-right corner's notch; a card another
+        seat owns, a dot in that seat's colour in the top-left corner. */}
+    {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
+    {card.owner && !edge && <span className={styles.owner} style={{ '--game-owner': `var(--game-seat-${card.owner.tone})` } as CSSProperties} aria-hidden="true" />}
+    {((edge && stats) || coveredCount > 0 || aim || tuckedCount > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
+      {edge && statsPill}
+      {coveredCount > 0 && <span className={styles.chain} data-merged="" title={`${coveredCount + 1} cards merged`} aria-hidden="true">
+        <PlayIcon name="layers" />{coveredCount + 1}
+      </span>}
+      {aim}
+      {ids.length > 1 && <span className={styles.mark} data-identity="">
+        <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
+      </span>}
+      {marks.filter((m) => m.choice).map(mark)}
+      {counters.length > 0 && (counterButton
+        ? <button type="button" className={styles.counters} data-counters="" aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
+          aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
+          onClick={(e) => { e.stopPropagation(); editCounters(); }}>
+          {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+        </button>
+        : <span className={styles.counters} data-counters="">{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+      {marks.filter((m) => !m.choice).map(mark)}
+      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
+        onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
+      {tuckedCount > 0 && <span className={styles.chain} title={`${tuckedCount} attached`} aria-hidden="true">
+        <PlayIcon name="link" />{tuckedCount}
+      </span>}
+      {folds && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
+        aria-label={`${folded} more on ${card.face.name}`} title={`${folded} more`}
+        onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>
+        <PlayIcon name="more" />{folded}
+      </button>}
+    </div>}
+    {!edge && statsPill}
+  </>;
+}

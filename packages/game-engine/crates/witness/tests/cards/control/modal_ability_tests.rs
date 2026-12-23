@@ -32,7 +32,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         assert_eq!(masks(&g.next_test_decision()), [0b01, 0b10]);
         for bad in [0b11, 0b100, 0b01] {
             let mut f = g.fork();
-            f.state.rules.stack.last_mut().unwrap().mode_mask = Some(bad);
+            f.state.rules.stack.last_mut().unwrap().declaration.modes = Some(bad);
             assert!(f.validate_state().is_err());
         }
         exec(
@@ -116,6 +116,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         name: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         restriction: None,
         cost: ActivationCost(vec![CostTerm::Mana {

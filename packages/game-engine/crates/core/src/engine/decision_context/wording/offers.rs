@@ -4,11 +4,11 @@ use super::*;
 use mtg_contracts::{
     CastKeyword, CastOption, CostCardZone, CostTerm,
     kir::{
-        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, FaceDownEntry, KeywordAction,
-        PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
+        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, EntryFace, FaceDownEntry,
+        KeywordAction, PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
-use replacement::ReplacementChoice;
+use replacement::{ReplacementAnswer, ReplacementChoice};
 
 pub(super) fn zone(zone: Zone) -> &'static str {
     match zone {
@@ -455,8 +455,8 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         // CR 701.40a, 701.58a: a listing instead says what the card becomes
         // (CR 708.2), which is neither action.
         Some(Battlefield {
-            face_down:
-                Some(FaceDownEntry {
+            face:
+                EntryFace::FaceDown(FaceDownEntry {
                     ward,
                     listing: None,
                 }),
@@ -547,11 +547,12 @@ pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
     let keywords = txn
         .top()
         .ok()
-        .and_then(|e| payments::spell_tap_keywords(txn, e).ok())
+        .and_then(|e| payments::entry_tap_keywords(txn, e).ok())
         .unwrap_or_default();
-    match (keywords.convoke, keywords.improvise) {
-        (true, false) => "Convoke",
-        (false, true) => "Improvise",
+    match (keywords.convoke, keywords.improvise, keywords.waterbend > 0) {
+        (true, false, false) => "Convoke",
+        (false, true, false) => "Improvise",
+        (false, false, true) => "Waterbend",
         _ => "Tap",
     }
 }
@@ -566,10 +567,9 @@ pub(super) fn chosen<C: PartialEq>(
     let frame = &txn.state.rules.frame;
     let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
-        Frame::ChosenObjectCost { .. } => txn
-            .top()
-            .ok()
-            .and_then(|e| txn.invocation_chosen_cost(e).ok()?),
+        Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
+            (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
+        }
         Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
         Frame::Kernel { .. } => match pending_node(txn) {
             Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. }) => {
@@ -587,16 +587,13 @@ pub(super) fn chosen<C: PartialEq>(
             }
             return (object_cost_name(&cost), "Tap", None);
         }
-        let count = if matches!(
-            frame,
-            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. }
-        ) {
-            cost.locked_count().unwrap_or(1)
-        } else {
-            1
+        let count = match frame {
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. } => cost.fixed_count(),
+            Frame::AdditionalCosts { .. } => None,
+            _ => Some(1),
         };
-        let (verb, _, _) = object_terms(&cost, count == 1);
-        let mut prompt = object_cost_words(&cost, Some(count));
+        let (verb, _, _) = object_terms(&cost, count == Some(1));
+        let mut prompt = object_cost_words(&cost, count);
         prompt.push_str(match action {
             ReturnToHand => " to hand",
             Exile {
@@ -679,6 +676,52 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
     options
         .get(usize::from(index))
         .map(|option| option.word.clone())
+}
+
+/// CR 614.12c: the printed line an anchor word marks, read from the card the
+/// entrant enters as: its own, or the one it copies (CR 707.5). It names no
+/// object, so the option stays a word and not a card.
+pub(in crate::engine::decision_context) fn anchor_source(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: u8,
+) -> Option<DecisionSource> {
+    let frame = &txn.state.rules.frame;
+    let Frame::ReplacementOrder { order } = frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let ReplacementChoice::Entry {
+        spec: spec @ EntryChoiceSpec::Anchor { options },
+    } = &request.choice
+    else {
+        return None;
+    };
+    entering(txn, viewer, frame)?;
+    let holder = request.object()?;
+    let copied = (order.answers.iter().rev())
+        .filter(|answer| answer.request.object() == Some(holder))
+        .find_map(|answer| match answer.chosen {
+            ReplacementAnswer::EntryCopy { original } => original,
+            _ => None,
+        });
+    let (card, definition) = match copied {
+        Some(id) => {
+            identified_candidate_object(txn, viewer, id)?;
+            (id, txn.copiable_definition(id).ok()?)
+        }
+        None => (holder, txn.proposal_definition(holder, false).ok()?),
+    };
+    if definition.entry_choice() != Some(spec) {
+        return None;
+    }
+    let ability = *options.get(usize::from(index))?.triggered.first()?;
+    let kind = DecisionSourceKind::Triggered;
+    let source = txn.described_face_source(viewer, card, Some(definition), kind, Some(ability))?;
+    Some(DecisionSource {
+        object: None,
+        ..source
+    })
 }
 
 /// CR 731.3b: the card a merged permanent's order lists at `index`. A
@@ -825,54 +868,106 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     }
 }
 
-/// The printed keyword for the route chosen by the spell cost reader.
+/// The printed keyword that opens the zone of a cast offer.
 pub(in crate::engine::decision_context) fn cast_route(
-    route: costs::CastRoute,
+    offer: &casting::CastOfferRoute<'_>,
 ) -> Option<&'static str> {
-    use costs::CastRoute::*;
-    Some(match route {
-        // CR 702.143a: foretelling is the hand action; the later cast is an
-        // ordinary cast for the foretell cost.
-        Resolution
-        | FaceDown
-        | Permission
-        | Ordinary
-        | Opened(None | Some(CastKeyword::Foretell)) => {
-            return None;
-        }
-        Aftermath => "Aftermath",
-        Opened(Some(keyword)) => keyword.label(false),
-    })
+    if offer.aftermath {
+        return Some("Aftermath");
+    }
+    // CR 702.143a: foretelling is the hand action; the later cast is an
+    // ordinary cast for the foretell cost.
+    (offer.keyword)
+        .filter(|keyword| *keyword != CastKeyword::Foretell)
+        .map(|keyword| keyword.label(false))
 }
 
 /// What a cast offer says it takes beside mana. Retrace and escape name it by
 /// their own word.
 pub(in crate::engine::decision_context) fn offered_terms(
-    route: costs::CastRoute,
-    terms: &[CostTerm],
+    offer: &casting::CastOfferRoute<'_>,
 ) -> Vec<String> {
     use CastKeyword::{Escape, Retrace};
-    match route {
-        costs::CastRoute::Opened(Some(Retrace | Escape)) => vec![],
-        _ => term_words(terms).unwrap_or_default(),
+    if matches!(offer.keyword, Some(Retrace | Escape)) {
+        return vec![];
     }
+    term_words(&offer.terms).unwrap_or_default()
 }
 
 /// CR 601.2b: the mana shows beside the label, so name what else it takes.
-pub(in crate::engine::decision_context) fn cost_name(option: &CastOption) -> Option<String> {
+pub(in crate::engine) fn cost_name(option: &CastOption) -> Option<String> {
     let mut words = term_words(&option.fixed_terms())?;
+    let symbols = announced_symbols(option).map_or_else(String::new, |mana| format!(" {mana}"));
     if !option.label.is_empty() {
         return Some(if words.is_empty() {
-            option.label.clone()
+            format!("{}{symbols}", option.label)
         } else {
-            format!("{} — {}", option.label, words.join(", "))
+            format!("{}{symbols} — {}", option.label, words.join(", "))
         });
+    }
+    if words.is_empty() && option.mana_only().is_some() {
+        return Some(format!("Pay{symbols}"));
+    }
+    if !symbols.is_empty() {
+        words.insert(0, format!("Pay{symbols}"));
     }
     let (_, rest) = words.split_first_mut()?;
     for word in rest {
         word.get_mut(..1)?.make_ascii_lowercase();
     }
     Some(words.join(", "))
+}
+
+/// The whole mana of an option with an X or a hybrid symbol, as printed. Any
+/// other shows its [`plain_mana`] beside its name.
+fn announced_symbols(option: &CastOption) -> Option<String> {
+    let mana = option.mana.as_ref().filter(|_| option.announces_mana())?;
+    let generic = ManaCost {
+        generic: mana.generic.clone(),
+        colored: vec![],
+    };
+    let colored = ManaCost {
+        generic: Quantity::zero(),
+        colored: mana.colored.clone(),
+    };
+    let x = "{X}".repeat(usize::from(option.x));
+    let hybrid = hybrid_symbols(&option.hybrid);
+    Some(x + &mana_symbols(&generic) + &hybrid + &mana_symbols(&colored))
+}
+
+/// The mana of an option that says all of it.
+pub(in crate::engine) fn plain_mana(option: &CastOption) -> Option<ManaCost> {
+    option.mana.clone().filter(|_| !option.announces_mana())
+}
+
+/// CR 601.2b, 601.2f: `cost_name`, with what the option takes off the price.
+pub(in crate::engine) fn option_offer(option: &CastOption) -> Option<String> {
+    let name = cost_name(option)?;
+    Some(match option.less.map(less_words) {
+        Some(less) => format!("{name} ({less})"),
+        None => name,
+    })
+}
+
+/// `prompt`, with what the objects it asks for take off the price.
+pub(super) fn with_less(txn: &RulesTxn, prompt: String) -> String {
+    let less = || {
+        let slot = optional_costs::open_pick(txn, txn.top().ok()?).ok()??;
+        slot.option.less.map(less_words)
+    };
+    match less() {
+        Some(less) => format!("{prompt} ({less})"),
+        None => prompt,
+    }
+}
+
+fn less_words(less: mtg_contracts::PaidReduction) -> String {
+    use mtg_contracts::PaidReduction;
+    match less {
+        PaidReduction::Each(amount) => format!("{{{amount}}} less for each"),
+        PaidReduction::ManaValue => "less its mana value".into(),
+        PaidReduction::Power => "less its power".into(),
+    }
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
@@ -1000,14 +1095,6 @@ pub(in crate::engine::decision_context) fn payment_order(
     Some(labels.join(", then "))
 }
 
-/// Qualify counted costs without guessing a subtype's plural (e.g. "Elf permanents").
-fn cost_noun(filter: &Pred, fallback: &str, single: bool) -> String {
-    match filter.0.as_slice() {
-        [Atom::Subtype { subtype }] if !single => format!("{subtype} {fallback}"),
-        _ => noun(filter, fallback, single),
-    }
-}
-
 /// CR 701.21a: "Sacrifice another permanent", "Sacrifice 2 other creatures".
 /// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
@@ -1015,7 +1102,7 @@ pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String 
         || Noun::plain("permanent"),
         |p| {
             object_noun(p, "permanent")
-                .unwrap_or_else(|| Noun::plain(&cost_noun(p, "permanent", n == 1)))
+                .unwrap_or_else(|| Noun::plain(&noun(p, "permanent", n == 1)))
         },
     );
     format!("Sacrifice {}", noun.counted(Some(n), another))
@@ -1032,7 +1119,7 @@ fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
 /// CR 601.2h: a chosen cost's verb and objects with every condition
 /// ("Exile a blue card"), or its plain noun when a condition has no words.
 /// A count is `None` until X is announced (CR 107.3a).
-fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+pub(super) fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
     let words = Detail::ALL.map(|detail| object_cost_detail(cost, count, detail));
     let fits = |words: &&String| words.chars().count() <= PROMPT_LIMIT;
     words.iter().find(fits).unwrap_or(&words[0]).clone()
@@ -1060,7 +1147,18 @@ fn object_cost_detail(cost: &ChosenObjectCost, count: Option<u32>, detail: Detai
     };
     let words = |filter: &Pred, item: &str| {
         let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
-        format!("{verb} {}", noun.counted(count, cost.another))
+        let what = match count {
+            None if cost.picked_count() => match cost.count {
+                CostQuantity::UpTo(most) => noun.between(0, most),
+                _ => {
+                    let other = if cost.another { "other " } else { "" };
+                    format!("any number of {other}{}", noun.plural())
+                }
+            },
+            _ => noun.counted(count, cost.another),
+        };
+        let at_random = if cost.random { " at random" } else { "" };
+        format!("{verb} {what}{at_random}")
     };
     if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
         return words(&cost.filter, &item);
@@ -1154,7 +1252,7 @@ fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
 
 fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.action);
-    let item = cost_noun(
+    let item = noun(
         &cost.filter,
         if cost.action.takes_permanents() {
             "permanent"
@@ -2017,7 +2115,10 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
+            if matches!(
+                effect,
+                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other
+            ) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -2030,7 +2131,9 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other => {
+                    unreachable!("said above")
+                }
             });
         }
         if option.restricted {
@@ -2082,6 +2185,9 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility, tap: Detail) -> St
         }
     }
     mana.push_str(&hybrid_symbols(&ability.hybrid_mana));
+    if ability.tap_generic {
+        mana.insert_str(0, "Waterbend ");
+    }
     if !mana.is_empty() {
         words.insert(0, mana);
     }

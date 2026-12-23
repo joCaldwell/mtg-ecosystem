@@ -157,6 +157,14 @@ pub fn outcome<S: Space>(payments: &[HybridPayment]) -> Candidate<S> {
     }
 }
 
+/// Whether a cast option's label starts with this keyword.
+pub(crate) fn names(label: &str, keyword: &str) -> bool {
+    label
+        .split(' ')
+        .next()
+        .is_some_and(|word| word.to_lowercase().ends_with(keyword))
+}
+
 /// The index of the offered cost outcome that announces `payments`.
 pub(crate) fn outcome_at(d: &Decision<Rules>, payments: Vec<HybridPayment>) -> u32 {
     let o = HybridOutcome::of(payments);

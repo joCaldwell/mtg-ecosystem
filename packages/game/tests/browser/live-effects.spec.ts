@@ -82,6 +82,10 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
+  // A permanent holding an effect on another while something lasts names what it holds.
+  await page.locator('[data-play-card][data-play-id="v0-o1"]').hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toContainText('Regeneration shield → Isamaru, Hound of Konda');
+  await page.mouse.move(2, 2);
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
   await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
@@ -123,6 +127,9 @@ test('a card attached to a player marks and lights that player, from the card an
   await plains.hover();
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
   await shoot(page, info, 'attached-card-hovered');
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]');
+  await expect(preview).toContainText('Attached to Seat 3');
+  await expect(preview).not.toContainText('while attached');
   const line = page.locator('[data-effect-id="attached:v0-o1"]');
   await expect(line).toContainText('Attached Plains → Seat 3');
   await line.hover();
@@ -154,6 +161,18 @@ test('a player\'s keywords are one mark that names them and opens their list', a
   await host(page, true, (view) => Object.assign(view.players[1]!, { keywords: ['protection_from_everything'] }));
   await page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true }).click();
   await expect(page.getByRole('dialog').getByText('Protection from everything', { exact: true })).toBeVisible();
+});
+test('a card that comes under a still pointer opens no preview until the pointer moves', async ({ page }) => {
+  await host(page, true);
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]'), box = (await page.locator('[data-play-card][data-play-id="v0-o0"]').boundingBox())!;
+  // A layer over the table stands for the bar that closes, or the card that slides in.
+  const layer = await page.evaluateHandle(() => { const over = document.createElement('div'); over.style.cssText = 'position:fixed;inset:0;z-index:9999'; return document.body.appendChild(over); });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await layer.evaluate((over) => over.remove());
+  await page.waitForTimeout(700);
+  await expect(preview).toHaveCount(0);
+  await page.mouse.move(box.x + box.width / 2 + 9, box.y + box.height / 2);
+  await expect(preview).toBeVisible();
 });
 test('a preview too tall for the window keeps its effects on screen, each source once, and holds still', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });

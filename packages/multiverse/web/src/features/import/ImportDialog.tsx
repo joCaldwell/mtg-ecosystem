@@ -1,3 +1,5 @@
+import { importGuest } from "../../api/guest-client.ts";
+import { guestMode } from "../../api/guest-mode.ts";
 import { useDestination } from "../../app/Folders.tsx";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { api, errorWords, type DeckCategory, type Envelope, type ImportDiff } from "../../api/client.ts";
@@ -51,7 +53,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied }: {
     if (!diff || busy) return;
     setBusy(true); setError(null);
     try {
-      const result = await applyImportDraft(api, {
+      const result = guestMode ? await importGuest(deckId, importName(name, diff), category, paste, note) : await applyImportDraft(api, {
         deckId: deckId ?? created.current, name: importName(name, diff), category, paste, note,
       }, id => { created.current = id; setName(importName(name, diff)); });
       const id = result.state.deck.id;
@@ -106,7 +108,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied }: {
         </div>}
         {deckId === null && destination.field}
         <Field label="List to import" className={styles.source}><TextArea ref={textarea} data-autofocus value={paste} rows={12} disabled={busy} onChange={e => setPaste(e.target.value)} placeholder="Paste your deck list…" className={styles.paste} /></Field>
-        <details className={styles.formats}><summary>Formats</summary><Text as="p" tone="muted" size="sm">Moxfield: Export → Copy Plain Text includes the commander. Archidekt text exports and quantity-and-name lists also work. Sideboard and Maybeboard go to the maybe list. Paste up to 5,000 lines.</Text></details>
+        <details className={styles.formats}><summary>Formats</summary><Text as="p" tone="muted" size="sm">Moxfield: Export → Copy Plain Text includes the commander. Archidekt text exports and quantity-and-name lists also work. Sideboard and Maybeboard go to the maybe list. Paste up to {guestMode ? "350 lines and 300 distinct cards" : "5,000 lines"}.</Text></details>
       </form>}
     </div>
   </Dialog>;
