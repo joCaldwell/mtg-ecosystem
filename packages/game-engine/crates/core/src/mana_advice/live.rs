@@ -1921,7 +1921,7 @@ impl<'a> ManaTaps<'a> {
             {
                 match extra {
                     Some(extra) => made.extend(extra),
-                    // A trigger that asks makes one mana.
+                    // One mana (`immediate_trigger_mana_output`).
                     None => asked += 1,
                 }
             }
