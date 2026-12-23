@@ -3,9 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, ChangeOp, Cond, EventChange, EventPattern,
-    GrantedAbility, Lasting, Measure, Open, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref,
-    ReplacedEvent, Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule,
-    SubtypeFamily, ZoneExpr,
+    GrantedAbility, HistoryEvent, Lasting, Measure, Open, PlayerAction, PlayerExpr,
+    PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
+    SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
@@ -55,6 +55,7 @@ pub(crate) fn static_interference(
     let may_change = |condition: &Option<Cond>| {
         !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
     };
+    let steady_amount = |amount: &Amount| amount_stable(amount, board.counters_move, &may_leave);
     let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous(Lasting {
@@ -65,6 +66,15 @@ pub(crate) fn static_interference(
             changes,
         }) => {
             charge(changes.len())?;
+            let steady = |change: &Change| match change {
+                Change::PowerToughness { power, toughness } => {
+                    [power, toughness].into_iter().all(steady_amount)
+                }
+                Change::SetPowerToughness { power, toughness } => {
+                    power.iter().chain(toughness).all(steady_amount)
+                }
+                _ => true,
+            };
             // CR 611.3a: a static keeps testing its recipients. A fixed
             // bonus on a group whose membership survives taps is already
             // reflected in the offer. A static that grants a mana-tap trigger
@@ -73,11 +83,15 @@ pub(crate) fn static_interference(
                 Scope::Source => own,
                 Scope::Matching { filter, .. } => {
                     charge(filter.0.len())?;
-                    may_change(condition)
-                        || !tap_stable(filter, board.counters_move)
-                        || (reads_pt && !changes.iter().all(stable_amounts))
+                    may_change(condition) || !tap_stable(filter, board.counters_move)
                 }
             };
+            // A size on the holder alone moves only with its condition or amount.
+            let moves_power = reads_pt
+                && match affects {
+                    Scope::Source => own && (may_change(condition) || !changes.iter().all(steady)),
+                    Scope::Matching { .. } => reaches_source || !changes.iter().all(steady),
+                };
             for change in changes {
                 let interferes = match change {
                     Change::GrantAbility { ability } => match ability {
@@ -117,7 +131,7 @@ pub(crate) fn static_interference(
                     | Change::Copy { .. } => reaches_source,
                     Change::PowerToughness { .. }
                     | Change::SwitchPowerToughness
-                    | Change::SetPowerToughness { .. } => reaches_source && reads_pt,
+                    | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
                     Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
                     Change::AddKeywords { keywords }
@@ -255,15 +269,18 @@ pub(crate) fn static_interference(
         | StaticEffect::GiveToEnter { .. }
         | StaticEffect::EntersWithCounters { .. }
         | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
-        StaticEffect::DefinePowerToughness { .. } => own && reads_pt,
+        StaticEffect::DefinePowerToughness { power, toughness } => {
+            own && reads_pt && !power.iter().chain(toughness).all(steady_amount)
+        }
     })
 }
 
 /// CR 602.5, 611.3a: whether the holder's controller could make more mana
 /// once this static has ended with its holder. A change of types, colors or
 /// copiable values counts whatever it sets, since a ban, a count or
-/// summoning sickness (CR 302.6) may read them; a grant only adds.
-pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
+/// summoning sickness (CR 302.6) may read them; a grant only adds, and the
+/// caller trusts no amount that reads power.
+pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
     match effect {
         StaticEffect::Continuous(Lasting { changes, .. }) => {
             changes.iter().any(|change| match change {
@@ -278,13 +295,13 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
                 | Change::AllCreatureTypes
                 | Change::Copy { .. } => true,
                 Change::Controller { player } => !player.is_you(),
-                Change::PowerToughness { .. }
-                | Change::SwitchPowerToughness
-                | Change::SetPowerToughness { .. } => reads_pt,
                 Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
                     keywords.contains(&KeywordAbility::Haste)
                 }
-                Change::GrantAbility { .. }
+                Change::PowerToughness { .. }
+                | Change::SwitchPowerToughness
+                | Change::SetPowerToughness { .. }
+                | Change::GrantAbility { .. }
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
                 | Change::ColorProtection { .. }
@@ -312,15 +329,6 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
             _ => false,
         },
         _ => false,
-    }
-}
-
-fn stable_amounts(change: &Change) -> bool {
-    let stable = |amount: &Amount| matches!(amount, Amount::Fixed { .. } | Amount::History { .. });
-    match change {
-        Change::PowerToughness { power, toughness } => stable(power) && stable(toughness),
-        Change::SetPowerToughness { power, toughness } => power.iter().chain(toughness).all(stable),
-        _ => true,
     }
 }
 
@@ -437,6 +445,40 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
         Cond::CurrentPhase { .. } | Cond::DayNight { .. } => true,
+    }
+}
+
+/// CR 601.2g-h, 611.3a: whether a payment surely leaves what `amount` counts as
+/// it is, as [`cond_stable`] judges it.
+fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
+    let stable = |amount: &Amount| amount_stable(amount, counters_move, may_leave);
+    match amount {
+        Amount::Fixed { .. } => true,
+        // Costs and riders of mana abilities move permanents, life and damage.
+        Amount::History { query } => matches!(
+            query.event,
+            HistoryEvent::Cast { .. }
+                | HistoryEvent::CombatDeclaration { .. }
+                | HistoryEvent::Draw {}
+                | HistoryEvent::Discard { .. }
+                | HistoryEvent::CreateToken {}
+        ),
+        Amount::Count {
+            set: SetExpr::Matching { zone, filter },
+        } => {
+            tap_stable(filter, counters_move)
+                && match zone {
+                    ZoneExpr::Battlefield => !may_leave(filter),
+                    // What leaves the battlefield may go there.
+                    ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } | ZoneExpr::Hand { .. } => {
+                        !may_leave(&Pred(vec![]))
+                    }
+                    _ => false,
+                }
+        }
+        Amount::Times { of, .. } => stable(of),
+        Amount::Sum { terms } => terms.iter().all(stable),
+        _ => false,
     }
 }
 
@@ -578,8 +620,12 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
 /// Whether a mana ability's amount, condition or cost filter may read
 /// power or toughness; unknown forms read them.
 pub(crate) fn mana_reads_pt(ability: &ManaAbility) -> bool {
+    offer_reads_pt(ability) || production_reads_pt(&ability.production)
+}
+
+/// Whether power or toughness may say if the ability can be activated.
+pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
     ability.condition.as_ref().is_some_and(cond_reads_pt)
-        || production_reads_pt(&ability.production)
         || ability.costs.0.iter().any(|term| match term {
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
@@ -593,7 +639,7 @@ pub(crate) fn mana_reads_pt(ability: &ManaAbility) -> bool {
         })
 }
 
-fn production_reads_pt(production: &ManaProduction) -> bool {
+pub(crate) fn production_reads_pt(production: &ManaProduction) -> bool {
     match production {
         ManaProduction::Repeated { count, .. } | ManaProduction::Combination { count, .. } => {
             amount_reads_pt(count)
@@ -632,7 +678,7 @@ fn amount_reads_pt(amount: &Amount) -> bool {
 }
 
 /// Unknown sets read them.
-fn set_reads_pt(set: &SetExpr) -> bool {
+pub(crate) fn set_reads_pt(set: &SetExpr) -> bool {
     match set {
         SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
         _ => true,

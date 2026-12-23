@@ -9,6 +9,16 @@ const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 pub(super) const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
 pub(super) const GLORIOUS_ANTHEM: &str = record!("e3886fe8-9b76-4613-8891-4ec74657c087");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
+/// A mana ability only a power of 4 allows, beside sizes that count Forests or
+/// untapped permanents.
+const COUNTED_SIZES: [&str; 6] = [
+    record!("7973820b-fdaf-46ec-9e3e-d4c0e77b5067"),
+    record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e"),
+    record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a"),
+    record!("1d725121-e50c-42f0-9128-56802f07c89e"),
+    record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
+    record!("0595b074-8f25-469d-9e82-ed60c4a7a2cd"),
+];
 const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
 
 fn read(g: &mut Game, seat: u8) -> Observation {
@@ -753,6 +763,37 @@ fn payment_advice_pays_what_it_names() {
             "play 0 pay=3,4; cast 1; add_cost mutate; t T0; pay 5..=8; choice; inst 0; settle_order; cast 2",
             "",
         ),
+        (
+            &COUNTED_SIZES[..],
+            "any; 0H Grizzly Bears; 0B Fanatic of Rhonas; 0B Forest; 1B Dungrove Elder",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 611.3a: each tap shrinks Maraxus, so only {T}: Add {G} is sure.
+            &COUNTED_SIZES[..],
+            "any; 0H Selvala, Heart of the Wilds; 0B Fanatic of Rhonas; 0B Maraxus of Keld; 0B Forest; 0B Island",
+            "cast 0",
+            "",
+        ),
+        (
+            // No tap changes how many Forests there are.
+            &COUNTED_SIZES[..],
+            "any; 0H Colossal Dreadmaw; 0B Fanatic of Rhonas; 0B Dungrove Elder; 0B Forest*4",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 605.3b: giving up the Petal for {W} ends no {T}: Add {G}.
+            &[
+                COUNTED_SIZES[0],
+                record!("4a2fea39-99d6-4766-9f2c-0a63925349cb"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Selesnya Evangel; 0B Fanatic of Rhonas; 0B Lotus Petal",
+            "cast 0",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -959,6 +1000,11 @@ fn payment_advice_pays_what_it_names() {
             "any; 0B Bloodsworn Steward; 0C! Llanowar Elves; 0B Lotus Ring; 0B Forest*5; 0H Rampaging Ceratops",
             "play 1 pay=6; use 2 t=0 pay=3,4,5; cast 8; req",
         ),
+        (
+            &COUNTED_SIZES[..],
+            "any; 0H Colossal Dreadmaw; 0B Fanatic of Rhonas; 0B Maraxus of Keld; 0B Forest*4",
+            "cast 0; req",
+        ),
         // CR 118.3: only a creature could pay, or the last one made mana.
         (
             &chosen_tap[..],
@@ -1078,6 +1124,11 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        COUNTED_SIZES[0],
+        COUNTED_SIZES[1],
+        COUNTED_SIZES[2],
+        COUNTED_SIZES[3],
+        COUNTED_SIZES[5],
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -1155,6 +1206,26 @@ fn mana_hints_match_the_payment_that_follows() {
         ),
         (
             "0H Coiling Oracle; 0B Rupture Spire; 0B Rakdos Signet; 0B Forest",
+            "",
+            "cast 0",
+            false,
+        ),
+        // CR 611.3a: a size that counts hides no shortage, and power that may
+        // still grow no way to pay.
+        (
+            "0H Grizzly Bears; 0B Fanatic of Rhonas; 1B Benalish Honor Guard",
+            "mana 1; pick 0; to PostcombatMain",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Grizzly Bears; 0B Selvala, Heart of the Wilds; 0B Maraxus of Keld; 0B Island",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Maraxus of Keld; 0B Selvala, Heart of the Wilds; 0B Dungrove Elder; 0B Forest*4",
             "",
             "cast 0",
             false,
