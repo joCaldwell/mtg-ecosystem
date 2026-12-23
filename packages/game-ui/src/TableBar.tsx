@@ -303,7 +303,7 @@ export function TableBarChip({ tone, media, children, className, ...props }: Com
       aria-label={props['aria-label']}>{content}</span>;
 }
 
-/** The game's day or night, once it is either (CR 732.1), beside the turn; pointing at it says what ends it (CR 732.2a). */
+/** The game's day or night, once it is either (CR 732.1), beside the turn; pointing at it says what ends it (CR 732.2). */
 export function TableBarDayNight({ value }: { value: 'day' | 'night' | null | undefined }) {
   if (!value) return null;
   const night = value === 'night';

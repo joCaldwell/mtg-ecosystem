@@ -251,6 +251,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([facing('front'), facing('back')], [
     ['Incubator', '/front', '{2}: Transform this artifact.', null, 'Phyrexian', '/back', ['+1/+1 3'], 'permanents'],
     ['Phyrexian', '/back', '', '3/3', 'Incubator', '/front', ['+1/+1 3'], 'creatures']]);
+  // One that became a copy of another token no longer shows either of its own pictures.
+  Object.assign(obj, { names: ['Soldier Token'] });
+  assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [incubator]]]))!).face.image, null);
   Object.assign(obj, { faces: null, names: null, plus_one_counters: undefined });
 
   // Wurmcoil's two Wurm printings from the locked default_cards. Recipe

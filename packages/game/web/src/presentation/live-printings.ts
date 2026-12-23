@@ -110,7 +110,8 @@ export function tokenFaces({ token, faces, names, copied_oracle_id }: VisibleObj
 export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
   const { token, characteristics: c } = object, two = tokenFaces(object, tokens);
   if (two) return two.faces[two.up]!.print;
-  if (!token?.creator_oracle_id) return;
+  // Two-faced but showing neither of its names: a copy of something else.
+  if (!token?.creator_oracle_id || object.faces) return;
   const related = tokens.get(token.creator_oracle_id);
   if (!related) return;
   let candidates = namedPrintings(related, token.name);
