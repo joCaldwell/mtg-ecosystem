@@ -45,13 +45,14 @@
 .controls button:active:enabled { transform: translateY(1px); }
 .controls button:disabled { cursor: default; opacity: .35; }
 .controls svg { height: 1rem; width: 1rem; fill: currentColor; flex: none; }
-.controls .exit {
+.controls .exit, .controls .practice {
   min-height: 1.75rem;
   padding: .2rem .55rem;
   color: var(--game-soft);
   font-size: var(--game-text-small);
   font-weight: 600;
 }
+.controls .practice { color: var(--brand, var(--game-warn)); min-width: 7.25rem; }
 .controls .exit svg { width: .875rem; height: .875rem; }
 .rail {
   display: grid;
@@ -168,7 +169,7 @@
 @media (pointer: coarse) {
   .controls { --thumb: 1.125rem; }
   .controls button { min-height: 2.75rem; min-width: 2.75rem; }
-  .controls .exit { min-height: 2.75rem; padding-inline: .75rem; }
+  .controls .exit, .controls .practice { min-height: 2.75rem; padding-inline: .75rem; }
   .scrubber input { height: 2.75rem; min-height: 2.75rem; }
   .rounds { height: 2.75rem; }
   .rounds button { min-height: 2.75rem; min-width: 2.75rem; padding-inline: .375rem; }
@@ -179,5 +180,6 @@
   .transport, .end { gap: .2rem; }
   .transport button, .end button { padding-inline: .4rem; }
   .speed { min-width: 2.75rem; }
-  .end button span, .description small { display: none; }
+  .end button span, .description small, .description .exit span { display: none; }
+  .description b { overflow: hidden; text-overflow: ellipsis; }
 }

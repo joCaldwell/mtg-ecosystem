@@ -33,6 +33,14 @@ export interface LiveBack {
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
+  /** Subtle practice mode label and return callback to the original game's replay. */
+  readonly practice?: boolean | undefined;
+  readonly replayBack?: (() => void) | undefined;
+  /** Start an isolated practice game from a recorded seat-0 decision in replay. */
+  readonly playFromHere?: ((cursor: string, decisionToken: string) => void) | undefined;
+  readonly playFromHereBusy?: boolean | undefined;
+  /** Initial branched decision token: never auto-passed by saved stops on mount. */
+  readonly holdDecisionToken?: string | undefined;
   readonly report?: LiveReport | undefined;
 }
 
@@ -335,6 +343,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
         {layout && <TableBarButton icon="panorama" label={layout.active ? 'Switch to focused view (V)' : 'Switch to panoramic view (V)'}
           aria-keyshortcuts="V" onClick={layout.toggle} />}</>}
       lead={<>
+        {back?.practice && <TableBarChip title="Practice line from a recorded decision; original game unchanged">Practice</TableBarChip>}
         {full && (onCancelFull
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>
@@ -360,7 +369,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
       trail={<>
         <TableBarRule />
         <div className={styles.act}>
-          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} description={description} /></span>
+          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} replayBack={back?.replayBack} description={description} /></span>
           {(warning || stack) && <span className={styles.context} title={description}>
             {warning && <span className={styles.warning} role="status">
               <strong>{warning.text}</strong>
@@ -521,8 +530,8 @@ export function LiveBackControl({ back }: { readonly back: LiveBack }) {
   return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
 }
 
-function Primary({ primary, full, playtest, description }: { description: string; primary: LivePrimary; full: boolean; playtest: LiveBack['playtest'] }) {
-  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} />;
+function Primary({ primary, full, playtest, replayBack, description }: { description: string; primary: LivePrimary; full: boolean; playtest: LiveBack['playtest']; replayBack?: LiveBack['replayBack'] }) {
+  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} replayBack={replayBack} />;
   if (primary.kind === 'yield') return <TableBarStatus tone="good"
     action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
     {yieldLabel(primary.held)}
@@ -541,10 +550,12 @@ function useCue(on: boolean) {
   return cue;
 }
 
-function Status({ primary, playtest }: { primary: Extract<LivePrimary, { kind: 'status' }>; playtest: LiveBack['playtest'] }) {
+function Status({ primary, playtest, replayBack }: { primary: Extract<LivePrimary, { kind: 'status' }>; playtest: LiveBack['playtest']; replayBack?: LiveBack['replayBack'] }) {
   const cue = useCue(primary.move !== undefined);
+  const action = playtest ? <button type="button" onClick={playtest}>Back to playtest</button>
+    : replayBack ? <button type="button" onClick={replayBack}>Back to replay</button> : undefined;
   return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined} cue={cue}
-    action={playtest && <button type="button" onClick={playtest}>Back to playtest</button>}>{primary.text}</TableBarStatus>;
+    action={action}>{primary.text}</TableBarStatus>;
 }
 
 /** Pass and its menu. Its own component, so the menu's open state ends

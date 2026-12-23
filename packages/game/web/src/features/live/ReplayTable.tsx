@@ -20,8 +20,10 @@ function ReplayBar({ barRef, children }: { barRef: RefObject<HTMLElement | null>
 
 // Playback stays mounted as the controls move from under the opening hand
 // to above the hand in play. No live session or command callbacks reach it.
-export function ReplayTable({ recording, index, seek, exit, ...table }: {
+export function ReplayTable({ recording, index, seek, exit, playFromHere, playFromHereBusy = false, ...table }: {
   recording: Recording; index: number; seek(index: number): void; exit(): void;
+  playFromHere?: ((cursor: string, decisionToken: string) => void) | undefined;
+  playFromHereBusy?: boolean | undefined;
 } & Pick<ComponentProps<typeof LivePlayTable>,
   'model' | 'view' | 'forecast' | 'printed' | 'log' | 'stops' | 'onStopsChange' |
   'manaWarning' | 'onManaWarningChange' | 'mats' | 'onMatsChange' | 'rows' | 'onRowsChange' |
@@ -35,7 +37,7 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
   const [roundsWidth, setRoundsWidth] = useState(0);
   const root = useRef<HTMLElement>(null);
   const [roundsBar, setRoundsBar] = useState<HTMLDivElement | null>(null);
-  const step = steps[index]!, { view, decision_context } = step.observation;
+  const step = steps[index]!, { view, decision, decision_context } = step.observation;
   const round = roundOf(step), choice = decisions.includes(index);
   const prevAction = index > 0 ? index - 1 : undefined;
   const nextAction = index < last ? index + 1 : undefined;
@@ -138,7 +140,12 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
       <b>{actor}</b>
       <span title={caption}>{caption}</span>
       {actor !== phase && <small>{phase}</small>}
-      <button className={styles.exit} onClick={exit}>
+      {choice && playFromHere && decision && decision.player === view.viewer && (
+        <button type="button" className={styles.practice} disabled={playFromHereBusy} onClick={() => { setPlaying(false); playFromHere(step.cursor, decision.token); }}>
+          <span>{playFromHereBusy ? 'Starting…' : 'Play from here'}</span>
+        </button>
+      )}
+      <button type="button" className={styles.exit} aria-label="Back to recap" title="Back to recap" onClick={exit}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7 4L3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
         <span>Back to recap</span>
       </button>

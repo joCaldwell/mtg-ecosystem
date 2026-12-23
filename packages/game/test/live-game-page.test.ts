@@ -110,7 +110,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
       api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame }, ApiError, ...host,
-      backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
+      backHref: "/play", startRequestBudget, ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
     } });
     flushEffects(); return view;
   };
@@ -259,7 +259,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     beginLaunch(_s: unknown, reqId: string) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}", presentation_descriptor: null, presentation_body: null } }),
-    ui: Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
+    ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
   };
   new vm.Script(code).runInContext(r.context);
   const renderStarting = (launch: unknown) => { r.resetCursor(); const v = r.exported.LiveGameStarting({ launch, host, onBack: () => {}, onConflict: () => {} }); r.flushEffects(); return v; };
@@ -303,7 +303,7 @@ test("reopening a completed game from Play history loads the archived replay wit
       humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },
       getReplay: () => replayReq.promise,
     },
-    ui: Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
+    ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
   };
   const renderReplay = () => { r.resetCursor(); const v = r.exported.LiveGamePage({ gameId, initialReplay: 2, TableAppearance: "TableAppearance", host }); r.flushEffects(); return v; };
   try {

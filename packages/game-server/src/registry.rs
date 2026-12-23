@@ -703,6 +703,20 @@ impl MatchRegistry {
         self.vacancy(id)?;
         self.register(id, catalog, config, issued_path, initializer)
     }
+    /// Registers an isolated branched practice match using the verified catalog
+    /// and start copied from its finished source match.
+    pub(crate) fn create_branched(
+        &mut self,
+        id: &str,
+        catalog: &Catalog,
+        config: &MatchStart,
+        issued_path: &Path,
+        initializer: impl FnOnce(&Path, &Catalog, &MatchStart) -> Result<(), String>,
+    ) -> Result<RegisteredMatch, String> {
+        self.vacancy(id)?;
+        hosted_profile(config)?;
+        self.register(id, catalog, config, issued_path, initializer)
+    }
     fn vacancy(&self, id: &str) -> Result<(), String> {
         self.verify_current()?;
         if !valid_id(id) {

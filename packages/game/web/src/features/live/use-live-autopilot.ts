@@ -41,6 +41,8 @@ export interface LiveAutopilotInput {
   readonly onPassed: (token: string) => void;
   /** The viewer took a yield, which answers the open decision. */
   readonly onYield?: (() => void) | undefined;
+  /** Initial branched decision token held against auto-pass on mount. */
+  readonly holdDecisionToken?: string | undefined;
 }
 
 /** Stops, rules, yields and host autopilot exchanges for the live table.
@@ -50,7 +52,7 @@ export interface LiveAutopilotInput {
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
   view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
-  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield,
+  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield, holdDecisionToken,
 }: LiveAutopilotInput) {
   const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
@@ -76,6 +78,7 @@ export function useLiveAutopilot({
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const latched = useRef(new Set<string>());
+  if (holdDecisionToken && request?.token === holdDecisionToken && requestKey) latched.current.add(requestKey);
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
   // decision stays the player's until they answer it.

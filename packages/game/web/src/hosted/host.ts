@@ -40,6 +40,8 @@ export interface GameBrowserHost {
     /** `seats`: the human's deck first, then the three bots'. */
     gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
     launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
+    /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
+    branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
@@ -66,6 +68,8 @@ export interface GameBrowserHost {
   navigateBack?(): void;
   /** Open a deck's playtest, where a board game began. */
   navigatePlaytest(deckId: number): void;
+  /** Return to a finished game's replay at `cursor` (`?replayCursor=<decimal>`, never a token). */
+  navigateReplay?(gameId: string, cursor: string): void;
   /** Ending a game begun from a playtest with its board as the playtest's.
    * `notNow` says why it can't be done at the moment (`fault`: a rules error
    * stopped the game), `kept` when the board of a game at a limit is from. `Dialog` shows what the

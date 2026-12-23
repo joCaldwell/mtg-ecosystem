@@ -52,7 +52,7 @@ export function GameSession(props: GameSessionProps) {
 }
 
 /** A finished game's kept final table or archived replay, read-only: input is off and the bar names the winner. */
-export function FinalGameTable({ final, recording, initialReplay, stopped, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: Recording | undefined; readonly initialReplay?: number | 'start' | undefined }) {
+export function FinalGameTable({ final, recording, initialReplay, stopped, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: Recording | undefined; readonly initialReplay?: number | string | undefined }) {
   const [session] = useState(browserReadSession);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   // The host published this outcome; the table announces the match as ended, not unconnected.

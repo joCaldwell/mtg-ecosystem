@@ -2,7 +2,7 @@
 use super::{MAX_BOOTSTRAP_BYTES, MatchStore, error, hash_valid};
 use crate::file_lock::FileLock;
 use mtg_contracts::canonical;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
@@ -11,7 +11,12 @@ use std::{
 };
 
 impl MatchStore {
-    pub fn open(directory: &Path, bootstrap: &Value, initial_sha256: &str) -> Result<Self, String> {
+    pub fn open(
+        directory: &Path,
+        bootstrap: &Value,
+        initial_boundary: u64,
+        initial_sha256: &str,
+    ) -> Result<Self, String> {
         if !hash_valid(initial_sha256) {
             return Err("invalid initial digest".into());
         }
@@ -161,8 +166,8 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             .ok_or("generation exhausted")?;
         tx.execute("INSERT INTO metadata(key,value) VALUES('generation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[generation.to_string()]).map_err(error)?;
         tx.execute(
-            "INSERT OR IGNORE INTO head VALUES(1,0,'0',?1)",
-            [initial_sha256],
+            "INSERT OR IGNORE INTO head VALUES(1,0,?1,?2)",
+            params![initial_boundary.to_string(), initial_sha256],
         )
         .map_err(error)?;
         for seat in 0..4 {

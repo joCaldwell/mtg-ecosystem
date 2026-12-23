@@ -7,7 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import * as sqlite from "node:sqlite";
 import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
 import { parseSeatBootstrap, type BoardAnswer, type BoardExport, type BoardStart } from "@multiverse/game-server-sdk";
-import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
+import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink, ReplayDecisionLocator } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeStatus, operatorCapability } from "./native-status.ts";
@@ -145,6 +145,63 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     lifecycle_qualified: true,
     admit: (decks, signal) => admission.admit(decks, signal),
     checkBoard: (board, signal) => admission.checkBoard(board, signal),
+    async branch(source, target, locator: ReplayDecisionLocator, signal) {
+      signal.throwIfAborted();
+      if (!same(source.identity, options.identity) || !same(target.identity, options.identity)) throw unavailable();
+      if (source.id === target.id || locator.game_id !== source.id) throw unavailable();
+      if (!/^[1-9]\d{0,19}$/.test(locator.cursor) || !locator.decision_token || locator.decision_token.length > 128) throw unavailable();
+      if (stoppingGames.has(source.id) || stoppingGames.has(target.id) || running.has(source.id) || running.has(target.id)) throw unavailable();
+      const sourceDir = root(source), targetDir = root(target);
+      if (existsSync(targetDir) || !existsSync(join(sourceDir, "binding.json"))) throw unavailable();
+      const request = JSON.stringify({
+        version: 1,
+        target_id: target.id,
+        human_origin: options.humanOrigin,
+        cursor: locator.cursor,
+        decision_token: locator.decision_token,
+      }) + "\n";
+      return await new Promise<{ catalog_sha256: string; initial_boundary: number }>((resolve, reject) => {
+        const child = spawn(options.executable, ["lifecycle-branch", sourceDir, targetDir], { stdio: ["pipe", "pipe", "ignore"], env: nativeEnvironment() });
+        let settled = false, output = "";
+        const cleanupTarget = () => { try { rmSync(targetDir, { recursive: true, force: true }); } catch { /* ignore */ } };
+        const fail = () => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          try { child.kill("SIGKILL"); } catch { /* ignore */ }
+          cleanupTarget();
+          reject(unavailable());
+        };
+        const onAbort = () => fail();
+        signal.addEventListener("abort", onAbort, { once: true });
+        child.stdin!.on("error", () => {});
+        child.stdout!.setEncoding("utf8");
+        child.stdout!.on("data", chunk => {
+          output += chunk;
+          if (output.length > 4096) fail();
+        });
+        child.once("error", () => fail());
+        child.once("close", code => {
+          if (settled) return;
+          signal.removeEventListener("abort", onAbort);
+          if (code !== 0 || signal.aborted) { cleanupTarget(); settled = true; reject(unavailable()); return; }
+          try {
+            const parsed = JSON.parse(output.trim()) as { version?: unknown; catalog_sha256?: unknown; initial_boundary?: unknown };
+            if (parsed.version !== 1 || typeof parsed.catalog_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(parsed.catalog_sha256)
+              || typeof parsed.initial_boundary !== "number" || !Number.isSafeInteger(parsed.initial_boundary) || parsed.initial_boundary < 1) {
+              throw unavailable();
+            }
+            settled = true;
+            resolve({ catalog_sha256: parsed.catalog_sha256, initial_boundary: parsed.initial_boundary });
+          } catch {
+            cleanupTarget();
+            settled = true;
+            reject(unavailable());
+          }
+        });
+        child.stdin!.end(request);
+      });
+    },
     async ensure(game, signal, board) {
       let cause: NativeDiagnosticCause = "identity_failure", reported = false;
       let fileDetail: NativeFileDetail | undefined;
@@ -154,7 +211,11 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         cause = "state_unavailable";
         if (stoppingGames.has(game.id)) throw unavailable();
         cause = "private_file";
-        const directory = root(game); privateDirectory(directory);
+        const directory = root(game);
+        // A branched practice game must already have its verified fork on disk;
+        // never silently launch a fresh match if branching never completed.
+        if (game.practice && !existsSync(join(directory, "binding.json"))) throw unavailable();
+        privateDirectory(directory);
         const epoch = generation(directory);
         const decks = game.bots && [game.deck, ...game.bots];
         const immutableBinding = JSON.stringify([decks ?? [game.deck.sha256, game.opponents], game.identity, options.humanOrigin]);

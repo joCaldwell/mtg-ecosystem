@@ -37,7 +37,7 @@ function useHostedGameHost() {
   return { userId: session.user?.id, host };
 }
 
-export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: "start" | number }) {
+export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: string | number }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();

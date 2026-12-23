@@ -81,7 +81,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   /** Archived read-only recording loaded from the server for a finished game. */
   readonly savedRecording?: Recording | undefined;
   /** Initial replay position when opened from Play history/recap. */
-  readonly initialReplay?: number | 'start' | undefined;
+  readonly initialReplay?: number | string | undefined;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const interactive = stopped === undefined;
@@ -107,8 +107,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap ? new Recording() : null), [savedRecording, coinScope, !!way?.recap]);
   const [review, setReview] = useState<{ recording: Recording; position: number } | null>(() => {
     if (!savedRecording || initialReplay === undefined) return null;
-    const position = initialReplay === 'start' ? 0 : savedRecording.timeline().rounds.get(initialReplay);
-    return position === undefined ? null : { recording: savedRecording, position };
+    const position = initialReplay === 'start' ? 0
+      : typeof initialReplay === 'number' ? savedRecording.timeline().rounds.get(initialReplay)
+      : savedRecording.steps.findIndex(step => step.cursor === initialReplay);
+    return position === undefined || position < 0 ? null : { recording: savedRecording, position };
   });
   if (review && review.recording !== recording) setReview(null);
   const position = recording && review?.recording === recording ? review.position : null;
@@ -406,7 +408,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
       <ReplayTable {...display} model={historical} view={observation.view} forecast={observation.combat_forecast}
         log={panel} printed={printed}
-        recording={recording} index={position} seek={seek} exit={openRecap} />
+        recording={recording} index={position} seek={seek} exit={openRecap}
+        playFromHere={way?.playFromHere} playFromHereBusy={way?.playFromHereBusy} />
     </div></GameSurface></TableMinWidth>;
   }
   const submitIntent = (intent: Parameters<typeof session.submitIntent>[0]) => {

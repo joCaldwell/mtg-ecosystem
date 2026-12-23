@@ -2,7 +2,7 @@ import { gameHistory } from "./history.ts";
 import { randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GameRecord, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GameRecord, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator } from "../shared/contracts.ts";
 import { openGame, REPORT_NOTE_MAX, reportable } from "../shared/open-game.ts";
 import { createAdmissionChecker, ended, hash, identityMismatch, publicIdentity, sameIdentity, unavailable, type DiagnosticContext } from "./games-admission.ts";
 import { createSpeculativeManager, deckKeyOf, seatsInputHash } from "./games-speculative.ts";
@@ -248,6 +248,92 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return { admission: admitted, ...await supervisor.runOpened(actor, captured.record) };
   }
 
+  /** Starts an isolated practice game from a verified recorded seat-0 decision
+   * of a finished single-human match. Source history, result and seat stay intact. */
+  async function branch(actor: Actor, sourceId: string, cursor: unknown, decisionToken: unknown, requestId: string): Promise<GameLaunchResult> {
+    if (closed) return { admission: unavailable("native_unavailable") };
+    validLaunch(requestId, undefined);
+    if (typeof cursor !== "string" || !/^[1-9]\d{0,19}$/.test(cursor)) throw new ServiceError("Choose a recorded decision to play from.", 400);
+    if (typeof decisionToken !== "string" || decisionToken.length === 0 || decisionToken.length > 128 || /[\u0000-\u001f\u007f]/.test(decisionToken)) {
+      throw new ServiceError("Choose a recorded decision to play from.", 400);
+    }
+    const inputHash = hash(["branch", sourceId, cursor, decisionToken]);
+    const previous = await sql(() => launched(actor, requestId, inputHash));
+    if (previous) { void speculative.evictOwnerSpeculative(actor.user_id); return resume(actor, previous.id); }
+    const source = await sql(() => transaction(() => {
+      const current = read(actor, sourceId);
+      if (current.practice) throw new ServiceError("Practice games can't be branched again.", 409);
+      if (current.state !== "completed") throw new ServiceError("Only finished games can be branched to practice.", 409);
+      if (!reportable(current)) throw new ServiceError("Only single-player games against bots can be branched to practice.", 409);
+      requireNoOpenGame(actor);
+      return current;
+    }));
+    const native = adapterFor(source);
+    if (source.server && !native) return { admission: unavailable("server_offline") };
+    if (!source.server && !native) return { admission: unavailable("native_unconfigured") };
+    if (source.server && options.servers?.status(source.server).status === "update_required") return { admission: unavailable("update_required") };
+    if (closed || !native?.lifecycle_qualified || !native.branch || !browserQualified(source, native)) return { admission: unavailable("session_incomplete") };
+    const mismatch = identityMismatch(source.identity, native.identity);
+    if (mismatch) return { admission: unavailable(mismatch) };
+    void speculative.evictOwnerSpeculative(actor.user_id);
+    // Stop a completed source still inside FINAL_READS_MS so its worker lock
+    // and running slot are released cleanly before read-only branch copying.
+    if (!source.consumers_stopped) {
+      await supervisor.exclusive(source.id, source, async () => {
+        const current = await sql(() => read(actor, source.id));
+        if (current.state === "completed" && !current.consumers_stopped) {
+          await supervisor.pause(native, current, "completed");
+        }
+      });
+    }
+    const locator: ReplayDecisionLocator = { game_id: source.id, cursor, decision_token: decisionToken };
+    const candidate: GameRecord = {
+      ...newRecord(source.deck, source.bots, source.identity, source.server),
+      ...(source.opponents ? { opponents: source.opponents } : {}),
+      practice: locator,
+    };
+    const cleanupCandidate = () => {
+      void call(signal => native.stop({ id: candidate.id, identity: candidate.identity, ...(candidate.server ? { server: candidate.server } : {}) }, "owner_deleted", signal), timeout).catch(() => {});
+    };
+    let branched: { catalog_sha256: string; initial_boundary: number };
+    try {
+      branched = await call(signal => native.branch!(structuredClone(source), structuredClone(candidate), locator, signal), 30_000);
+    } catch {
+      cleanupCandidate();
+      throw new ServiceError("Couldn't start practice from that decision.", 409);
+    }
+    candidate.catalog_sha256 = branched.catalog_sha256;
+    let saved: { kind: "existing" | "fresh"; record: GameRecord } | null = null;
+    try {
+      saved = await sql(() => transaction(() => {
+        const current = read(actor, source.id);
+        if (current.practice || current.state !== "completed" || !reportable(current)) {
+          throw new ServiceError("This game can't be branched to practice.", 409);
+        }
+        const existing = launched(actor, requestId, inputHash);
+        if (existing) return { kind: "existing" as const, record: existing };
+        const host = adapterFor(current);
+        if (!host || host !== native || !browserQualified(current, host) || !sameIdentity(current.identity, host.identity)) return null;
+        requireNoOpenGame(actor);
+        insertLaunch(actor, requestId, inputHash, candidate);
+        return { kind: "fresh" as const, record: candidate };
+      }));
+    } catch (error) {
+      cleanupCandidate();
+      throw error;
+    }
+    if (!saved) {
+      cleanupCandidate();
+      return { admission: unavailable("native_unavailable") };
+    }
+    if (saved.kind === "existing") {
+      cleanupCandidate();
+      return resume(actor, saved.record.id);
+    }
+    const admitted: GameAdmission = { state: "supported", identity: publicIdentity(native.identity), launch_ready: true };
+    return { admission: admitted, ...await supervisor.runOpened(actor, saved.record) };
+  }
+
   async function resume(actor: Actor, id: string): Promise<GameLaunchResult> {
     void speculative.evictOwnerSpeculative(actor.user_id);
     const initial = await sql(() => read(actor, id));
@@ -441,7 +527,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       });
     },
     ...gameHistory(ports, read, { reconcile: game => supervisor.run(game), now }),
-    admission, launch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: () => sql(() => precons(ports.commanderDisplay)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report,
+    admission, launch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: () => sql(() => precons(ports.commanderDisplay)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);

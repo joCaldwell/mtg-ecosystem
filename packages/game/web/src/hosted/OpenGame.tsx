@@ -50,7 +50,7 @@ export function OpenGame({ host, game, deckName, onChanged }: {
     <div className={styles.text}>
       <h2 id="open-game-title">{stopping ? "Your last game is still stopping" : deckName ?? status}</h2>
       {stopping ? <p>You can start a new game in a moment.</p> :
-        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : status}{game.bots === null && " · From a playtest"}</p>}
+        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : status}{game.practice ? " · Practice from replay" : game.bots === null && " · From a playtest"}</p>}
     </div>
     <Toolbar label="Current game">
       {stopping ? <Button onClick={onChanged}>Check again</Button> : <>
@@ -58,9 +58,9 @@ export function OpenGame({ host, game, deckName, onChanged }: {
         <Button variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>
       </>}
     </Toolbar>
-    {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy}
+    {ending && <ConfirmDialog title={game.practice ? "End this practice game?" : "End this game?"} tone="danger" confirmLabel={game.practice ? "End practice" : "End game"} busy={ending.busy}
       onClose={() => setEnding(null)} onConfirm={() => void end()}>
-      It stops with no result, and you can start another.
+      {game.practice ? "It ends with no result. The original game is unchanged." : "It stops with no result, and you can start another."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
   </section>;
