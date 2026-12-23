@@ -1324,7 +1324,7 @@ fn entry(
 }
 
 /// The specific words for a step's action, or `None` when it has none.
-fn action_words(step: &Node) -> Option<Selection> {
+pub(super) fn action_words(step: &Node) -> Option<Selection> {
     use Verb::*;
     // Choosing which kind to move is part of the same transfer.
     let step = match step {

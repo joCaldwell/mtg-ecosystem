@@ -263,7 +263,7 @@ pub struct PaymentOrder {
     order: Option<Vec<u8>>,
     /// The draw under way for a random cost, once the order is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    draw: Option<SeatSampleProgress>,
+    pub(super) draw: Option<SeatSampleProgress>,
 }
 
 impl PaymentOrder {

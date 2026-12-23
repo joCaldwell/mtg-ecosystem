@@ -324,7 +324,8 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 impl Game {
-    /// Queued at an explicit boundary; advance applies it before ordinary work.
+    /// Queued at an explicit boundary; advance applies it before ordinary work,
+    /// but after an answer already accepted from another player.
     /// CR 104.3a, 800.4a/j. Pinned official rules:
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn concede(&mut self, player: PlayerId) -> Result<(), String> {
@@ -383,6 +384,11 @@ impl RulesTxn {
     #[inline]
     fn begin_departure(&mut self, player: PlayerId, last: PlayerLastKnown) -> Result<(), String> {
         begin_departure(self, player, last)
+    }
+
+    #[inline]
+    pub(super) fn departs_next(&self) -> Option<PlayerId> {
+        departs_next(self)
     }
 
     #[inline]
@@ -491,6 +497,8 @@ fn begin_departure(
 ) -> Result<(), String> {
     txn.rules_mut().players[player.0 as usize].last_known = Some(last);
     txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
+    // Also a player who lost to the answer their concession waited for.
+    txn.rules_mut().pending_concessions.retain(|p| *p != player);
     txn.transfer_departing_designation(player)?;
     // CR 800.4a: the leaving player's emblems leave the game too.
     txn.rules_mut()
@@ -554,6 +562,15 @@ fn begin_departure(
         )?;
     }
     Ok(())
+}
+/// The player whose concession the next rule step applies. CR 104.3a: an answer
+/// accepted from another player came first, so the rules follow it first.
+fn departs_next(txn: &RulesTxn) -> Option<PlayerId> {
+    let player = txn.state.rules.pending_concessions.first().copied()?;
+    let answered = txn.state.rules.pending.as_ref();
+    answered
+        .is_none_or(|input| input.player == player)
+        .then_some(player)
 }
 fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     // CR 104.3a: outside a loss wave, a player leaves only by conceding.

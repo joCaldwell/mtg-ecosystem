@@ -160,6 +160,11 @@
 .lane[data-wrap]:has(> [data-tapped] ~ [data-play-slot]) { padding-inline-start: calc(.25rem - var(--game-lane-wide)); }
 .lane[data-overlap] > [data-tapped] + :is([data-play-slot], [data-play-gap]),
 .lane[data-overlap] > [data-tapped] + [data-play-gap] + [data-play-slot] { --game-lane-shift: var(--game-lane-wide); }
+/* After an attacker the shift is its own, smaller one: its picture, size and target stay in view. */
+.lane[data-overlap] > [data-attacking] + :is([data-play-slot], [data-play-gap]),
+.lane[data-overlap] > [data-attacking] + [data-play-gap] + [data-play-slot] { --game-lane-shift: var(--game-attacker-shift); }
+.lane[data-overlap] > [data-attacking][data-tapped] + :is([data-play-slot], [data-play-gap]),
+.lane[data-overlap] > [data-attacking][data-tapped] + [data-play-gap] + [data-play-slot] { --game-lane-shift: var(--game-attacker-wide); }
 /* A lane's caret takes no net room, so a full lane never rewraps under the
    pointer: it sits just before the next card's left edge, over the cards. */
 .lane > [data-play-gap] {

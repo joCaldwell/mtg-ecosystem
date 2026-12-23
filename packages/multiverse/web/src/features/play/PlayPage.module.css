@@ -7,7 +7,6 @@
 .summary, .controls > [role="status"], .bottom { color: var(--muted); font-size: var(--text-sm); }
 .bottom { gap: var(--s-6); margin-bottom: var(--s-5); }
 .dot { width: 8px; height: 8px; }
-.setup .savedArt { width: 2.75rem; height: 2.75rem; border-radius: var(--r-md); }
 
 .gallery, .list { display: grid; gap: var(--s-5); grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .seat, .results button { display: flex; align-items: center; gap: var(--s-5); text-align: left; color: var(--text); border-radius: var(--r-lg); padding: var(--s-5); min-width: 0; }

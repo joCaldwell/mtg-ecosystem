@@ -3,7 +3,9 @@
 //! can't all be made together, never less than can.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::query::production::{BoardReads, moves_no_counter, pred_reads_pt, tap_stable};
+use crate::query::production::{
+    BoardReads, moves_no_counter, pred_reads_pt, set_reads_pt, tap_stable,
+};
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
 use mtg_contracts::CostTerm;
@@ -288,8 +290,9 @@ fn rule_index(rules: &mut Vec<ManaUnitRule>, rule: ManaUnitRule) -> usize {
 /// Restricted pool units and abilities (CR 106.6) stay apart by rule for
 /// [`ManaCeiling::for_use`]; every purchase shares this one production
 /// scan. A cost that moves counters (CR 122.1) is counted too, at its best
-/// output; then no count or static that reads counters is trusted. `None`
-/// (no hint) when production could rise during the payment or isn't bounded.
+/// output; then no count or static that reads counters is trusted. An amount
+/// that could rise is unlimited ([`UNSETTLED`]). `None` (no hint) when an
+/// effect could change production during the payment in another way.
 pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
     let mut sources = vec![];
     for object in txn
@@ -310,7 +313,6 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         .flat_map(|(_, ability)| &ability.costs.0)
         .any(|term| matches!(term, CostTerm::PlaceCounters { .. }));
     whole.holding.retain(|object| object.controller == player);
-    let board = whole.reads;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
     for (&color, amount) in &account.mana {
@@ -362,7 +364,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             {
                 return None;
             }
-            let mut output = production_bound(txn, player, id, &ability.production, board)?;
+            let mut output = production_bound(txn, player, id, &ability.production, &whole)?;
             let mut extra = Bound::default();
             let mut uses = 1;
             if taps_source {
@@ -468,10 +470,14 @@ fn takes_any(
         };
         let taken = match cost {
             ObjectCost::Source { .. } => vec![source],
-            ObjectCost::Chosen(cost) if matches!(cost.action, Sacrifice | ReturnToHand) => txn
+            ObjectCost::Chosen(cost) if !matches!(cost.action, Sacrifice | ReturnToHand) => {
+                continue;
+            }
+            // CR 611.3a: power may move, and with it what the cost takes.
+            ObjectCost::Chosen(cost) if pred_reads_pt(&cost.filter) => return Some(true),
+            ObjectCost::Chosen(cost) => txn
                 .eligible_cost_objects(player, source, cost, costs.taps_source(), true)
                 .ok()?,
-            ObjectCost::Chosen(_) => continue,
         };
         if holders.iter().any(|holder| taken.contains(&holder.id)) {
             return Some(true);
@@ -607,29 +613,32 @@ fn triggered_bound(
                     .collect();
                 Bound::any_of(&types, 1)
             }
-            production => production_bound(txn, player, source, &production, board.reads)?,
+            production => production_bound(txn, player, source, &production, board)?,
         })?;
     }
     Some(sum)
 }
 
-/// The most one activation of `production` could add now, if tapping
-/// and sacrificing can only lower it.
+/// More than any payment takes, for a count the payment may raise.
+const UNSETTLED: usize = u32::MAX as usize;
+
+/// The most one activation of `production` could add during the payment. What
+/// may rise is as much, or any color, as it could be.
 fn production_bound(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     production: &ManaProduction,
-    board: BoardReads,
+    board: &BoardProduction,
 ) -> Option<Bound> {
+    let reads = board.reads;
     let count = |amount: &Amount| match amount.as_fixed() {
         Some(n) => n.to_usize(),
-        None => {
-            lowers_only(amount, board)?;
-            txn.immediate_mana_count(player, Some(source), amount)
-                .ok()?
-                .to_usize()
-        }
+        None if lowers_only(amount, reads) => txn
+            .immediate_mana_count(player, Some(source), amount)
+            .ok()?
+            .to_usize(),
+        None => Some(UNSETTLED),
     };
     // An unlisted choice may be any colour.
     let any = |colors: &[Color]| {
@@ -654,19 +663,22 @@ fn production_bound(
             Bound::any_of(&any(colors), count(amount)?)
         }
         ManaProduction::AnyColor | ManaProduction::SourceChosenColor => Bound::any_of(&WUBRG, 1),
+        ManaProduction::LandsCouldProduce { .. } if board.lands_read_pt => Bound::any_of(
+            &[Color::W, Color::U, Color::B, Color::R, Color::G, Color::C],
+            1,
+        ),
         // CR 903.4f, 106.7: no colours, no mana.
         ManaProduction::CommanderColor | ManaProduction::LandsCouldProduce { .. } => {
             Bound::any_of(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
         }
         // One mana of each colour in the set (CAP-272 resolves it from the
-        // full state); an unreadable set gives no hint.
-        // A placed counter could add a member, so only a set read the
-        // same either way stands while counters move.
+        // full state). A placed counter or a size could add a member, so a
+        // set that isn't read the same either way counts as every colour.
         ManaProduction::EachColorAmong { set } => {
-            if board.counters_move
-                && !matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true))
-            {
-                return None;
+            let steady =
+                matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true));
+            if reads.counters_move && !steady || set_reads_pt(set) {
+                return Bound::fixed(&WUBRG, 1);
             }
             Bound::fixed(&txn.mana_colors(player, production, Some(source)).ok()?, 1)?
         }
@@ -693,22 +705,22 @@ fn production_bound(
 }
 
 /// A count that tapping or sacrificing can only lower.
-fn lowers_only(amount: &Amount, board: BoardReads) -> Option<()> {
+fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
     match amount {
-        Amount::Fixed { .. } => Some(()),
+        Amount::Fixed { .. } => true,
         Amount::Count {
             set:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-        } => (tap_stable(filter, board.counters_move) && !pred_reads_pt(filter)).then_some(()),
+        } => tap_stable(filter, board.counters_move) && !pred_reads_pt(filter),
         Amount::CountersOn {
             object: Ref::Source,
             ..
-        } => (!board.counters_move).then_some(()),
+        } => !board.counters_move,
         Amount::Times { of, .. } => lowers_only(of, board),
-        _ => None,
+        _ => false,
     }
 }
 

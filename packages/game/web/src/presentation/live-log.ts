@@ -1,3 +1,4 @@
+import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { fileLines, missed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
@@ -23,6 +24,7 @@ export interface LogStep { readonly cursor: string; readonly observation: Observ
 export type ShownTurns = Readonly<Record<number, { readonly owner: number; readonly round: number }>>;
 
 export interface LiveLog {
+  readonly rounds?: ReturnType<typeof sampleRound>;
   /** The match and seat the log belongs to. */
   readonly scope: string;
   readonly cursor: string | null;
@@ -124,7 +126,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {}, begun: null };
+  return { rounds: sampleRound(log, cursor, view, sent, placed), scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {}, begun: null };
 }
 
 /** What changed on the table between two views of the game. */

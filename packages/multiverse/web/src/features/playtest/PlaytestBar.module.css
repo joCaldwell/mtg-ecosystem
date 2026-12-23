@@ -15,17 +15,6 @@
 .turnRow .who { display: block; flex: 0 1 auto; min-width: 1.25rem; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
 .turnRow .who::before { display: inline-block; margin-inline-end: 6px; vertical-align: 1px; }
 .who::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--seat, var(--game-bar-seat)); }
-.dayNight {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding-inline-end: 4px;
-  color: var(--warn);
-  font: 500 12.5px/1 var(--font-sans); font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.dayNight[data-state="night"] { color: rgb(196 190 255); }
-.dayNight svg { width: 14px; height: 14px; }
 .won {
   display: inline-flex;
   align-items: center;

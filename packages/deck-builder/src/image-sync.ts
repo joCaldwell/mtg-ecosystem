@@ -33,14 +33,15 @@ export function selectedFaces(db: Database, syncing = false) {
       continue;
     }
     faces.add(face);
-    // Split, adventure and flip cards share a single image. Related tokens
-    // use only the selected printing's front, including double-faced tokens.
+    // Split, adventure and flip cards share a single image.
     if (row.layout === "transform" || row.layout === "modal_dfc") faces.add(face.replace(/^front\//, "back/"));
   }
   if (syncing && !faces.size) throw new Error("Empty card catalog");
-  const tokens = db.prepare("SELECT json_extract(facts_json,'$.image_normal') image FROM token_catalog");
-  for (const row of tokens.iterate() as Iterable<{ image: string | null }>) {
-    const face = imageFace(row.image);
+  const tokens = db.prepare("SELECT json_extract(facts_json,'$.image_normal') image, json_extract(facts_json,'$.image_back') back FROM token_catalog");
+  for (const row of tokens.iterate() as Iterable<{ image: string | null; back: string | null }>) {
+    const face = imageFace(row.image), back = imageFace(row.back);
+    // A two-faced token can turn over, as an Incubator does.
+    if (back) faces.add(back);
     if (face) faces.add(face);
     else if (syncing) logging.event("image_source_unavailable", { level: "warn" });
   }

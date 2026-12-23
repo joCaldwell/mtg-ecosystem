@@ -13,6 +13,7 @@ mod nouns;
 mod offers;
 use declaration::declaration_labels;
 pub use declaration::refusal_reason;
+pub(in crate::engine) use menu::option_words;
 pub(super) use offers::{
     activation, anchor_source, anchor_word, arranged_card, cast_route, mode, offered_terms,
     payment_order,

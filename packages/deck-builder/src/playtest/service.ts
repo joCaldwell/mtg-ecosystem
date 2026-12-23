@@ -65,8 +65,8 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
   };
 }
 /** A card, or else a token or emblem from the token catalog (ingest keeps
- * their layouts out of cards), as the table shows it. The catalog keeps one
- * printing's front: a two-sided token shows its front and its joined text. */
+ * their layouts out of cards), as the table shows it. A two-sided token
+ * shows only its front here, with its joined text. */
 export function tokenSource(db: Database, actor: Actor | null, oracleId: string): TableCard {
   const row = db.prepare("SELECT facts_json FROM token_catalog WHERE oracle_id = ?").get(oracleId) as { facts_json: string } | undefined;
   if (!row) return tableCard(db, actor, oracleId);

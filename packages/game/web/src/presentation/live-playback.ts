@@ -31,7 +31,6 @@ export interface Playback {
 export interface Pacing {
   readonly now: number;
   readonly speed: BeatSpeed;
-  readonly reduced?: boolean;
   /** Stack objects the viewer has already had a question on. */
   readonly opened?: ReadonlySet<string>;
 }
@@ -72,8 +71,8 @@ export function advance(state: Playback, trail: readonly LogStep[], pacing: Paci
       add('damage', 210, onViewer(before) > 0);
     } else if (departed.length && (theirs || moments.length)) {
       const spells = departed.reduce((ms, e) => ms + (e.outcome.result === 'countered' || e.outcome.result === 'fizzled' ? 650 : 0)
-        + (pacing.reduced ? 0 : pacing.opened?.has(e.handle) ? 450 : firstSpellMs), 0);
-      add('stack', !pacing.reduced && newRoll(before, view) !== undefined ? Math.max(spells, ROLL_MS) : spells);
+        + (pacing.opened?.has(e.handle) ? 450 : firstSpellMs), 0);
+      add('stack', newRoll(before, view) !== undefined ? Math.max(spells, ROLL_MS) : spells);
     } else if (events.some(e => e.kind === 'blockers_declared')) {
       const last = moments.at(-1);
       if (last?.kind === 'attack' && last.step.observation.view.turn.number === view.turn.number) moments[moments.length - 1] = { ...last, step };

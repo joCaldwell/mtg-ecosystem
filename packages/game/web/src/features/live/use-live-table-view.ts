@@ -34,6 +34,8 @@ export interface LiveTableViewInput {
   /** The open pick is among permanents on the battlefield. */
   readonly boardPick: boolean;
   readonly picks: TableDraft;
+  /** The attackers the viewer last chose to exert. */
+  readonly exerted: readonly string[];
   readonly move: Move | null;
   readonly payment: LivePayment;
   readonly acting: number | null;
@@ -54,7 +56,7 @@ export interface LiveTableViewInput {
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
   visibleSeats, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-  request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, move, payment,
+  request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, exerted, move, payment,
   acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
@@ -87,9 +89,11 @@ export function useLiveTableView({
   if (declaring ? declared?.asked !== asked || declared.picks !== picks || declared.pairing !== pairing : declared && !undeclared(declared, view))
     setDeclared(declaring ? { step: declareStep(view), pairing: declaring, asked: asked!, picks } : null);
   const pairs = current && pairing && asked ? { pairing, asked, picks } : declared;
+  // Declaring again, or while core asks what to exert, no earlier answer shows.
+  const exerting = declaring || current && asked?.reason.reason === 'optional_attack_costs' ? [] : exerted;
 
   const shown = useMemo(() => {
-    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks)
+    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks, exerting)
       : about ? withCurrent(fronted, about)
       : (() => {
         // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
@@ -99,7 +103,7 @@ export function useLiveTableView({
     const marked = withSlotMarks(withReasons(base, choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const paying = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
-  }, [current, fronted, pairing, declared, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
+  }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {

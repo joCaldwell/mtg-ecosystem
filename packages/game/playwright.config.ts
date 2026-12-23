@@ -13,7 +13,7 @@ export default defineConfig({
   workers,
   retries: 0,
   reporter: [['list'], ['json', { outputFile: './generated/browser-report.json' }]],
-  use: { baseURL: `http://127.0.0.1:${port}`, viewport: { width: 1280, height: 720 }, trace: 'retain-on-failure' },
+  use: { baseURL: `http://127.0.0.1:${port}`, viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce', trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }, { name: 'firefox', use: { browserName: 'firefox' } }],
   webServer: { command: `node scripts/build-web.mjs && node node_modules/vite/bin/vite.js preview --port ${port}`, url: `http://127.0.0.1:${port}`, reuseExistingServer: false, timeout: 30_000 },
 });

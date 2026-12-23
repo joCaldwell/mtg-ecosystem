@@ -12,6 +12,8 @@ const ZAFFAI: &str = record!("3f8a8650-0e38-4926-8f48-526351e6a863");
 const BREATH: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
 const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
 const INSIGHT: &str = record!("a2cb30d7-c0a9-4f79-bc19-fc88c4986725");
+const FLING: &str = record!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
+const STATUARY: &str = record!("78b2b68d-6e27-49f3-8373-6e19faf6f679");
 const SALVE: &str = record!("8da8644c-75a1-4fe9-8e94-900d948d631c");
 const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const ASCENDANCY: &str = record!("d1438681-241b-4d53-9470-4d04a7797ea8");
@@ -69,6 +71,13 @@ fn a_spell_is_cast_with_what_a_permanent_gives_it() {
             "any; 0H Flame Jab*2; 0B Anhelo, the Painter; 0B Goblin Piker; 0B Mountain*2",
             "cast 0; add_cost 0; t p1; pay 4; pickc 3; pass 4; req; recover; pick -; settle; cast 1; t p1; pay 5; settle",
             "life 1=37; zone 3=G0",
+        ),
+        (
+            "an artifact taps for mana beside two sacrifices put in order",
+            &[ANHELO, FLING, STATUARY, PIKER],
+            "any; 0H Fling; 0B Anhelo, the Painter; 0B Inspiring Statuary; 0B Goblin Piker; 0B Grizzly Bears; 0B Mountain; 0B Darksteel Relic",
+            "cast 0; add_cost 0; t p1; reserve 6; pay 5; pickc 4; pickc 3; req; recover; chk reason=0:OrderCosts; pick 0; pass 4; pick -; settle",
+            "life 1=36; tap 6=y; zone 3=G0; zone 4=G0",
         ),
         (
             "one spell each turn is free",

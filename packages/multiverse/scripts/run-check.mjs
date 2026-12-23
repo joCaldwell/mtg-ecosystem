@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureSdkBuilt } from "../../game-server/sdk/scripts/build.mjs";
+import { ensureFixturesPrepared } from "../../game/scripts/prepare-fixtures.mjs";
 
 const pkgDir = fileURLToPath(new URL("../", import.meta.url));
 const tsc = join(pkgDir, "node_modules", "typescript", "bin", "tsc");
@@ -19,8 +19,8 @@ function run(label, cmd, args) {
   });
 }
 
-// The game SDK is built from its tracked Rust export (no-op when current by digest).
-ensureSdkBuilt({ force: noCache, quiet: true });
+// Ensure game SDK and pinned presentation types are built (no-op when current by digest).
+await ensureFixturesPrepared({ force: noCache, quiet: true });
 
 const noCacheFlags = noCache ? ["--incremental", "false"] : [];
 const steps = [

@@ -6,7 +6,7 @@ fn depart(g: &mut Game, seat: u8) {
 }
 
 #[test]
-fn departure_revalidates_pending_priority_casts_without_losing_the_journal() {
+fn departure_revalidates_an_announced_cast_without_losing_the_journal() {
     let prep = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
     for dep in [1, 2, 3] {
         let mut g = Game::with_trace(prep.clone(), TraceMode::Detailed);
@@ -16,30 +16,18 @@ fn departure_revalidates_pending_priority_casts_without_losing_the_journal() {
         g.concede(p(dep)).unwrap();
         let mut unint = g.fork();
         let expected = unint.advance(Budget::unlimited());
-        let outcome = g.advance(Budget::new(1));
-        assert!(g.journal() == &journal && g.object_id(c(1)) == Some(orig));
-        assert!(g.zone(orig) == Some(hand(0)) && g.state.rules.stack.is_empty());
+        // The accepted cast is announced first, then the player leaves.
+        let announced = matches!(g.advance(Budget::new(1)), Advance::Suspended { .. });
+        assert!(announced && g.is_live(p(dep)) && g.state.rules.stack.len() == 1);
+        let Advance::AwaitingDecision(d) = g.advance(Budget::unlimited()) else {
+            panic!("expected a decision");
+        };
+        assert!(!g.is_live(p(dep)) && g.journal() == &journal && d.player == p(0));
         if dep == 3 {
-            let susp = Advance::Suspended {
-                required_minimum: 1,
-            };
-            assert!(outcome == susp && g.state.rules.pending.is_some());
-            let adv = g.advance(Budget::unlimited());
-            let ok = matches!(adv, Advance::AwaitingDecision(d) if matches!(d.reason, Reason::Targets { .. }) && d.objects_offered().len() == 1);
-            assert!(ok);
+            assert!(matches!(d.reason, Reason::Targets { .. }) && d.objects_offered().len() == 1);
         } else {
-            let out = if matches!(outcome, Advance::Suspended { .. }) {
-                g.advance(Budget::unlimited())
-            } else {
-                outcome
-            };
-            let ok = matches!(out, Advance::AwaitingDecision(d) if d.player == p(0) && d.reason == Reason::Priority);
-            let od = g.observe_seat(0).decision.unwrap();
-            assert!(
-                ok && g.state.rules.pending.is_none()
-                    && od.player == p(0)
-                    && od.reason == Reason::Priority
-            );
+            assert!(d.reason == Reason::Priority && g.state.rules.stack.is_empty());
+            assert!(g.object_id(c(1)) == Some(orig) && g.zone(orig) == Some(hand(0)));
         }
         assert!(g.advance(Budget::new(0)) == expected && g.state == unint.state);
         assert_eq!(g.trace(), unint.trace());
@@ -103,7 +91,7 @@ fn target_departure_reverses_only_before_proposal_finishes() {
             assert!(matches!(g.state.rules.frame, Frame::SpendMana { .. }));
         }
         depart(&mut g, 1);
-        if boundary < 2 {
+        if boundary == 0 {
             assert!(g.card_zone(1) == Some(hand(0)) && g.obj(1).incarnation == 0);
             assert!(g.mana(p(0), Color::U) == Some(q(1)) && g.state.rules.stack.is_empty());
             assert_eq!(diag_n(&g, |e| matches!(e, Event::SpellCast { .. })), 0);

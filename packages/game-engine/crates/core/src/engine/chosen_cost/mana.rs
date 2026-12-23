@@ -210,6 +210,8 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
 /// What the ceiling reads of the whole board.
 pub(super) struct BoardProduction<'a> {
     pub reads: BoardReads,
+    /// CR 106.7: what a land could produce may follow power or toughness.
+    pub lands_read_pt: bool,
     /// CR 605.1b: each permanent's trigger that adds mana to a tap for mana.
     pub triggers: Vec<(&'a Object, &'a TriggeredAbility)>,
     /// Each permanent whose static may hold its controller's mana back.
@@ -221,9 +223,10 @@ pub(super) struct BoardProduction<'a> {
 /// CR 601.2g-h, 605.3, 611.3a: what the board lets a payment change, or
 /// `None` when an effect can change production mid-payment. `proof` also
 /// refuses what the funding proof reads exactly but the ceiling bounds:
-/// a move replacement, a mana trigger, and battlefield-read productions next
-/// to costs that change the facts they count. `counters_move` says a source
-/// the caller counts has a cost that moves counters (CR 122.1, 602.2b).
+/// a move replacement, a mana trigger, power that mana follows, and
+/// battlefield-read productions next to costs that change the facts they
+/// count. `counters_move` says a source the caller counts has a cost that
+/// moves counters (CR 122.1, 602.2b).
 pub(super) fn board_interference(
     txn: &RulesTxn,
     proof: bool,
@@ -231,7 +234,8 @@ pub(super) fn board_interference(
 ) -> Result<Option<BoardProduction<'_>>, String> {
     use crate::engine::ResolvedChange;
     use crate::query::production::{
-        Holder, damage_moves_counters, holds_mana_back, mana_reads_pt, static_interference,
+        Holder, damage_moves_counters, holds_mana_back, mana_reads_pt, production_reads_pt,
+        static_interference,
     };
     use effects::ResolvedEffectKind;
     use mtg_contracts::{
@@ -297,6 +301,7 @@ pub(super) fn board_interference(
     // Read the rules-visible battlefield once. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
     // One pass collects what the board reads, the next what may change it.
+    let mut lands_read_pt = false;
     let mut battlefield: Vec<(&Object, &Definition, Vec<&ManaAbility>)> = Vec::new();
     for card in txn.state.rules.battlefield_cards() {
         let Some(object) = txn.state.rules.objects.get(card) else {
@@ -309,7 +314,15 @@ pub(super) fn board_interference(
         // CR 607.2a: borrowed abilities are read where they are now, since
         // their static doesn't name them.
         let mut abilities: Vec<&ManaAbility> = definition.mana_abilities.iter().collect();
-        for (grant, ability) in txn.granted_mana_abilities(object.id)? {
+        let granted = txn.granted_mana_abilities(object.id)?;
+        if !proof && !lands_read_pt {
+            lands_read_pt = (abilities
+                .iter()
+                .chain(granted.iter().map(|(_, ability)| ability)))
+            .any(|ability| production_reads_pt(&ability.production))
+                && txn.characteristics(object.id)?.has_type(CardKind::Land);
+        }
+        for (grant, ability) in granted {
             if matches!(grant, ability_layers::GrantKey::Borrowed { .. }) {
                 abilities.push(ability);
             }
@@ -329,6 +342,9 @@ pub(super) fn board_interference(
     for ability in emblems.iter().flat_map(|(_, statics)| *statics) {
         static_reads(&ability.effect, &mut board);
     }
+    // The ceiling counts an ability whatever its condition, and trusts no
+    // amount that reads power, so power may move.
+    board.reads_pt &= proof;
     let places_counters = board.counters_move;
     board.counters_move |= counters_move;
     if may_end
@@ -367,7 +383,7 @@ pub(super) fn board_interference(
             || txn
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
-                    if !proof && holds_mana_back(effect, board.reads_pt) {
+                    if !proof && holds_mana_back(effect) {
                         holding.push(object);
                     }
                     // Every source may be a producer in the unbounded ceiling.
@@ -400,6 +416,7 @@ pub(super) fn board_interference(
     Ok(
         (!(proof && reads_battlefield && changes_counted_facts)).then_some(BoardProduction {
             reads: board,
+            lands_read_pt,
             triggers,
             holding,
             places_counters,
