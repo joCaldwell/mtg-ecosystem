@@ -151,6 +151,138 @@ fn lower_part(
     Ok(cond)
 }
 
+fn lower_history(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+) -> Result<Option<Cond>, Failure> {
+    use ast::Condition as C;
+    let history = match site.at {
+        ReadAt::Source | ReadAt::SpellAnnouncement => turn_facts::lower(clause, site.reject)?,
+        ReadAt::Resolution => turn_facts::resolving(clause, || {
+            site.resolved
+                .map(|resolved| resolved(&format!("{path}/who")))
+                .transpose()?
+                .flatten()
+                .map(|player| player.is_you())
+                .ok_or_else(|| unsupported("compose.control", "unbound_player"))
+        })?,
+        ReadAt::Duration => None,
+    };
+    let Some(turn_facts::Check { query, cmp, value }) = history else {
+        return Ok(None);
+    };
+    if site.at == ReadAt::Source
+        && let Some(resolved) = site.resolved
+    {
+        let reading = match clause {
+            C::Attacked(_) | C::CastCount(_) => Some(("who", true)),
+            C::LifeChange(_) | C::PlayerActionHistory(_) => {
+                Some(("who", query.player == kir::HistoryPlayer::Controller))
+            }
+            C::ZoneChangeHistory(move_) if move_.controller_at_move.is_some() => Some((
+                "controllerAtMove",
+                query.player == kir::HistoryPlayer::Controller,
+            )),
+            _ => None,
+        };
+        if let Some((field, controller)) = reading {
+            // The account binds "you". An existential names a domain
+            // of recorded actors, with no scalar player to bind.
+            let expected = controller.then(|| site.you.clone());
+            require(
+                site,
+                resolved(&format!("{path}/{field}"))? == expected,
+                field,
+            )?;
+        }
+    }
+    Ok(Some(query.compare(cmp, value)))
+}
+
+fn conditions_group(
+    site: &Site<'_>,
+    path: &str,
+    group: &ast::ConditionConditions,
+    audit: Option<(kir::CondSite<'_>, bool)>,
+) -> Result<Cond, Failure> {
+    use ast::Condition as C;
+    let ast::ConditionConditions {
+        condition: kind,
+        conditions: parts,
+    } = group;
+    require(site, !parts.is_empty(), "conditions")?;
+    let any = *kind == ast::ConditionConditionsCondition::AnyOf;
+    // CR 506.4: "if this creature is attacking or blocking" is one
+    // fact of the source.
+    if any
+        && parts.len() >= 2
+        && let Some(statuses) = parts
+            .iter()
+            .map(|part| match part {
+                C::Status(status) => board::source_status(status),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    {
+        return Ok(source(kir::Pred(vec![Atom::AnyOf {
+            alternatives: statuses
+                .into_iter()
+                .map(|atom| kir::Pred(vec![atom]))
+                .collect(),
+        }])));
+    }
+    let conditions = parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            lower_part(
+                site,
+                &format!("{path}/conditions/{i}"),
+                part,
+                audit.map(|(checker, negated)| (checker, negated || any)),
+            )
+            .map(|cond| if any { not(cond) } else { cond })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // "A or B": at least one holds.
+    let all = Cond::All { conditions };
+    Ok(if any { not(all) } else { all })
+}
+
+/// CR 400.7: "if this land entered this turn", the source itself.
+fn source_entered_this_turn(
+    site: &Site<'_>,
+    history: &ast::ConditionZoneChangeHistory,
+) -> Result<Cond, Failure> {
+    let reject = |what: &str| (site.reject)(what);
+    let ast::ConditionZoneChangeHistory {
+        event: ast::PlayerFilterZoneChangeHistoryEvent::Enters,
+        subject,
+        from: None,
+        to: Some(to),
+        controller_at_move: None,
+        during: ast::PlayerFilterZoneChangeHistoryDuring::ThisTurn,
+    } = history
+    else {
+        return Err(reject("zone_change_history"));
+    };
+    let ast::PlayerFilterZoneChangeHistorySubject::Object(subject) = subject.as_ref() else {
+        return Err(reject("zone_change_history"));
+    };
+    let ast::PlayerFilterZoneChangeHistorySubjectObject { what } = subject.as_ref();
+    require(
+        site,
+        crate::references::names_source(what) && is_zone(to, ast::Zone::Battlefield, false),
+        "zone_change_history",
+    )?;
+    Ok(Cond::Measured {
+        measure: kir::Measure::SourceEnteredThisTurn {},
+        cmp: Cmp::AtLeast,
+        value: 1.into(),
+    })
+}
+
 fn lower_clause(
     site: &Site<'_>,
     path: &str,
@@ -164,45 +296,8 @@ fn lower_clause(
     {
         return Ok(cond);
     }
-    let history = match site.at {
-        ReadAt::Source | ReadAt::SpellAnnouncement => turn_facts::lower(clause, site.reject)?,
-        ReadAt::Resolution => turn_facts::resolving(clause, || {
-            site.resolved
-                .map(|resolved| resolved(&format!("{path}/who")))
-                .transpose()?
-                .flatten()
-                .map(|player| player.is_you())
-                .ok_or_else(|| unsupported("compose.control", "unbound_player"))
-        })?,
-        ReadAt::Duration => None,
-    };
-    if let Some(turn_facts::Check { query, cmp, value }) = history {
-        if site.at == ReadAt::Source
-            && let Some(resolved) = site.resolved
-        {
-            let reading = match clause {
-                C::Attacked(_) | C::CastCount(_) => Some(("who", true)),
-                C::LifeChange(_) | C::PlayerActionHistory(_) => {
-                    Some(("who", query.player == kir::HistoryPlayer::Controller))
-                }
-                C::ZoneChangeHistory(move_) if move_.controller_at_move.is_some() => Some((
-                    "controllerAtMove",
-                    query.player == kir::HistoryPlayer::Controller,
-                )),
-                _ => None,
-            };
-            if let Some((field, controller)) = reading {
-                // The account binds "you". An existential names a domain
-                // of recorded actors, with no scalar player to bind.
-                let expected = controller.then(|| site.you.clone());
-                require(
-                    site,
-                    resolved(&format!("{path}/{field}"))? == expected,
-                    field,
-                )?;
-            }
-        }
-        return Ok(query.compare(cmp, value));
+    if let Some(cond) = lower_history(site, path, clause)? {
+        return Ok(cond);
     }
     Ok(match clause {
         // CR 508.5, 603.4: compare the individual attack's defender at
@@ -242,49 +337,7 @@ fn lower_clause(
             &negated.of,
             audit.map(|(checker, _)| (checker, true)),
         )?),
-        C::Conditions(group) => {
-            let ast::ConditionConditions {
-                condition: kind,
-                conditions: parts,
-            } = group.as_ref();
-            require(site, !parts.is_empty(), "conditions")?;
-            let any = *kind == ast::ConditionConditionsCondition::AnyOf;
-            // CR 506.4: "if this creature is attacking or blocking" is one
-            // fact of the source.
-            if any
-                && parts.len() >= 2
-                && let Some(statuses) = parts
-                    .iter()
-                    .map(|part| match part {
-                        C::Status(status) => board::source_status(status),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()
-            {
-                return Ok(source(kir::Pred(vec![Atom::AnyOf {
-                    alternatives: statuses
-                        .into_iter()
-                        .map(|atom| kir::Pred(vec![atom]))
-                        .collect(),
-                }])));
-            }
-            let conditions = parts
-                .iter()
-                .enumerate()
-                .map(|(i, part)| {
-                    lower_part(
-                        site,
-                        &format!("{path}/conditions/{i}"),
-                        part,
-                        audit.map(|(checker, negated)| (checker, negated || any)),
-                    )
-                    .map(|cond| if any { not(cond) } else { cond })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            // "A or B": at least one holds.
-            let all = Cond::All { conditions };
-            if any { not(all) } else { all }
-        }
+        C::Conditions(group) => conditions_group(site, path, group, audit)?,
         // CR 601.2: "if you cast it", this permanent's own committed cast.
         C::WasCast(cast) => match cast.as_ref() {
             ast::ConditionWasCast {
@@ -367,35 +420,7 @@ fn lower_clause(
         }
         C::LifeTotal(life) => players::life_total(site, path, life)?,
         C::PlayerCounters(counters) => players::player_counters(site, path, counters)?,
-        // CR 400.7: "if this land entered this turn", the source itself.
-        C::ZoneChangeHistory(history) => {
-            let ast::ConditionZoneChangeHistory {
-                event: ast::PlayerFilterZoneChangeHistoryEvent::Enters,
-                subject,
-                from: None,
-                to: Some(to),
-                controller_at_move: None,
-                during: ast::PlayerFilterZoneChangeHistoryDuring::ThisTurn,
-            } = history.as_ref()
-            else {
-                return Err(reject("zone_change_history"));
-            };
-            let ast::PlayerFilterZoneChangeHistorySubject::Object(subject) = subject.as_ref()
-            else {
-                return Err(reject("zone_change_history"));
-            };
-            let ast::PlayerFilterZoneChangeHistorySubjectObject { what } = subject.as_ref();
-            require(
-                site,
-                crate::references::names_source(what) && is_zone(to, ast::Zone::Battlefield, false),
-                "zone_change_history",
-            )?;
-            Cond::Measured {
-                measure: kir::Measure::SourceEnteredThisTurn {},
-                cmp: Cmp::AtLeast,
-                value: 1.into(),
-            }
-        }
+        C::ZoneChangeHistory(history) => source_entered_this_turn(site, history)?,
         C::ControlsSubset(subset) => board::controls_subset(site, path, subset)?,
         C::RingTempted(t) if matches!(t.who.as_ref(), ast::PlayerRef::You(_)) => {
             let (cmp, value) = compared(site, &t.comparison)?;
