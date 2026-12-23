@@ -875,7 +875,7 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   const proof = await host(page, 'trigger');
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
-  await expect(page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAccessibleDescription('Unidentified card trigger');
   await page.getByRole('button', { name: /^Stack, 1 object/ }).click();
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();

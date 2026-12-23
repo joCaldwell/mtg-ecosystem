@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
@@ -443,7 +443,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     move, browse, setBrowse, autopilot, payment, stage, form, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
-  const band = useLiveDecisionBand({
+  const { band, deciding } = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
     current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
@@ -483,7 +483,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       owner={bar.ownerLabel} next={bar.next}
       firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
-      passed={bar.passed} notice={bar.notice} full={autopilot.full || autopilot.fullTurn === view.turn.number}
+      passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
@@ -501,6 +501,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
+      <PassFeedback key={barView.turn.number} total={bar.passed?.total ?? 0}
+        text={deciding || autopilot.warn || over !== null || barView.setup ? null : bar.feedback} />
     </div>
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>
@@ -514,5 +516,25 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     {drawers.keysOpen && <HotkeySheet groups={LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}
     <TableMenu label="Stack object" open={bar.stackMenuOpen} anchor={bar.stackMenuAnchor} enter={bar.stackEnter} align="start" manual
       onClose={bar.closeStackMenu} items={bar.stackItems()} />
+  </div>;
+}
+
+/** Only fresh passes count. A run updates one line and extends its time on screen. */
+function PassFeedback({ total, text }: { total: number; text: string | null }) {
+  const seen = useRef(0);
+  const [run, setRun] = useState(0);
+  useLayoutEffect(() => {
+    const added = total - seen.current;
+    seen.current = total;
+    if (!text || added < 0) setRun(0);
+    else if (added) setRun((count) => count + added);
+  }, [total, text]);
+  useEffect(() => {
+    if (!run) return;
+    const timer = setTimeout(() => setRun(0), 2800);
+    return () => clearTimeout(timer);
+  }, [run]);
+  return <div className={styles.feedback} role="status">
+    {text && run > 0 && <span key={run}><span aria-hidden="true">↷ </span>{text}{run > 1 && ` (+${run - 1} more)`}</span>}
   </div>;
 }
