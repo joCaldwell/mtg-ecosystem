@@ -448,16 +448,10 @@ export function useDecisionRow({
     const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
     const named = (option: TableOption): TableOption => {
       const said = explanation.candidates?.[option.index]?.text, held = option.handle ? cardAt(option.handle) : undefined, card = held && (seenFaceDown(held) ?? held.face).name;
-      const says = (name?: string) => !!name && said!.includes(name), c = asked.candidates[option.index];
-      // Core sends no price with an X in it: a cast from the graveyard shows the printed one, as the card does.
-      const front = c?.candidate === 'action' && (c.action.action === 'cast' || (c.action.action === 'cast_granted' && c.action.face === 'front'));
-      const { mana, terms } = explanation.candidates?.[option.index] ?? {};
-      const price = front && said?.startsWith('Cast ') && !mana && !terms?.length && held?.face.manaCost?.includes('{X}')
-        && view.objects.find((o) => o.handle === option.handle)?.zone.zone === 'graveyard' ? ` ${held.face.manaCost}` : '';
-      const priced = price ? { ...option, label: option.label + price } : option;
-      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return priced;
+      const says = (name?: string) => !!name && said!.includes(name);
+      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
       const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
-      return { ...option, label: label + priced.label.slice(said.length) };
+      return { ...option, label: label + option.label.slice(said.length) };
     };
     // Core numbers a choice's twins, but not two permanents' alike actions at priority.
     const apart = (list: readonly TableOption[]) => {

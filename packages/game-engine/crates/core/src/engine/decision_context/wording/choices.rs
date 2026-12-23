@@ -84,23 +84,25 @@ pub(super) fn destination(to: &Destination) -> &'static str {
 }
 
 /// The move of `object` in full ("Put it into hand", "Exile Hill Giant face
-/// down"), or to the library alone when its place in it does not fit `limit`.
+/// down"), without "of the library" when that does not fit `limit`: the card
+/// may be in it already.
 pub(super) fn moved(to: &Destination, object: &str, limit: usize) -> Option<String> {
     let place = destination(to);
-    let library = place.contains("library") && !matches!(to, Destination::OwnerLibraryShuffled);
-    let short = library.then_some("Put into the library");
-    [Some(place), short]
-        .into_iter()
-        .flatten()
-        .find_map(|place| {
-            let words = match place.split_once(' ') {
-                // One of several goes elsewhere, so no object fits between.
-                Some(("Put", rest)) if rest.starts_with("one ") => place.into(),
-                Some((verb, rest)) => format!("{verb} {object} {rest}"),
-                None => format!("{place} {object}"),
-            };
-            Some(words).filter(|words| words.chars().count() <= limit)
-        })
+    [place, short_place(to)].into_iter().find_map(|place| {
+        let words = match place.split_once(' ') {
+            // One of several goes elsewhere, so no object fits between.
+            Some(("Put", rest)) if rest.starts_with("one ") => place.into(),
+            Some((verb, rest)) => format!("{verb} {object} {rest}"),
+            None => format!("{place} {object}"),
+        };
+        Some(words).filter(|words| words.chars().count() <= limit)
+    })
+}
+
+/// [`destination`], with a place in the library said alone ("Put on top").
+pub(super) fn short_place(to: &Destination) -> &'static str {
+    let place = destination(to);
+    place.strip_suffix(" of the library").unwrap_or(place)
 }
 
 /// Refusing a move.
@@ -108,10 +110,9 @@ pub(super) fn unmoved(to: &Destination) -> &'static str {
     use Destination::*;
     match to {
         OwnerHand => "Don't put into hand",
-        OwnerLibraryTop
-        | OwnerLibraryBottom
-        | OwnerLibraryBottomRandom
-        | OwnerLibraryNth { .. } => "Don't put into the library",
+        OwnerLibraryTop => "Don't put on top",
+        OwnerLibraryBottom | OwnerLibraryBottomRandom => "Don't put on the bottom",
+        OwnerLibraryNth { .. } => "Don't put into the library",
         OwnerLibraryShuffled => "Don't shuffle in",
         OwnerGraveyard => "Don't put into the graveyard",
         OneTappedRestOwnerHand | Battlefield { .. } | BattlefieldWithEffects { .. } => {

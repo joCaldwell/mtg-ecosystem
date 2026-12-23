@@ -171,7 +171,7 @@ pub(in crate::engine) fn declared_options(
 }
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
-/// A target-dependent reduction makes the pre-target quote a ceiling. A cast
+/// None is known while a change waits on its targets. A cast
 /// from hand or the command zone has only a cost that is not the printed one.
 pub(in crate::engine::decision_context) struct ZoneCastOffer {
     pub(in crate::engine::decision_context) keyword: Option<String>,
@@ -215,7 +215,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
                 || price.mana != zero_mana_cost()
                 || payment::term_words(&offer.terms).is_some()
         };
-        shown && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
+        shown && txn.open_target_cut(cast.source(), viewer, cast.cast_from) == Ok(OpenCut::None)
     });
     if printed_route {
         return Some(ZoneCastOffer {

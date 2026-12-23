@@ -363,7 +363,11 @@ fn plain_words(step: &Node) -> Option<Selection> {
             | Destination::Battlefield { .. }
             | Destination::BattlefieldWithEffects { .. } => "Put into play?",
             Destination::OwnerLibraryShuffled => "Shuffle into the library?",
-            _ => "Put into the library?",
+            Destination::OwnerLibraryTop => "Put on top?",
+            Destination::OwnerLibraryBottom | Destination::OwnerLibraryBottomRandom => {
+                "Put on the bottom?"
+            }
+            Destination::OwnerLibraryNth { .. } => "Put into the library?",
         };
         (prompt, choices::destination(to), choices::unmoved(to))
     };

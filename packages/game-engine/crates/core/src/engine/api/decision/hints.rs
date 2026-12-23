@@ -147,7 +147,7 @@ pub(in crate::engine) fn most_payments(
         let (total, open) = txn
             .quote_declared(entry, |declared| declared.options = Some(vec![row]))
             .ok()?;
-        (open == costs::OpenCut::None).then(|| purse.short(&total))?
+        (open <= costs::OpenCut::Rise).then(|| purse.short(&total))?
     };
     if short(1)? {
         Some(1)
@@ -197,7 +197,10 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
         let ability = txn.entry_activated(entry).ok()?;
         let source = entry.source_id().ok()?;
         let change = txn.activation_cost_lock(source, entry.controller, Some(ability), &[]);
-        if !matches!(change, Ok((None, costs::OpenCut::None))) {
+        if !matches!(
+            change,
+            Ok((None, costs::OpenCut::None | costs::OpenCut::Rise))
+        ) {
             return None;
         }
     }
