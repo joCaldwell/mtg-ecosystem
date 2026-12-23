@@ -299,17 +299,12 @@ fn a_trigger_names_the_creature_that_left() {
         "cast_down 4; pay 8,9,10; settle; play 5 pay=11,12,13,14 prio; to_choice; pickc 1; settle; \
          play 3 t=2 pay=7 check; play 6 pay=15..=20 prio; choice; chk reason=0:OrderTriggers",
     );
-    let asked = serde_json::json!(g.observe_seat(0).decision_context);
-    assert_eq!(
-        asked["candidates"][1]["event_reads"][0]["was"]["power"],
-        "5"
-    );
+    let asked = &serde_json::json!(g.observe_seat(0).decision_context)["candidates"][1];
+    assert_eq!(asked["event_reads"][0]["was"]["power"], "5");
     exec(&mut g, "order 0,1,2,3; t p1; t p1; t p1; t p1");
     for was in "Grizzly Bears 2/2,Willbender 2/2,Grizzly Bears 5/5,Grizzly Bears 2/2".split(',') {
-        exec(
-            &mut g,
-            &format!("req; chk reads 0=died:{was}; chk reads 1=died:{was}; pass 4"),
-        );
+        let reads = format!("chk reads 0=died:{was}; chk reads 1=died:{was}");
+        exec(&mut g, &format!("req; {reads}; pass 4"));
     }
     exec(
         &mut g,
