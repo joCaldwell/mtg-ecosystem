@@ -19,14 +19,19 @@ function choices(saved: ReturnType<typeof usePreferences>["tableLook"]): Partial
   return look;
 }
 
-export function useDeckLook(deckId?: number): Partial<TableLook> {
+export function useTableOverrides(deckId?: number): Partial<TableLook> {
   const { deckLooks } = usePreferences();
   return choices(deckId === undefined ? undefined : deckLooks[deckId]);
 }
 
+export function resolveTableLook(defaults?: Partial<TableLook>, overrides?: Partial<TableLook>): TableLook {
+  return { ...defaultLook, ...defaults, ...overrides };
+}
+
 export function useTableLook(deckId?: number): TableLook {
   const { tableLook } = usePreferences();
-  return { ...defaultLook, ...choices(tableLook), ...useDeckLook(deckId) };
+  const overrides = useTableOverrides(deckId);
+  return resolveTableLook(choices(tableLook), overrides);
 }
 
 export function TableAppearance({ children, deckId, own = true }: { children: ReactNode; deckId?: number; own?: boolean }) {

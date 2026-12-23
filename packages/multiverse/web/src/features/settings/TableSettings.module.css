@@ -189,3 +189,22 @@
 @container (max-width: 345px) {
   .board > div:last-child .card:first-child, .board > div:first-child .card:last-child { display: none; }
 }
+
+.scope {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  max-width: min(100%, 30rem);
+  margin-inline-start: auto;
+}
+.scope > button:first-child { flex: none; }
+.cover { width: 1.9em; height: 1.5em; }
+.dot {
+  display: inline-block;
+  width: .36em;
+  aspect-ratio: 1;
+  margin-inline-start: var(--s-2);
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--brand);
+}
