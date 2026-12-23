@@ -305,6 +305,9 @@ export function playOffers(request: Decision, options: readonly TableOption[], o
   })).values()];
 }
 
+/** Whether every target asked for anew may stay what it was (CR 115.7d, 707.10c). */
+export const keepsTargets = (context: Pick<DecisionContext, 'slots'> | null | undefined): boolean => !!context?.slots?.length && context.slots.every((slot) => slot.original && slot.empty);
+
 /** The button that picks nothing: core's words, or for a lone pick that may stay
  * empty its question's verb ("Tap none"), as such a pick has no confirm. */
 export function noneLabel(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'empty'>, pick: Pick<TablePick, 'single' | 'pass'>): string | null {

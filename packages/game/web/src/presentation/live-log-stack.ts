@@ -64,7 +64,7 @@ function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPa
   const emblem = trigger?.origin === 'emblem' ? emblemOf(trigger.label, view) : null, called = emblem?.[0] ?? name;
   if (entry.handle && called) lines.called.set(entry.handle, called);
   if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', called ?? 'an ability', ...(emblem?.[1] ? [emblem[1]] : []), ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
-  else if (trigger && emblem) lines.add(entry.controller, [emblem[0], `${emblem[1]} triggered — ${trigger.label}`, ...about], {}, turn);
+  else if (trigger?.origin === 'emblem' && emblem) lines.add(entry.controller, [emblem[0], `${emblem[1]} triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered', ...about], {}, turn);
 }
@@ -133,7 +133,7 @@ const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != n
 function chosenCosts(lines: Lines, entry: StackIdentity): LogPart[] {
   return ('declared' in entry ? entry.declared ?? [] : []).flatMap(({ label, times, mana, player }): LogPart[] => {
     if (player != null) return ['\u00a0· promised ', lines.seat(player), ` ${label.replace(/^Gift /, '')}`];
-    const [name, took] = mana || label.includes('{') ? [label, ''] : label.split(' — ');
+    const [name, took] = label.includes('{') ? [label, ''] : label.split(' — ');
     return mana || label.includes('{') || took ? [`\u00a0· ${name}${times > 1 ? ` ×${times}` : ''}`] : [];
   });
 }
