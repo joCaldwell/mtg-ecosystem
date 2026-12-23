@@ -12,8 +12,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement, Scope,
-    StaticEffect, StaticRule, Verb, ZoneExpr,
+    Atom, EventChange, EventPattern, PlayerCounterKind, Pred, ProducedType, Ref, ReplacedEvent,
+    Replacement, Scope, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
@@ -178,7 +178,9 @@ fn advice(
 
     let mut taps = vec![];
     let first = limit(false, &mut taps, &mut work)?;
-    let spent = picked.is_some_and(|picked| picked.staging.others() > 0);
+    // CR 118.3, 107.14: a cost still due may need the energy that a step spends.
+    let spent = picked
+        .is_some_and(|picked| picked.staging.others() > 0 || picked.staging.energy().is_positive());
     if first == Limit::Refuse || first != Limit::Free && spent {
         return None;
     }
@@ -649,6 +651,10 @@ fn plan(
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
+    // CR 118.3, 107.14: another cost still due may need the same energy.
+    if limit != Limit::Free {
+        proved.retain(|source| source.energy.is_zero());
+    }
     // CR 118.3: a source that a cost still due may tap is the seat's to use.
     work.charge(proved.len() * taps.len())?;
     let kept = |source: &Source<'_>, cost| payment.fits(cost, &view.objects[source.object_index]);
@@ -672,8 +678,20 @@ fn plan(
             .or_default()
             .add(&bucket.amount);
     }
+    // CR 118.3, 107.14: the seat has the energy that its staged steps don't spend.
+    let mut energy = (view.players.iter())
+        .find(|player| player.player == view.viewer)
+        .and_then(|player| player.counters.get(&PlayerCounterKind::Energy).cloned())
+        .unwrap_or_default();
+    if let Some(picked) = picked {
+        let staged = picked.staging.energy();
+        if energy < staged {
+            return None;
+        }
+        energy.subtract(&staged);
+    }
     let mut planner = Planner {
-        energy: Quantity::zero(),
+        energy,
         catalog,
         view,
         reserved: &[],
@@ -1438,9 +1456,14 @@ fn source<'a>(
         let mut sacrifices = false;
         let mut removes_counters = false;
         let mut harm = !offered.reversible;
+        let mut energy = Quantity::zero();
         for effect in &offered.effects {
             match effect {
                 ManaEffect::Damage { .. } | ManaEffect::Life { .. } => harm = true,
+                ManaEffect::Energy { amount } => {
+                    harm = true;
+                    energy.add(amount);
+                }
                 ManaEffect::Sacrifice { source: true } => sacrifices = true,
                 ManaEffect::RemoveCounters if counters => removes_counters = true,
                 ManaEffect::Sacrifice { source: false }
@@ -1470,7 +1493,7 @@ fn source<'a>(
                 .collect();
             rows.extend(announcements.iter().map(|(cost, hybrid)| {
                 Source {
-                    energy: Quantity::zero(),
+                    energy: energy.clone(),
                     object_index,
                     ability: None,
                     offer: Some((option, output)),
@@ -1498,7 +1521,7 @@ fn source<'a>(
                     }),
                     hybrid: hybrid.clone(),
                     harm: harm || waits,
-                    last: asks,
+                    last: asks || energy.is_positive(),
                 }
             }));
         }
