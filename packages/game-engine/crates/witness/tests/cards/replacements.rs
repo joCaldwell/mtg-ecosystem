@@ -78,6 +78,7 @@ fn printed_life_and_draw_replacements() {
 #[test]
 fn replacements_that_do_something_else_instead() {
     const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+    const STUDY: &str = record!("53236dd7-845a-444c-96d5-f41ed7325d8f");
     const SPITE: &str = record!("7d69be1e-701a-4bcb-a83e-38b4174f7828");
     const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
     const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
@@ -177,6 +178,13 @@ fn replacements_that_do_something_else_instead() {
             "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears; 2>0B Grizzly Bears; 0H Forest; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
             "cast 0; t p1; pay 1..=3; pick 0; req; chk reason=0:Replacement; leaves; concede 2; recover; pick 0; settle",
             "zone 4=E; zone 6=E; life 1=35",
+        ),
+        (
+            "a payment an effect asks for ends unpaid when the payer leaves while its mana source asks",
+            &[STUDY, CANTOR, KALITAS, REST],
+            "any; 1B Rhystic Study; 0B Wild Cantor; 0B Forest*2; 0H Grizzly Bears; 1B Kalitas, Traitor of Ghet; 3B Rest in Peace; libs Swamp*8",
+            "cast 4; pay 2,3; choice; opt y; mana 1; req; chk reason=0:Replacement; leaves; concede 0; req; recover; opt y; settle",
+            "live 0=n; stack=0; hand 1=1",
         ),
         (
             "an order that no answer lets the player finish isn't offered",

@@ -743,6 +743,7 @@ fn part_payment_question(txn: &mut RulesTxn) -> Result<Option<replacement::Pendi
             | Frame::ManaSourceChoice { .. }
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. }
+            | Frame::ResolutionPayment { .. }
     ) || below.announcement().is_some();
     if !pays {
         return Ok(None);
