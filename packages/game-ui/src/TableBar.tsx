@@ -136,11 +136,8 @@ export interface TableStep {
   readonly skipped?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly title?: string | undefined;
-  /** Drawn under the label, such as a stop's dot. */
+  /** Drawn under the label, such as a stop's dots; `name` says it too. */
   readonly marker?: ReactNode;
-  /** A step that toggles, such as a stop: its state for assistive tech;
-   * `mixed` when only some of its parts are on. */
-  readonly pressed?: boolean | 'mixed' | undefined;
   /** Its widest label, such as "Combat 2": the step keeps that room. */
   readonly room?: ReactNode;
   /** Its full name where the label is short, such as "End of combat". */
@@ -189,7 +186,7 @@ export function TableSteps({ label, steps, onStep, chip }: {
     const { label: menuLabel, ...menu } = x.menu ?? { label: undefined };
     return (
       <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title ?? menuLabel} aria-label={menuLabel ?? x.name}
-        aria-current={x.current ? 'step' : undefined} aria-pressed={x.menu ? undefined : x.pressed} data-passed={x.passed || undefined}
+        aria-current={x.current ? 'step' : undefined} data-passed={x.passed || undefined}
         data-skipped={x.skipped || undefined} onClick={() => onStep(x.id)} {...menu}>
         {text(x)}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
         {x.marker != null && <span className={styles.marker} aria-hidden="true">{x.marker}</span>}

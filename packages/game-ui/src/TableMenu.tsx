@@ -15,7 +15,10 @@ export type TableMenuItem =
     /** A small image before the label. */
     media?: ReactNode;
     /** A quiet second line under the label. */
-    sub?: ReactNode; onSelect: () => void }
+    sub?: ReactNode;
+    /** Pressing it again does the next thing, such as a stop's next state:
+     * the menu stays open and the row keeps one height. */
+    stays?: boolean | undefined; onSelect: () => void }
   | { kind: 'check'; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
   /** An on/off setting drawn as a switch at the row's end. */
   | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; onToggle: () => void }
@@ -227,7 +230,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
             : item.kind === 'heading' ? null
             : item.kind === 'action' ? (
               <button {...itemProps(item.disabled)} role="menuitem" className={styles.menuItem}
-                data-tall={item.sub != null || undefined} onClick={() => { finish('command'); item.onSelect(); }}>
+                data-tall={item.sub != null || undefined} data-stays={item.stays || undefined} onClick={() => { if (!item.stays) finish('command'); item.onSelect(); }}>
                 {item.media != null && <span className={styles.media}>{item.media}</span>}
                 {lines(item.label, item.sub)}
                 {item.detail != null && <span className={styles.detail} data-tone={item.detailTone}>{item.detail}</span>}

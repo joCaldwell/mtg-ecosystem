@@ -1,5 +1,5 @@
 //! The newest board a one-person board match could be taken back to, for when
-//! a rule fault stops it at a state that is no board. Only a fork is held, so
+//! a rule fault or a limit stops it at a state that is no board. Only a fork is held, so
 //! a commit exports nothing; `FILE` is written at a fault, and with each
 //! state snapshot, since recovery replays only the records after one.
 use super::{Worker, private_file};

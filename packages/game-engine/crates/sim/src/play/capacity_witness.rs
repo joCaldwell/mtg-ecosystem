@@ -3,7 +3,7 @@
 //! (`archive-manifest-r7-candidate-e68e2fbd…`), play Develop decisions except
 //! that every attack declaration is empty. Krenko's "{T}: Create X 1/1 red
 //! Goblin creature tokens, where X is the number of Goblins you control." then
-//! doubles each board until the engine's 256 live-token capacity truncates the
+//! doubles each board until the engine's 512 live-token room truncates the
 //! game. That capacity is a finite engine resource, not a rules outcome. These
 //! full games run in the slow tier (`npm run check:engine:slow`); the per-PR
 //! typed-fault witness is mtg-witness `token_creation`'s small Krenko board.

@@ -21,7 +21,7 @@ const ENTRY_BYTES: usize = 64;
 pub(crate) const PAGE_ENTRIES: u32 = 64;
 /// Serialized entry bytes per page, so a page of full views stays inside one
 /// IPC frame (`ipc::MAX_FRAME_BYTES`). A page always carries one entry.
-const PAGE_BYTES: usize = 2 * 1024 * 1024;
+const PAGE_BYTES: usize = 7 * 1024 * 1024;
 const _: () =
     assert!(crate::store::MAX_VIEW_BYTES < PAGE_BYTES && PAGE_BYTES < crate::ipc::MAX_FRAME_BYTES);
 
