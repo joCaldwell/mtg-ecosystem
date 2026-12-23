@@ -422,7 +422,8 @@ export async function measuredCommand(label: string, command: string, args: stri
   try {
     const selection = ["workspace-tests", "doc-tests"].includes(label) ? new CargoTestSelection() : undefined;
     const wrapperArgs = selection ? [wrapper, output, "--cargo-test-output"] : [wrapper, output];
-    const childEnv = quiet ? { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" } : options.env;
+    // The harness parser below needs Cargo's raw lines, quiet or not.
+    const childEnv = { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" };
     result = await child(python.path, [...wrapperArgs, identity.path, ...args], { ...options, env: childEnv, selection, capture: quiet, label });
     const missing = selection?.missing(label) ?? [];
     if (result.code === 0 && missing.length) {

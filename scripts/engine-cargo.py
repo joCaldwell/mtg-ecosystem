@@ -277,7 +277,7 @@ def main():
         code = (128 - rc) if rc < 0 else rc
         if capture is not None:
             capture.seek(0)
-            print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started), end='', file=sys.stdout if code == 0 else sys.stderr, flush=True)
+            print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
         return code
     finally:
         if capture is not None: capture.close()

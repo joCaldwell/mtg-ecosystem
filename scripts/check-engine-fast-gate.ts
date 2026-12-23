@@ -553,7 +553,7 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
   const heartbeat = hbMs > 0 ? setInterval(() => { process.stderr.write(`check:engine: workspace-tests-build running (${Math.round((performance.now() - started) / 1000)}s)...\n`); }, hbMs) : undefined;
   const result = await spawnManaged("cargo", args, {
     cwd: options.cwd,
-    env: quiet ? { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" } : options.env,
+    env: { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" },
     stdio: ["inherit", "pipe", quiet ? "pipe" : "inherit"],
     onStderr: quiet ? chunk => { stderrOutput += chunk; } : undefined,
     onStdoutLine: line => {
