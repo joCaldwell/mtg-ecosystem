@@ -227,11 +227,11 @@ function effectNames(view: View): EffectNames {
 }
 /** One thing effects gave: as its own line, and as the digest's phrase, `brief` when that names no card. */
 interface Given { readonly parts: LogPart[]; readonly phrase: LogPart[]; readonly cards?: readonly VisibleObject[]; readonly brief?: boolean }
-/** Core's words for a change, as what happened ("Gains haste" → "gained haste"); null for words that say what is so. */
+/** Core's words for a change after the card's name, a gain as what happened ("Gains haste" → "gained haste"); null for words with no verb. */
 function happened(text: string): string | null {
   const PAST: Record<string, string> = { gain: 'gained', lose: 'lost', become: 'became' };
   const said = lower(text).replace(/^([+\u2212-]\d)/, 'got $1').replace(/(^|, )(gain|lose|become)s? (?![^\u201c]*\u201d)/g, (_, at: string, verb: string) => `${at}${PAST[verb]} `);
-  return said === lower(text) ? null : said;
+  return said !== lower(text) || /^(is|are|has|have|isn’t|aren’t|can’t) /.test(said) ? said : null;
 }
 /** What these effects did to permanents, for how long: one phrase for all that the same cards got
  * ("creatures you control got +3/+3 and gained trample this turn"). A new controller is core's own event. */
