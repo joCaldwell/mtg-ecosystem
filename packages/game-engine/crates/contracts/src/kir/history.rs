@@ -327,6 +327,9 @@ impl HistoryQuery {
             EventPattern::GainsLife { .. } if player == HistoryPlayer::EventPlayer => {
                 HistoryEvent::Life { gain: true }
             }
+            EventPattern::LosesLife { .. } if player == HistoryPlayer::EventPlayer => {
+                HistoryEvent::Life { gain: false }
+            }
             EventPattern::Discards {
                 cycled: true, card, ..
             } if player == HistoryPlayer::EventPlayer

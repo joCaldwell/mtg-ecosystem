@@ -381,6 +381,7 @@ fn check_event_branches(
         | EventPattern::Activates { .. }
         | EventPattern::Draws { .. }
         | EventPattern::GainsLife { .. }
+        | EventPattern::LosesLife { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }

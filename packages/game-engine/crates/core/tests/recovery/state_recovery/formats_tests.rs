@@ -1228,7 +1228,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
     out.push(g);
 
-    let ev_t = r#"{"condition":{"event":{"pattern":{"combat":true,"event":"deals_damage","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"event","role":"damaged"}}]}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let ev_t = r#"{"condition":{"event":{"pattern":{"event":"deals_damage","kind":"combat","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"event","role":"damaged"}}]}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let cat = edit_def(W, "Grizzly Bears", |s| s.triggered.push(j(ev_t)));
     let bf = "0:Grizzly Bears;1:Colossal Dreadmaw";
     let p = step_p(cat, TurnStep::BeginningCombat, bf, Some(("Island", 4)));
@@ -1344,7 +1344,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
     out.push(g);
 
-    let sg_t = r#"{"condition":{"event":{"pattern":{"by":"source","event":"grouped","pattern":{"combat":false,"event":"deals_damage","source":[{"atom":"is","object":{"ref":"source"}}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"var","of":{"ref":"event_amount"}},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"gain_life"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let sg_t = r#"{"condition":{"event":{"pattern":{"by":"source","event":"grouped","pattern":{"event":"deals_damage","source":[{"atom":"is","object":{"ref":"source"}}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"var","of":{"ref":"event_amount"}},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"gain_life"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let cat = edit_def(W, "Grizzly Bears", |s| s.triggered.push(j(sg_t)));
     let mut g = mk_new(cat, "0:Grizzly Bears;1:Grizzly Bears");
     let (source, object) = (g.obj(0), g.obj(1));

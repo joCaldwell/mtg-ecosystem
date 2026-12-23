@@ -190,6 +190,7 @@ pub(super) fn trigger(
         EventPattern::Cast { caster, .. } => caster,
         EventPattern::Draws { player }
         | EventPattern::GainsLife { player }
+        | EventPattern::LosesLife { player }
         | EventPattern::Discards { player, .. }
         | EventPattern::KeywordAction {
             subject: mtg_contracts::kir::ActionSubject::Player(player),

@@ -60,7 +60,7 @@ impl TriggerEventWitness {
                 }
             }
             Self::CardDrawn { member, .. }
-            | Self::LifeGained { member, .. }
+            | Self::LifeChanged { member, .. }
             | Self::Discarded { member, .. }
             | Self::Milled { member, .. }
             | Self::StaticApplied { member, .. }
@@ -550,7 +550,7 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
-                    | TriggerEventWitness::LifeGained {
+                    | TriggerEventWitness::LifeChanged {
                         controller_at_match,
                         ..
                     }

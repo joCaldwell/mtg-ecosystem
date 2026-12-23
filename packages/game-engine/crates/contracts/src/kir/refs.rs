@@ -111,8 +111,6 @@ pub enum EventPlayerRole {
     DamagedPlayer,
     /// CR 121.1: the player who drew one card.
     DrawingPlayer,
-    /// CR 119.9: the player who gained life.
-    GainingPlayer,
     /// CR 509.3g: the player the unblocked creature is attacking.
     DefendingPlayer,
     /// CR 508.1: the player who declared the triggering attack.
@@ -125,18 +123,17 @@ pub enum EventPlayerRole {
     /// CR 115.1, 603.2: the controller of the spell or ability that made the
     /// triggering object its target.
     TargetingPlayer,
-    /// CR 603.2: the player who discarded, milled, sacrificed, flipped the
-    /// coin or performed the keyword action.
+    /// CR 603.2: the player who discarded, milled, sacrificed, gained or
+    /// lost life, flipped the coin or performed the keyword action.
     ActingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 11] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
         Self::DrawingPlayer,
-        Self::GainingPlayer,
         Self::DefendingPlayer,
         Self::AttackingPlayer,
         Self::AttackingOpponent,

@@ -91,8 +91,9 @@ pub(super) fn check_trigger_occurrence(
         }
         (
             TriggerOccurrenceId::Batch(id),
-            TriggerEventWitness::LifeGained {
+            TriggerEventWitness::LifeChanged {
                 player,
+                gain,
                 member,
                 amount,
                 ..
@@ -103,7 +104,7 @@ pub(super) fn check_trigger_occurrence(
                 id,
                 member,
                 *player,
-                |fact| matches!(fact, HistoryFact::Life { gain: true, amount: recorded } if recorded == amount),
+                |fact| matches!(fact, HistoryFact::Life { gain: recorded, amount: total } if (recorded, total) == (gain, amount)),
             );
         }
         (

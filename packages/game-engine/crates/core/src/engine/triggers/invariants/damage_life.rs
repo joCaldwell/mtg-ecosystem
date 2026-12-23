@@ -99,7 +99,7 @@ pub(super) fn validate_damage_dealt(
             kind,
             damage,
             (
-                match_source.map(|f| branch_frozen(txn, f)),
+                branch_frozen(txn, match_source.unwrap_or(fact)),
                 match_recipient.map(|f| branch_frozen(txn, f)),
             ),
             players,
@@ -113,13 +113,13 @@ pub(super) fn validate_damage_dealt(
     // rehashed lies that satisfy these guards.
 }
 
-// CR 119.9: replay proves the actual gain and its turn count.
-pub(super) fn validate_life_gained(
+// CR 119.2-3, 119.9: replay proves the actual change and its turn count.
+pub(super) fn validate_life_changed(
     txn: &RulesTxn,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
-    player: PlayerId,
+    (player, gain): (PlayerId, bool),
     amount: &Quantity,
     controller_at_match: PlayerId,
 ) -> bool {
@@ -127,8 +127,7 @@ pub(super) fn validate_life_gained(
     controller_at_match == controller
         && *amount > Quantity::zero()
         && txn.state.rules.original_seating.contains(&player)
-        && matches!(pattern, EventPattern::GainsLife { player: expected, .. }
-            if player_in(expected, Some(player), players))
+        && grouping::life_holds(pattern, player, gain, players)
         && death_controller.is_none()
 }
 
@@ -171,8 +170,8 @@ pub(super) fn validate_permanent_damaged(
         pattern,
         EventPattern::IsDealtDamage {
             object: pred,
-            combat,
-        } if (!*combat || kind == DamageKind::Combat)
+            kind: watched,
+        } if watched.admits(kind == DamageKind::Combat)
             && holds(
                 pred,
                 Some(&branch_frozen(txn, facts)),

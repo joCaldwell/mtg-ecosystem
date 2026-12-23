@@ -23,6 +23,7 @@ mod land_plays;
 mod object_roles;
 mod observed_events;
 mod pending_death_watches;
+mod player_events;
 mod repeating_waits;
 mod resolution_triggers;
 mod simultaneous_occurrences;

@@ -422,7 +422,7 @@ fn settle_quantity(
                             ((EventPlayerRole::DrawingPlayer, player), None)
                         }
                         QuantityMember::GainLife { player, .. } => (
-                            (EventPlayerRole::GainingPlayer, player),
+                            (EventPlayerRole::ActingPlayer, player),
                             Some(amount.clone()),
                         ),
                         _ => return Err("this event has no instructions instead".into()),

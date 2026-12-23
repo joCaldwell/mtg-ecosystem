@@ -1,12 +1,29 @@
 use super::*;
 
-/// CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// CR 120.2, 510.2: the damage a damage rule, prevention effect or trigger
+/// watches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DamageKindFilter {
+    #[default]
     All,
     Combat,
     Noncombat,
+}
+
+impl DamageKindFilter {
+    /// Whether combat damage, or damage outside combat, passes.
+    pub fn admits(self, combat: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Combat => combat,
+            Self::Noncombat => !combat,
+        }
+    }
+
+    pub fn is_all(&self) -> bool {
+        *self == Self::All
+    }
 }
 
 /// CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,

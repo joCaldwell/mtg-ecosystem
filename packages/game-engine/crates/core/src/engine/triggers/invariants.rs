@@ -842,17 +842,18 @@ fn validate_trigger_branch(
             participant.as_deref(),
             *controller_at_match,
         )?,
-        TriggerEventWitness::LifeGained {
+        TriggerEventWitness::LifeChanged {
             player,
+            gain,
             amount,
             controller_at_match,
             ..
-        } => damage_life::validate_life_gained(
+        } => damage_life::validate_life_changed(
             txn,
             players,
             death_controller,
             pattern,
-            *player,
+            (*player, *gain),
             amount,
             *controller_at_match,
         ),

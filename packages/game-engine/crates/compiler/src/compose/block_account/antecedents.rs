@@ -431,7 +431,7 @@ pub(super) fn affected_player(
         ast::ReplacementEvent::Variant4(event)
             if event.event == ast::ReplacementEventVariant4Event::GainLife =>
         {
-            Role::GainingPlayer
+            Role::ActingPlayer
         }
         _ => return None,
     };

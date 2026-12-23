@@ -347,6 +347,9 @@ pub enum EventPattern {
     /// CR 119.9, 120.3f: a source causes a player to gain a positive amount
     /// of life; each source's gain is its own event.
     GainsLife { player: PlayerExpr },
+    /// CR 119.2-3, 120.3a: a player loses a positive amount of life; the
+    /// combat damage dealt to one player at once is one loss.
+    LosesLife { player: PlayerExpr },
     /// CR 701.21a: a player sacrifices a permanent, matched on the
     /// battlefield immediately before the event (CR 603.10a).
     Sacrifices { player: PlayerExpr, object: Pred },
@@ -451,9 +454,12 @@ pub enum EventPattern {
         blocker: Pred,
     },
     /// CR 120.3, 603.2c: a permanent is dealt positive damage, once per
-    /// simultaneous damage event however many sources dealt it. `combat`
-    /// restricts it to combat damage.
-    IsDealtDamage { object: Pred, combat: bool },
+    /// simultaneous damage event however many sources dealt it.
+    IsDealtDamage {
+        object: Pred,
+        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
+        kind: DamageKindFilter,
+    },
     /// CR 615.5, 615.13: a prevention effect prevents some or all of one or
     /// more simultaneous damage events, once per effect however many it
     /// prevents. As with [`Self::DealsDamage`], the damage would be dealt to
@@ -483,11 +489,12 @@ pub enum EventPattern {
     /// CR 120.1, 120.3, 510.2: an object deals positive damage to a player
     /// in `recipient` or a permanent in `permanent_recipient`. With neither
     /// selector it counts all recipients in a source group.
-    /// `combat` restricts it to combat damage. The source is matched on
-    /// its battlefield appearance as the damage is dealt.
+    /// The source is matched as it is when the damage is dealt, or as it
+    /// last existed (CR 113.7a, 608.2h).
     DealsDamage {
         source: Pred,
-        combat: bool,
+        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
+        kind: DamageKindFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recipient: Option<PlayerExpr>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -627,6 +634,7 @@ impl EventPattern {
             | Self::DayNightChanged { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::LosesLife { .. }
             | Self::CoinFlip { .. }
             | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction {
@@ -732,6 +740,7 @@ impl EventPattern {
             StepBegins { active: player, .. }
             | Draws { player }
             | GainsLife { player }
+            | LosesLife { player }
             | CoinFlip { player, .. }
             | KeywordAction {
                 subject: ActionSubject::Player(player),
@@ -809,7 +818,10 @@ impl EventPattern {
 
     /// CR 601.2i: "when you cast this spell", from the stack.
     pub fn casts_source(&self) -> bool {
-        self.functioning_zone() == Some(crate::FunctioningZone::Stack)
+        self.alternatives().all(|event| {
+            matches!(event, Self::Cast { caster, spell, targets_source: false, target, .. }
+                if caster.is_you() && *spell == Pred::source() && target.is_empty())
+        })
     }
 
     /// CR 702.29c: "when you discard (or cycle) this card", which triggers

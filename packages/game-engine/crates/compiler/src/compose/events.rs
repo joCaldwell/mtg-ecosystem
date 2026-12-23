@@ -71,7 +71,6 @@ pub(super) use zones::leave_destination;
 ///
 /// | Trigger | Fields read |
 /// | --- | --- |
-/// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
 /// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping`, `alongside` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
@@ -98,14 +97,6 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
     };
     let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
-        T::DealsDamage(damage) => {
-            reads(&["what", "combat", "to", "grouping"])?;
-            damage
-                .to
-                .as_ref()
-                .ok_or_else(|| trigger_field(name, "to"))?;
-            shaped(&damage.what, Shape::Damage)?;
-        }
         T::Attacks(attack) if attack.grouping.is_some() => {
             reads(&["what", "grouping"])?;
             combat::grouped_attackers(&attack.what)?;
@@ -548,7 +539,13 @@ pub(super) fn pattern(
         T::DamageToPlayerPrevented(prevented) => {
             damage_life::damage_to_player_prevented(trigger, prevented)
         }
-        T::GainsLife(gains) => damage_life::gains_life(trigger, gains),
+        T::PlayerDealtDamage(damaged) => damage_life::player_dealt_damage(trigger, damaged),
+        T::GainsLife(gains) => damage_life::life_changes(trigger, &gains.who, |player| {
+            EventPattern::GainsLife { player }
+        }),
+        T::LosesLife(loses) => damage_life::life_changes(trigger, &loses.who, |player| {
+            EventPattern::LosesLife { player }
+        }),
         T::Sacrifices(sacrificed) => actions::sacrifices(card, trigger, sacrificed),
         T::Discards(discard) => zones::discards(trigger, discard),
         T::Cycle(cycle) => zones::cycles(trigger, cycle),

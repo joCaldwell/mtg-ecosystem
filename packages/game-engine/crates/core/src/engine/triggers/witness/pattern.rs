@@ -260,9 +260,8 @@ pub(super) fn pattern_holds(
                     *kind,
                     damage,
                     (
-                        match_source
-                            .as_deref()
-                            .map(|facts| observers.frozen_event_fact(facts)),
+                        observers
+                            .frozen_event_fact(match_source.as_deref().unwrap_or(&damage.source)),
                         reads
                             .damage_match_recipient
                             .as_deref()
@@ -294,9 +293,9 @@ pub(super) fn pattern_holds(
             matched_member.is_some()
         }
         EventPattern::Grouped { .. } => false,
-        EventPattern::GainsLife { player, .. } => {
-            matches!(&witness, TriggerEventWitness::LifeGained { player: gaining, .. }
-                if player_in(player, Some(*gaining), players))
+        EventPattern::GainsLife { .. } | EventPattern::LosesLife { .. } => {
+            matches!(witness, TriggerEventWitness::LifeChanged { player, gain, .. }
+                if grouping::life_holds(pattern, *player, *gain, players))
         }
         EventPattern::DamagePrevented { recipient, .. } => {
             matches!(&witness, TriggerEventWitness::DamagePrevented { player, .. }
@@ -428,10 +427,10 @@ pub(super) fn pattern_holds(
         }
         EventPattern::IsDealtDamage {
             object: pred,
-            combat,
+            kind: watched,
         } => {
             matches!(&witness, TriggerEventWitness::PermanentDamaged { kind, recipient: facts, .. }
-                if (!*combat || *kind == DamageKind::Combat)
+                if watched.admits(*kind == DamageKind::Combat)
                     && holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
         }
         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,

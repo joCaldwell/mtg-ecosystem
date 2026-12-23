@@ -87,17 +87,31 @@ pub(super) fn move_witness(
     }))
 }
 
+/// CR 119.2-3, 119.9: whether `pattern` sees `player` gain or lose life.
+pub(super) fn life_holds(
+    pattern: &EventPattern,
+    player: PlayerId,
+    gain: bool,
+    players: PlayerView,
+) -> bool {
+    match pattern {
+        EventPattern::GainsLife { player: who } => gain && player_in(who, Some(player), players),
+        EventPattern::LosesLife { player: who } => !gain && player_in(who, Some(player), players),
+        _ => false,
+    }
+}
+
 pub(super) fn damage_holds(
     pattern: &EventPattern,
     kind: DamageKind,
     damage: &ActualDamage,
-    (source, target): (Option<Frozen<'_>>, Option<Frozen<'_>>),
+    (source, target): (Frozen<'_>, Option<Frozen<'_>>),
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let EventPattern::DealsDamage {
         source: pred,
-        combat,
+        kind: watched,
         recipient,
         permanent_recipient,
     } = pattern
@@ -105,29 +119,22 @@ pub(super) fn damage_holds(
         return false;
     };
     damage.amount > Quantity::zero()
-        && (!*combat || kind == DamageKind::Combat)
+        && watched.admits(kind == DamageKind::Combat)
         && recipient.as_ref().is_none_or(|recipient| {
             matches!(damage.recipient, DamageRecipient::Player { player }
                 if player_in(recipient, Some(player), players))
         })
         && permanent_recipient.as_ref().is_none_or(|pred| {
-            let DamageRecipient::Permanent { object } = damage.recipient else { return false };
+            let DamageRecipient::Permanent { object } = damage.recipient else {
+                return false;
+            };
             target.is_some_and(|target| {
-                target.facts.object == object && target.facts.zone == Zone::Battlefield
+                target.facts.object == object
+                    && target.facts.zone == Zone::Battlefield
                     && holds(pred, Some(&target), players, object, identity)
             })
         })
-        // CR 113.7a, 603.10, 608.2h: identity tests survive departure.
-        // Characteristic tests need the source's battlefield appearance.
-        && if pred.reads_characteristics() {
-            source.is_some_and(|source| {
-                source.facts.object == damage.source.object
-                    && source.facts.zone == Zone::Battlefield
-                    && holds(pred, Some(&source), players, damage.source.object, identity)
-            })
-        } else {
-            identity_holds(pred, damage.source.object, identity)
-        }
+        && holds(pred, Some(&source), players, damage.source.object, identity)
 }
 
 impl RulesTxn {
@@ -436,9 +443,7 @@ fn grouped_primitive(
             } else {
                 None
             };
-            let frozen = appearance
-                .as_deref()
-                .map(|facts| txn.frozen_event_fact(facts));
+            let frozen = txn.frozen_event_fact(appearance.as_deref().unwrap_or(&hit.source));
             Ok(
                 damage_holds(pattern, *kind, hit, (frozen, None), players, identity).then(|| {
                     TriggerEventWitness::DamageDealt {

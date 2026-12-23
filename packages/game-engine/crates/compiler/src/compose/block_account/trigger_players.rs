@@ -63,6 +63,13 @@ pub(super) fn trigger_player_mentions(
         Trigger::Cycle(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
         Trigger::Sacrifices(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
         Trigger::CoinFlip(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::GainsLife(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::LosesLife(event) if named(&event.who) && event.grouping.is_none() => {
+            Some(("who", Role::ActingPlayer))
+        }
+        Trigger::PlayerDealtDamage(event) if named(&event.who) && event.grouping.is_none() => {
+            Some(("who", Role::DamagedPlayer))
+        }
         Trigger::Variant50(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
         Trigger::Mills(event) if event.who.as_deref().is_some_and(named) => {
             Some(("who", Role::ActingPlayer))

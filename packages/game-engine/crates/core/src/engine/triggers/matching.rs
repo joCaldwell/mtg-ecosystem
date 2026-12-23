@@ -659,9 +659,8 @@ pub(in crate::engine) fn step_pattern_holds(
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
 // controller at the occurrence, independently of the controller of the damage
-// invocation and of assignment-time source facts. A pattern that reads the
-// source's characteristics reads its live, nontoken battlefield appearance;
-// one that only compares identity reads the actual damage source.
+// invocation. A pattern reads the source's battlefield appearance, or the
+// source as it last existed (CR 113.7a, 608.2h).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[cfg(feature = "testkit")]
 pub fn damage_matches(
@@ -674,21 +673,20 @@ pub fn damage_matches(
 ) -> bool {
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
     condition.event_alternatives().any(|pattern| {
-        let appearance = match_source.map(|facts| Frozen {
+        let appearance = Frozen {
             names: None,
-            facts,
+            facts: match_source.unwrap_or(&damage.source),
             token: false,
             commander: None,
             live: true,
-        });
-        pattern.object().is_some_and(Pred::reads_characteristics) == appearance.is_some()
-            && grouping::damage_holds(
-                pattern,
-                kind,
-                damage,
-                (appearance, None),
-                controller.into(),
-                &identity,
-            )
+        };
+        grouping::damage_holds(
+            pattern,
+            kind,
+            damage,
+            (appearance, None),
+            controller.into(),
+            &identity,
+        )
     })
 }

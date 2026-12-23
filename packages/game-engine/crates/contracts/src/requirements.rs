@@ -494,7 +494,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         E::StepBegins { .. } => Capability::StepBeginningTriggerV1,
         E::DealsDamage {
             source,
-            combat,
+            kind,
             recipient,
             permanent_recipient: None,
         } => {
@@ -504,7 +504,9 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             if !source.0.iter().any(|a| matches!(a, Atom::Is { .. })) {
                 caps.push(Capability::FilteredDamageTriggerV1);
             }
-            if *combat && *recipient == Some(PlayerExpr::EachPlayer) {
+            if *kind == crate::kir::DamageKindFilter::Combat
+                && *recipient == Some(PlayerExpr::EachPlayer)
+            {
                 Capability::DamageTriggerV1
             } else {
                 Capability::SourceDamageTriggerV2

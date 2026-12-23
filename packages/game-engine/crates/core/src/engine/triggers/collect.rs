@@ -335,7 +335,7 @@ fn collect_triggers(
         actions::collect_draw_static_keyword(txn, members, &mut witnesses)?;
         zones::collect_movements_and_unlocks(txn, members, &mut witnesses)?;
         actions::collect_taps(txn, occurrence, taps, tap_observed, &mut witnesses)?;
-        damage_life::collect_life_gained(members, &mut witnesses);
+        damage_life::collect_life_changes(members, &mut witnesses);
         blocking.collect(txn, before, occurrence, &mut witnesses)?;
         damage_life::collect_permanent_damaged(before, members, &mut witnesses)?;
         zones::collect_zone_actions_and_land_plays(members, &mut witnesses)?;
@@ -365,7 +365,7 @@ fn collect_triggers(
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
                         | TriggerEventWitness::BecameStatus { .. }
-                        | TriggerEventWitness::LifeGained { .. }
+                        | TriggerEventWitness::LifeChanged { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }
                         | TriggerEventWitness::KeywordAction { .. }

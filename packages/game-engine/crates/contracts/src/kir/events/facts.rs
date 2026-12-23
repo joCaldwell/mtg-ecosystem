@@ -176,8 +176,13 @@ impl<'a> PatternFacts<'a> {
                 EventPlayerRole::DamagedPlayer,
                 by == EventGroupBy::Recipient,
             ),
-            // CR 603.2c: "that many" cards or permanents; a source's total.
-            amount: by == EventGroupBy::Source || by == EventGroupBy::Event && !damage,
+            // CR 603.2c: "that many" cards or permanents; a source's total,
+            // or all the damage dealt to one player.
+            amount: match by {
+                EventGroupBy::Event => !damage,
+                EventGroupBy::Source => true,
+                EventGroupBy::Recipient => self.object.is_some_and(Pred::is_empty),
+            },
             zone: Some(FunctioningZone::Battlefield),
             groups: &[],
             ..self
@@ -300,17 +305,8 @@ impl EventPattern {
                 players: controller.with(Who::DefendingPlayer, true),
                 ..Facts::of("attacks_unblocked", Role::Attacked, attacker).in_combat()
             },
-            Self::Cast {
-                caster,
-                spell,
-                targets_source,
-                target,
-                ..
-            } => {
-                let own = caster.is_you()
-                    && *spell == Pred::source()
-                    && !targets_source
-                    && target.is_empty();
+            Self::Cast { caster, spell, .. } => {
+                let own = self.casts_source();
                 Facts {
                     player: Some(caster),
                     players: controller.with(Who::Caster, true),
@@ -346,7 +342,11 @@ impl EventPattern {
             Self::Draws { player } => Facts::by("draws", Who::DrawingPlayer, player),
             Self::GainsLife { player } => Facts {
                 amount: true,
-                ..Facts::by("gains_life", Who::GainingPlayer, player)
+                ..Facts::by("gains_life", Who::ActingPlayer, player)
+            },
+            Self::LosesLife { player } => Facts {
+                amount: true,
+                ..Facts::by("loses_life", Who::ActingPlayer, player)
             },
             Self::Sacrifices { player, object } => Facts {
                 player: Some(player),
@@ -445,9 +445,9 @@ impl EventPattern {
                     ..Facts::of("blocking_pair", Role::CombatCounterpart, other).in_combat()
                 }
             }
-            Self::IsDealtDamage { object, combat } => Facts {
+            Self::IsDealtDamage { object, kind } => Facts {
                 amount: true,
-                only_in_combat: *combat,
+                only_in_combat: *kind == DamageKindFilter::Combat,
                 ..Facts::of("is_dealt_damage", Role::Damaged, object)
             },
             Self::DamagePrevented {
@@ -481,21 +481,22 @@ impl EventPattern {
             Self::DayNightChanged { .. } => Facts::new("day_night_changed"),
             Self::DealsDamage {
                 source,
-                combat,
+                kind,
                 recipient,
                 permanent_recipient,
             } => {
+                let combat = *kind == DamageKindFilter::Combat;
                 let mut facts = Facts {
                     player: recipient.as_ref(),
                     amount: true,
-                    only_in_combat: *combat,
+                    only_in_combat: combat,
                     players: controller.with(Who::DamagedPlayer, recipient.is_some()),
                     groups: BY_ANY,
                     ..Facts::of("deals_damage", Role::DealtDamage, source)
                 };
                 // CR 120.2, 510.1a: a dealer can also be a spell, unless the
                 // damage is combat damage or the source's host deals it.
-                let permanent = *combat || source.is_ref(Ref::AttachedTo);
+                let permanent = combat || source.is_ref(Ref::AttachedTo);
                 if let Some(dealer) = &mut facts.objects[0] {
                     dealer.battlefield = permanent;
                 }

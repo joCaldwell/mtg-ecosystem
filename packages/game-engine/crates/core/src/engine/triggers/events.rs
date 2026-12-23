@@ -94,9 +94,11 @@ pub enum TriggerEventWitness {
         /// The draw's count this turn, recorded for a turn-ordinal observer.
         member: EventId,
     },
-    /// CR 119.9: one source's positive life gain for one player.
-    LifeGained {
+    /// CR 119.2-3, 119.9: one source's positive life gain for one player, or
+    /// one loss.
+    LifeChanged {
         player: PlayerId,
+        gain: bool,
         amount: Quantity,
         controller_at_match: PlayerId,
         member: EventId,
@@ -375,7 +377,7 @@ impl TriggerEventWitness {
         match self {
             Self::SpellCast { cast } => Some(HistoryId::Cast(cast.stack_id)),
             Self::CardDrawn { member, .. }
-            | Self::LifeGained { member, .. }
+            | Self::LifeChanged { member, .. }
             | Self::Discarded { member, .. }
             | Self::KeywordAction { member, .. } => Some(HistoryId::Actual(member.clone())),
             _ => None,
@@ -410,6 +412,7 @@ impl TriggerEventWitness {
             | Self::ManaProduced { member, .. }
             | Self::Discarded { member, .. }
             | Self::Milled { member, .. }
+            | Self::LifeChanged { member, .. }
             | Self::KeywordAction { member, .. }
             | Self::LandPlayed { member, .. } => Some(WitnessMember::Actual(member.clone())),
             Self::Entered { .. }
@@ -488,7 +491,7 @@ impl TriggerEventWitness {
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
-            Self::LifeGained { .. }
+            Self::LifeChanged { .. }
             | Self::DamagePrevented { .. }
             | Self::Milled { .. }
             | Self::CoinFlip { .. }
@@ -809,7 +812,6 @@ impl TriggerEventWitness {
             }
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer)
-            | (Self::LifeGained { player, .. }, Role::GainingPlayer)
             | (Self::DamagePrevented { player, .. }, Role::DamagedPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (
@@ -817,6 +819,7 @@ impl TriggerEventWitness {
                 | Self::Milled { player, .. }
                 | Self::Sacrificed { player, .. }
                 | Self::CoinFlip { player, .. }
+                | Self::LifeChanged { player, .. }
                 | Self::KeywordAction { player, .. },
                 Role::ActingPlayer,
             ) => Some(*player),
@@ -873,7 +876,7 @@ impl TriggerEventWitness {
             }
             Self::PermanentDamaged { amount, .. }
             | Self::DamagePrevented { amount, .. }
-            | Self::LifeGained { amount, .. } => Some(amount.clone()),
+            | Self::LifeChanged { amount, .. } => Some(amount.clone()),
             // CR 120.9: sum the positive damage the occurrence grouped.
             // CR 603.2c: any other group is counted.
             Self::Grouped { members, .. } => {
@@ -894,7 +897,7 @@ impl TriggerEventWitness {
         match self {
             Self::StepBegan { active, .. } => *active,
             Self::CardDrawn { player, .. }
-            | Self::LifeGained { player, .. }
+            | Self::LifeChanged { player, .. }
             | Self::DamagePrevented { player, .. }
             | Self::Discarded { player, .. }
             | Self::CoinFlip { player, .. }
