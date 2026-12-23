@@ -147,11 +147,32 @@ const TAKES: ReadonlySet<Decision['reason']['reason']> = new Set(['chosen_object
 /** What core asks where its own words are too long for a prompt (`overflow_prompt`, decision_context/wording.rs). */
 const STAND_INS: ReadonlySet<string> = new Set(['Choose cards', 'Choose what pays the cost']);
 
+/** How many a pick of several from one set takes, where that is no one number: "any number", "up to 3", "at least 2". */
+function pickRange(request: Decision): string | null {
+  const { shape } = request, slot = shape?.shape === 'pick' && shape.slots.length === 1 ? shape.slots[0]! : null;
+  if (!slot || shape.shape !== 'pick' || slot.repeat || slot.subject != null || slot.max < 2 || slot.min === slot.max || totalRule(shape)) return null;
+  // A joint rule can hold the picks below all that are offered.
+  const all = slot.max >= slot.allowed.length && !shape.rules.length;
+  return slot.min === 0 ? all ? 'any number' : `up to ${slot.max}` : !all ? `${slot.min} to ${slot.max}` : slot.min === 1 ? 'one or more' : `at least ${slot.min}`;
+}
+
+/** The numbers core spells out (decision_context/wording/nouns.rs `number`). */
+const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
+
 /** The bar's question. A cost core words at length ("Sacrifice a creature with
  * power 3 or greater") moves to its `detail`, under a prompt that only says
- * something is due, so the cost itself is asked. */
+ * something is due, so the cost itself is asked. One worded by the most it
+ * takes ("Sacrifice 15 lands") says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
-  return TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
+  const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
+  const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
+  return range && request.shape.shape === 'pick' && (SPELLED[most!] ?? Number(most)) === request.shape.slots[0]!.max ? `${verb} ${range}${range === 'any number' ? ' of' : ''} ${what}` : said;
+}
+
+/** The draft's progress, and how many may be picked where the question doesn't say: "2 chosen, up to 3". */
+export function pickProgress(request: Decision, draft: TableDraft, asked: string): string {
+  const range = pickRange(request), progress = tableProgress(request, draft);
+  return range && !/\d|\b(any|up to|at least|or more|or both)\b/i.test(asked) ? `${progress}, ${range}` : progress;
 }
 
 /** What a trigger asking for its targets does (CR 603.3d), its mode's line if it has
@@ -215,6 +236,9 @@ export interface CardOffer {
 export const shortCasts = ({ mana_hint: hint, reason, candidates }: Decision): readonly number[] => hint?.kind === 'short_casts' ? hint.candidates
   // An offer to pay mana ("unless you pay"): every answer but the refusal.
   : hint?.kind === 'insufficient' && reason.reason === 'optional_effect' ? candidates.flatMap((c, index) => c.candidate === 'flag' && c.flag === 'decline' ? [] : [index]) : [];
+
+/** Whether core says a spell can't be paid for with none of its options either: its printed price. */
+export const noneShort = ({ mana_hint: hint }: Decision): boolean => hint?.kind === 'short_casts' && !!hint.none_short;
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
@@ -432,9 +456,10 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
-/** The rule asking the picks for a total, such as power (crew), rather than a number of them. */
+/** The rule asking the picks for a total, such as power (crew). One that no pick
+ * at all meets only ties options together (conspire to bestow). */
 function totalRule(shape: PickShape | null): WeightRule | undefined {
-  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && BigInt(rule.min) > 0n);
 }
 
 /** The cards one number can pick from their stack: those of a pick of several

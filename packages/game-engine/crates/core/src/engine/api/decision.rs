@@ -165,7 +165,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             if declarations.iter().filter(|(_, c)| c.alternative()).count() > 1 {
                 group(0, &|(_, option)| option.alternative());
             }
-            if !groups.is_empty() || declarations.iter().any(|(_, c)| c.repeats()) {
+            let bound = optional_costs::aura_rules(txn, entry, &declarations)?;
+            if !groups.is_empty()
+                || !bound.is_empty()
+                || declarations.iter().any(|(_, c)| c.repeats())
+            {
                 // CR 702.33c: allow any number of selections of the
                 // repeatable cost. Other declarations stay single-use.
                 let singles = declarations
@@ -181,6 +185,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         count: 1,
                     }]
                 };
+                rules.extend(bound);
                 let limits = optional_costs::repeat_limits(txn, entry, &declarations)?;
                 let allowed: Vec<_> = (0..max)
                     .filter(|i| !groups.iter().any(|(members, _)| members.contains(i)))

@@ -694,8 +694,7 @@ fn beginning_candidates(
                 actions.push(Action::cast(id, CardFace::Fused));
             }
             // CR 702.37a: a card with morph may also be cast face down.
-            if (hand || command || library_top)
-                && root.face_down.is_some()
+            if root.face_down.is_some()
                 && txn.can_propose(player, CastAction::face_down(id.card))?
             {
                 actions.push(Action::CastFaceDown { card: id });
