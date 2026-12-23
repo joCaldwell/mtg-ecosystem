@@ -20,7 +20,7 @@ function take<T>(key: string, scope: string): T | null {
     return kept?.scope === scope ? kept.value : null;
   } catch { return null; }
 }
-export const keepLog = (log: LiveLog) => keep(LOG, log.scope, { ...log, called: [...log.called] });
+export const keepLog = (log: LiveLog) => keep(LOG, log.scope, { ...log, called: [...log.called], begun: null });
 export function takeLog(scope: string): LiveLog | null {
   const kept = take<Omit<LiveLog, 'called'> & { readonly called: Iterable<[string, never]> }>(LOG, scope);
   return kept && { ...kept, called: new Map(kept.called) };

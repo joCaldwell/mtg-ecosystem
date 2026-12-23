@@ -42,6 +42,8 @@ export interface LiveLog {
   readonly open: OpenResolution | null;
   /** This seat's open "you may", by its buttons' words. */
   readonly offer: Offer;
+  /** The cast or activation being announced: the log at its first view, and core's events since. */
+  readonly begun: { readonly handle: string; readonly log: LiveLog; readonly events: readonly VisibleTableEvent[] } | null;
 }
 
 const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
@@ -55,10 +57,17 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), turns: {}, entries: [], open: null, offer: {} };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = { ...advance(next, cursor, observation.view, events), offer: offerOf(observation) };
+    const begun = events && next.begun && { ...next.begun, events: [...next.begun.events, ...events] }, { view } = observation;
+    // CR 734.1: a cancelled one reads as one step from where it began, so
+    // what it sacrificed and got back is no line, and what it keeps is one.
+    const back = begun && events.some((e) => e.kind === 'departed' && e.handle === begun.handle && e.outcome.result === 'withdrawn');
+    next = { ...(back ? advance(begun.log, cursor, view, begun.events.filter((e) => e.kind !== 'moved' || !view.objects.some((o) => o.handle === e.previous)))
+      : advance(next, cursor, view, events)), offer: offerOf(observation) };
+    const announcing = view.stack.find((row) => row.handle && !row.cast_complete)?.handle;
+    next = { ...next, begun: !announcing ? null : begun?.handle === announcing ? begun : { handle: announcing, log: next, events: [] } };
   }
   return next;
 }
@@ -115,7 +124,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {} };
+  return { scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {}, begun: null };
 }
 
 /** What changed on the table between two views of the game. */

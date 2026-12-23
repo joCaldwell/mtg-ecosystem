@@ -253,7 +253,8 @@ export function useLiveBar({
 
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
   const turnWord = view.turn.extra ? 'extra turn' : 'turn';
-  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s ${turnWord}` : view.turn_owner === view.viewer ? `Your ${turnWord}` : `Seat ${view.turn_owner + 1}'s ${turnWord}`;
+  const ownerLabel = view.setup ? { name: '', turn: 'Opening hands' } : view.turn_owner === view.viewer ? { name: '', turn: `Your ${turnWord}` }
+    : { name: owner?.name ?? `Seat ${view.turn_owner + 1}`, turn: `'s ${turnWord}` };
   // Core lists the coming turns only when they don't just go around the table.
   const coming = (view.turn.coming ?? []).map((t) => ({ name: t.player === view.viewer ? 'You' : seatName(t.player), extra: t.extra }));
   const next = coming[0] ? { name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}` } : null;
