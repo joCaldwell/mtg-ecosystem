@@ -210,16 +210,12 @@ fn computed_life_costs_lock_with_the_total() {
     ]);
 }
 
-/// Nothing runs out when an ability costs nothing: Develop uses it once a turn.
-#[test]
-fn develop_uses_a_free_ability_once_a_turn() {
-    let mut g = setup(
-        &[record!(witness_only "45351d9d-453f-4245-84c0-053eb8aca345")],
-        "0B Varchild's Crusader",
-    );
+/// Whether Develop acts at each of `N` priorities in a row, settling the stack in between.
+fn acts<const N: usize>(cards: &[&str], board: &str) -> [bool; N] {
+    let mut g = setup(cards, board);
     let prepared = g.prepared.clone();
     let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
-    let used = [(); 2].map(|()| {
+    [(); N].map(|()| {
         let (d, answer) = (
             g.req(),
             bot.choose_with_game(&g.observe_seat(0), &g).unwrap(),
@@ -231,6 +227,34 @@ fn develop_uses_a_free_ability_once_a_turn() {
         g.reply(&d, answer);
         exec(&mut g, "settle");
         used
-    });
-    assert_eq!(used, [true, false]);
+    })
+}
+
+/// Nothing runs out when an ability costs nothing: Develop uses it once a
+/// turn, and 16 times when only another permanent makes it free.
+#[test]
+fn develop_uses_a_free_ability_once_a_turn() {
+    let crusader = record!(witness_only "45351d9d-453f-4245-84c0-053eb8aca345");
+    assert_eq!(acts(&[crusader], "0B Varchild's Crusader"), [true, false]);
+    let tortoise = record!("5e1bf23b-7fb0-45ff-8544-fce9fa3eba00");
+    let mutavault = record!(witness_only "6b3cc59a-7ea5-4eb5-9bf9-5a9c07f80e2b");
+    assert_eq!(
+        acts(
+            &[tortoise, mutavault],
+            "0B Blossoming Tortoise; 0B Forest; 0B Mutavault"
+        ),
+        std::array::from_fn::<_, 17, _>(|use_| use_ < 16)
+    );
+}
+
+/// CR 712.6d: a transformed permanent has only its back face's abilities.
+#[test]
+fn develop_reads_the_face_that_is_up() {
+    let mut g = setup(
+        &[record!(witness_only "b32253d6-5f00-40a8-a7e5-dc4655cd288c")],
+        "0B Mysterious Tome; 0B Island*3; 1B Grizzly Bears; libs Island*8",
+    );
+    exec(&mut g, "use 0 pay=1,2; settle; to_main 1; to_main 0");
+    develop(&mut g);
+    exec(&mut g, "settle; chk tap 4=y; chk transforms 0=2");
 }
