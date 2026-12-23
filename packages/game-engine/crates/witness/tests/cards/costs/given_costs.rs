@@ -13,6 +13,9 @@ const BREATH: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
 const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
 const INSIGHT: &str = record!("a2cb30d7-c0a9-4f79-bc19-fc88c4986725");
 const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
+const ASCENDANCY: &str = record!("d1438681-241b-4d53-9470-4d04a7797ea8");
+const PARAGON: &str = record!("ecd8d7f4-7b11-4097-afc0-ef3c81edd90c");
+const TOSHIRO: &str = record!("11838086-db2f-4588-ae18-4129c9e2b67d");
 
 #[test]
 fn a_spell_is_cast_with_what_a_permanent_gives_it() {
@@ -92,6 +95,49 @@ fn a_resolved_effect_changes_the_next_spells() {
             "any; 0H Breath of Darigaaz; 0B Alchemist's Refuge; 0B Mountain*2; 0B Forest; 0B Island",
             "to_turn 1; pass 3; chk can_cast 0=n; act 1; pay 4,5; settle_stack; pass 3; chk can_cast 0=y; cast 0; add_cost -; pay 2,3; settle",
             "life 1=39",
+        ),
+    ]);
+}
+
+/// CR 601.2b, 601.2f, 601.2i, 608.2g, 611.3: a use is spent as the cast
+/// completes; what the permission gives stays with that spell or land.
+#[test]
+fn permissions_with_a_limit_a_price_or_a_consequence() {
+    run_cases(&[
+        (
+            "one graveyard cast a turn by sacrificing a creature, then exiled",
+            &[ASCENDANCY, PIKER],
+            "any; 0G Lightning Bolt*2; 0B Maestros Ascendancy; 0B Goblin Piker*2; 0B Mountain*2",
+            "chk can_cast_grant 0@2=Cast Lightning Bolt from your graveyard=0+R=Sacrifice a creature@Maestros Ascendancy; cast_grant 0@2; t p1; cancel; cast_grant 0@2; t p1; pay 5; pickc 3; settle; chk can_cast_grant 1@2=n",
+            "life 1=37; zone 0=E; zone 3=G0; zone 4=B",
+        ),
+        (
+            "a land uses up the cast",
+            &[PARAGON, PIKER],
+            "any; 0G Forest; 0G Goblin Piker; 0B Serra Paragon; 0B Mountain*2",
+            "chk can_cast_grant 1@2=y; chk can_land 0=Play Forest from your graveyard=-@Serra Paragon; land 0; req; chk can_cast_grant 1@2=n",
+            "zone 0=B",
+        ),
+        (
+            "what the permanent gained outlasts the giver",
+            &[PARAGON, PIKER, BREATH],
+            "any; 0G Goblin Piker; 0G Forest; 0B Serra Paragon; 0B Mountain*5; 0H Unsummon; 0H Lightning Bolt; 0B Island",
+            "cast_grant 0@2; pay 3,4; settle; chk can_land 1=n; cast 8; t 2; pay 10; settle; cast 9; t 0; pay 5; settle",
+            "zone 0=E; life 0=42; zone 2=H0",
+        ),
+        (
+            "a resolving trigger's cast is paid for and exiled",
+            &[TOSHIRO, PIKER],
+            "any; 0H Lightning Bolt; 0G Lightning Bolt; 0B Toshiro Umezawa; 1B Goblin Piker; 0B Mountain*2",
+            "cast 0; t 3; pay 4; choice; t 1; choice; cast 1; t p1; pay 5; settle",
+            "life 1=37; zone 1=E; zone 0=G0",
+        ),
+        (
+            "the same cast declined",
+            &[TOSHIRO, PIKER],
+            "any; 0H Lightning Bolt; 0G Lightning Bolt; 0B Toshiro Umezawa; 1B Goblin Piker; 0B Mountain*2",
+            "cast 0; t 3; pay 4; choice; t 1; choice; flag decline; settle",
+            "life 1=40; zone 1=G0; tap 5=n",
         ),
     ]);
 }

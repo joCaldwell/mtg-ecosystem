@@ -58,6 +58,11 @@ fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
             let (what, from) = match step {
                 ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
                 ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
+                // CR 608.2g: "you may cast this card from your graveyard."
+                ast::Effect::PlayCard(play) => {
+                    return crate::rules::casts_own_graveyard_card(play)
+                        .then_some(FunctioningZone::Graveyard);
+                }
                 _ => return None,
             };
             let from = from.as_deref()?;

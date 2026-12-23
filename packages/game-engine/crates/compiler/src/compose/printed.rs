@@ -378,10 +378,31 @@ fn own_turn_cast_limit(ability: &ast::Ability) -> Option<&'static str> {
     let your_turn = |maximum, during| {
         maximum == 1 && during == ast::CardPlayInstructionUseLimitTurnDuring::Your
     };
-    match &*block.effect {
+    let (effect, grouped) = match &*block.effect {
+        // CR 614.1a: "Once during each of your turns, you may cast [a spell].
+        // If a spell cast this way would be put into your graveyard, ..."
+        ast::StaticEffect::Group(group) => match group.effects.as_slice() {
+            [first, ast::StaticEffect::Replacement(_)] => (first, true),
+            _ => return None,
+        },
+        effect => (effect, false),
+    };
+    match effect {
         ast::StaticEffect::PlayPermission(x) => matches!(x.permission.use_limit.as_deref(),
             Some(ast::CardPlayInstructionUseLimit::Turn(x)) if your_turn(x.maximum, x.during))
-        .then_some("/effect/permission/useLimit"),
+        .then_some(if grouped {
+            "/effect/effects/0/permission/useLimit"
+        } else {
+            "/effect/permission/useLimit"
+        }),
+        _ if grouped => None,
+        ast::StaticEffect::PlayPermissionChoice(x) => {
+            use ast::StaticEffectPlayPermissionChoiceUseLimit::Variant;
+            use ast::StaticEffectPlayPermissionChoiceUseLimitVariant::Turn;
+            matches!(&*x.use_limit, Variant(limit)
+                if matches!(&**limit, Turn(x) if your_turn(x.maximum, x.during)))
+            .then_some("/effect/useLimit")
+        }
         ast::StaticEffect::AlternativeCost(x) => (x.use_limit.as_deref())
             .is_some_and(|x| your_turn(x.maximum, x.during))
             .then_some("/effect/useLimit"),
@@ -514,6 +535,28 @@ impl Carriers {
             {
                 let price = format!("{path}/permission/additionalCosts");
                 clauses.push((price, PrintedClause::Condition));
+            }
+            // CR 614.1c: "If you do, it enters with ...", "If you cast a
+            // spell this way, it gains ..." print each rider's own "if".
+            if let ast::AbilityNode::StaticEffect(_) = node {
+                let riders = permission.and_then(|x| x.riders.as_deref());
+                for i in 0..riders.map_or(0, <[_]>::len) {
+                    let rider = format!("{path}/permission/riders/{i}");
+                    clauses.push((rider, PrintedClause::Condition));
+                }
+            }
+            // CR 601.3: "you may play [a land] or cast [a spell]" prints one
+            // "may" and one "if you do" for both actions.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermissionChoice(x)) = node
+            {
+                let first = format!("{path}/permissions/0");
+                clauses.retain(|(at, _)| {
+                    !contains_path(&format!("{path}/permissions"), at) || contains_path(&first, at)
+                });
+                if x.permissions.iter().any(|member| member.riders.is_some()) {
+                    clauses.push((format!("{first}/riders"), PrintedClause::Condition));
+                }
+                clauses.push((first, PrintedClause::May));
             }
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
@@ -845,7 +888,7 @@ pub(super) fn choices_printed(
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
     if own_turn_cast_limit(ability).is_some()
-        && !["cast ", "pay "].iter().any(|what| {
+        && !["cast ", "pay ", "play "].iter().any(|what| {
             text.strip_prefix("once during each of your turns, you may ")
                 .is_some_and(|rest| rest.starts_with(what))
         })

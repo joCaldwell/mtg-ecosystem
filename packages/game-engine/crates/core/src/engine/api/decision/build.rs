@@ -646,7 +646,7 @@ fn beginning_candidates(
             let root = txn.card_definition(id.card)?;
             cached_root = Some(root);
             let resolved_grants = exile && !txn.state.rules.effects.is_empty();
-            let check_grants = (graveyard || resolved_grants)
+            let check_grants = (graveyard || library_top || resolved_grants)
                 && (resolved_grants
                     || has_external_play_permissions
                     || root.static_abilities.iter().any(|a| {

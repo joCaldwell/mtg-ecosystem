@@ -730,46 +730,13 @@ pub(super) fn validate_spell_or_player_rule(
                 && (*player == PlayerExpr::static_controller()
                     || (*audience == LookAudience::AllPlayers && *player == PlayerExpr::EachPlayer))
         }
-        StaticRule::PlayPermission {
-            zone: PlayZone::OwnLibraryTop,
-            affects: affects @ Scope::Matching { .. },
-            action: PlayAction::Cast | PlayAction::Play,
-            use_limit: None,
-            cost: None,
-        } => on_battlefield && spell_scope(affects),
-        // CR 118.9, 702.34a: a card's own permission may carry an
-        // alternative or added cost; a granted one only the
-        // flashback "equal to that card's mana cost".
-        StaticRule::PlayPermission {
-            zone,
-            affects,
-            action,
-            use_limit,
-            cost,
-        } => {
-            *zone == PlayZone::OwnGraveyard
-                // CR 116.2a: lands are played only under an
-                // unlimited, uncosted permission over a scope.
-                && (*action == PlayAction::Cast
-                    || matches!(affects, Scope::Matching { .. })
-                        && use_limit.is_none()
-                        && cost.is_none())
-                && use_limit.is_none_or(|limit| limit.maximum > 0)
-                && cost.as_ref().is_none_or(PermissionCost::valid)
-                && match affects {
-                    Scope::Source => {
-                        functioning_zone == crate::FunctioningZone::Graveyard && use_limit.is_none()
-                    }
-                    Scope::Matching { .. } => {
-                        on_battlefield
-                            && definition.layout == crate::FaceLayout::Single
-                            && spell_scope(affects)
-                            && cost
-                                .as_ref()
-                                .is_none_or(|cost| use_limit.is_none() && cost.own_mana_flashback())
-                    }
-                }
-        }
+        StaticRule::PlayPermission { affects, .. } => play_permission_admitted(
+            rule,
+            functioning_zone,
+            definition,
+            on_battlefield,
+            spell_scope(affects),
+        ),
         StaticRule::CastAsThoughFlash { affects, caster } => {
             on_battlefield
                 && matches!(affects, Scope::Matching { .. })

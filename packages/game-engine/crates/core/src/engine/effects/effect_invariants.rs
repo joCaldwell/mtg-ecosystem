@@ -146,6 +146,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         } else if granted_activation.is_some() {
             return Err("effect origin grant invariant".into());
         }
+        if e.origin.permission.is_some()
+            && (e.origin.activated_ability.is_some()
+                || e.origin.granted.is_some()
+                || e.origin.face.is_some())
+        {
+            return Err("effect origin permission invariant".into());
+        }
 
         let programs = txn.origin_programs(&e.origin)?;
         let instructions = programs
@@ -1321,6 +1328,10 @@ fn valid_continuous_capture(
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             }
+            // CR 603.7c, 611.2c: the admitted delayed continuous effect
+            // captures one event object, and a play permission's rider the
+            // spell or land played. Replay proves its exact identity.
+            | SetExpr::Captured {}
             | SetExpr::LiveResult {
                 zone: mtg_contracts::kir::ResultZone::Stack,
                 ..
@@ -1330,9 +1341,6 @@ fn valid_continuous_capture(
                     || matches!(targets, [spell, permanent]
                         if spell.card == permanent.card && spell.incarnation < permanent.incarnation)
             }
-            // CR 603.7c, 611.2c: the admitted delayed continuous effect
-            // captures one event object. Replay proves its exact identity.
-            SetExpr::Captured {} => targets.len() == 1,
             SetExpr::LiveResult { .. } if exiled => true,
             SetExpr::LiveResult {
                 zone: kir::ResultZone::Battlefield,

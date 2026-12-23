@@ -35,10 +35,8 @@ impl SpellPayer {
     pub(in crate::engine) fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         let definition = txn.stack_definition(entry)?;
         let route = match entry.cast_zone() {
-            Some(Zone::Graveyard { .. }) => {
-                txn.graveyard_route_terms(definition, entry.permission())
-            }
-            _ => std::borrow::Cow::Borrowed(&[][..]),
+            Some(from) => txn.route_terms(definition, from, entry.permission()),
+            None => std::borrow::Cow::Borrowed(&[][..]),
         };
         Ok(Self::new(
             entry.controller,

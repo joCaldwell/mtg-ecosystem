@@ -642,7 +642,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.cast_options.is_empty()
-        && d.play_permission_cost().is_none()
+        && d.play_permission_costs().next().is_none()
         && d.face_down.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(

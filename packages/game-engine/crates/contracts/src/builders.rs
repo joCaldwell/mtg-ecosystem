@@ -1024,15 +1024,23 @@ fn moves_own_card(node: &kir::Node) -> bool {
     moves_source(node) || matches!(node, kir::Node::Optional { node, .. } if moves_source(node))
 }
 
+/// Moves this ability's own card, or offers to cast it (CR 608.2g).
 fn moves_source(node: &kir::Node) -> bool {
     matches!(
         node,
-        kir::Node::Do(kir::Verb::Move {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Source
-            },
-            ..
-        })
+        kir::Node::Do(
+            kir::Verb::Move {
+                what: kir::SetExpr::One {
+                    object: kir::Ref::Source
+                },
+                ..
+            } | kir::Verb::Play {
+                what: kir::SetExpr::One {
+                    object: kir::Ref::Source
+                },
+                ..
+            }
+        )
     )
 }
 

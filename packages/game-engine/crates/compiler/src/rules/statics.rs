@@ -49,7 +49,8 @@ use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 use permissions::{
-    cast_permission, granted_graveyard_flashback, library_top_look, look_permission,
+    cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
+    look_permission, play_or_cast,
 };
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
@@ -307,6 +308,12 @@ pub(crate) fn lower_static(
         S::Group(x) if !x.effects.is_empty() => {
             let mut abilities = Vec::new();
             for effect in &x.effects {
+                if let S::Replacement(x) = effect
+                    && let Some(folded) = exiled_instead(&x.replacement, &mut abilities)
+                {
+                    folded?;
+                    continue;
+                }
                 abilities.extend(lower_static(effect, site)?);
             }
             return Ok(abilities);
@@ -416,11 +423,11 @@ pub(crate) fn lower_static(
         S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::AlternativeCost(x) => return given_alternative(x),
-        S::PlayPermission(x) => match free_from_hand(&x.permission) {
-            Some(gifts) => return gifts,
-            None => cast_permission(&x.permission)?,
-        },
-        S::PlayPermissionChoice(_) => return Err(gap("play-permission-choice")),
+        S::PlayPermission(x) => {
+            return free_from_hand(&x.permission)
+                .unwrap_or_else(|| cast_permission(&x.permission, site));
+        }
+        S::PlayPermissionChoice(x) => play_or_cast(x, site)?,
         S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),

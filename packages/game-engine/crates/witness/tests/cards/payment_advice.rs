@@ -853,6 +853,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
         record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
         record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
+        record!("579cbd92-797f-4cdf-91ed-fca7a523eae5"),
+        record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -939,6 +941,13 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             false,
         ),
+        // CR 119.4: mana abilities gain the life flashback pays.
+        (
+            "life 0=2; 0G Deep Analysis; 0B Island; 0B Pristine Talisman*2",
+            "",
+            "cast 0; t p0",
+            false,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
@@ -972,6 +981,28 @@ fn mana_hints_match_the_payment_that_follows() {
         assert_eq!(hint, insufficient, "{board}");
         assert_recoverable((&g).into());
     }
+}
+
+/// CR 119.7, 605.3a: a mana ability can end what forbids paying life.
+#[test]
+fn life_a_mana_ability_opens_is_not_marked_short() {
+    use mtg_core::ManaHint;
+    let mut g = setup(
+        &[
+            record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60"),
+            record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6"),
+            record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        ],
+        "any; 0H Vault Skirge; 0B Platinum Emperion; 0B Phyrexian Tower; libs Island*6",
+    );
+    exec(&mut g, "cast 0");
+    let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+    let (short, only) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    exec(
+        &mut g,
+        "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",
+    );
 }
 
 /// CR 609.4b, 106.1b: while mana is made and while it is spent, the payment

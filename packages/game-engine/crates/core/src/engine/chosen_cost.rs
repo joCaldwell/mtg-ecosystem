@@ -11,7 +11,7 @@ mod ceiling;
 pub(super) mod contribution;
 mod mana;
 mod payable;
-pub(super) use ceiling::{Bound, ManaCeiling, bound_short, mana_ceiling};
+pub(super) use ceiling::{Bound, ManaCeiling, bound_short, life_may_open, mana_ceiling};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::SpellPayer;
 
@@ -664,8 +664,8 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
         let owed = modal.selected_cost_terms(mask, is_copy)?.into_iter();
         terms.extend(owed.map(|term| (term, None)));
     }
-    if matches!(entry.cast_zone(), Some(Zone::Graveyard { .. })) {
-        let route = txn.graveyard_route_terms(definition, entry.permission());
+    if let Some(from) = entry.cast_zone() {
+        let route = txn.route_terms(definition, from, entry.permission());
         terms.extend(route.iter().map(|term| (term.clone(), None)));
     }
     Ok(terms)

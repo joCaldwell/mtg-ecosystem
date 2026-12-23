@@ -1248,7 +1248,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let departure_consistent = match entry.departure {
         StackDeparture::ExileInsteadOfGraveyard => {
             entry.kind.is_spell()
-                && resolution_cast
+                && (resolution_cast || casting::exiles_instead(txn, entry))
                 && txn.printed_departure(entry) == StackDeparture::Unchanged
         }
         printed => printed == txn.printed_departure(entry),

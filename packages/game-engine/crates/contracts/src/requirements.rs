@@ -133,9 +133,9 @@ impl Definition {
                     .iter()
                     .filter(|term| !matches!(term, CostTerm::Mana { .. }))
                     .count();
-            let route = self
-                .play_permission_cost()
-                .map_or(graveyard, |cost| cost.terms.len().max(graveyard));
+            let route = (self.play_permission_costs())
+                .map(|cost| cost.terms.len())
+                .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
         };
         let modal_terms = self.modal_spell.iter().flat_map(|modal| {
@@ -282,6 +282,9 @@ impl Definition {
             {
                 set.insert(Capability::QualityProtectionV1);
             }
+        }
+        for program in self.permission_gains() {
+            add_program_requirements(set, program);
         }
         for ability in self.granted_activated() {
             set.insert(Capability::ActivatedAbilityV1);

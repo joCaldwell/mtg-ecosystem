@@ -95,6 +95,10 @@ pub(super) fn compute_dirty_cards(
             dirty.insert(entry.source.card);
         }
     }
+    if rules.cast_uses != old.rules.cast_uses {
+        let uses = [&rules.cast_uses, &old.rules.cast_uses];
+        dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));
+    }
     // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
     // targeted objects in `effect_dirty` so any static source whose derived
     // layers changed invalidates the layer/row cache; copy, spell-rule, and

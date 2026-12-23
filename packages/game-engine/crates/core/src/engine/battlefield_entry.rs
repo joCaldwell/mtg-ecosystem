@@ -617,6 +617,20 @@ fn apply_entry_replacements(
                 history_query::CompletedSpell::from_entry(txn, spell)?.costs,
             ));
         }
+        // CR 614.1c: what its permission says of the spell cast.
+        for rider in (spell.permission()).map_or(&[][..], |id| txn.permission_riders(id)) {
+            if let mtg_contracts::kir::PermissionRider::EntryCounters {
+                counter,
+                count,
+                spell: filter,
+            } = rider
+                && spell_gifts::SpellCast::of(txn, spell)?
+                    .is_some_and(|cast| cast.reaches(None, filter))
+            {
+                (counters.entry(counter.clone()).or_default())
+                    .add(&Quantity::from(i64::from(*count)));
+            }
+        }
         // CR 106.6a, 614.12: each rider of the mana spent to cast it is
         // read now with the entrant as Source, once per unit.
         for row in spell.cast.iter().flat_map(|cast| &cast.mana_entry_counters) {
@@ -1265,10 +1279,15 @@ fn finish_battlefield_entry(
     // CR 608.2g: a land played as an instruction resolves continues that
     // resolution; no state-based action or priority comes between.
     let priority_land_play = land_play && matches!(resume, Frame::Priority);
-    if let BatchCause::LandPlay { player, .. } = &cause {
+    let mut under = None;
+    if let BatchCause::LandPlay {
+        player, permission, ..
+    } = &cause
+    {
         children.push(EventGroup::Occurrence {
             proposed: ProposedEvent::LandPlayed { player: *player },
         });
+        under = permission.map(|ability| (*player, ability));
     }
     txn.rules_mut().frame = resume;
     match payment {
@@ -1292,6 +1311,15 @@ fn finish_battlefield_entry(
             };
             txn.commit_entry_batch(cause, EventGroup::Ordered { children }, &[(object, entry)])?;
         }
+    }
+    if let Some((player, ability)) = under {
+        cast_uses::spend_one(txn, player, ability)?;
+        let land = txn.object_id(object.card).ok_or("missing played land")?;
+        // CR 611.2: an effect names what made it by a stack entry; a land
+        // play has none (CR 305.1), so it takes the next one's number.
+        let id = StackId(txn.state.rules.next_stack_id);
+        txn.rules_mut().next_stack_id = (id.0.checked_add(1)).ok_or("stack ID resource limit")?;
+        permission_riders::give(txn, ability, player, land, id)?;
     }
     if priority_land_play {
         txn.rules_mut().passes.clear();
@@ -1340,6 +1368,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             source,
             decision_id,
             face,
+            permission,
         } => {
             let live = txn.is_live(player);
             // The only intervening decision can be the optional entry choice.
@@ -1364,6 +1393,14 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             if live {
                 txn.validate_land_play_in_frame(player, source.card, face, resume)
                     .map_err(|error| format!("invalid suspended land play: {error}"))?;
+                let priority = matches!(resume, Frame::Priority);
+                let under = match priority {
+                    true => casting::land_permission(txn, player, txn.current(source)?, face)?,
+                    false => None,
+                };
+                if under != permission {
+                    return Err("invalid suspended land play permission".into());
+                }
             }
         }
         // A future resolving caller must validate its own saved continuation.

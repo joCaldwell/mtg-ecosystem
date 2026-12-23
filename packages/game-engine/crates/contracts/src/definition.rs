@@ -191,18 +191,35 @@ impl Definition {
         self.only_from_graveyard || self.opening(CastZone::Graveyard).is_some()
     }
 
-    /// CR 118.9, 601.2f-h: the cost a play permission of this face states
-    /// (a face has at most one graveyard permission).
-    pub fn play_permission_cost(&self) -> Option<&kir::PermissionCost> {
+    /// CR 118.9, 601.2f-h: the costs this face's play permissions state.
+    pub fn play_permission_costs(&self) -> impl Iterator<Item = &kir::PermissionCost> {
+        self.play_permission_rules().filter_map(|rule| match rule {
+            kir::StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
+            _ => None,
+        })
+    }
+
+    fn play_permission_rules(&self) -> impl Iterator<Item = &kir::StaticRule> {
         self.static_abilities
             .iter()
-            .find_map(|ability| match &ability.effect {
-                kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::PlayPermission { cost, .. },
-                    ..
-                } => cost.as_ref(),
+            .filter_map(|ability| match &ability.effect {
+                kir::StaticEffect::Rule { rule, .. } => {
+                    matches!(rule, kir::StaticRule::PlayPermission { .. }).then_some(rule)
+                }
                 _ => None,
             })
+    }
+
+    /// CR 611.2a: what this face's play permissions give the cards played
+    /// under them, in static order.
+    pub fn permission_gains(&self) -> impl Iterator<Item = &SpellProgram> {
+        self.play_permission_rules().flat_map(|rule| {
+            let riders: &[_] = match rule {
+                kir::StaticRule::PlayPermission { riders, .. } => riders,
+                _ => &[],
+            };
+            riders.iter().filter_map(kir::PermissionRider::program)
+        })
     }
 
     #[inline]
@@ -303,8 +320,8 @@ impl Definition {
 
     /// CR 113.10a, 611.2a: every resolving instruction of this face that
     /// grants an ability (`grant_step_abilities`), in one fixed order: the
-    /// face's own programs, then its statics' quoted grants and spell
-    /// grants, then the abilities these instructions grant, each with its
+    /// face's own programs, then its statics' quoted grants, spell grants
+    /// and play permissions, then the abilities these instructions grant, each with its
     /// instruction's source block. A resolved grant names its instruction
     /// by position here (`ResolvedChange::GrantAbility`, a spell rule's
     /// trigger).
@@ -357,6 +374,7 @@ impl Definition {
                 kir::GrantedAbility::Mana(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
+            .chain(self.permission_gains())
             .collect();
         programs.reverse();
         let (mut walked, mut steps) = (vec![], vec![]);

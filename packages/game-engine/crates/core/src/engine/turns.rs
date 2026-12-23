@@ -281,6 +281,7 @@ fn play_land(
 ) -> Result<(), String> {
     txn.validate_land_face(player, card, face)?;
     let object = txn.object_id(card).ok_or("missing land source")?;
+    let permission = casting::land_permission(txn, player, txn.current(object)?, face)?;
     txn.begin_battlefield_entry(
         object,
         BatchCause::LandPlay {
@@ -288,6 +289,7 @@ fn play_land(
             decision_id,
             source: object,
             face,
+            permission,
         },
         Frame::Priority,
         false,

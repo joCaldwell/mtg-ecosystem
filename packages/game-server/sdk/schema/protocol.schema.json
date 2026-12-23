@@ -13437,6 +13437,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "permission_used_this_turn": {
+          "description": "CR 601.2i: this permanent lets its controller cast or play a limited\nnumber of cards each turn, and they have this turn.",
+          "type": "boolean"
+        },
         "phased_out": {
           "type": "boolean"
         },

@@ -184,6 +184,14 @@ impl ContinuousKind {
         {
             return (*until != Until::Indefinite).then_some("exile grant duration");
         }
+        // CR 611.2a, 611.3d: what a play permission gives stays with the
+        // spell or land played.
+        if kind == Self::Grant
+            && *until == Until::Indefinite
+            && matches!(what, SetExpr::Captured {})
+        {
+            return None;
+        }
         // CR 611.2a: an unbounded keyword grant follows the actual result objects.
         if kind == Self::Grant
             && *until == Until::Indefinite

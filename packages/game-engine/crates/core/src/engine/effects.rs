@@ -82,7 +82,7 @@ use mtg_contracts::kir::{
     HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
     SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
-pub(in crate::engine) use statics::Holder;
+pub(in crate::engine) use statics::{Holder, live_battlefield_rules};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -153,6 +153,10 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
+    /// CR 611.3d: the play permission that gave it, by its place on the
+    /// face `source_key` names; the program is that permission's rider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<u32>,
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,

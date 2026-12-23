@@ -310,8 +310,8 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     for option in proposal.instead.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
     }
-    if !casting::graveyard_life_payable(txn, cast)? {
-        return Err("insufficient life for graveyard cast".into());
+    if !casting::route_life_payable(txn, cast)? {
+        return Err("insufficient life for this cast".into());
     }
     let price = |txn: &RulesTxn| {
         let permission = cast.play_permission.as_ref();
@@ -536,11 +536,7 @@ fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>
 
 /// The payer of a cast from where its card is.
 fn proposed_payer(txn: &RulesTxn, cast: &SpellAnnouncement, definition: &Definition) -> SpellPayer {
-    let route = if cast.cast_from == (Zone::Graveyard { owner: cast.player }) {
-        txn.graveyard_route_terms(definition, cast.play_permission.as_ref())
-    } else {
-        std::borrow::Cow::Borrowed(&[][..])
-    };
+    let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
     SpellPayer::new(cast.player, cast.original_object, definition, &route)
 }
 
@@ -677,7 +673,8 @@ fn face_down_route<'t>(
         Some(
             txn.play_permissions(player, &proposal, CardFace::Front, false)?
                 .into_iter()
-                .find_map(|(id, limit)| limit.is_none().then_some(id))
+                .filter_map(|(id, limit)| limit.is_none().then_some(id))
+                .min_by_key(|id| txn.permission_cost(id).is_some())
                 .ok_or_else(|| RuleError::illegal("missing face-down play permission"))?,
         )
     } else {
@@ -722,6 +719,8 @@ fn granted_cast_choices(
 /// its caster may cast, read again as a player leaves.
 pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(txn.validate_cast_permission(entry.controller).is_ok()
+        // CR 601.2e: a permission still held, until the total cost is locked.
+        && (entry.permission().is_none() || txn.valid_stack_play_permission(entry)?)
         // CR 611.3a: the spell's values on the stack.
         && !txn.cast_prohibited(entry.controller, &*txn.color_layer(entry.source_id()?)?)?
         && gifts_stand(txn, entry)?)

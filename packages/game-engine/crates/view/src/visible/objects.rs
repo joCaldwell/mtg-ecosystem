@@ -229,6 +229,10 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub loyalty_counters: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loyalty_used_this_turn: bool,
+    /// CR 601.2i: this permanent lets its controller cast or play a limited
+    /// number of cards each turn, and they have this turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission_used_this_turn: bool,
     /// CR 122.1: the other counter kinds on this permanent, public like
     /// +1/+1 counters, in kind order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -339,6 +343,7 @@ impl<H, E> VisibleObject<H, E> {
             plus_one_counters: self.plus_one_counters,
             loyalty_counters: self.loyalty_counters,
             loyalty_used_this_turn: self.loyalty_used_this_turn,
+            permission_used_this_turn: self.permission_used_this_turn,
             counters: self.counters,
             characteristics: self.characteristics,
             names: self.names,
@@ -391,6 +396,7 @@ impl<H, E> VisibleObject<H, E> {
             plus_one_counters: self.plus_one_counters.clone(),
             loyalty_counters: self.loyalty_counters.clone(),
             loyalty_used_this_turn: self.loyalty_used_this_turn,
+            permission_used_this_turn: self.permission_used_this_turn,
             counters: self.counters.clone(),
             characteristics: self.characteristics.clone(),
             names: self.names.clone(),

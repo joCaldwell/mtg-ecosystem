@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    PermissionCost, PermissionMana, PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule,
-    TurnUseLimit,
+    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayZone, Pred, Scope, SetExpr,
+    StaticRule, TurnUseLimit,
 };
 use proposals::Prices;
 
@@ -31,6 +31,8 @@ pub(crate) enum PlayPermissionId {
     Static {
         source: ObjectId,
         key: copiable_identity::ValuesKey,
+        /// The ability's place on that face: it may have several.
+        ability: u32,
         // CR 601.2e-g: paying for the spell may sacrifice the grantor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         selection: Option<EntrySelection>,
@@ -270,12 +272,18 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn graveyard_route_terms<'d>(
+    pub(super) fn permission_riders(&self, permission: &PlayPermissionId) -> &[PermissionRider] {
+        permission_riders(self, permission)
+    }
+
+    #[inline]
+    pub(super) fn route_terms<'d>(
         &'d self,
         definition: &'d Definition,
+        from: Zone,
         permission: Option<&PlayPermissionId>,
     ) -> std::borrow::Cow<'d, [CostTerm]> {
-        graveyard_route_terms(self, definition, permission)
+        route_terms(self, definition, from, permission)
     }
 
     #[inline]
@@ -492,11 +500,7 @@ pub(super) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        terms: if in_graveyard {
-            txn.graveyard_route_terms(definition, permission)
-        } else {
-            std::borrow::Cow::Borrowed(&[])
-        },
+        terms: txn.route_terms(definition, from, permission),
     })
 }
 fn resolution_spell_announcement(
@@ -686,7 +690,7 @@ fn begin_spell_announcement(
     };
     entry.departure = txn.printed_departure(&entry);
     if entry.departure == StackDeparture::Unchanged
-        && resolution.as_ref().is_some_and(|r| r.graveyard_exile)
+        && (resolution.as_ref().is_some_and(|r| r.graveyard_exile) || exiles_instead(txn, &entry))
     {
         entry.departure = StackDeparture::ExileInsteadOfGraveyard;
     }
@@ -1026,9 +1030,7 @@ fn play_permissions(
     }
     let mut add = |permission: PlayPermission| -> Result<(), String> {
         if txn.play_permission_matches(&permission, player, object, face, land)?
-            && permission
-                .use_limit
-                .and_then(|_| cast_uses::LimitedAbility::of_permission(txn, &permission.id))
+            && cast_uses::StaticPlace::of_permission(&permission.id)
                 .is_none_or(|ability| ability.open(txn, player))
         {
             let choice = (permission.id, permission.use_limit);
@@ -1051,43 +1053,55 @@ fn play_permissions(
             add(permission)?;
         }
     }
-    // CR 305.2a: a graveyard land play uses a land play like any other.
-    if library_top || matches!(object.zone, Zone::Graveyard { .. }) {
-        let local = (!library_top)
-            .then(|| txn.static_abilities_in(object, FunctioningZone::Graveyard))
-            .transpose()?
-            .into_iter()
-            .flatten()
-            .map(|effect| (object, None, effect));
-        let summary = txn.static_summary();
-        let battlefield = if summary.unresolved || summary.play_permissions {
+    // CR 113.6m: a card's own permission functions where the card is. A card
+    // exiled face down shows none (CR 406.3).
+    let zone = match object.zone {
+        Zone::Graveyard { .. } => Some(FunctioningZone::Graveyard),
+        Zone::Exile if object.exiled_face_down.is_none() => Some(FunctioningZone::Exile),
+        _ => None,
+    };
+    let local = match zone {
+        Some(_) => &txn.copiable_definition(object.id)?.static_abilities[..],
+        None => &[],
+    };
+    let local = (0..)
+        .zip(local)
+        .filter(|(_, ability)| Some(ability.functioning_zone) == zone)
+        .map(|(index, ability)| (object, None, index, &ability.effect));
+    // CR 305.2a: a graveyard land play uses a land play like any other. No
+    // permanent's rule opens exile.
+    let summary = txn.static_summary();
+    let battlefield =
+        if object.zone != Zone::Exile && (summary.unresolved || summary.play_permissions) {
             txn.battlefield_statics_keyed(None)?
         } else {
             Vec::new()
         }
         .into_iter()
-        .map(|(source, key, effect)| (source, Some(key.index), effect));
-        for (source, index, effect) in local.chain(battlefield) {
-            // CR 611.3a: the permission is read live at each offer; the
-            // id fixes the key only once a cast is proposed with it.
-            if source.controller == player
-                && let StaticEffect::Rule { rule, condition } = effect
-                && matches!(rule, StaticRule::PlayPermission { .. })
-                && let Some(permission) = RulesTxn::static_play_permission(
-                    &PlayPermissionId::Static {
-                        source: source.id,
-                        key: match index {
-                            Some(index) => txn.static_origin(source.id, index)?.0,
-                            None => txn.values_key(source.id)?,
-                        },
-                        selection: source.entry_selection.clone(),
-                    },
-                    rule,
-                )
-                && txn.rule_holds(source, condition.as_ref())?
-            {
-                add(permission)?;
-            }
+        .map(|(source, key, effect)| (source, Some(key.index), key.index, effect));
+    for (source, live, index, effect) in local.chain(battlefield) {
+        let StaticEffect::Rule { rule, condition } = effect else {
+            continue;
+        };
+        if source.controller != player || !matches!(rule, StaticRule::PlayPermission { .. }) {
+            continue;
+        }
+        // CR 611.3a: the permission is read live at each offer; the
+        // id fixes the key only once a cast is proposed with it.
+        let (key, ability) = match live {
+            Some(index) => txn.static_origin(source.id, index)?,
+            None => (txn.values_key(source.id)?, index),
+        };
+        let id = PlayPermissionId::Static {
+            source: source.id,
+            key,
+            ability,
+            selection: source.entry_selection.clone(),
+        };
+        if let Some(permission) = RulesTxn::static_play_permission(&id, rule)
+            && txn.rule_holds(source, condition.as_ref())?
+        {
+            add(permission)?;
         }
     }
     Ok(matches)
@@ -1100,23 +1114,39 @@ fn may_play_land_with_permission(
 ) -> Result<bool, String> {
     Ok(!txn.play_permissions(player, object, face, true)?.is_empty())
 }
-// CR 611.3a: the key identifies a source, which may grant several
-// unlimited permissions from the library top (lands and filtered spells).
-fn static_permissions<'a>(
-    txn: &'a RulesTxn,
-    id: &'a PlayPermissionId,
-) -> impl Iterator<Item = PlayPermission<'a>> {
-    let definition = match id {
-        PlayPermissionId::Static { key, .. } => txn.face_definition(*key).ok(),
-        _ => None,
+/// CR 116.2a, 305.1: the permission a land play from outside the hand uses,
+/// when that costs a use or gives the land something. One that does neither
+/// is taken before it.
+pub(super) fn land_permission(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Option<cast_uses::StaticPlace>, String> {
+    if object.zone == (Zone::Hand { owner: player }) {
+        return Ok(None);
+    }
+    let gives = |id: &PlayPermissionId| {
+        (txn.permission_riders(id).iter()).any(|rider| rider.program().is_some())
     };
-    definition
-        .into_iter()
-        .flat_map(|d| &d.static_abilities)
-        .filter_map(move |ability| match &ability.effect {
-            StaticEffect::Rule { rule, .. } => RulesTxn::static_play_permission(id, rule),
-            _ => None,
-        })
+    let taken = (txn
+        .play_permissions(player, object, face, true)?
+        .into_iter())
+    .min_by_key(|(id, limit)| (limit.is_some(), gives(id)));
+    Ok(taken
+        .filter(|(id, limit)| limit.is_some() || gives(id))
+        .and_then(|(id, _)| cast_uses::StaticPlace::of_permission(&id)))
+}
+/// CR 113.7a, 611.3a: the rule a static permission was read from.
+fn static_permission_rule<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Option<&'a StaticRule> {
+    let PlayPermissionId::Static { key, ability, .. } = id else {
+        return None;
+    };
+    let face = txn.face_definition(*key).ok()?;
+    match &face.static_abilities.get(*ability as usize)?.effect {
+        StaticEffect::Rule { rule, .. } => Some(rule),
+        _ => None,
+    }
 }
 /// CR 118.9, 601.2f-h, 702.34a: the permission chosen at announcement
 /// supplies the alternative cost and determines the spell's departure.
@@ -1125,9 +1155,10 @@ fn permission_cost<'a>(
     permission: &PlayPermissionId,
 ) -> Option<&'a PermissionCost> {
     match permission {
-        PlayPermissionId::Static { key, .. } => {
-            txn.face_definition(*key).ok()?.play_permission_cost()
-        }
+        PlayPermissionId::Static { .. } => match static_permission_rule(txn, permission)? {
+            StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
+            _ => None,
+        },
         PlayPermissionId::Resolved(id) => {
             let effect = txn
                 .state
@@ -1141,6 +1172,16 @@ fn permission_cost<'a>(
             cost.as_ref()
         }
         _ => None,
+    }
+}
+/// CR 611.3: what a permission does to the spell or land played under it.
+fn permission_riders<'a>(
+    txn: &'a RulesTxn,
+    permission: &PlayPermissionId,
+) -> &'a [PermissionRider] {
+    match static_permission_rule(txn, permission) {
+        Some(StaticRule::PlayPermission { riders, .. }) => riders,
+        _ => &[],
     }
 }
 /// CR 609.4b, 118.14: how freely mana pays for a spell cast under this
@@ -1158,21 +1199,23 @@ fn permission_spend(
         _ => None,
     }
 }
-/// CR 601.2f-h: the nonmana terms of a graveyard cast: the printed route's,
-/// or those of the permission it is cast under.
-fn graveyard_route_terms<'d>(
+/// CR 601.2f-h: the nonmana terms of the route a cast takes from `from`: its
+/// permission's, else those of the option that opens its graveyard.
+fn route_terms<'d>(
     txn: &'d RulesTxn,
     definition: &'d Definition,
+    from: Zone,
     permission: Option<&PlayPermissionId>,
 ) -> std::borrow::Cow<'d, [CostTerm]> {
     match permission {
-        None => (definition.opening(CastZone::Graveyard))
-            .map_or_else(Vec::new, |(_, option)| option.fixed_terms())
-            .into(),
         Some(id) => txn
             .permission_cost(id)
             .map_or(&[][..], |cost| &cost.terms)
             .into(),
+        None if matches!(from, Zone::Graveyard { .. }) => (definition.opening(CastZone::Graveyard))
+            .map_or_else(Vec::new, |(_, option)| option.fixed_terms())
+            .into(),
+        None => std::borrow::Cow::Borrowed(&[]),
     }
 }
 /// CR 118.6, 202.1b, 712.6d: "equal to that card's mana cost" pays nothing
@@ -1189,16 +1232,14 @@ pub(super) fn permission_mana_payable(
                 && definition.characteristics.front_face_mana_value.is_some()
         })
 }
-/// CR 119.4, 601.2f-h: a graveyard cast's life payment needs that much life.
-pub(super) fn graveyard_life_payable(
-    txn: &RulesTxn,
-    cast: &SpellAnnouncement,
-) -> Result<bool, String> {
-    if !matches!(cast.cast_from, Zone::Graveyard { .. }) {
+/// CR 119.4, 601.2f-h: a route's life payment needs that much life.
+pub(super) fn route_life_payable(txn: &RulesTxn, cast: &SpellAnnouncement) -> Result<bool, String> {
+    if cast.play_permission.is_none() && !matches!(cast.cast_from, Zone::Graveyard { .. }) {
         return Ok(true);
     }
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
-    (txn.graveyard_route_terms(definition, cast.play_permission.as_ref())
+    let permission = cast.play_permission.as_ref();
+    (txn.route_terms(definition, cast.cast_from, permission)
         .iter())
     .find_map(CostTerm::life)
     .map_or(Ok(true), |amount| txn.can_pay_life(cast.player, amount))
@@ -1316,7 +1357,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             source.face,
             false,
         )? && (permission.use_limit)
-            .and_then(|_| cast_uses::LimitedAbility::of_permission(txn, &id))
+            .and_then(|_| cast_uses::StaticPlace::of_permission(&id))
             .is_none_or(|ability| {
                 if txn.stack_entry_complete(entry) {
                     ability.used_by(txn, entry.controller)
@@ -1354,19 +1395,15 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             if grantor.is_some_and(|object| object.entry_selection != *selection) {
                 return Ok(false);
             }
-            for permission in static_permissions(txn, &id) {
-                if grantor.is_none()
-                    && matches!(permission.scope, PlayScope::Rule(_))
-                    && !txn.stack_entry_complete(entry)
-                    && !matches!(permission.origin, PlayOrigin::Zone(PlayZone::OwnLibraryTop))
-                {
-                    continue;
-                }
-                if admits(permission)? {
-                    return Ok(true);
-                }
-            }
-            return Ok(false);
+            static_permission_rule(txn, &id)
+                .and_then(|rule| RulesTxn::static_play_permission(&id, rule))
+                .filter(|permission| {
+                    grantor.is_some()
+                        || !matches!(permission.scope, PlayScope::Rule(_))
+                        || entry.payment.lock.is_some()
+                        || txn.stack_entry_complete(entry)
+                        || matches!(permission.origin, PlayOrigin::Zone(PlayZone::OwnLibraryTop))
+                })
         }
         // The cast itself ended the exile object's grant; the rule that
         // made it is the card's.
@@ -1431,7 +1468,7 @@ pub(super) fn grant_routes(
     let mut costs = grants
         .iter()
         .filter(|(_, limit)| limit.is_none())
-        .map(|(id, _)| txn.permission_cost(id));
+        .map(|(id, _)| (txn.permission_cost(id), txn.permission_riders(id)));
     let mixed = costs
         .next()
         .is_some_and(|first| costs.any(|cost| cost != first));
@@ -1439,7 +1476,7 @@ pub(super) fn grant_routes(
         && grants.iter().any(|(id, _)| {
             !matches!(id, PlayPermissionId::Static { .. }) && txn.permission_cost(id).is_none()
         });
-    let mut routes: Vec<GrantRoute> = Vec::new();
+    let mut routes: Vec<(GrantRoute, bool)> = Vec::new();
     for (id, limit) in grants {
         let source = match &id {
             PlayPermissionId::Static { source, .. } if limit.is_some() || mixed => Some(*source),
@@ -1450,18 +1487,21 @@ pub(super) fn grant_routes(
             }
             _ => None,
         };
-        // CR 609.4b: of two at one cost, the wider spending serves.
-        match routes.iter_mut().find(|route| route.source == source) {
-            None => routes.push(GrantRoute { source, id }),
-            Some(kept)
-                if txn.permission_spend(Some(&id)) > txn.permission_spend(Some(&kept.id)) =>
-            {
-                kept.id = id;
+        // CR 609.4b: of two under one name, the freer one serves: without a
+        // limit, without a price, with the wider spending.
+        let free = |id: &PlayPermissionId, limited: bool| {
+            let priced = txn.permission_cost(id).is_some();
+            (!limited, !priced, txn.permission_spend(Some(id)))
+        };
+        match routes.iter_mut().find(|(route, _)| route.source == source) {
+            None => routes.push((GrantRoute { source, id }, limit.is_some())),
+            Some((kept, limited)) if free(&id, limit.is_some()) > free(&kept.id, *limited) => {
+                (kept.id, *limited) = (id, limit.is_some());
             }
             Some(_) => {}
         }
     }
-    Ok(routes)
+    Ok(routes.into_iter().map(|(route, _)| route).collect())
 }
 
 /// CR 601.2a, g, 708.2: the cast fixes the permission's values before
@@ -1519,6 +1559,12 @@ fn exiling_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
     (entry.permission())
         .and_then(|id| txn.permission_cost(id))
         .is_some_and(|cost| cost.exile_on_leave)
+}
+
+/// CR 614.1a: its permission exiles it instead of putting it into a graveyard.
+pub(super) fn exiles_instead(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    (entry.permission())
+        .is_some_and(|id| (txn.permission_riders(id)).contains(&PermissionRider::ExileInstead))
 }
 
 fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {

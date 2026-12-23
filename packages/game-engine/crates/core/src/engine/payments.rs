@@ -980,6 +980,10 @@ fn finish_paid_cast(
     )?;
     txn.collect_cast_triggers(stack)?;
     cast_uses::spend(txn, stack)?;
+    if let Some(ability) = (stack.permission()).and_then(cast_uses::StaticPlace::of_permission) {
+        let (player, spell) = (stack.controller, stack.source_id()?);
+        permission_riders::give(txn, ability, player, spell, stack.id)?;
+    }
     txn.rules_mut().commanders.record_cast(
         stack.source_id()?.card,
         stack.controller,

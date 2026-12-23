@@ -39,7 +39,7 @@ impl SpellCast<'_> {
         }))
     }
 
-    fn reaches(&self, from: Option<HistoryZone>, spells: &Pred) -> bool {
+    pub(super) fn reaches(&self, from: Option<HistoryZone>, spells: &Pred) -> bool {
         from.is_none_or(|zone| history_query::zone_matches(zone, Some(self.from), self.caster))
             && spells.matches_characteristics(&self.characteristics) == Some(true)
     }
@@ -228,13 +228,13 @@ impl GivenOption {
     }
 
     /// The ability, when it may be used only so often each turn.
-    pub(super) fn limited(&self) -> Option<cast_uses::LimitedAbility> {
+    pub(super) fn limited(&self) -> Option<cast_uses::StaticPlace> {
         match self.grant {
             GrantKey::Static {
                 grantor,
                 static_ability,
                 ..
-            } => Some(cast_uses::LimitedAbility {
+            } => Some(cast_uses::StaticPlace {
                 source: grantor,
                 key: self.key,
                 ability: static_ability,

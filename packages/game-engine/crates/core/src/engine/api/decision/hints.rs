@@ -127,6 +127,12 @@ pub(in crate::engine) fn most_payments(
     }
 }
 
+/// CR 119.4, 601.2g-h: whether no mana ability could still let `player` pay
+/// this life.
+fn life_short(txn: &RulesTxn, player: PlayerId, life: &Quantity) -> Option<bool> {
+    Some(!txn.can_pay_life(player, life).ok()? && !chosen_cost::life_may_open(txn, player)?)
+}
+
 /// CR 107.3a, 601.2f: the greatest X the mana could pay for, where X is in
 /// the cost and no later choice lowers the total.
 fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
@@ -147,7 +153,7 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     let outcomes = mtg_contracts::hybrid_outcomes(&hybrid).ok()?;
     let highest = greatest(u32::try_from(min.to_usize()?).ok()?, |x| {
         for outcome in &outcomes {
-            if !txn.can_pay_life(entry.controller, &outcome.life).ok()? {
+            if life_short(txn, entry.controller, &outcome.life)? {
                 continue;
             }
             let (total, reducible) = txn
@@ -285,7 +291,7 @@ fn cast_short(
 ) -> Option<bool> {
     let ways = proposals::propose(txn, player, action, proposals::Prices::All).ok()?;
     let cast = ways.0.clone();
-    if !casting::graveyard_life_payable(txn, &cast).ok()? {
+    if !casting::route_life_payable(txn, &cast).ok()? && !chosen_cost::life_may_open(txn, player)? {
         return Some(true);
     }
     let source = cast.source();
@@ -318,7 +324,7 @@ fn cast_short(
     for way in proposals::ways_of(txn, ways).ok()? {
         for outcome in proposals::symbol_ways(txn, &way).ok()? {
             let declared = Declaration::announcing([], None, &outcome.payments);
-            if txn.can_pay_life(player, &outcome.life).ok()?
+            if !life_short(txn, player, &outcome.life)?
                 && !purse.short(&txn.quote(&way, &declared).ok()?)?
             {
                 return Some(false);
@@ -353,7 +359,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         if reducible {
             total.generic = Quantity::zero();
         }
-        if !txn.can_pay_life(player, life).ok()? || purse.short(&total)? {
+        if life_short(txn, player, life)? || purse.short(&total)? {
             unpayable.push(i as u32);
         } else {
             open.push((i as u32, life));

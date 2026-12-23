@@ -247,7 +247,7 @@ pub(super) fn free_from_hand(
 }
 
 /// "Spells" or, with a use limit, "a spell".
-fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::ObjectFilter> {
+pub(super) fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::ObjectFilter> {
     match what {
         ast::ObjectRef::Each(each) if !limited => Some(&each.filter),
         ast::ObjectRef::Filter(one)
@@ -259,7 +259,7 @@ fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::ObjectFilte
     }
 }
 
-fn turn_limit(
+pub(super) fn turn_limit(
     maximum: i64,
     during: ast::CardPlayInstructionUseLimitTurnDuring,
 ) -> Result<kir::TurnUseLimit, Failure> {

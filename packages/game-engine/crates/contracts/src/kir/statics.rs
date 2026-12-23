@@ -10,6 +10,7 @@ mod continuous;
 mod damage;
 mod entry;
 mod grants;
+mod play;
 mod replacement;
 mod scopes;
 mod spells;
@@ -40,6 +41,8 @@ pub use grants::{
     granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
 pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
+pub use play::PermissionRider;
+use play::play_permission_admitted;
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
@@ -257,9 +260,11 @@ pub enum StaticRule {
         action: PlayAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         use_limit: Option<TurnUseLimit>,
-        /// CR 118.9, 601.2f-h: what a graveyard cast under it pays.
+        /// CR 118.9, 601.2f-h: what a cast under it pays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<PermissionCost>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        riders: Vec<PermissionRider>,
     },
     CastAsThoughFlash {
         affects: Scope,
@@ -473,6 +478,17 @@ impl Scope {
 }
 
 impl StaticRule {
+    /// CR 611.3: "once each turn", counted by the rule's own place.
+    pub fn per_turn_uses(&self) -> bool {
+        match self {
+            Self::PlayPermission { use_limit, .. } => use_limit.is_some(),
+            Self::SpellAbility(grant) => {
+                matches!(&grant.gives, SpellRuleGift::Option(gift) if gift.limit.is_some())
+            }
+            _ => false,
+        }
+    }
+
     /// Every scope the rule names. A rule binds no member (CR 611.3a reads
     /// a member only while a continuous effect's changes apply), so the
     /// checker rejects one here; this match is exhaustive so a new scope
@@ -594,6 +610,14 @@ impl StaticEffect {
                     },
                 ..
             } => Capability::GraveyardPlayPermissionV1,
+            Self::Rule {
+                rule:
+                    StaticRule::PlayPermission {
+                        zone: PlayZone::Exile,
+                        ..
+                    },
+                ..
+            } => Capability::ExilePlayPermissionV1,
             Self::Rule {
                 rule:
                     StaticRule::LookPermission { .. }

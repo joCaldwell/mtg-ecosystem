@@ -957,6 +957,7 @@ impl GameTestkit for Game {
             origin: EffectOrigin {
                 activated_ability: None,
                 granted: None,
+                permission: None,
                 source_key,
                 face: None,
                 stack_id: StackId(0),

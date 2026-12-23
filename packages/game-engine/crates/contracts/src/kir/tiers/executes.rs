@@ -83,7 +83,6 @@ fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), Strin
 /// queries run these, so a definition whose surface no runtime executes
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
-    statics::check_static_play_permissions(d)?;
     let (linked_exiles, linked_reads) = triggers::count_linked_exile(d)?;
     shells::check_saga_shell(d)?;
     if (linked_exiles, linked_reads) != (0, 0) && (linked_exiles != 1 || linked_reads == 0) {

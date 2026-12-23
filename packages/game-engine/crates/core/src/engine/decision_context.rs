@@ -1088,6 +1088,23 @@ fn zone_cast_offer(
     })
 }
 
+/// CR 305.1: the card whose permission this land play uses up or takes
+/// something from.
+fn land_permission_oracle_id(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    action: &Action<Viewer>,
+) -> Option<String> {
+    let (object, face) = match action {
+        Action::PlayLand { object } => (object, CardFace::Front),
+        Action::PlayLandBackFace { object } => (object, CardFace::Back),
+        _ => return None,
+    };
+    let object = txn.current(txn.resolve_handle(viewer, object).ok()?).ok()?;
+    let place = casting::land_permission(txn, viewer, object, face).ok()??;
+    txn.key_oracle_id(place.key).ok()?
+}
+
 /// CR 108.3, 608.2g: name another player's card only for a chooser
 /// who can identify it during resolution. Priority labels use the zone,
 /// and a spell on the stack is its caster's.
@@ -1628,6 +1645,10 @@ fn candidate_label(
         mana = offer.mana;
         terms = offer.terms;
         permission_oracle_id = offer.permission_oracle_id;
+    }
+    if let Candidate::Action { action } = candidate {
+        permission_oracle_id =
+            permission_oracle_id.or_else(|| land_permission_oracle_id(txn, viewer, action));
     }
     CandidateLabel {
         text,

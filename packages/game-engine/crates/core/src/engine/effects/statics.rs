@@ -1610,7 +1610,7 @@ fn unpack_static_rule<'a>(
     })
 }
 
-fn live_battlefield_rules<'a>(
+pub(in crate::engine) fn live_battlefield_rules<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
     wanted: fn(&StaticRule) -> bool,
