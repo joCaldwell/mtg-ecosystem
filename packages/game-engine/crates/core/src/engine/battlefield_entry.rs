@@ -419,7 +419,6 @@ pub(super) fn entry_preview(
         .rules_mut()
         .objects
         .insert(entrant.id.card, entrant.clone());
-    preview.reject_simultaneous_timestamp_order()?;
     Ok(preview)
 }
 

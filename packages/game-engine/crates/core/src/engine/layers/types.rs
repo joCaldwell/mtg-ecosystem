@@ -260,7 +260,6 @@ pub(in crate::engine) struct Layer4 {
 #[derive(Debug)]
 pub(in crate::engine) struct GlobalTypes {
     entries: BTreeMap<ObjectId, Entry>,
-    pub(in crate::engine) ambiguous: bool,
     /// Whether a battlefield static reaches another zone (`Scope::zone`).
     /// Without one, an object off the battlefield has its copiable values.
     pub(in crate::engine) zoned: bool,
@@ -317,21 +316,6 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn compute_global_types(&self) -> Result<GlobalTypes, String> {
         compute_global_types(self)
-    }
-
-    /// CR 613.7m: two ready statics with one timestamp and one APNAP rank
-    /// (one controller's simultaneous objects) unless both orders give the
-    /// same whole layer-4 state, including the recipients later layers use.
-    #[inline]
-    pub(in crate::engine) fn order_matters(
-        &self,
-        effects: &[Eff<'_>],
-        a: usize,
-        b: usize,
-        apps: &[Application],
-        state: &Layer4,
-    ) -> Result<bool, String> {
-        order_matters(self, effects, a, b, apps, state)
     }
 
     /// An object's characteristics in the in-progress layer-4 `state`: its
@@ -428,7 +412,6 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     {
         return Ok(GlobalTypes {
             entries: BTreeMap::new(),
-            ambiguous: false,
             zoned: false,
         });
     }
@@ -521,17 +504,15 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     // CR 604.3, 613.3), and `cda-types` rejects. An effect depends on
     // another when applying that one changes its existence, its
     // recipients or what it does to them.
-    let ambiguous = super::apply_in_dependency_order(
+    super::apply_in_dependency_order(
         effects,
         &mut state,
         |e, s| txn.layer4_application(e, s),
         Vec::is_empty,
         |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
-        |effects, a, b, apps, s| txn.order_matters(effects, a, b, apps, s),
     )?;
     Ok(GlobalTypes {
         entries: state.entries,
-        ambiguous,
         zoned,
     })
 }
@@ -620,54 +601,14 @@ fn off_battlefield_types(
         off: Some(target.clone()),
     };
     effects.sort_by_key(|e| e.order);
-    let ambiguous = super::apply_in_dependency_order(
+    super::apply_in_dependency_order(
         effects,
         &mut state,
         |e, s| txn.layer4_application(e, s),
         Vec::is_empty,
         |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
-        |effects, a, b, apps, s| txn.order_matters(effects, a, b, apps, s),
     )?;
-    if ambiguous {
-        return Err("ambiguous layer-4 order off the battlefield".into());
-    }
     Ok(state.entries.remove(&target.id))
-}
-fn order_matters(
-    txn: &RulesTxn,
-    effects: &[Eff<'_>],
-    a: usize,
-    b: usize,
-    apps: &[Application],
-    state: &Layer4,
-) -> Result<bool, String> {
-    let (x, y) = (&effects[a], &effects[b]);
-    let (EffKind::Static { key: kx, .. }, EffKind::Static { key: ky, .. }) = (&x.kind, &y.kind)
-    else {
-        return Ok(false);
-    };
-    if (x.order.0, x.order.1, x.order.2) != (y.order.0, y.order.1, y.order.2)
-        || kx.source == ky.source
-    {
-        return Ok(false);
-    }
-    let run = |first: usize, second: usize| -> Result<Layer4, String> {
-        let mut s = state.clone();
-        txn.apply_layer4_effect(&effects[first], &members(&apps[first]), &mut s)?;
-        let next = txn.layer4_application(&effects[second], &s)?;
-        txn.apply_layer4_effect(&effects[second], &members(&next), &mut s)?;
-        Ok(s)
-    };
-    let normal = |s: Layer4| {
-        s.entries
-            .into_iter()
-            .map(|(o, mut e)| {
-                e.applied.sort_by_key(|k| (k.source, k.index));
-                (o, e.facts, e.removed, e.applied)
-            })
-            .collect::<Vec<_>>()
-    };
-    Ok(normal(run(a, b)?) != normal(run(b, a)?))
 }
 fn layer4_facts<'s>(
     txn: &'s RulesTxn,
