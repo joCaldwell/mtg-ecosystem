@@ -235,7 +235,7 @@ impl Walker<'_> {
                             && result.step.ends_with("/for")))
                 {
                     self.refine(result.step.clone());
-                    if let Some(choice) = step_of(path)
+                    if let Some(choice) = discourse::mode_step(path)
                         && matches!(
                             self.paths.effect(choice),
                             Some(ast::Effect::ChooseObject(_))
@@ -264,7 +264,7 @@ impl Walker<'_> {
             {
                 // CR 608.2c-d: after "choose N ... at random", the
                 // objects of its pool the pick left.
-                let step = step_of(path).ok_or_else(|| no("rest:step"))?;
+                let step = discourse::mode_step(path).ok_or_else(|| no("rest:step"))?;
                 let pick = previous_step(step).filter(|pick| {
                     matches!(self.paths.effect(pick), Some(ast::Effect::ChooseRandom(_)))
                 });
@@ -302,7 +302,7 @@ impl Walker<'_> {
                     .iter()
                     .filter_map(|(named, at)| match named {
                         Named::Target(slot)
-                            if step_of(at).is_some_and(|step| {
+                            if discourse::mode_step(at).is_some_and(|step| {
                                 matches!(
                                     self.paths.effect(step),
                                     Some(ast::Effect::DeclareTarget(_))

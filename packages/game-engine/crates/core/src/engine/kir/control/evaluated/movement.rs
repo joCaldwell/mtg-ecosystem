@@ -1590,7 +1590,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         } => {
             matches!(task.bindings.get(id), Some(Binding::Objects(members)) if members.as_slice() == [*object])
         }
-        SetExpr::Past { .. } => result.is_some_and(|result| {
+        SetExpr::Past { .. } => result.as_ref().is_some_and(|result| {
             result.objects.iter().any(|member| {
                 member.destination.is_none() && member.prior == *object
                     || (member.arrivals()).any(|arrival| arrival.successor == *object)

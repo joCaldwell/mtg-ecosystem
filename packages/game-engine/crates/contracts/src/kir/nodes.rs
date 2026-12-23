@@ -996,6 +996,11 @@ impl Node {
                 body,
                 ..
             } if matches!(**body, Self::Seq(_)) => &[0, 0],
+            Self::ForEach {
+                var,
+                over: Domain::Objects { .. },
+                body,
+            } if distributes_object_actions(*var, body) => &[0],
             _ if self.distributes_tokens() => &[0],
             _ => return None,
         };

@@ -2,6 +2,7 @@
 //! did ([`Node::Keep`]). The resolving frame owns the entries; this module
 //! alone writes, finds and proves them.
 use super::*;
+use std::borrow::Cow;
 
 /// What one performance of a named step did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,12 +55,58 @@ fn result_below(named: &Node) -> Option<Vec<u32>> {
     Some(kir::step_producer_verb(named)?.below)
 }
 
+impl StepResult {
+    /// CR 608.2c: adds what another pass of the same step did.
+    fn gather(&mut self, pass: &Self) {
+        self.events.extend_from_slice(&pass.events);
+        for member in &pass.objects {
+            if !self.objects.contains(member) {
+                self.objects.push(member.clone());
+            }
+        }
+        for player in &pass.players {
+            if !self.players.contains(player) {
+                self.players.push(*player);
+            }
+        }
+        if let Some(amount) = &pass.amount {
+            self.amount.get_or_insert_with(Quantity::zero).add(amount);
+        }
+    }
+}
+
 impl Resolving {
     /// The newest entry `id` a reader in these loop passes sees: a later
     /// pass never reads an earlier pass's.
     pub(super) fn kept_step(&self, iterations: &[u32], id: u32) -> Option<&KeptStep> {
         (self.kept.iter().rev())
             .find(|entry| entry.id == id && iterations.starts_with(&entry.iterations))
+    }
+
+    /// CR 608.2c: what the step `id` did, for a reader in these passes. Read
+    /// from outside a loop around the step, the entry gathers every pass.
+    /// `None` when it was not performed there.
+    pub(super) fn kept_result(&self, iterations: &[u32], id: u32) -> Option<Cow<'_, StepResult>> {
+        if let Some(entry) = self.kept_step(iterations, id) {
+            return entry.result.as_ref().map(Cow::Borrowed);
+        }
+        let mut passes = (self.passes(iterations, id)).filter_map(|entry| entry.result.as_ref());
+        let first = passes.next()?;
+        let mut rest = passes.peekable();
+        if rest.peek().is_none() {
+            return Some(Cow::Borrowed(first));
+        }
+        let mut all = first.clone();
+        for pass in rest {
+            all.gather(pass);
+        }
+        Some(Cow::Owned(all))
+    }
+
+    /// The entries of `id` in the passes inside `iterations`.
+    fn passes(&self, iterations: &[u32], id: u32) -> impl Iterator<Item = &KeptStep> {
+        (self.kept.iter())
+            .filter(move |entry| entry.id == id && entry.iterations.starts_with(iterations))
     }
 
     /// This invocation as a suspended step's own transaction holds it. The
@@ -146,7 +193,7 @@ impl RulesTxn {
         &self,
         task: &Task,
         id: u32,
-    ) -> Result<Option<&StepResult>, String> {
+    ) -> Result<Option<Cow<'_, StepResult>>, String> {
         kept_result(self, task, id)
     }
 
@@ -204,13 +251,15 @@ fn kept_result<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
     id: u32,
-) -> Result<Option<&'txn StepResult>, String> {
+) -> Result<Option<Cow<'txn, StepResult>>, String> {
     let frame = txn.kernel_root()?;
-    if let Some(entry) = frame.kept_step(&task.iterations, id) {
-        return Ok(entry.result.as_ref());
+    if let Some(result) = frame.kept_result(&task.iterations, id) {
+        return Ok(Some(result));
     }
     // CR 603.7c: a delayed trigger's text reads what the trigger took.
-    Ok(txn.taken_entry(frame, id)?.map(Taken::result))
+    Ok(txn
+        .taken_entry(frame, id)?
+        .map(|taken| Cow::Borrowed(taken.result())))
 }
 
 fn kept_decision(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<StepDecision>, String> {
@@ -219,11 +268,9 @@ fn kept_decision(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<StepDeci
 }
 
 fn kept_objects(txn: &RulesTxn, task: &Task, id: u32) -> Result<Vec<ObjectId>, String> {
-    Ok(kept_result(txn, task, id)?
-        .into_iter()
-        .flat_map(|result| &result.objects)
-        .map(|hit| hit.prior)
-        .collect())
+    let result = kept_result(txn, task, id)?;
+    let objects = result.iter().flat_map(|result| &result.objects);
+    Ok(objects.map(|hit| hit.prior).collect())
 }
 
 fn kept_verb<'txn>(
@@ -232,7 +279,9 @@ fn kept_verb<'txn>(
     id: u32,
 ) -> Result<Option<&'txn Verb>, String> {
     let frame = txn.kernel_root()?;
-    let Some(entry) = frame.kept_step(&task.iterations, id) else {
+    let entry = (frame.kept_step(&task.iterations, id))
+        .or_else(|| frame.passes(&task.iterations, id).next());
+    let Some(entry) = entry else {
         return Ok(None);
     };
     let named = named_step(txn, frame, entry)?;

@@ -272,14 +272,26 @@ impl Walk<'_, '_> {
         } else {
             self.node(node.unnamed(), false)?;
         }
-        self.names.kept.extend(id.map(|id| KeptStep {
-            id,
-            producer: None,
-            decision: None,
-            until: None,
-            provable: Some((false, Home::Stay)),
-        }));
+        if let Some(id) = id {
+            let producer = self.saved(node);
+            self.names.kept.push(KeptStep {
+                id,
+                producer,
+                decision: None,
+                until: None,
+                provable: Some((false, Home::Stay)),
+            });
+        }
         Ok(())
+    }
+
+    /// What a reader after `node` finds of it.
+    fn saved(&self, node: &Node) -> Option<StepProducer> {
+        let singles = Singles {
+            kept: &|id| self.kept_one(id),
+            var: &|var| self.single_vars.contains(&var),
+        };
+        StepProducer::of(node, singles, &|var| self.shown_vars.contains(&var))
     }
 
     /// Gives `node`'s name, once.
@@ -576,11 +588,7 @@ impl Walk<'_, '_> {
         if let Some(id) = kept
             && !self.scan
         {
-            let singles = Singles {
-                kept: &|id| self.kept_one(id),
-                var: &|var| self.single_vars.contains(&var),
-            };
-            let producer = StepProducer::of(node, singles, &|var| self.shown_vars.contains(&var));
+            let producer = self.saved(node);
             let decision = crate::kir::decided_step(node).map(|(_, path)| !path.is_empty());
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));

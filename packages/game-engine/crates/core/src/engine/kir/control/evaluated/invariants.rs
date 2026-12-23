@@ -938,16 +938,16 @@ fn validate_number(
         let mut reader = address.clone();
         reader.iterations.push(i);
         let pass = txn.kept_result(&reader, flip)?;
-        Ok::<_, String>(pass.and_then(|pass| pass.amount.as_ref()))
+        Ok::<_, String>(pass.and_then(|pass| pass.amount.clone()))
     };
     let won = Quantity::from(1);
     for i in 0..amount.min(REPEAT_LIMIT) {
-        if pass(i)? != Some(&won) {
+        if pass(i)?.as_ref() != Some(&won) {
             return Err("invalid successful repeat count".into());
         }
     }
     let ended = match pass(amount)? {
-        Some(last) => *last == Quantity::zero(),
+        Some(last) => last == Quantity::zero(),
         None => txn.chooser(address, player)?.is_none(),
     };
     if amount >= REPEAT_LIMIT || !ended || pass(amount + 1)?.is_some() {
@@ -967,14 +967,16 @@ fn validate_battlefield_result(
     let rules = &txn.state.rules;
     let count = result.objects.len();
     match verb {
-        Verb::Search { search, .. } => {
+        Verb::Search { player, search } => {
+            let maximum = search.maximum.as_fixed().filter(|_| !player.is_group());
             if !search.battlefield_result()
-                || count > 1
-                || result.players.len() != count
+                || maximum.is_some_and(|max| Quantity::from(count as i64) > *max)
+                || !(result.players.iter())
+                    .all(|p| result.objects.iter().any(|o| o.controller_before == *p))
                 || result.objects.iter().any(|o| {
                     o.public_card.is_some()
                         || o.last_known.is_some()
-                        || result.players != [o.controller_before]
+                        || !result.players.contains(&o.controller_before)
                         || rules.cards[&o.prior.card].owner != o.controller_before
                 })
             {
@@ -992,7 +994,7 @@ fn validate_battlefield_result(
             } => {
                 let earlier = txn.kept_result(task, *id)?;
                 for object in &result.objects {
-                    if !earlier.is_some_and(|prior| {
+                    if !earlier.as_ref().is_some_and(|prior| {
                         prior.objects.iter().any(|member| {
                             member.arrivals().any(|part| {
                                 part.destination == Zone::Exile && part.successor == object.prior

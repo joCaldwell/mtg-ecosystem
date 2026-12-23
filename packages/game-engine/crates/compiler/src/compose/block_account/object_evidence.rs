@@ -179,6 +179,16 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         // is; a later "from it" chooses among its cards, and "that card"
         // names the chosen ones (CR 608.2d).
         effect if inspects_hand(effect) => Some(Produced::InPlace),
+        // CR 701.40a, 701.62a: a manifested card is a new face-down creature.
+        Effect::Variant27(_) | Effect::ManifestDread(_) => Some(Produced::Battlefield),
+        // CR 608.2c: "those tokens" are what every pass of a loop made.
+        Effect::ForEach(each) => match each.effects.as_slice() {
+            [sentence] => match sentence.steps.as_slice() {
+                [step] => produced(step).filter(|made| *made != Produced::InPlace),
+                _ => None,
+            },
+            _ => None,
+        },
         Effect::ChooseObject(effect)
             if matches!(
                 effect.what.as_ref(),

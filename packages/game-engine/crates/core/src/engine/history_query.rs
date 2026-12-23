@@ -458,11 +458,15 @@ impl HistoryLedger {
         successor: ObjectId,
         event: Option<&OccurrenceId>,
     ) -> bool {
-        use mtg_contracts::kir::{Ref, SetExpr, Verb, ZoneExpr};
+        use mtg_contracts::kir::{Ref, SelectionZone, SetExpr, Verb, ZoneExpr};
         // CR 400.7, 608.2f: the zone each card came from, where the text
         // names it; any other set may span zones.
         let from = match producer {
-            Verb::Search { .. } => Some(Zone::Library { owner }),
+            Verb::Search { search, .. } => Some(match search.from {
+                SelectionZone::Library => Zone::Library { owner },
+                SelectionZone::Hand => Zone::Hand { owner },
+                SelectionZone::Graveyard => Zone::Graveyard { owner },
+            }),
             Verb::Move { what, .. } => match what {
                 SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),

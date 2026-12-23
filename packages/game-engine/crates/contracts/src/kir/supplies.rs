@@ -60,17 +60,35 @@ impl Supply {
 pub struct Producer<'a> {
     pub verb: &'a Verb,
     pub below: Vec<u32>,
-    /// The pick around the verb: its variable, the set picked from, and
-    /// whether it is of at most one object.
-    picked: Option<(u32, &'a SetExpr, bool)>,
+    /// What each variable around the verb is bound to, outermost first.
+    bound: Vec<Bound<'a>>,
+    /// CR 608.2c: whether the verb is performed for each of several players
+    /// or passes. The entry gathers what all of them did.
+    repeats: bool,
+    /// The sets it is performed for each member of.
+    loops: Vec<&'a SetExpr>,
+}
+
+/// The objects bound to a variable around a step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Bound<'a> {
+    var: u32,
+    /// The set they are picked from or are the members of; `None` for
+    /// cards looked at.
+    set: Option<&'a SetExpr>,
+    one: bool,
 }
 
 /// The one action `node` performs: a direct one, or one guarded by a
-/// question, a payment, a condition or the pick of what it acts on.
+/// question, a payment, a condition or the pick of what it acts on, done on
+/// cards looked at, or repeated by a loop.
 pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
-    let mut picked = None;
+    let mut bound = vec![];
+    let mut repeats = false;
+    let mut loops = vec![];
     let mut below = vec![];
     let mut node = node;
+    let one = |amount: &Amount| amount.as_fixed() == Some(&Quantity::from(1));
     let verb = loop {
         node = match node.unnamed() {
             Node::Do(verb) => break verb,
@@ -80,8 +98,59 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
                 body,
                 ..
             } => {
-                picked = Some((*var, set, maximum.as_fixed() == Some(&Quantity::from(1))));
+                bound.push(Bound {
+                    var: *var,
+                    set: Some(set),
+                    one: one(maximum),
+                });
                 body
+            }
+            Node::Inspect {
+                var, source, body, ..
+            } => {
+                bound.push(Bound {
+                    var: *var,
+                    set: None,
+                    one: matches!(source, InspectSource::LibraryTop { player, count, until: None }
+                        if !player.is_group() && one(count)),
+                });
+                body
+            }
+            Node::ForEach {
+                var,
+                over: Domain::Objects { set },
+                body,
+            } => {
+                bound.push(Bound {
+                    var: *var,
+                    set: Some(set),
+                    one: true,
+                });
+                loops.push(set);
+                body
+            }
+            Node::ForEach { body, .. } | Node::Repeat { body, .. } => {
+                repeats = true;
+                body
+            }
+            // CR 701.62a: "that creature" is the card manifested, not the
+            // one put into the graveyard.
+            Node::Perform {
+                action: KeywordAction::ManifestDread,
+                body,
+                ..
+            } => {
+                below.push(0);
+                let Node::Inspect { var, body, .. } = body.unnamed() else {
+                    return None;
+                };
+                bound.push(Bound {
+                    var: *var,
+                    set: None,
+                    one: false,
+                });
+                below.push(0);
+                body.child(0)?
             }
             Node::Optional { node, .. }
             | Node::IfPays { node, .. }
@@ -97,7 +166,9 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
     Some(Producer {
         verb,
         below,
-        picked,
+        bound,
+        repeats,
+        loops,
     })
 }
 
@@ -133,30 +204,34 @@ impl Producer<'_> {
 
     /// [`Self::on`], or the set it was picked from.
     pub fn out_of(&self) -> Option<&SetExpr> {
-        match (self.on()?, self.picked) {
-            (
-                SetExpr::Pool {
-                    pool: Ref::BoundVar { id },
-                }
-                | SetExpr::One {
-                    object: Ref::BoundVar { id },
-                },
-                Some((var, set, _)),
-            ) if *id == var => Some(set),
-            (on, _) => Some(on),
-        }
+        let on = self.on()?;
+        let picked = match on {
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            }
+            | SetExpr::One {
+                object: Ref::BoundVar { id },
+            } => self.bound.iter().find(|bound| bound.var == *id),
+            _ => None,
+        };
+        Some(picked.and_then(|bound| bound.set).unwrap_or(on))
     }
 
     /// CR 400.7j, 608.2h: what the step supplies. `None` for a verb whose
     /// step records no objects.
     pub fn supply(&self, singles: Singles<'_>) -> Option<Supply> {
-        let var =
-            |id: u32| matches!(self.picked, Some((var, _, true)) if var == id) || (singles.var)(id);
+        let var = |id: u32| {
+            let bound = self.bound.iter().find(|bound| bound.var == id);
+            bound.map_or_else(|| (singles.var)(id), |bound| bound.one)
+        };
         let singles = Singles {
             var: &var,
             ..singles
         };
-        supply(self.verb, singles)
+        let mut supply = supply(self.verb, singles)?;
+        // CR 608.2c: a loop over at most one object has one pass.
+        supply.one &= !self.repeats && self.loops.iter().all(|set| holds_one(set, singles));
+        Some(supply)
     }
 }
 
@@ -177,8 +252,9 @@ pub fn supplies(node: &Node, singles: Singles<'_>) -> Option<Supply> {
     step_producer_verb(node)?.supply(singles)
 }
 
-fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
-    let one = |set: &SetExpr| match set {
+/// Whether `set` is of at most one object.
+fn holds_one(set: &SetExpr, singles: Singles<'_>) -> bool {
+    match set {
         SetExpr::One { .. } => true,
         SetExpr::Past {
             of: Past::Kept { id },
@@ -189,7 +265,11 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
         }
         | SetExpr::Revealed { var: id, .. } => (singles.var)(*id),
         _ => false,
-    };
+    }
+}
+
+fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
+    let one = |set: &SetExpr| holds_one(set, singles);
     let fixed_one = |amount: &Amount| amount.as_fixed() == Some(&Quantity::from(1));
     let stay = |set: &SetExpr| Supply {
         one: one(set),
@@ -237,8 +317,8 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             one: until.is_none() && !player.is_group() && fixed_one(amount),
             home: Home::Reached(ZoneExpr::Exile),
         },
-        Verb::Search { search, .. } if search.battlefield_result() => Supply {
-            one: true,
+        Verb::Search { player, search } if search.battlefield_result() => Supply {
+            one: !player.is_group() && fixed_one(&search.maximum),
             home: Home::Reached(ZoneExpr::Battlefield),
         },
         // CR 111.1: a singular word needs exactly one printed token.

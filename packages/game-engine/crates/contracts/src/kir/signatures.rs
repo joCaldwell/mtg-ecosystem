@@ -680,13 +680,10 @@ impl SearchSpec {
         self.from == SelectionZone::Graveyard && self.to == Destination::OwnerHand
     }
 
-    /// CR 400.7j, 701.23: one public arrival. Hand and graveyard choices,
-    /// grouped finds and split destinations have no such projection.
+    /// CR 400.7j: whether every card found is a public arrival, wherever it
+    /// came from. A split destination has no such projection.
     pub fn battlefield_result(&self) -> bool {
-        self.from == SelectionZone::Library
-            && matches!(self.to, Destination::Battlefield { .. })
-            && self.group.is_none()
-            && self.maximum.as_fixed() == Some(&Quantity::from(1))
+        matches!(self.to, Destination::Battlefield { .. })
     }
 }
 

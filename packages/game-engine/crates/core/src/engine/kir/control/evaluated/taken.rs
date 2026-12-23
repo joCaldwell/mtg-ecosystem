@@ -2,6 +2,7 @@
 //! ([`mtg_contracts::kir::Take`]), read by its body as an earlier step's.
 //! `resolution_triggers::taken` takes them and proves where they came from.
 use super::*;
+use std::borrow::Cow;
 
 /// One entry a created trigger took from its creator, under its own name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,7 +65,7 @@ impl Taken {
         reached: Option<Zone>,
         frame: &Resolving,
     ) -> Self {
-        let result = (frame.kept_step(&[], of)).and_then(|entry| entry.result.clone());
+        let result = frame.kept_result(&[], of).map(Cow::into_owned);
         Self {
             id,
             reached,
