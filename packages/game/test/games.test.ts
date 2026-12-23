@@ -523,3 +523,44 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM game_replays").get()!.n, 0);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
+
+test("branching a finished game creates isolated practice, hides it from history/recap/reports, and cleans up only practice after final viewing", async () => {
+  const f = fixture(), deletedIds: string[] = [];
+  let failBranch = false;
+  f.adapter.branch = async (src, dst, loc) => {
+    if (failBranch) throw new Error("invalid locator");
+    assert.equal(loc.game_id, src.id); assert.notEqual(dst.id, src.id);
+    return { catalog_sha256: "c".repeat(64), initial_boundary: 17 };
+  };
+  const origStop = f.adapter.stop;
+  f.adapter.stop = async (g, r, s) => { if (r === "owner_deleted") deletedIds.push(g.id); return origStop(g, r, s); };
+  try {
+    const src = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    await assert.rejects(f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000001"), { status: 409 });
+    f.setStatus({ outcome: { kind: "win", winner: 0 } });
+    await f.coordinator.tick();
+    assert.equal((await f.coordinator.get(OWNER, src.id)).consumers_stopped, false);
+    failBranch = true;
+    const ensuredBefore = f.ensured.length;
+    await assert.rejects(f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000002"), { status: 409 });
+    assert.deepEqual([f.ensured.length, (await f.coordinator.list(OWNER)).length], [ensuredBefore, 1]);
+    failBranch = false; f.setStatus({ outcome: null });
+    const p = (await f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000003")).game!;
+    assert.notEqual(p.id, src.id); assert.equal(p.state, "active");
+    assert.deepEqual(p.practice, { game_id: src.id, cursor: "5", decision_token: "v0-d2" });
+    assert.equal((await f.coordinator.get(OWNER, src.id)).consumers_stopped, true);
+    await assert.rejects(f.coordinator.launch(OWNER, f.seats(), "launch_req_blocked1"), { status: 409 });
+    await assert.rejects(f.coordinator.branch(OWNER, p.id, "1", "v0-d2", "branch_req_000004"), { status: 409 });
+    await assert.rejects(f.coordinator.recap(OWNER, p.id), { status: 404 });
+    await assert.rejects(f.coordinator.recordRounds(OWNER, p.id, [{ round: 1, cursor: "1", seats: [{ seat: 0, life: 40, out: false }] }]), { status: 409 });
+    await assert.rejects(f.coordinator.report(OWNER, p.id, "report_practice_01"), { status: 409 });
+    f.setStatus({ outcome: { kind: "win", winner: 1 } });
+    await f.coordinator.tick();
+    assert.deepEqual((await f.coordinator.history(OWNER)).map(h => h.id), [src.id]);
+    assert.equal(deletedIds.includes(p.id), false);
+    f.advance(31_000); await f.coordinator.tick(); await f.coordinator.tick();
+    await assert.rejects(f.coordinator.get(OWNER, p.id), { status: 404 });
+    assert.deepEqual([deletedIds.includes(p.id), deletedIds.includes(src.id)], [true, false]);
+    assert.deepEqual((await f.coordinator.get(OWNER, src.id)).outcome, { kind: "win", winner: 0 });
+  } finally { await f.coordinator.close(); f.db.close(); }
+});

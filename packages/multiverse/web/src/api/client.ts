@@ -195,6 +195,9 @@ const accountApi = {
   getReplay: (id: string, signal?: AbortSignal) => request<StoredReplay>("GET", `/api/games/${id}/replay`, undefined, signal),
   saveReplay: (id: string, pack: (startIndex?: number) => StoredReplay | null, limits: Parameters<typeof postGzipReplay>[2]) =>
     postGzipReplay<{ saved: boolean; kept?: boolean }>(`/api/games/${id}/replay`, pack, limits),
+  /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
+  branchGame: (id: string, cursor: string, decision_token: string, request_id: string) =>
+    request<GameLaunchResult>("POST", `/api/games/${id}/branch`, { cursor, decision_token, request_id }, AbortSignal.timeout(35_000)),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),

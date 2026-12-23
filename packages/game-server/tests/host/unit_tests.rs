@@ -4226,6 +4226,246 @@ mod worker {
             }
         }
     }
+
+    #[test]
+    fn branch_forks_verified_decision_through_lifecycle_and_recovers() {
+        use mtg_server::{
+            lifecycle::{check, private_dir},
+            protocol::{AutopilotRequest, PassStops, StackRule},
+            registry::MatchRegistry,
+            worker::{BranchRequest, branch},
+        };
+
+        let root = super::TempDir::new("mtg-branch");
+        let (src_id, dst_id, bad_id) = ("1".repeat(32), "2".repeat(32), "3".repeat(32));
+        let (src_root, dst_root, bad_root) = (
+            root.0.join(&src_id),
+            root.0.join(&dst_id),
+            root.0.join(&bad_id),
+        );
+        private_dir(&src_root).unwrap();
+        let mut binding = super::lifecycle::binding();
+        binding.id = src_id.clone();
+        let profile = mtg_core::match_profile(&binding.profile).unwrap();
+        let cat = profile.catalog();
+        let cfg = MatchStart::Decks(
+            mtg_core::MatchConfig::for_profile(&profile.name, [7u8; 32], PlayerId(0)).unwrap(),
+        );
+        for (name, body) in [
+            ("binding.json", canonical(&binding).unwrap()),
+            ("config.json", canonical(&cfg).unwrap()),
+            ("owner.lock", String::new()),
+        ] {
+            fs::write(src_root.join(name), body).unwrap();
+            fs::set_permissions(src_root.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let mut reg = MatchRegistry::open(&src_root.join("registry")).unwrap();
+        let item = reg
+            .create(
+                &src_id,
+                cat,
+                &cfg,
+                &src_root.join("operator.json"),
+                |d, c, g| {
+                    Worker::create(d, c.clone(), g.clone(), &src_id, Instant::now()).map(|_| ())
+                },
+            )
+            .unwrap();
+        drop(reg);
+
+        let open =
+            |dir: &Path, id: &str| Worker::recover(dir, cat.clone(), id, Instant::now()).unwrap();
+        let send = |w: &mut Worker, s: u8, n: u64, body| {
+            w.submit(s, request(w, s, n, body), now(w)).unwrap()
+        };
+        let empty = PassStops {
+            own: vec![],
+            others: vec![],
+            stack: StackRule::Others,
+            attacked: false,
+            idle: true,
+            full: false,
+            yields: vec![],
+            rules: vec![],
+            mutes: vec![],
+        };
+        let pilot = |stops, answer| AutopilotRequest {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            stops,
+            answer,
+            pay: None,
+        };
+        let mk_req = |id: &str, c, tok| BranchRequest {
+            version: 1,
+            target_id: id.into(),
+            human_origin: binding.human_origin.clone(),
+            cursor: Counter::new(c),
+            decision_token: tok,
+        };
+
+        let mut w = open(&item.worker_directory, &src_id);
+        w.set_automation(super::seats("person,bot,bot,bot"));
+        while w.automate().unwrap() {}
+        let (_, keep_cmd) = keep(&w, 1);
+        w.submit(0, keep_cmd, now(&w)).unwrap();
+
+        let (mut auto_loc, mut chosen) = (None, None);
+        for step in 0..40u64 {
+            while w.automate().unwrap() {}
+            let Some(obs) = observe(&w.game, 0).ok().filter(|o| o.decision.is_some()) else {
+                break;
+            };
+            let offer = obs.decision.unwrap();
+            if auto_loc.is_none()
+                && obs.view.setup.is_none()
+                && matches!(offer.reason, mtg_core::Reason::Priority)
+            {
+                let c = w.host.viewer_cursors[0];
+                w.set_autopilot(0, pilot(Some(empty.clone()), Some(offer.id.clone())))
+                    .unwrap();
+                while w.automate().unwrap() {}
+                if w.open_decision(0).as_ref() != Some(&offer.id) {
+                    auto_loc = Some((c, offer.id));
+                    w.set_autopilot(0, pilot(None, None)).unwrap();
+                    continue;
+                }
+            }
+            let legal: Vec<_> = (0..offer.candidates.len())
+                .map(|i| Answer::Pick {
+                    picks: vec![vec![i as u32]],
+                })
+                .filter(|a| offer.check(a).is_ok())
+                .collect();
+            if obs.view.setup.is_none() && legal.len() >= 2 {
+                let view_c = w.host.viewer_cursors[0];
+                w.clock(ClockControl::Pause, now(&w)).unwrap();
+                w.clock(ClockControl::Resume, now(&w)).unwrap();
+                let post_c = w.host.viewer_cursors[0];
+                assert!(post_c > view_c);
+                chosen = Some((view_c, post_c, offer.id.clone(), legal[1].clone()));
+                send(
+                    &mut w,
+                    0,
+                    100 + step,
+                    CommandBody::Decision {
+                        token: offer.id,
+                        answer: legal[0].clone(),
+                    },
+                );
+                break;
+            }
+            let ans = mtg_server::policy::alternatives(&offer)
+                .into_iter()
+                .next()
+                .unwrap();
+            send(
+                &mut w,
+                0,
+                200 + step,
+                CommandBody::Decision {
+                    token: offer.id,
+                    answer: ans,
+                },
+            );
+        }
+        let (view_c, resume_c, tok, alt_ans) = chosen.expect("recorded human choice");
+        for s in 1..=3u8 {
+            send(&mut w, s, 500 + u64::from(s), CommandBody::Concede);
+        }
+        while w.automate().unwrap() {}
+        assert!(matches!(w.host.phase, WorkerPhase::Finished { .. }));
+        let (src_head, src_bind, src_op) = (
+            w.head.clone(),
+            fs::read(src_root.join("binding.json")).unwrap(),
+            fs::read(src_root.join("operator.json")).unwrap(),
+        );
+        drop(w);
+
+        for (c, t) in [
+            (view_c, mtg_core::DecisionToken("v0-d999999".into())),
+            (view_c + 999, tok.clone()),
+        ]
+        .into_iter()
+        .chain(auto_loc)
+        {
+            assert!(
+                mtg_server::worker::branch(&src_root, &bad_root, mk_req(&bad_id, c, t)).is_err()
+                    && !bad_root.exists()
+            );
+        }
+
+        // Branch via post-lifecycle resume cursor, verify ordinary lifecycle binding/registry/seat export,
+        // hold against auto-pass stops, diverge on alternate choice, recover, reject practice-of-practice, and keep source intact.
+        let out = branch(&src_root, &dst_root, mk_req(&dst_id, resume_c, tok.clone())).unwrap();
+        assert!(
+            out.initial_boundary > 0
+                && fs::metadata(&dst_root).unwrap().permissions().mode() & 0o777 == 0o700
+        );
+        assert_ne!(fs::read(dst_root.join("operator.json")).unwrap(), src_op);
+
+        let mut dst_binding = binding.clone();
+        dst_binding.id = dst_id.clone();
+        assert!(cfg.same_but_seed(&check(&dst_binding).unwrap()));
+        let dst_reg = MatchRegistry::open(&dst_root.join("registry")).unwrap();
+        let [dst_item] = dst_reg.load_all_matches().unwrap().try_into().ok().unwrap();
+        assert_eq!(
+            (&dst_item.match_id, &dst_item.metadata.catalog_sha256),
+            (&dst_id, &out.catalog_sha256)
+        );
+        dst_reg
+            .export_seat(
+                &dst_id,
+                0,
+                &dst_binding.human_origin,
+                &dst_root.join("operator.json"),
+                &dst_root.join("seat-0.json"),
+            )
+            .unwrap();
+        assert_eq!(
+            fs::metadata(dst_root.join("seat-0.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        drop(dst_reg);
+
+        let mut p = Worker::open(
+            &dst_item.worker_directory,
+            cat.clone(),
+            cfg.clone(),
+            &dst_id,
+            Instant::now(),
+        )
+        .unwrap();
+        p.set_automation(super::seats("person,bot,bot,bot"));
+        while p.automate().unwrap() {}
+        p.set_autopilot(0, pilot(Some(empty), None)).unwrap();
+        assert!(p.autopilot_status(0).unwrap().open.is_none());
+        while p.automate().unwrap() {}
+        assert_eq!(p.open_decision(0).as_ref(), Some(&tok));
+        send(
+            &mut p,
+            0,
+            9001,
+            CommandBody::Decision {
+                token: tok.clone(),
+                answer: alt_ans,
+            },
+        );
+        while p.automate().unwrap() {}
+        let diverged = p.head.clone();
+        assert!(diverged.sequence > 1 && diverged.boundary >= out.initial_boundary);
+        drop(p);
+
+        assert_eq!(open(&dst_item.worker_directory, &dst_id).head, diverged);
+        assert!(
+            branch(&dst_root, &bad_root, mk_req(&bad_id, 1, tok)).is_err() && !bad_root.exists()
+        );
+        assert_eq!(fs::read(src_root.join("binding.json")).unwrap(), src_bind);
+        assert_eq!(open(&item.worker_directory, &src_id).head, src_head);
+    }
 }
 
 #[path = "."]

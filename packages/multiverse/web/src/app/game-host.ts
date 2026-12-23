@@ -77,7 +77,7 @@ export function finishStartingLaunchOnConflict(): void {
 // the live table synchronously instead of triggering Suspense's 300 ms fallback
 // throttle on a chunk that is already cached or prefetched.
 export interface LiveGameModule {
-  LiveGamePage: ComponentType<{ gameId: string; replay?: "start" | number }>;
+  LiveGamePage: ComponentType<{ gameId: string; replay?: string | number }>;
   LiveGameStarting: ComponentType<{ launch: StartingLaunch }>;
 }
 let liveGameModule: LiveGameModule | null = null;
@@ -193,6 +193,7 @@ export const gameBrowserHost: GameBrowserHost = {
   takeLaunch,
   navigateBack: () => navigate({ page: "play" }),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
+  navigateReplay: (gameId, cursor) => navigate({ page: "live-game", gameId, replay: cursor }),
   keepBoard: { notNow: async (gameId, fault) => (await keepBoardModule()).notNow(gameId, fault), kept: async (gameId, deckId) => (await keepBoardModule()).kept(gameId, deckId), Dialog: lazy(keepBoardModule) },
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);

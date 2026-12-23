@@ -4,7 +4,7 @@
 // ending it, so the site can resume it exactly after reconnecting.
 import { gzipSync } from "node:zlib";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
+import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest, ReplayDecisionLocator } from "../shared/contracts.ts";
 import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
@@ -128,7 +128,7 @@ function session(
       const id = message.id, controller = new AbortController();
       const args = message.args as Record<string, unknown>;
       const isSpeculative = message.op === "ensure" && args.speculative === true;
-      const changesGames = (!isSpeculative && message.op === "ensure") || message.op === "claim" || message.op === "stop" || message.op === "admit" || message.op === "check_board";
+      const changesGames = (!isSpeculative && message.op === "ensure") || message.op === "branch" || message.op === "claim" || message.op === "stop" || message.op === "admit" || message.op === "check_board";
       if (changesGames) { changing++; options.withdraw?.(); }
       inflight.set(id, controller);
       void perform(options.adapter, games, speculative, evictSpeculative, speculativeTtl, message.op as RelayOperation, args, controller.signal).then(
@@ -171,6 +171,12 @@ async function perform(
   if (op === "check_board") {
     if (!board) throw new Error("Invalid board");
     return adapter.checkBoard(board, signal);
+  }
+  if (op === "branch") {
+    if (!adapter.branch || !gameId(args.source) || !gameId(args.target) || !args.locator || typeof args.locator !== "object") throw new Error("Invalid branch");
+    const locator = args.locator as ReplayDecisionLocator;
+    if (!hexGameId(locator.game_id) || typeof locator.cursor !== "string" || typeof locator.decision_token !== "string") throw new Error("Invalid branch");
+    return adapter.branch(args.source as GameRecord, args.target as GameRecord, locator, signal);
   }
   if (op === "claim") {
     if (!hexGameId(args.id)) throw new Error("Invalid game");

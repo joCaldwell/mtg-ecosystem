@@ -179,6 +179,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("lifecycle-stop") if args.len() == 2 => {
             crate::lifecycle::stop(Path::new(&args[1])).map_err(Into::into)
         }
+        Some("lifecycle-branch") if args.len() == 3 => {
+            crate::lifecycle::branch(Path::new(&args[1]), Path::new(&args[2])).map_err(Into::into)
+        }
         Some("admit-client") if args.len() == 1 => crate::admission::run(),
         Some("catalog-service") if args.len() == 1 => {
             crate::catalog_service::run().map_err(Into::into)

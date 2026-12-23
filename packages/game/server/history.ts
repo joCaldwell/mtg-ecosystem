@@ -46,17 +46,24 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
     return { id: game.id, title, round, deckId: game.deck.deck_id, ended: game.completed_at ?? game.updated_at,
       outcome: game.state === "completed" ? game.outcome : null, seats };
   }
+  /** Only original games may be archived or reopened. */
+  function replayGame(actor: Actor, id: string) {
+    const game = read(actor, id);
+    if (game.practice) throw new ServiceError("Replay is not available for this game.", 404);
+    return game;
+  }
   return {
     history: (actor: Actor) => ports.sql(() => {
       ports.authorizeHuman(actor);
       const known = new Map<string, GameHistoryItem["seats"][number]>();
       const rows = db.prepare(`SELECT record_json, title, (SELECT max(round) FROM game_rounds WHERE game_id=g.id) AS round
-        FROM game_launches g WHERE user_id=? AND json_extract(record_json,'$.state') IN ('completed','interrupted') ORDER BY rowid DESC`)
+        FROM game_launches g WHERE user_id=? AND json_extract(record_json,'$.state') IN ('completed','interrupted') AND json_extract(record_json,'$.practice') IS NULL ORDER BY rowid DESC`)
         .iterate(actor.user_id) as Iterable<{ record_json: string; title: string | null; round: number | null }>;
       return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, known));
     }),
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap => {
       const game = read(actor, id);
+      if (game.practice) throw new ServiceError("Practice games don't have a recap.", 404);
       const { title } = db.prepare("SELECT title FROM game_launches WHERE id=?").get(id) as { title: string | null };
       const rows = db.prepare("SELECT round,cursor,seats,final FROM game_rounds WHERE game_id=? ORDER BY round").all(id) as { round: number; cursor: string; final: number; seats: string }[];
       const replayRow = game.state === "completed"
@@ -70,13 +77,15 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
         ...(replay ? { replay } : {}) };
     }),
     renameGame: (actor: Actor, id: string, title: unknown) => ports.sql(() => {
-      read(actor, id);
+      const game = read(actor, id);
+      if (game.practice) throw new ServiceError("Practice games can't be renamed.", 409);
       if (typeof title !== "string" || title.length > 100) throw new ServiceError("Use up to 100 characters.");
       db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(title.trim() || null, id);
       return { title: title.trim() || null };
     }),
     recordRounds: (actor: Actor, id: string, input: unknown) => ports.sql(() => {
-      read(actor, id);
+      const game = read(actor, id);
+      if (game.practice) throw new ServiceError("Practice games don't save round history.", 409);
       if (!Array.isArray(input) || !input.length || input.length > 32 || Buffer.byteLength(JSON.stringify(input)) > 65536) invalid();
       const rounds = input.map(checked);
       // Native cursors are unsigned decimal strings, potentially beyond JS precision.
@@ -89,18 +98,18 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
       return { saved: true };
     }),
     saveReplay: async (actor: Actor, id: string, raw: Buffer, compressed: boolean) => {
-      let game = await ports.sql(() => read(actor, id));
+      let game = await ports.sql(() => replayGame(actor, id));
       // The viewer's event stream can see the outcome before the supervision
       // loop polls status; refresh from the native host rather than trusting the upload.
       if (game.state === "active" && options.reconcile) {
         await options.reconcile(game).catch(() => {});
-        game = await ports.sql(() => read(actor, id));
+        game = await ports.sql(() => replayGame(actor, id));
       }
       if (game.state !== "completed" || !game.outcome) throw new ServiceError("Only finished games can save a replay.", 409);
       // Validate and re-compress outside the SQL reservation.
       const validated = validateUploadedReplay(raw, compressed, game);
       return ports.sql(() => {
-        const current = read(actor, id);
+        const current = replayGame(actor, id);
         if (current.state !== "completed" || !current.outcome) throw new ServiceError("Only finished games can save a replay.", 409);
         const existing = db.prepare("SELECT schema_version,partial,step_count,last_cursor,choices_count FROM game_replays WHERE game_id=?").get(id) as ExistingReplayMeta | undefined;
         if (!isNonLossyReplayUpdate(existing, validated)) return { saved: false, kept: true };
@@ -117,7 +126,7 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
     },
     getReplay: async (actor: Actor, id: string) => {
       const { game, row } = await ports.sql(() => {
-        const game = read(actor, id);
+        const game = replayGame(actor, id);
         if (game.state !== "completed" || !game.outcome) throw new ServiceError("Replay is not available for this game.", 404);
         const row = db.prepare("SELECT schema_version,payload FROM game_replays WHERE game_id=?").get(id) as { schema_version: number; payload: Uint8Array } | undefined;
         return { game, row };

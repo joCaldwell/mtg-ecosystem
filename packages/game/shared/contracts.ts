@@ -63,6 +63,12 @@ export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "na
 export type Opponents = [OpponentMode, OpponentMode, OpponentMode];
 export type OpponentMode = "bot" | "passive";
 export type LimitStopKind = "paused" | "stopped";
+/** Minimal permitted locator for a recorded human decision in a finished game. */
+export interface ReplayDecisionLocator {
+  readonly game_id: string;
+  readonly cursor: string;
+  readonly decision_token: string;
+}
 export interface GameRecord {
   id: string;
   /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
@@ -101,6 +107,9 @@ export interface GameRecord {
    * from the next: its clock is never compared with the site's, so
    * `human_waiting_since` is the site's time when it first saw this wait. */
   host_waiting_since?: number | null;
+  /** Set on an isolated practice game branched from a recorded decision;
+   * excluded from history, recap, rounds and problem reports. */
+  practice?: ReplayDecisionLocator;
 }
 /** Raw UTF-8 JSON wire payloads for the first read of a match session.
  * Validated verbatim by the browser SDK before any state is published. */
@@ -226,6 +235,9 @@ export interface NativeGameAdapter {
   /** How many answers the host saved for this game, every seat's, running or
    * not, on any build: a report keeps it as `mtg-server case --before`. */
   lastAnswer(game: GameRecord, signal: AbortSignal): Promise<number>;
+  /** Create an isolated branched practice match on the host from a finished
+   * single-human source match at a verified seat-0 decision. */
+  branch?(source: GameRecord, target: GameRecord, locator: ReplayDecisionLocator, signal: AbortSignal): Promise<{ catalog_sha256: string; initial_boundary: number }>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the
    * match in the host's bounded speculative slot (with a host safety TTL) so it

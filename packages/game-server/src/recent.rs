@@ -77,6 +77,14 @@ impl Recent {
     pub fn view(&self, seat: usize) -> Option<&CommittedObservation> {
         self.views[seat].as_ref()
     }
+    /// Cursor of `seat`'s latest published view entry (`view_replaced`), if any.
+    pub(crate) fn view_cursor(&self, seat: usize) -> Option<u64> {
+        self.latest
+            .get(seat)?
+            .first()?
+            .as_ref()
+            .map(|(cursor, _)| *cursor)
+    }
     /// Appends one committed transition after each seat's prior cursor.
     pub(crate) fn apply(&mut self, cursors: &[u64; 4], staged: Staged) {
         for (seat, view) in staged.views.into_iter().enumerate() {

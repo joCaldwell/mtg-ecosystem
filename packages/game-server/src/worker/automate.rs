@@ -212,17 +212,10 @@ impl Worker {
         token: mtg_core::DecisionToken,
         answer: Answer,
     ) -> Result<bool, String> {
-        let key = sha256(
-            format!(
-                "mtg-server autopilot\0{}\0{seat}\0{}",
-                self.identity.match_id,
-                serde_json::to_string(&token).map_err(|e| e.to_string())?
-            )
-            .as_bytes(),
-        );
+        let command_id = super::autopilot_command_id(&self.identity.match_id, seat, &token)?;
         let request = CommandEnvelope {
             protocol_version: crate::protocol::PROTOCOL_VERSION,
-            command_id: key[..32].into(),
+            command_id,
             expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
             command: CommandBody::Decision { token, answer },
         };

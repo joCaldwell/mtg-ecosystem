@@ -103,19 +103,23 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
 export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   gameId: string; host: GameBrowserHost;
   TableAppearance: ComponentType<{ deckId: number | undefined; children: ReactNode }>;
-  /** Initial replay position when reopened from Play history/recap. */
-  initialReplay?: number | "start";
+  /** Start, a numeric round, or the decimal cursor string of a practice decision. */
+  initialReplay?: number | string;
 }) {
   const { api, ApiError } = host;
   const { Button, ButtonLink, ErrorLine, ErrorPanel, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
-  const [ending, setEnding] = useState<{ busy: boolean; error?: string; rulesOff?: boolean } | null>(null);
+  const [ending, setEnding] = useState<{ busy: boolean; error?: string; rulesOff?: boolean; replayBack?: boolean } | null>(null);
+  const [branching, setBranching] = useState(false);
   const [keeping, setKeeping] = useState<{ round: () => number | null } | null>(null);
   const [resuming, setResuming] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [archived, setArchived] = useState<{ gameId: string; attempt: number; status: "loading" | "ready" | "missing"; replay?: NonNullable<ReturnType<typeof unpackReplay>> } | null>(null);
   const resumedLaunch = useRef<StashedLaunch | null>(null);
+  const branchRequest = useRef<{ key: string; id: string } | null>(null);
+  const branchInFlight = useRef(false);
+  const failed = host.ui.useErrorToast();
   useEffect(() => host.startRequestBudget?.(), [gameId, host.startRequestBudget]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; resumedLaunch.current = null; }; }, []);
@@ -208,7 +212,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const waitingStart = !!game && starting(game), inactive = !!game && game.state !== "active" && !waitingStart;
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
   const denied = record?.denied === true;
-  const wantArchived = !current?.file && !denied && game?.state === "completed" && typeof api.getReplay === "function";
+  const wantArchived = !current?.file && !denied && game?.state === "completed" && !game.practice && typeof api.getReplay === "function";
   useEffect(() => {
     if (!wantArchived) { setArchived(null); return; }
     let active = true;
@@ -246,21 +250,68 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       setResuming({ busy: false, error: resumeMessage(result) });
     } catch (error) { setResuming({ busy: false, error: refusalMessage(error) ?? "Couldn't reach your game. Check your connection and try again." }); }
   }
+  const practice = game?.practice;
   // A game begun from a playtest's board leads back to it, which starting left as it was.
-  const playtest = game && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
+  const playtest = game && !practice && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   const fault = game?.pause === "rule_fault";
   const keepBoard = rulesOff && { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, game!.deck.deck_id), ask: (round: () => number | null) => setKeeping({ round }) };
+  const returnToReplay = practice && host.navigateReplay ? () => host.navigateReplay!(practice.game_id, practice.cursor) : undefined;
+  const leavePractice = returnToReplay && endable ? () => setEnding({ busy: false, replayBack: true }) : returnToReplay;
+  async function playFromHere(cursor: string, decisionToken: string) {
+    if (!api.branchGame || branchInFlight.current) return;
+    const key = `${gameId}:${cursor}:${decisionToken}`;
+    if (branchRequest.current?.key !== key) branchRequest.current = { key, id: crypto.randomUUID() };
+    branchInFlight.current = true;
+    setBranching(true);
+    try {
+      // An in-tab recording may include early steps trimmed from the archive.
+      // Leave this replay only if we can return to the same decision.
+      if (!archivedReplay && api.getReplay) {
+        const saved = await api.getReplay(gameId, AbortSignal.timeout(15_000)).then(unpackReplay, error => {
+          refusalMessage(error);
+          return null;
+        });
+        if (!mounted.current) return;
+        if (!saved?.recording.steps.some(step => step.cursor === cursor && step.observation.decision?.token === decisionToken)) {
+          failed("This decision isn’t in the saved replay. Try again once the replay has saved.");
+          return;
+        }
+      }
+      const result = await api.branchGame(gameId, cursor, decisionToken, branchRequest.current.id);
+      if (!mounted.current) return;
+      const next = opened(result);
+      if (next) {
+        branchRequest.current = null;
+        host.navigateGame(next.id, result.opening, next);
+        return;
+      }
+      branchRequest.current = null;
+      failed(resumeMessage(result));
+    } catch (failure) {
+      if (!mounted.current) return;
+      const refusal = refusalMessage(failure);
+      if (refusal === null) {
+        failed("We couldn't tell whether your practice game started.", { label: "Try again", onAction: () => { if (mounted.current) void playFromHere(cursor, decisionToken); } });
+      } else {
+        branchRequest.current = null;
+        failed(refusal);
+      }
+    } finally {
+      branchInFlight.current = false;
+      if (mounted.current) setBranching(false);
+    }
+  }
   /** Ends the game whose board the playtest has taken; one already over is left as it is. */
   async function endKept() {
     if (loadFinalGame(gameId)) return;
     await api.endGame(gameId).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 409)) throw error; });
   }
   async function end() {
-    const leave = ending?.rulesOff ? playtest : undefined;
+    const leave = ending?.rulesOff ? playtest : ending?.replayBack ? returnToReplay : undefined;
     // Over behind the question: ending it now would replace a result the host has yet to record.
     if (leave && loadFinalGame(gameId)) return leave();
-    setEnding({ busy: true, rulesOff: !!leave });
+    setEnding({ busy: true, rulesOff: !!ending?.rulesOff, replayBack: !!ending?.replayBack });
     try {
       const { game: ended } = await api.endGame(gameId);
       if (!mounted.current) return;
@@ -270,7 +321,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       if (!mounted.current) return;
       // Refused because it is already over: nothing is left open behind the player.
       if (leave && error instanceof ApiError && error.status === 409) return leave();
-      setEnding({ busy: false, rulesOff: !!leave, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." });
+      setEnding({ busy: false, rulesOff: !!ending?.rulesOff, replayBack: !!ending?.replayBack, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." });
     }
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
@@ -280,12 +331,16 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     else if (winner === 0 || winner === 1 || winner === 2 || winner === 3) host.onRecap?.({ kind: "win", winner }, replay);
     else host.onRecap?.(null);
   }
-  // The table's own bar leads back to Play once the session shows.
-  const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(host.onRecap && !denied ? { recap, ...(host.recordRounds && { record: host.recordRounds }), ...(host.saveReplay && { saveReplay: host.saveReplay }) } : {}),
-    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest, report };
-  const finalBack = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(host.onRecap && !denied ? { recap } : {}), playtest, report };
+  const canBranch = !!api.branchGame && game?.state === "completed" && reportable(game) && !denied;
+  const finalBack = practice && leavePractice
+    ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
+        holdDecisionToken: practice.decision_token }
+    : { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
+        ...(host.onRecap && !denied && !practice ? { recap } : {}), playtest, report,
+        ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
+  const back = { ...finalBack,
+    ...(host.onRecap && !denied && !practice ? { record: host.recordRounds, saveReplay: host.saveReplay } : {}),
+    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard };
   const showShell = (!current?.file && !inactive && !denied && !current?.error && !(initialReplay !== undefined && game)) || loadingReplay;
   // A reload or revisit after the end shows the server-archived replay or tab-kept final board, read-only.
   const finalData = archivedReplay ? { read: archivedReplay.read, metadata: archivedReplay.metadata } : kept;
@@ -302,8 +357,10 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
-        {!current?.file && !final && host.onRecap && (game.state === "completed" || game.state === "interrupted") &&
+        {!current?.file && !final && host.onRecap && !practice && (game.state === "completed" || game.state === "interrupted") &&
           <Button variant="primary" onClick={() => host.onRecap?.(null)}>View recap</Button>}
+        {!current?.file && !final && practice && leavePractice &&
+          <Button variant="primary" onClick={leavePractice}>Back to replay</Button>}
         {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
       {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
@@ -323,8 +380,10 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
           : <ErrorPanel title={initialReplay !== undefined ? "Replay unavailable" : "Couldn't open this game"} onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
     {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} fault={fault} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
-    {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
-      {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it." : "It ends without a result."}
+    {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : ending.replayBack ? "End this practice game?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : ending.replayBack ? "End practice, back to replay" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
+      {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it."
+        : ending.replayBack ? "You’ll return to this decision in the original replay. Your practice moves won’t be saved."
+        : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
   </div></TableAppearance>;
