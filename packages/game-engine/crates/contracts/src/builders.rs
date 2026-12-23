@@ -583,24 +583,24 @@ impl TriggeredAbility {
                     any_number: false,
                     graveyard_exile: false,
                 }),
-                kir::Node::Do(kir::Verb::Continuous {
-                    what: kir::SetExpr::LiveResult {
+                kir::Node::Do(kir::Verb::continuous(
+                    kir::SetExpr::LiveResult {
                         step: 0,
                         zone: kir::ResultZone::Stack,
                         filter: kir::Pred(vec![kir::Atom::Type {
                             kind: CardKind::Creature,
                         }]),
                     },
-                    changes: vec![kir::Change::AddKeywords {
-                        keywords: vec![KeywordAbility::Haste],
-                    }],
-                    until: kir::Until::AsLongAs {
+                    kir::Until::AsLongAs {
                         cond: kir::Cond::Satisfies {
                             object: kir::Ref::Recipient,
                             filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you }]),
                         },
                     },
-                }),
+                    vec![kir::Change::AddKeywords {
+                        keywords: vec![KeywordAbility::Haste],
+                    }],
+                )),
             ]),
         });
         Self::zone_trigger(
@@ -802,17 +802,17 @@ impl ActivatedAbility {
                             face_down: None,
                         },
                     }),
-                    kir::Node::Do(kir::Verb::Continuous {
-                        what: kir::SetExpr::LiveResult {
+                    kir::Node::Do(kir::Verb::continuous(
+                        kir::SetExpr::LiveResult {
                             step: 0,
                             zone: kir::ResultZone::Battlefield,
                             filter: kir::Pred::default(),
                         },
-                        changes: vec![kir::Change::AddKeywords {
+                        kir::Until::Indefinite,
+                        vec![kir::Change::AddKeywords {
                             keywords: vec![KeywordAbility::Haste],
                         }],
-                        until: kir::Until::Indefinite,
-                    }),
+                    )),
                     kir::Node::Do(kir::Verb::InstallReplacement {
                         replacement: kir::Replacement::each(
                             kir::ReplacedEvent::Move {
@@ -972,18 +972,18 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::Continuous {
-                what: kir::SetExpr::One {
+            node: kir::Node::Do(kir::Verb::continuous(
+                kir::SetExpr::One {
                     object: kir::Ref::EventObject {
                         role: kir::EventObjectRole::CombatCounterpart,
                     },
                 },
-                changes: vec![kir::Change::PowerToughness {
+                kir::Until::EndOfTurn,
+                vec![kir::Change::PowerToughness {
                     power: kir::Amount::fixed(-1),
                     toughness: kir::Amount::fixed(-1),
                 }],
-                until: kir::Until::EndOfTurn,
-            }),
+            )),
         });
         Self {
             chapter: None,

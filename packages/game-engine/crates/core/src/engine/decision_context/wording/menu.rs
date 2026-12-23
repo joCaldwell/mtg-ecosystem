@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
+    EventChange, FaceChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
+    PlayerResult, Ref, SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -124,7 +124,7 @@ fn first_change(changes: &[Change]) -> Option<String> {
             Change::SwitchPowerToughness => "Switch power and toughness",
             Change::Controller { .. } => "Change control",
             _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",
-            Change::RemoveAllAbilities { .. }
+            Change::RemoveAllAbilities
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => "Remove abilities",
             Change::Copy { .. } => "Copy",
@@ -272,6 +272,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::SetLife { .. } => "Set a life total".into(),
         Verb::ExchangeLife { .. } => "Exchange life total".into(),
+        Verb::ExchangeControl { .. } => "Exchange control".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,
@@ -378,7 +379,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
-        Verb::Continuous { what, changes, .. } => {
+        Verb::Continuous(Lasting {
+            hold: Fixed { what, .. },
+            changes,
+        }) => {
             // CR 707.2: the source itself takes the copied values.
             if let (
                 SetExpr::One {

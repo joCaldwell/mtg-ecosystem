@@ -267,7 +267,7 @@ impl Definition {
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
-            if matches!(&ability.effect, StaticEffect::Continuous { changes, .. }
+            if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
                 if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. })))
             {
                 set.insert(Capability::QualityProtectionV1);

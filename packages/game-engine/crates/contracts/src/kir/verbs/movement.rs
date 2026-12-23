@@ -113,6 +113,10 @@ pub enum Destination {
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {
+        controller: PlayerExpr,
+        /// CR 122.6, 614.1c: as on `Battlefield`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
         /// CR 611.2e: fixed changes applied with entry to this incarnation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Change>,
@@ -155,7 +159,9 @@ impl Destination {
     /// Counters the moved object enters its new zone with (CR 122.6).
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {
-            Self::Battlefield { counters, .. } | Self::Exile { counters, .. } => counters,
+            Self::Battlefield { counters, .. }
+            | Self::BattlefieldWithEffects { counters, .. }
+            | Self::Exile { counters, .. } => counters,
             _ => &[],
         }
     }

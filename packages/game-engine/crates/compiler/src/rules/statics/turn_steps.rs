@@ -29,6 +29,22 @@ pub(super) fn untap_step_skip(
     ))
 }
 
+/// CR 502.3: "You may choose not to untap [this permanent] during your
+/// untap step".
+pub(super) fn optional_untap(x: &ast::StaticEffectOptionalUntap) -> Result<StaticAbility, Failure> {
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    if !you(&x.who) || !you(&x.step.owner) || scope(&x.what, false)? != Scope::Source {
+        return Err(gap("optional-untap:scope"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Optional,
+        },
+        None,
+    ))
+}
+
 /// CR 502.3: "[permanents] untap during each other player's untap step".
 /// "Each other player" is every player but the static's controller.
 pub(super) fn untap_step_join(

@@ -3,9 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, ChangeOp, Cond, EventChange, EventPattern,
-    GrantedAbility, Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent,
-    Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily,
-    ZoneExpr,
+    GrantedAbility, Lasting, Measure, Open, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref,
+    ReplacedEvent, Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule,
+    SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
@@ -57,11 +57,13 @@ pub(crate) fn static_interference(
     };
     let own = holder != Holder::Stays;
     Some(match effect {
-        StaticEffect::Continuous {
-            affects,
+        StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } => {
+        }) => {
             charge(changes.len())?;
             // CR 611.3a: a static keeps testing its recipients. A fixed
             // bonus on a group whose membership survives taps is already
@@ -91,6 +93,10 @@ pub(crate) fn static_interference(
                                 )
                         }
                         GrantedAbility::Activated(_) => false,
+                        // CR 611.3a: a tap can end the holder's own condition.
+                        GrantedAbility::Keywords(held) => {
+                            board.haste_matters && held.keywords.contains(&KeywordAbility::Haste)
+                        }
                     },
                     // CR 607.2a: no payment changes the linked cards, so only
                     // a changing recipient does; each caller reads the
@@ -98,11 +104,12 @@ pub(crate) fn static_interference(
                     Change::AbilitiesOf { .. } => {
                         reaches_source && matches!(affects, Scope::Matching { .. })
                     }
-                    Change::RemoveAllAbilities { .. }
+                    Change::RemoveAllAbilities
                     | Change::Subtypes { .. }
                     | Change::Colors { .. }
                     | Change::AddTypes { .. }
                     | Change::AddSupertype { .. }
+                    | Change::RemoveSupertype { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
@@ -256,29 +263,32 @@ pub(crate) fn static_interference(
 /// summoning sickness (CR 302.6) may read them; a grant only adds.
 pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
     match effect {
-        StaticEffect::Continuous { changes, .. } => changes.iter().any(|change| match change {
-            Change::RemoveAllAbilities { .. }
-            | Change::Subtypes { .. }
-            | Change::Colors { .. }
-            | Change::AddTypes { .. }
-            | Change::AddSupertype { .. }
-            | Change::SetCardTypes { .. }
-            | Change::RemoveCardTypes { .. }
-            | Change::AllCreatureTypes
-            | Change::Copy { .. } => true,
-            Change::Controller { player } => !player.is_you(),
-            Change::PowerToughness { .. }
-            | Change::SwitchPowerToughness
-            | Change::SetPowerToughness { .. } => reads_pt,
-            Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
-                keywords.contains(&KeywordAbility::Haste)
-            }
-            Change::GrantAbility { .. }
-            | Change::AbilitiesOf { .. }
-            | Change::AddKeywords { .. }
-            | Change::ColorProtection { .. }
-            | Change::QualityProtection { .. } => false,
-        }),
+        StaticEffect::Continuous(Lasting { changes, .. }) => {
+            changes.iter().any(|change| match change {
+                Change::RemoveAllAbilities
+                | Change::Subtypes { .. }
+                | Change::Colors { .. }
+                | Change::AddTypes { .. }
+                | Change::AddSupertype { .. }
+                | Change::RemoveSupertype { .. }
+                | Change::SetCardTypes { .. }
+                | Change::RemoveCardTypes { .. }
+                | Change::AllCreatureTypes
+                | Change::Copy { .. } => true,
+                Change::Controller { player } => !player.is_you(),
+                Change::PowerToughness { .. }
+                | Change::SwitchPowerToughness
+                | Change::SetPowerToughness { .. } => reads_pt,
+                Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
+                    keywords.contains(&KeywordAbility::Haste)
+                }
+                Change::GrantAbility { .. }
+                | Change::AbilitiesOf { .. }
+                | Change::AddKeywords { .. }
+                | Change::ColorProtection { .. }
+                | Change::QualityProtection { .. } => false,
+            })
+        }
         StaticEffect::Rule { rule, .. } => match rule {
             StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
                 let own = |atom: &Atom| match atom {
@@ -482,7 +492,7 @@ pub(crate) fn text_loss(changes: &[Change]) -> Option<TextLoss> {
             }
         )
     };
-    if (changes.iter()).any(|change| matches!(change, Change::RemoveAllAbilities { .. })) {
+    if (changes.iter()).any(|change| matches!(change, Change::RemoveAllAbilities)) {
         Some(TextLoss::All)
     } else {
         (changes.iter().any(sets_land_types)).then_some(TextLoss::Printed)
@@ -511,8 +521,8 @@ pub(crate) fn given_to_spells(effect: &StaticEffect) -> Option<&TriggeredAbility
 
 /// Whether a static of a permanent's own may start or stop changing it.
 pub(crate) fn may_change_itself(effect: &StaticEffect) -> bool {
-    matches!(effect, StaticEffect::Continuous { affects: Scope::Source, condition, .. }
-        if condition.is_some())
+    matches!(effect, StaticEffect::Continuous(Lasting { hold, .. })
+        if hold.scope == Scope::Source && hold.condition.is_some())
 }
 
 /// CR 111.3, 605.3b, 611.3a: what a permanent's copiable text may change
@@ -532,7 +542,7 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
         || (own_casts.chain(statics().filter_map(given_to_spells))).any(reads_colors_spent)
         || statics().any(|effect| {
             damage_moves_counters(effect)
-                || matches!(effect, StaticEffect::Continuous { changes, .. }
+                || matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })
                     if text_loss(changes).is_some())
         })
         // CR 106.7: what it adds may follow the power another land reads.

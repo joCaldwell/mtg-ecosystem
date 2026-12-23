@@ -10,14 +10,6 @@ use kir::{
     DamageEvent, HistoryZone, InstallableRule, PlayerRestriction, SpellRule, SpellRuleGift, Until,
 };
 
-/// CR 611.2a, 514.2: "this turn". Other durations reject by name.
-fn until(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<Until, Failure> {
-    match required(effect, duration)? {
-        ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => Ok(Until::EndOfTurn),
-        other => Err(operand("duration", variant(other))),
-    }
-}
-
 pub(super) enum PlayerRule<'a> {
     Rule(&'a ast::PlayerRule),
     Grant(&'a ast::EffectPlayerGainAbilities),
@@ -31,10 +23,8 @@ pub(super) fn player_rule(
 ) -> Result<Instruction, Failure> {
     use crate::rules::statics::grants::{hand_size, player_grant};
     let duration = required("player-rule", duration)?;
-    let until = match continuous::until(cx, Some(duration), None) {
-        Some(u @ (Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite)) => u,
-        _ => return Err(operand("duration", variant(duration))),
-    };
+    let until = continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
     let mut players = |who: &ast::PlayerRef| {
         let player = pilot_player(cx, who)?;
         if reads_game_state(&player) {
@@ -69,7 +59,7 @@ pub(super) fn player_rule(
             }
         }
     };
-    Ok(cx.act(Verb::InstallRule { rule, until }))
+    lasting(cx, rule, until)
 }
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
@@ -160,10 +150,32 @@ pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
-    let duration = required("prohibit", &e.duration)?;
-    let until = match continuous::until(cx, Some(duration), None) {
-        Some(u @ (Until::EndOfTurn | Until::EndOfControllerNextTurn)) => u,
-        _ => return Err(operand("duration", variant(duration))),
+    let when = match &*e.prohibition {
+        ast::GameProhibition::Variant0(x) => x.when.as_deref(),
+        ast::GameProhibition::Activate(x) => x.when.as_deref(),
+        _ => None,
+    };
+    let until = match (e.duration.as_deref(), when) {
+        // CR 611.2a: "[players] can't cast spells during that player's next
+        // turn": one effect for each, waiting for a turn of their own.
+        (None, Some(ast::ProhibitionWindow::NextTurn(turn))) => {
+            let ast::GameProhibition::Variant0(ban) = &*e.prohibition else {
+                return Err(step("prohibit", "window:next-turn"));
+            };
+            if !players::names_each(cx, &ban.who, &turn.whose)? {
+                return Err(step("prohibit", "window:next-turn:player"));
+            }
+            Until::DuringNextTurn
+        }
+        // The printed duration is the rule's window.
+        (Some(_), Some(window)) => {
+            return Err(step("prohibit", &format!("window:{}", variant(window))));
+        }
+        (duration, _) => {
+            let duration = duration.ok_or_else(|| step("prohibit", "duration"))?;
+            continuous::until(cx, Some(duration), None)
+                .ok_or_else(|| operand("duration", variant(duration)))?
+        }
     };
     let rule = match &*e.prohibition {
         ast::GameProhibition::PreventDamage(x) => {
@@ -174,15 +186,11 @@ pub(super) fn prohibit(
                 event: DamageEvent::new(prevention::damage_kind(x.kind)),
             }
         }
-        // CR 101.2, 611.2c: "[players] can't cast spells this turn". The
-        // printed duration is the rule's window, so a further "during"
-        // window rejects by name; the players are fixed as it is installed.
+        // CR 101.2, 611.2c: "[players] can't cast spells this turn"; the
+        // players are fixed as it is installed.
         ast::GameProhibition::Variant0(x) => {
             let (who, action) = cast_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            if let Some(window) = &x.when {
-                return Err(step("prohibit", &format!("window:{}", variant(&**window))));
-            }
             let player = pilot_player(cx, who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
@@ -195,9 +203,6 @@ pub(super) fn prohibit(
         ast::GameProhibition::Activate(x) if x.who.is_some() => {
             let (who, action) = activate_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            if let Some(window) = &x.when {
-                return Err(step("prohibit", &format!("window:{}", variant(&**window))));
-            }
             let player = pilot_player(cx, who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
@@ -206,6 +211,14 @@ pub(super) fn prohibit(
         }
         other => return Err(step("prohibit", &variant(other))),
     };
+    lasting(cx, rule, until)
+}
+
+/// `Until::admits` says which durations an installed rule can have.
+fn lasting(cx: &StepCx<'_>, rule: InstallableRule, until: Until) -> Result<Instruction, Failure> {
+    if !until.admits(&kir::Lasts::Rule(&rule)) {
+        return Err(step("duration", "rule"));
+    }
     Ok(cx.act(Verb::InstallRule { rule, until }))
 }
 
@@ -243,7 +256,9 @@ pub(super) fn modify_spells_cast(
     e: &ast::EffectModifySpellsCast,
 ) -> Result<Instruction, Failure> {
     const S: &str = "modify-spells-cast";
-    let until = until(S, &e.duration)?;
+    let duration = required(S, &e.duration)?;
+    let until = continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
     let scope = &*e.scope;
     if !matches!(
         scope.occurrence.as_deref(),
@@ -304,16 +319,14 @@ pub(super) fn modify_spells_cast(
             gift
         }
     };
-    Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::SpellRule(SpellRule {
-            caster,
-            spells,
-            from: None,
-            next: true,
-            gives,
-        }),
-        until,
-    }))
+    let rule = SpellRule {
+        caster,
+        spells,
+        from: None,
+        next: true,
+        gives,
+    };
+    lasting(cx, InstallableRule::SpellRule(rule), until)
 }
 
 /// The keyword a cast-keyword grant prints.

@@ -1212,7 +1212,9 @@ $.state.frame.mana.receipt.ability {ability,color}
 $.state.frame.mana.receipt.ability.ability: string
 $.state.frame.mana.receipt.ability.color: string
 $.state.frame.mana.receipt.child_uses[] {ability,key,source}
-$.state.frame.mana.receipt.child_uses[].ability: number
+$.state.frame.mana.receipt.child_uses[].ability {index,origin}
+$.state.frame.mana.receipt.child_uses[].ability.index: number
+$.state.frame.mana.receipt.child_uses[].ability.origin: string
 $.state.frame.mana.receipt.child_uses[].key {card}
 $.state.frame.mana.receipt.child_uses[].key.card: number
 $.state.frame.mana.receipt.child_uses[].source {card,incarnation}
@@ -4332,7 +4334,9 @@ $.state.tokens{}.spec.original_face_down: bool
 $.state.tokens{}.spec.stack_id: number
 $.state.tokens{}.spec.subtypes[]: string
 $.state.trigger_uses[] {ability,key,source}
-$.state.trigger_uses[].ability: number
+$.state.trigger_uses[].ability {index,origin}
+$.state.trigger_uses[].ability.index: number
+$.state.trigger_uses[].ability.origin: string
 $.state.trigger_uses[].key {card}
 $.state.trigger_uses[].key.card: number
 $.state.trigger_uses[].source {card,incarnation}

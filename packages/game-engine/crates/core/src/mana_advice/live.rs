@@ -12,8 +12,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, EventChange, EventPattern, PlayerCounterKind, Pred, ProducedType, Ref, ReplacedEvent,
-    Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
+    Atom, EventChange, EventPattern, Lasting, Open, PlayerCounterKind, Pred, ProducedType, Ref,
+    ReplacedEvent, Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
@@ -2244,8 +2244,11 @@ fn rows_interfere(
     };
     for ability in rows.statics {
         work.charge(1)?;
-        if let StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. } =
-            &ability.effect
+        if let StaticEffect::Continuous(Lasting {
+            hold: Open { condition, .. },
+            ..
+        })
+        | StaticEffect::Rule { condition, .. } = &ability.effect
             && condition.is_some()
         {
             work.charge(taps_for_mana.departing.len())?;

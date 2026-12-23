@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Fixed, Lasting};
 
 impl RulesTxn {
     /// Returns the live keys it published handles for. They depend on rules
@@ -495,10 +496,13 @@ fn project_effect<
             };
             matches!(
                 node,
-                Node::Do(Verb::Continuous {
-                    what: SetExpr::Targets { .. },
+                Node::Do(Verb::Continuous(Lasting {
+                    hold: Fixed {
+                        what: SetExpr::Targets { .. },
+                        ..
+                    },
                     ..
-                })
+                }))
             )
         };
         let in_slot_order = matches!(&e.kind, ResolvedEffectKind::Continuous { .. })

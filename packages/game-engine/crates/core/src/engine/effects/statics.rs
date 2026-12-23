@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction, TurnPart,
-    UntapStepRule,
+    ActivationBan, ActivationProhibition, CastOrigin, Lasting, Open, PlayerAction,
+    PlayerRestriction, TurnPart, UntapStepRule,
 };
 
 impl RulesTxn {
@@ -149,7 +149,7 @@ impl RulesTxn {
     /// CR 502.3: the permanents the active player untaps in this untap
     /// step, read once from current control and characteristics.
     #[inline]
-    pub(in crate::engine) fn untap_step_set(&self) -> Result<UntapStepSet, String> {
+    pub(in crate::engine) fn untap_step_set(&self) -> Result<Option<UntapStepSet>, String> {
         untap_step_set(self)
     }
 
@@ -174,6 +174,21 @@ impl RulesTxn {
         controller: PlayerId,
     ) -> Result<bool, String> {
         static_matches(self, scope, source, target, characteristics, controller)
+    }
+
+    /// CR 301.5f, 303.4m: whether an attachment static reaches `target`, the
+    /// object its source is attached to. `rest` is the scope's filter after
+    /// the host ([`Scope::attachment`]): its type noun is no test, while any
+    /// other quality is.
+    #[inline]
+    pub(in crate::engine) fn attachment_matches(
+        &self,
+        rest: &[Atom],
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+    ) -> Result<bool, String> {
+        attachment_matches(self, rest, source, target, characteristics)
     }
 
     /// CR 614.12: counts read the prior zone occupancy. In particular the
@@ -592,6 +607,24 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         has_flash_permission(self, object, face, face_down, caster)
     }
+}
+
+fn attachment_matches(
+    txn: &RulesTxn,
+    rest: &[Atom],
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+) -> Result<bool, String> {
+    let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
+    Ok(!enters_apart(txn, source, target)
+        && txn.static_predicate(
+            &Pred(qualities.cloned().collect()),
+            Holder::of(source),
+            target,
+            characteristics,
+            target.controller,
+        )?)
 }
 
 fn resolved_changes(
@@ -1072,12 +1105,17 @@ fn chosen_target_in(
     Ok(false)
 }
 
-/// The active player, the permanents that untap in their untap step, and
-/// each limit over that set with its source (CR 502.3).
-pub(in crate::engine) type UntapStepSet =
-    Option<(PlayerId, Vec<ObjectId>, Vec<(ObjectId, UntapLimit)>)>;
+/// What the active player's untap step untaps (CR 502.3).
+pub(in crate::engine) struct UntapStepSet {
+    pub player: PlayerId,
+    pub untaps: Vec<ObjectId>,
+    /// Those of `untaps` the player may choose not to untap.
+    pub optional: Vec<ObjectId>,
+    /// Each limit over `untaps` with its source.
+    pub limits: Vec<(ObjectId, UntapLimit)>,
+}
 
-fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
+fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
     let Some(active) = txn.state.rules.active else {
         return Ok(None);
     };
@@ -1089,7 +1127,12 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
             .filter(|o| o.present_on_battlefield() && o.tapped)
     };
     if tapped().next().is_none() {
-        return Ok(Some((active, vec![], vec![])));
+        return Ok(Some(UntapStepSet {
+            player: active,
+            untaps: vec![],
+            optional: vec![],
+            limits: vec![],
+        }));
     }
     let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
         matches!(r, StaticRule::UntapStep { .. })
@@ -1119,6 +1162,20 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
         }
         set.push(object.id);
     }
+    // CR 502.3: "your untap step" is the active player's, and `set` holds
+    // only what they control.
+    let optional = set
+        .iter()
+        .copied()
+        .filter(|object| {
+            rules.iter().any(|(source, rule)| {
+                let StaticRule::UntapStep { step } = rule else {
+                    return false;
+                };
+                source.id == *object && *step == UntapStepRule::Optional
+            })
+        })
+        .collect();
     // CR 502.3, 101.2: a limit counts the active player's own permanents
     // left after Skip; a Join addition below is outside every limit.
     let mut limits = vec![];
@@ -1155,9 +1212,6 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
             _ => None,
         })
         .collect::<Vec<_>>();
-    if joins.is_empty() {
-        return Ok(Some((active, set, limits)));
-    }
     for object in tapped().filter(|o| o.controller != active) {
         for (source, affects) in &joins {
             if txn.declaration_scope(affects, source, object.id)? {
@@ -1166,7 +1220,12 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
             }
         }
     }
-    Ok(Some((active, set, limits)))
+    Ok(Some(UntapStepSet {
+        player: active,
+        untaps: set,
+        optional,
+        limits,
+    }))
 }
 
 fn static_matches(
@@ -1198,6 +1257,13 @@ fn reads_keyword(pred: &Pred) -> bool {
     })
 }
 
+/// CR 614.12: the entrant's own statics can affect the entrant during
+/// lookahead; they are not yet in effect for other objects.
+fn enters_apart(txn: &RulesTxn, source: &Object, target: &Object) -> bool {
+    (txn.prospective_entry.as_ref()).is_some_and(|entry| entry.entrant == source.id)
+        && source.id != target.id
+}
+
 /// [`static_matches`], reading `keywords` (the recipient's settled layer-6
 /// keywords) for a filter's keyword atoms.
 fn scope_matches(
@@ -1209,14 +1275,7 @@ fn scope_matches(
     controller: PlayerId,
     keywords: Option<&[KeywordAbility]>,
 ) -> Result<bool, String> {
-    // CR 614.12: the entrant's own statics can affect the entrant
-    // during lookahead; they are not yet in effect for other objects.
-    if txn
-        .prospective_entry
-        .as_ref()
-        .is_some_and(|entry| entry.entrant == source.id)
-        && source.id != target.id
-    {
+    if enters_apart(txn, source, target) {
         return Ok(false);
     }
     match scope {
@@ -1568,7 +1627,9 @@ fn battlefield_statics_keyed<'a>(
     for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
         if screen {
             let first = match effect {
-                StaticEffect::Continuous { changes, .. } => changes.iter().map(Change::layer).min(),
+                StaticEffect::Continuous(Lasting { changes, .. }) => {
+                    changes.iter().map(Change::layer).min()
+                }
                 _ => None,
             };
             if !txn.static_exists(source, key, first, &alive, setters)? {
@@ -1723,14 +1784,16 @@ fn static_changes_bound<'a>(
     let mut type_layer = None;
     let mut matching = Vec::new();
     for (source, key, effect) in txn.indexed_statics(sources, layer == Layer::Ability) {
-        let StaticEffect::Continuous {
-            affects,
-            changes,
-            condition,
-        } = effect
-        else {
+        let StaticEffect::Continuous(lasting) = effect else {
             continue;
         };
+        let Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
+            changes,
+        } = lasting;
         if !changes.iter().any(|c| c.layer() == layer)
             || !affects
                 .zone()
@@ -1784,9 +1847,13 @@ fn static_changes_bound<'a>(
             }
         };
         if member {
-            let timestamp = source
-                .keyword_timestamp
-                .ok_or("missing continuous source timestamp")?;
+            // CR 613.3: a characteristic-defining ability applies first.
+            let timestamp = match lasting.defines() {
+                true => 0,
+                false => source
+                    .keyword_timestamp
+                    .ok_or("missing continuous source timestamp")?,
+            };
             matching.extend(
                 (0u32..)
                     .zip(changes)
@@ -1802,16 +1869,19 @@ fn static_changes_bound<'a>(
         if matches!(effect, StaticEffect::Rule { .. }) {
             continue;
         }
-        let StaticEffect::Continuous {
-            affects:
-                affects @ Scope::Matching {
-                    filter,
-                    zone: ZoneExpr::Battlefield,
-                    ..
+        let StaticEffect::Continuous(Lasting {
+            hold:
+                Open {
+                    scope:
+                        affects @ Scope::Matching {
+                            filter,
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                    condition: None,
                 },
             changes,
-            condition: None,
-        } = effect
+        }) = effect
         else {
             return Err("emblem static outside its admitted form".into());
         };

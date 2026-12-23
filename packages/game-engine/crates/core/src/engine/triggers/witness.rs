@@ -587,20 +587,12 @@ fn collect_pass(
                 // from the live ledger so simultaneous occurrences see it. Its
                 // values are read where it was observed: a look-back observer
                 // may have left with the event (CR 603.10a).
-                // Use rows are keyed by printed index; a granted trigger
-                // with a limit is rejected before it is granted.
                 let use_key = definition
                     .condition
                     .once_each_turn()
-                    .then(|| match (ability, object) {
-                        (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
-                            Ok(TriggerUse {
-                                source: object.id,
-                                key: printed()?,
-                                ability: index,
-                            })
-                        }
-                        _ => Err("trigger limit outside a printed ability".to_string()),
+                    .then(|| {
+                        TriggerUse::of(object.map(|object| object.id), held.key, ability)
+                            .ok_or("trigger limit outside a printed or granted ability")
                     })
                     .transpose()?;
                 // CR 603.2h: "Do this only once each turn" triggers only if

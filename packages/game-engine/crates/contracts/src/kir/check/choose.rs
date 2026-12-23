@@ -354,7 +354,7 @@ impl Walk<'_, '_> {
                 };
                 self.bind(*var, bound)?;
                 // CR 608.2d: one decision performs its body once.
-                let outer = self.value_choice.replace(*var);
+                let outer = self.value_choice.replace((*var, value.kind()));
                 let result = self.nested_with(body, true, false);
                 self.value_choice = outer;
                 self.bound.pop();
@@ -370,7 +370,9 @@ impl Walk<'_, '_> {
                 // Every option is walked, so a scan sees each option's
                 // targets and step reads.
                 for option in options {
-                    self.nested(option, true)?;
+                    // CR 608.2d: the one chosen is performed once, at an
+                    // address that names it.
+                    self.nested_with(option, true, false)?;
                 }
                 if self.scan {
                     return Ok(());
@@ -398,7 +400,8 @@ impl Walk<'_, '_> {
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
                     matches!(option, Node::Do(verb) if verb.is_evaluated()
-                        || matches!(verb, Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
+                        || matches!(verb, Verb::Continuous(_)
+                            | Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");
@@ -632,7 +635,7 @@ impl Walk<'_, '_> {
                 let result = if !in_control && node.distributes_selection() {
                     self.node(body, false)
                 } else {
-                    self.nested_with(body, true, !node.creates_for_chosen_opponent())
+                    self.nested_with(body, true, !node.acts_once_for_chosen_opponent())
                 };
                 self.chosen_opponent = outer;
                 self.bound.pop();
@@ -759,12 +762,22 @@ impl Node {
     }
 
     /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body
-    /// once, and that body only creates tokens from recipes the choice
-    /// doesn't change ([`Self::creates_chosen_recipes`]), so each creation
-    /// has one durable address ([`Self::performed_once_at`]).
-    pub(in crate::kir) fn creates_for_chosen_opponent(&self) -> bool {
+    /// once. A body that only creates tokens from recipes the choice doesn't
+    /// change ([`Self::creates_chosen_recipes`]), or only gives that player
+    /// control (CR 611.2c: the saved effect names the player), has one
+    /// durable address ([`Self::performed_once_at`]).
+    pub(in crate::kir) fn acts_once_for_chosen_opponent(&self) -> bool {
         self.chosen_opponent_action()
-            .is_some_and(|(_, action)| action.creates_chosen_recipes())
+            .is_some_and(|(member, action)| action.durable_for(member))
+    }
+
+    /// [`Self::acts_once_for_chosen_opponent`]: what is done for `member`.
+    pub(super) fn durable_for(&self, member: u32) -> bool {
+        self.creates_chosen_recipes()
+            || matches!(self, Node::Do(Verb::Continuous(effect))
+                if matches!(effect.changes.as_slice(),
+                    [Change::Controller { player: PlayerExpr::Is { who: Ref::BoundVar { id } } }]
+                        if *id == member))
     }
 
     /// CR 111.1, 608.2h: one token creation, or a sequence of only those,

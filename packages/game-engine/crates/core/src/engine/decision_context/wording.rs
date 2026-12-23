@@ -617,15 +617,29 @@ pub(super) fn describe(
             // CR 704.5j: the card's name takes the heading's place.
             ("Legend rule", "Legend rule: choose one to keep".into())
         }
+        StayTapped => {
+            verb = Some("Keep tapped");
+            commit = verb;
+            empty = Some(if n > 1 { "Untap all" } else { "Untap" });
+            let prompt = match ctx.candidates.as_slice() {
+                [one] => format!("Keep {} tapped?", one.text),
+                _ => "Which of these stay tapped?".into(),
+            };
+            ("Untap step", prompt)
+        }
         UntapStep { .. } => {
             verb = Some("Untap");
             commit = verb;
-            if let Frame::UntapStep { choice } = frame
-                && choice.limits.len() > 1
-            {
+            let limits = match frame {
+                Frame::UntapStep { choice } => match &choice.question {
+                    UntapQuestion::Limits(limited) => limited.limits.as_slice(),
+                    UntapQuestion::Stay { .. } => &[],
+                },
+                _ => &[],
+            };
+            if limits.len() > 1 {
                 ctx.detail = Some(
-                    choice
-                        .limits
+                    limits
                         .iter()
                         .map(|limit| {
                             let names = limit
@@ -643,11 +657,10 @@ pub(super) fn describe(
                         .join(" · "),
                 );
             }
-            let prompt = match frame {
-                Frame::UntapStep { choice } if choice.limits.len() == 1 => {
-                    counted("Untap", n, "permanent")
-                }
-                _ => "Choose the next untap".into(),
+            let prompt = if limits.len() == 1 {
+                counted("Untap", n, "permanent")
+            } else {
+                "Choose the next untap".into()
             };
             ("Untap step", prompt)
         }
@@ -1058,6 +1071,7 @@ pub(super) fn describe(
             let prompt = match kind {
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
+                ChooseValueKind::BasicLandType => "Choose a basic land type",
                 ChooseValueKind::CardType => "Choose a card type",
                 ChooseValueKind::Colors if n > 1 => {
                     commit = Some("Set colours");
@@ -1285,6 +1299,7 @@ pub(super) fn describe(
             CounterRemovalCost { .. } => "How many counters to remove?",
             CombatDamage { .. } => "Assign combat damage",
             UntapStep { .. } => "Choose the next untap",
+            StayTapped => "Keep it tapped?",
             ChosenObjectCost { .. } => "Choose what pays the cost",
             OptionalEffect => "Use this effect?",
             _ => "Choose cards",

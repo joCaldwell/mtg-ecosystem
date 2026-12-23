@@ -1,6 +1,5 @@
 use crate::{
-    FunctioningZone, Quantity, StaticEffect, TargetDomain, TargetSpec, TriggeredAbility, fixed,
-    kernel, kir,
+    FunctioningZone, Quantity, StaticEffect, TargetDomain, TargetSpec, TriggeredAbility, fixed, kir,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -24,12 +23,8 @@ impl Instruction {
         let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
             return false;
         };
-        let lasting = |verb: &Verb| {
-            matches!(
-                verb,
-                Verb::Continuous { .. } | Verb::InstallReplacement { .. }
-            )
-        };
+        let lasting =
+            |verb: &Verb| matches!(verb, Verb::Continuous(_) | Verb::InstallReplacement { .. });
         let nodes = match node {
             Node::Seq(nodes) => nodes.as_slice(),
             _ => std::slice::from_ref(node),
@@ -127,14 +122,14 @@ impl Instruction {
         source_block: u32,
     ) -> Self {
         Self::act(
-            kir::Verb::Continuous {
+            kir::Verb::continuous(
                 what,
-                changes: vec![kir::Change::PowerToughness {
+                kir::Until::EndOfTurn,
+                vec![kir::Change::PowerToughness {
                     power: kir::Amount::Fixed { value: power },
                     toughness: kir::Amount::Fixed { value: toughness },
                 }],
-                until: kir::Until::EndOfTurn,
-            },
+            ),
             source_block,
         )
     }
@@ -142,11 +137,18 @@ impl Instruction {
     /// The set, power and toughness of a kernel end-of-turn pump.
     pub fn pumped(&self) -> Option<(&kir::SetExpr, &Quantity, &Quantity, u32)> {
         match self {
-            kernel!(Continuous {
-                what,
-                changes,
-                until: kir::Until::EndOfTurn,
-            } @ block) => match changes.as_slice() {
+            Self::Kernel {
+                node:
+                    kir::Node::Do(kir::Verb::Continuous(kir::Lasting {
+                        hold:
+                            kir::Fixed {
+                                what,
+                                until: kir::Until::EndOfTurn,
+                            },
+                        changes,
+                    })),
+                source_block: block,
+            } => match changes.as_slice() {
                 [
                     kir::Change::PowerToughness {
                         power: fixed!(power),
@@ -332,7 +334,7 @@ pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
 /// change order.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
     let changes = match verb {
-        kir::Verb::Continuous { changes, .. } => changes.as_slice(),
+        kir::Verb::Continuous(kir::Lasting { changes, .. }) => changes.as_slice(),
         _ => &[],
     };
     changes.iter().filter_map(|change| match change {
