@@ -4686,6 +4686,7 @@
       "description": "CR 602.2b, 701.13a: zone an exile cost takes its card from.",
       "enum": [
         "battlefield",
+        "battlefield_or_graveyard",
         "graveyard",
         "hand"
       ],
@@ -5580,7 +5581,7 @@
         },
         {
           "const": "used_this_turn",
-          "description": "An ability of it that works once a turn was used this turn.",
+          "description": "An ability of it that works once, or once a turn, was used.",
           "type": "string"
         }
       ]
@@ -6276,6 +6277,254 @@
         }
       ]
     },
+    "KeywordAbility": {
+      "description": "A keyword ability's name, written as the parser spells it.",
+      "oneOf": [
+        {
+          "enum": [
+            "nightbound",
+            "hexproof",
+            "shroud",
+            "defender",
+            "flying",
+            "reach",
+            "vigilance",
+            "haste",
+            "lifelink",
+            "deathtouch",
+            "infect",
+            "indestructible",
+            "trample",
+            "first strike",
+            "double strike",
+            "menace",
+            "plainswalk",
+            "islandwalk",
+            "swampwalk",
+            "mountainwalk",
+            "forestwalk",
+            "protection_from_blue",
+            "protection_from_black",
+            "protection_from_red",
+            "protection_from_green",
+            "shadow",
+            "horsemanship",
+            "fear",
+            "skulk",
+            "flanking",
+            "afflict",
+            "afterlife",
+            "annihilator",
+            "battle cry",
+            "bloodthirst",
+            "bushido",
+            "craft",
+            "crew",
+            "dethrone",
+            "devour",
+            "echo",
+            "embalm",
+            "encore",
+            "equip",
+            "eternalize",
+            "evolve",
+            "exalted",
+            "exhaust",
+            "extort",
+            "fabricate",
+            "for mirrodin!",
+            "graft",
+            "hideaway",
+            "job select",
+            "level up",
+            "living weapon",
+            "melee",
+            "mentor",
+            "modular",
+            "myriad",
+            "ninjutsu",
+            "outlast",
+            "persist",
+            "power-up",
+            "prowess",
+            "rampage",
+            "ravenous",
+            "reinforce",
+            "riot",
+            "scavenge",
+            "soulshift",
+            "sunburst",
+            "training",
+            "transmute",
+            "typecycling",
+            "umbra armor",
+            "undying",
+            "unleash",
+            "unearth",
+            "vanishing",
+            "cumulative upkeep",
+            "fading",
+            "frenzy",
+            "increment",
+            "ingest",
+            "mobilize",
+            "poisonous",
+            "provoke",
+            "ward",
+            "affinity",
+            "aftermath",
+            "awaken",
+            "bestow",
+            "blitz",
+            "buyback",
+            "cascade",
+            "casualty",
+            "changeling",
+            "cleave",
+            "conspire",
+            "convoke",
+            "dash",
+            "delve",
+            "demonstrate",
+            "devoid",
+            "disguise",
+            "disturb",
+            "emerge",
+            "enchant",
+            "entwine",
+            "escalate",
+            "escape",
+            "evoke",
+            "flashback",
+            "foretell",
+            "freerunning",
+            "fuse",
+            "gift",
+            "gravestorm",
+            "harmonize",
+            "impending",
+            "improvise",
+            "jump-start",
+            "kicker",
+            "madness",
+            "mayhem",
+            "megamorph",
+            "miracle",
+            "morph",
+            "mutate",
+            "offspring",
+            "overload",
+            "plot",
+            "prowl",
+            "rebound",
+            "replicate",
+            "retrace",
+            "sneak",
+            "spectacle",
+            "split second",
+            "squad",
+            "storm",
+            "surge",
+            "undaunted",
+            "warp",
+            "web-slinging",
+            "partner with",
+            "partner—friends forever",
+            "partner—character select",
+            "partner—survivors",
+            "friends forever",
+            "doctor's companion",
+            "choose a background"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ascend",
+          "description": "CR 702.131b: static ascend on a permanent.",
+          "type": "string"
+        },
+        {
+          "const": "daybound",
+          "description": "CR 702.145: day and night turn these permanents over.",
+          "type": "string"
+        },
+        {
+          "const": "flash",
+          "description": "It never works on the battlefield.",
+          "type": "string"
+        },
+        {
+          "const": "wither",
+          "description": "CR 702.80c, 702.90e: wither and infect determine the results of\ndamage from any object, in any zone.",
+          "type": "string"
+        },
+        {
+          "const": "protection_from_white",
+          "description": "CR 702.16a,g: one colour each; given only as\n[`crate::kir::Change::ColorProtection`].",
+          "type": "string"
+        },
+        {
+          "const": "protection_from_everything",
+          "description": "CR 702.16j: from every source.",
+          "type": "string"
+        },
+        {
+          "const": "intimidate",
+          "description": "CR 702.13, 702.28, 702.31, 702.36, 702.118: which creatures can block\nit (and, for shadow, be blocked by it).",
+          "type": "string"
+        },
+        {
+          "const": "decayed",
+          "description": "CR 702.147a: block legality reads the name.",
+          "type": "string"
+        },
+        {
+          "const": "suspend",
+          "description": "CR 702.62b: \"suspended\" reads the name in exile.",
+          "type": "string"
+        },
+        {
+          "const": "toxic",
+          "description": "CR 702.164a-c, 120.3g: combat damage reads the total number.",
+          "type": "string"
+        },
+        {
+          "const": "hexproof from",
+          "description": "CR 702.11d: opponents can't target it with what has the quality.",
+          "type": "string"
+        },
+        {
+          "const": "landwalk",
+          "description": "CR 702.14a: for lands that aren't one of the basic types alone. The\nquality is that of the land.",
+          "type": "string"
+        },
+        {
+          "const": "boast",
+          "description": "Boast, exhaust and power-up label one activated ability.",
+          "type": "string"
+        },
+        {
+          "const": "cycling",
+          "description": "CR 702.29f: typecycling abilities are cycling abilities.",
+          "type": "string"
+        },
+        {
+          "const": "saddle",
+          "description": "Named beside crew by what helps pay; no saddle ability is made.",
+          "type": "string"
+        },
+        {
+          "const": "multikicker",
+          "description": "CR 702.33c.",
+          "type": "string"
+        },
+        {
+          "const": "partner",
+          "description": "CR 702.124a: the partner abilities change deck construction.",
+          "type": "string"
+        }
+      ]
+    },
     "KnownLibraryPosition": {
       "additionalProperties": false,
       "description": "A remembered public tuck. Position is one-based; memory gives no object\nhandle or authority to inspect or target a card in a hidden library.",
@@ -6377,6 +6626,74 @@
         "limit"
       ],
       "type": "object"
+    },
+    "LimitedAbilityId": {
+      "description": "Which of a permanent's lists of abilities a limited one is in, and where.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The index of `ActivatedAbilityIdentity::Printed`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "activated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The index of `ActivatedAbilityIdentity::Gained`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "gained",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The index of `ManaAbilityIdentity::Printed`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mana",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ManaAbilityIdentity": {
       "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
@@ -8906,6 +9223,7 @@
         "junk",
         "lander",
         "mutagen",
+        "map",
         "vibranium",
         "heartwood",
         "incubator"
@@ -13838,13 +14156,30 @@
       ],
       "type": "object"
     },
+    "VisibleKeyword": {
+      "additionalProperties": false,
+      "description": "One keyword an object has, and the words to show for it.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/KeywordAbility"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
     "VisibleKeywordChanges": {
       "additionalProperties": false,
       "properties": {
         "gained": {
           "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VisibleKeyword"
           },
           "type": "array"
         },
@@ -13858,7 +14193,7 @@
         "lost": {
           "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VisibleKeyword"
           },
           "type": "array"
         },
@@ -13873,6 +14208,36 @@
       "required": [
         "gained",
         "lost"
+      ],
+      "type": "object"
+    },
+    "VisibleLimitedAbility": {
+      "additionalProperties": false,
+      "description": "CR 602.5b, 702.177a: an ability with a limit on how often it is used.",
+      "properties": {
+        "ability": {
+          "$ref": "#/$defs/LimitedAbilityId"
+        },
+        "once": {
+          "description": "Whether the limit lasts as long as this is the same permanent\n(exhaust, power-up), not just this turn.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The line it is printed in, without its reminder text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used": {
+          "description": "Whether it can't be used again within its limit.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ability",
+        "once",
+        "used"
       ],
       "type": "object"
     },
@@ -14116,7 +14481,14 @@
         },
         "keywords": {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VisibleKeyword"
+          },
+          "type": "array"
+        },
+        "limited_abilities": {
+          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn. Public to every player.",
+          "items": {
+            "$ref": "#/$defs/VisibleLimitedAbility"
           },
           "type": "array"
         },
@@ -16434,7 +16806,7 @@
         },
         "keywords": {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VisibleKeyword"
           },
           "type": "array"
         },
