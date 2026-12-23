@@ -919,6 +919,18 @@ impl Checker<'_> {
 }
 
 impl Cond {
+    /// CR 110.5: whether this is false once its source untaps.
+    pub fn requires_tapped_source(&self) -> bool {
+        match self {
+            Cond::All { conditions } => conditions.iter().any(Self::requires_tapped_source),
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter,
+            } => filter.0.contains(&Atom::Tapped),
+            _ => false,
+        }
+    }
+
     /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
     /// test. The ordinary entry site has no completing spell binding.
     pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {

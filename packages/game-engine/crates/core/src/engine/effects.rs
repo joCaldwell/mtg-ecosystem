@@ -122,7 +122,7 @@ use mtg_contracts::kir::{
     ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until,
     Verb, ZoneExpr,
 };
-pub(in crate::engine) use statics::Holder;
+pub(in crate::engine) use statics::{Holder, UntapStepSet};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {

@@ -482,6 +482,9 @@ pub enum Reason<S: Space> {
     UntapStep {
         previous: Vec<S::Object>,
     },
+    /// CR 502.3: which of the offered permanents "you may choose not to
+    /// untap" stay tapped: none to all.
+    StayTapped,
     AdditionalCosts,
     ChooseModes,
     ManaCostChoices,
@@ -598,6 +601,7 @@ impl<S: Space> Reason<S> {
             Self::ChooseForEach { .. } => 50,
             Self::SeparatePiles => 51,
             Self::OptionalAttackCosts => 52,
+            Self::StayTapped => 53,
         }
     }
 }

@@ -200,7 +200,7 @@ pub mod combat;
 pub mod legend;
 mod reveal_as_drawn;
 mod untap_step;
-pub use untap_step::{UntapChoice, UntapLimit};
+pub use untap_step::{LimitedUntap, UntapChoice, UntapLimit, UntapQuestion};
 pub mod scenarios;
 pub use combat::*;
 pub mod turns;

@@ -149,7 +149,7 @@ impl RulesTxn {
     /// CR 502.3: the permanents the active player untaps in this untap
     /// step, read once from current control and characteristics.
     #[inline]
-    pub(in crate::engine) fn untap_step_set(&self) -> Result<UntapStepSet, String> {
+    pub(in crate::engine) fn untap_step_set(&self) -> Result<Option<UntapStepSet>, String> {
         untap_step_set(self)
     }
 
@@ -1094,12 +1094,17 @@ fn chosen_target_in(
     Ok(false)
 }
 
-/// The active player, the permanents that untap in their untap step, and
-/// each limit over that set with its source (CR 502.3).
-pub(in crate::engine) type UntapStepSet =
-    Option<(PlayerId, Vec<ObjectId>, Vec<(ObjectId, UntapLimit)>)>;
+/// What the active player's untap step untaps (CR 502.3).
+pub(in crate::engine) struct UntapStepSet {
+    pub player: PlayerId,
+    pub untaps: Vec<ObjectId>,
+    /// Those of `untaps` the player may choose not to untap.
+    pub optional: Vec<ObjectId>,
+    /// Each limit over `untaps` with its source.
+    pub limits: Vec<(ObjectId, UntapLimit)>,
+}
 
-fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
+fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
     let Some(active) = txn.state.rules.active else {
         return Ok(None);
     };
@@ -1111,7 +1116,12 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
             .filter(|o| o.present_on_battlefield() && o.tapped)
     };
     if tapped().next().is_none() {
-        return Ok(Some((active, vec![], vec![])));
+        return Ok(Some(UntapStepSet {
+            player: active,
+            untaps: vec![],
+            optional: vec![],
+            limits: vec![],
+        }));
     }
     let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
         matches!(r, StaticRule::UntapStep { .. })
@@ -1141,6 +1151,20 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
         }
         set.push(object.id);
     }
+    // CR 502.3: "your untap step" is the active player's, and `set` holds
+    // only what they control.
+    let optional = set
+        .iter()
+        .copied()
+        .filter(|object| {
+            rules.iter().any(|(source, rule)| {
+                let StaticRule::UntapStep { step } = rule else {
+                    return false;
+                };
+                source.id == *object && *step == UntapStepRule::Optional
+            })
+        })
+        .collect();
     // CR 502.3, 101.2: a limit counts the active player's own permanents
     // left after Skip; a Join addition below is outside every limit.
     let mut limits = vec![];
@@ -1177,9 +1201,6 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
             _ => None,
         })
         .collect::<Vec<_>>();
-    if joins.is_empty() {
-        return Ok(Some((active, set, limits)));
-    }
     for object in tapped().filter(|o| o.controller != active) {
         for (source, affects) in &joins {
             if txn.declaration_scope(affects, source, object.id)? {
@@ -1188,7 +1209,12 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
             }
         }
     }
-    Ok(Some((active, set, limits)))
+    Ok(Some(UntapStepSet {
+        player: active,
+        untaps: set,
+        optional,
+        limits,
+    }))
 }
 
 fn static_matches(

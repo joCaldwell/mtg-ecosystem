@@ -433,6 +433,27 @@ fn preferred_picks(
     }
     Ok(Answer::Pick { picks })
 }
+/// CR 502.3: keep tapped only what one of the player's own effects needs
+/// tapped to last.
+pub(crate) fn stay_tapped(view: &mtg_core::PermittedView, d: &Decision<Viewer>) -> Answer {
+    let needed = |object: &ObjectHandle| {
+        view.effects.iter().any(|effect| {
+            effect.while_tapped
+                && effect.origin.controller == view.viewer
+                && (effect.origin.source.as_ref())
+                    .is_some_and(|source| source.current.as_ref() == Some(object))
+        })
+    };
+    Answer::Pick {
+        picks: vec![
+            (0u32..)
+                .zip(&d.candidates)
+                .filter(|(_, c)| matches!(c, Candidate::Object { object } if needed(object)))
+                .map(|(index, _)| index)
+                .collect(),
+        ],
+    }
+}
 pub(crate) fn flag(d: &Decision<Viewer>, flag: Flag) -> Result<Answer, String> {
     d.pick_one(&Candidate::Flag { flag })
 }
@@ -1359,6 +1380,7 @@ impl Strategy<'_> {
                     picks: vec![vec![*n]],
                 }
             }
+            (Reason::StayTapped, _) => stay_tapped(v, d),
             // CR 508.1g: exert every attacker that can be.
             (Reason::OptionalAttackCosts, Shape::Pick { slots, .. }) => Answer::Pick {
                 picks: slots.iter().map(|s| s.allowed.clone()).collect(),

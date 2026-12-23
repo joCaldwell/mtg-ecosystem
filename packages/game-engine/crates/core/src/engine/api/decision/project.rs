@@ -179,6 +179,7 @@ fn viewer_reason(
         Reason::UntapStep { previous } => Reason::UntapStep {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
         },
+        Reason::StayTapped => Reason::StayTapped,
         Reason::AdditionalCosts => Reason::AdditionalCosts,
         Reason::OptionalAttackCosts => Reason::OptionalAttackCosts,
         Reason::ChooseModes => Reason::ChooseModes,

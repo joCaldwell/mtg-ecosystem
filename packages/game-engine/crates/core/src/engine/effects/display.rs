@@ -1443,6 +1443,7 @@ where
         additional_land_plays: None,
         removes_all_abilities: false,
         tap_unstable_ban: false,
+        while_tapped: false,
     }
 }
 
@@ -2197,6 +2198,8 @@ where
         additional_land_plays,
         removes_all_abilities,
         tap_unstable_ban,
+        while_tapped: matches!(&effect.duration.until, Until::AsLongAs { cond }
+            if cond.requires_tapped_source()),
     })
 }
 

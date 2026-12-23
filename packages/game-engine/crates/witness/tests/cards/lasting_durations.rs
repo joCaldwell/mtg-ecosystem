@@ -198,3 +198,19 @@ fn exchanged_and_given_control() {
         ),
     ]);
 }
+
+#[test]
+fn kept_tapped_for_as_long_as_it_stays_tapped() {
+    const RUBINIA_SOULSINGER: &str = record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c");
+    const EVERGLOVE_COURIER: &str = record!("31da3df3-5b79-42d0-9018-76bc73411954");
+    const STATIC_ORB: &str = record!("0004ebd0-dfd6-4276-b4a6-de0003e94237");
+    run_cases(&[(
+        "CR 502.3: what stays tapped keeps its effect and leaves the limit to the rest",
+        &[RUBINIA_SOULSINGER, EVERGLOVE_COURIER, STATIC_ORB],
+        "any; 0B Rubinia Soulsinger; 0B Everglove Courier; 0B Static Orb; 0B Forest*3; 1B Grizzly Bears; libs Forest*6",
+        "use 0 t=6 check; use 1 t=1 pay=3..=5 check; chk ctrl 6=0; chk pt 1=4/3; \
+         to_choice; recover; pickc 0,1; recover; pickc 3,4; to_main 0; chk tap 5=y; chk ctrl 6=0; chk pt 1=4/3; \
+         to_choice; pickc 1; to_main 0; chk tap 0=n",
+        "ctrl 6=1; pt 1=4/3",
+    )]);
+}

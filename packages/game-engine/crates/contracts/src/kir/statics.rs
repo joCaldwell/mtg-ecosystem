@@ -503,7 +503,7 @@ impl StaticRule {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
             Self::UntapStep {
-                step: UntapStepRule::Limit { .. },
+                step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
             } => vec![],
             Self::ActivationCost {
                 affects, targets, ..

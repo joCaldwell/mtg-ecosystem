@@ -9130,6 +9130,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 502.3: which of the offered permanents \"you may choose not to\nuntap\" stay tapped: none to all.",
+          "properties": {
+            "reason": {
+              "const": "stay_tapped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "reason": {
               "const": "additional_costs",
@@ -12823,6 +12837,10 @@
             "$ref": "#/$defs/VisibleUnmet"
           },
           "type": "array"
+        },
+        "while_tapped": {
+          "description": "CR 611.2b: it lasts only as long as its source remains tapped.",
+          "type": "boolean"
         }
       },
       "required": [
