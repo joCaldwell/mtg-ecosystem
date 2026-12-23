@@ -118,6 +118,8 @@ export function useLivePayment({
   const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; asker?: string } | null>(null);
   const asker = resume && asked && !produce ? explanation?.source?.object : null;
   if (resume && asker && asker !== resume.asker) setResume({ ...resume, asker });
+  // Its payment is over once priority or a declaration is asked: a special action's anchor names the next one too.
+  if (resume && asked && ['priority', 'attackers', 'blockers'].includes(asked.reason.reason)) setResume(null);
   if (resume && shape && produce && identity !== resume.from) {
     const unused = (id: string) => available.has(id) && id !== resume.asker;
     const inReserve = (p: ReservePick) => BigInt(shape.pool.unrestricted[p.color] ?? 0) >= BigInt(p.amount) && (p.pays.use !== 'source' || unused(p.pays.source));

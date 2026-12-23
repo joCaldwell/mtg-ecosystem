@@ -154,6 +154,7 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   const cloned = [card('c1', 'land', field, 0, { copied_oracle_id: 'alpha' }), card('c2', 'relic', field, 0, { copied_oracle_id: 'bear' })];
   const [t1, t2] = steps(view({ objects: [card('h1', 'land', hand()), card('s1', 'relic', stack)], stack: [spell('s1', 0, { handle: 'k' })], players: [seat(0, { hand_count: 1 })] }), view({ lands: 1, objects: cloned, players: [seat(0, { hand_count: 0 })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [t1!, { ...t2!, events: [ended('k', { destination: field, successor: 'c2' })] }])), ['You: [Relic] resolved as a copy of [Bear]', 'You: Played [Plain Land] as a copy of [Alpha]']);
+  assert.deepEqual(lines(read(view({ objects: [card('g', 'relic', yard())] }), view({ objects: [cloned[1]!] }))), ['You: Put [Relic] onto the battlefield from the graveyard as a copy of [Bear]']);
   const grave = view({ objects: [card('g', 'bolt', yard())] });
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
   const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
@@ -346,8 +347,8 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
     i === 3 ? [{ kind: 'resolving', handle: 'k9', passed: [0, 1] }, { kind: 'token_created', creator: 0, object: 't1' }, { kind: 'departed', handle: 'k9', outcome: { result: 'resolved' }, destination: null }]
       : i === 0 ? [{ kind: 'pushed', handle: 'k9', controller: 0 }] : [])));
   assert.deepEqual(beats.map((b) => b.arrives), [true, false, false]);
-  assert.ok(decisionBudget(beats, new Set(), 'normal', false) > 1000);
-  assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
+  assert.ok(decisionBudget(beats, new Set(), 'normal') > 1000);
+  assert.equal(decisionBudget(beats, new Set(['k9']), 'normal'), 250);
   // Beats with no frame left to show in are dropped, not all played in one freeze; the last few still play.
   assert.deepEqual([overdue(30, 1000), overdue(30, 400), overdue(30, -5), overdue(2, -5)], [false, true, true, false]);
 });
@@ -734,7 +735,7 @@ test('mana a trigger added for another player reads under its source\'s controll
   const [a, b] = steps(...[0, 1].map(() => view({ objects: [card('x', 'relic', field)], stack: [spell('s', 1, { handle: 'k' })] })));
   const added = (player: number, controller: number, mana: object[], named: object) => ({ kind: 'mana_added', player, controller, mana, ...named }) as Event;
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [added(1, 0, [{ color: 'G', amount: '1' }], { source: 'x', oracle_id: 'relic' }), added(1, 1, [{ color: 'U', amount: '2' }], {})] }])),
-    ['You: [Relic] added {G} for Seat 2', 'Seat 2: An ability added {U}{U}']);
+    ['You: [Relic] added {G} for Seat 2', 'Seat 2: Added {U}{U}']);
 });
 test('a creature growing a counter at a time folds whatever its size; another copy of it keeps its own line', () => {
   const size = (n: number) => ({ token: { creator_oracle_id: 'relic', name: 'Gem', keywords: [] }, characteristics: { kind: 'creature', power: n, toughness: n } }) as unknown as Partial<VisibleObject>;

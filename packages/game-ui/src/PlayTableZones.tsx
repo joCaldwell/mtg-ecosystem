@@ -117,12 +117,14 @@ export function OpeningField({ drops, children }: { drops: boolean; children: Re
   return <div ref={drop.ref} className={styles.opening} {...drop.state}>{children}</div>;
 }
 
-export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }: {
+export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, attackerGap = gap, wrap, seat }: {
   lane: PlayLane; zone?: string;
   /** The shown seat whose board this lane is on. */
   seat?: string | undefined;
   /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
   gap?: number | undefined;
+  /** The same after an attacker. */
+  attackerGap?: number | undefined;
   /** The row overlaps as far as it may and still wraps (play-fit wraps). */
   wrap?: boolean | undefined;
 }) {
@@ -144,10 +146,12 @@ export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, 
   });
   // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
   // An empty lane has no card to take the shift back, so it takes none: a few px more would wrap the lane beside it.
-  const shift = groups.length ? Math.min(0, gap - FIT.slotGap) : 0, wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
+  const shifts = (g: number) => { const shift = groups.length ? Math.min(0, g - FIT.slotGap) : 0; return [shift, g < 0 ? g * RATIO - FIT.slotGap : shift] as const; };
+  const [shift, wide] = shifts(gap), [attackerShift, attackerWide] = shifts(attackerGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px`,
+      '--game-attacker-shift': `${attackerShift}px`, '--game-attacker-wide': `${attackerWide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
       // A real blur leaves the card in place; a node React removed does not count.

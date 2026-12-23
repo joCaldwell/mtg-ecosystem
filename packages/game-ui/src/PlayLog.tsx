@@ -88,6 +88,8 @@ function useTablePreview(card: PlayLogCard) {
     if (shown && !missed.current) play.hover(shown, e.currentTarget, true);
   };
   return {
+    // The preview's id on its name keeps the preview through table updates.
+    'data-play-id': card.preview?.()?.id,
     onPointerEnter: enter,
     onPointerMove: (e: PointerEvent<HTMLElement>) => { if (missed.current) enter(e); },
     onPointerLeave: (e: PointerEvent<HTMLElement>) => { missed.current = false; if (!play.yields(e.currentTarget)) play.hover(null, null); },

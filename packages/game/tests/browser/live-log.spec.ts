@@ -187,6 +187,41 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel.getByText('Played Plains')).toHaveCount(1);
 });
 
+test('a name in the log keeps its card preview while the game goes on', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { publish, last } = await host(page);
+  await page.getByRole('button', { name: 'Log', exact: true }).click();
+  const name = page.getByText('Plains', { exact: true }).filter({ visible: true }).last(), preview = page.locator('[data-play-popup][aria-hidden="true"]');
+  await name.hover();
+  await expect(preview).toBeVisible();
+  const next = structuredClone(last().observation);
+  next.view.players[1]!.life = '31';
+  publish(next, [{ kind: 'life_changed', player: 1, previous: '38', current: '31' }]);
+  await expect(page.getByRole('button', { name: /^Seat 2 life 31\b/ })).toBeVisible();
+  // Longer than a preview lingers.
+  await page.waitForTimeout(200);
+  await expect(preview).toBeVisible();
+  await page.mouse.move(400, 500);
+  await expect(preview).toBeHidden();
+});
+
+test('reduced motion still shows a spell the bots cast and resolve in one go', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { publish, last } = await host(page);
+  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
+  const spell = structuredClone(last().observation);
+  spell.view.active = spell.view.turn_owner = 1;
+  cast(spell.view, 'g-j2', 'heal', 1);
+  const done = structuredClone(spell);
+  resolve(done.view, 'heal', 'healed');
+  publish(spell, [{ kind: 'pushed', handle: 'heal', controller: 1, spell: 'heal' }]);
+  publish(done, [{ kind: 'resolving', handle: 'heal', passed: [1, 2, 3, 0] },
+    { kind: 'departed', handle: 'heal', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'healed' }]);
+  await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeHidden();
+});
+
 test('the totals of a log begun mid-game show their whole label', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await host(page, true);

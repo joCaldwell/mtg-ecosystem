@@ -19,7 +19,7 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   const seen = trail.at(-1);
   const [state, setState] = useState(() => live(seen));
   const opened = useRef(new Set<string>());
-  const pacing = () => ({ now: performance.now(), speed, opened: opened.current, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+  const pacing = () => ({ now: performance.now(), speed, opened: opened.current });
   let now = state;
   if (halted || speed === 'instant') { if (state.seen !== seen || state.moments.length) now = live(seen); }
   else if (seen !== state.seen) now = advance(state, trail, pacing());
