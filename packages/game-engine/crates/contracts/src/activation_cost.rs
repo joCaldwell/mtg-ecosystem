@@ -65,9 +65,13 @@ impl ChosenCostAction {
 pub struct ChosenObjectCost {
     pub action: ChosenCostAction,
     pub filter: Pred,
-    /// CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with
+    /// CR 107.3a, 601.2b, 602.2b: a printed count, or the one announced with
     /// the cost.
     pub count: CostQuantity,
+    /// CR 601.2h, 701.9b: the game picks the objects, after every cost that
+    /// isn't random is paid.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub random: bool,
     /// CR 702.122a: if set, choose any positive number with this total power.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minimum_power: Option<u32>,
@@ -95,13 +99,17 @@ pub enum CounterPlacementSubject {
     Chosen { filter: Pred },
 }
 
-/// CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its
-/// caster announced. It locks to a `Quantity` when the total cost locks.
+/// CR 107.3a, 601.2f: a spell's cost amount, printed or as its caster
+/// announced. It locks to a `Quantity` when the total cost locks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostQuantity {
     Fixed(Quantity),
     X,
+    /// CR 107.1c, 601.2b: "any number", as many objects as are picked while
+    /// the spell is announced: at least one, since choosing none is not
+    /// choosing the cost.
+    AnyNumber,
 }
 
 impl CostQuantity {
@@ -142,7 +150,7 @@ impl SpellCostTerm {
     pub fn locked(&self, x: Option<&Quantity>) -> Result<Option<CostTerm>, String> {
         let term = self.map_life(|amount| match amount {
             CostQuantity::Fixed(n) => n.clone(),
-            CostQuantity::X => x.cloned().unwrap_or_else(Quantity::zero),
+            CostQuantity::X | CostQuantity::AnyNumber => x.cloned().unwrap_or_else(Quantity::zero),
         });
         match term {
             CostTerm::Object {
@@ -435,9 +443,9 @@ impl<A: LifeAmount> ActivationCost<A> {
                     3,
                     // CR 601.2b, 602.2b: only an activation announces X.
                     (if immediate {
-                        cost.valid()
+                        cost.valid() && !cost.random
                     } else {
-                        cost.valid_counting_x()
+                        cost.valid_counting_x() && !cost.any_number()
                     }) && (battlefield
                         || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
                             && cost.action.takes_permanents()),
@@ -690,11 +698,16 @@ impl ChosenObjectCost {
         matches!(self.count, CostQuantity::X)
     }
 
-    /// The printed or locked count; none for an unlocked X.
+    /// CR 601.2b: the objects are picked as the cost is announced.
+    pub fn any_number(&self) -> bool {
+        matches!(self.count, CostQuantity::AnyNumber)
+    }
+
+    /// The printed or locked count; none for an unlocked one.
     pub fn fixed_count(&self) -> Option<u32> {
         match &self.count {
             CostQuantity::Fixed(n) => n.to_u32(),
-            CostQuantity::X => None,
+            CostQuantity::X | CostQuantity::AnyNumber => None,
         }
     }
 
@@ -719,16 +732,18 @@ impl ChosenObjectCost {
             .ok_or_else(|| "chosen-object X not locked".into())
     }
 
-    /// CR 107.3a: the count, an unannounced X counting as 0, its least
-    /// legal value.
+    /// CR 107.3a: the count, one not announced yet at its least legal value.
     pub fn least_count(&self) -> usize {
-        self.fixed_count().unwrap_or(0) as usize
+        match self.count {
+            CostQuantity::AnyNumber => 1,
+            _ => self.fixed_count().unwrap_or(0) as usize,
+        }
     }
 
-    /// An X term is judged as the same term counting one object; only an
-    /// activation or a spell's additional cost announces it (CR 601.2b, 602.2b).
+    /// A term with an announced count is judged as the same term counting one
+    /// object (CR 601.2b, 602.2b).
     pub(crate) fn valid_counting_x(&self) -> bool {
-        if self.announces_x() {
+        if self.fixed_count().is_none() {
             Self {
                 count: CostQuantity::fixed(1),
                 ..self.clone()
@@ -744,6 +759,7 @@ impl ChosenObjectCost {
         if self.action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
             || !matches!(self.fixed_count(), Some(1..))
             || self.another && self.action.takes_hand_cards()
+            || self.random && self.action != ChosenCostAction::Discard
         {
             return false;
         }

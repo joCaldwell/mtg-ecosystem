@@ -271,7 +271,9 @@ impl Walker<'_> {
             }
         }
         // Effects whose unprinted creator or recipient is the controller.
-        if tree.word(index, "cost").is_some() {
+        // CR 118.8: each cost a spell or ability chooses from names its payer.
+        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_))) && path.starts_with("/costs/");
+        if tree.word(index, "cost").is_some() && !chosen_from {
             if matches!(
                 cost,
                 Some(

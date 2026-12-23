@@ -101,6 +101,7 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
                     action: ChosenCostAction::Discard,
                     filter: Default::default(),
                     count: mtg_contracts::CostQuantity::fixed(1),
+                    random: false,
                     minimum_power: None,
                     another: false,
                 }),

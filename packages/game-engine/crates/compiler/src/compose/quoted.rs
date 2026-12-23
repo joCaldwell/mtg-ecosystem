@@ -381,7 +381,7 @@ fn quoted_trigger(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
-        optional_placement: false,
+        optional_sentence: false,
         vars: site.vars,
         trigger: None,
     };
@@ -424,7 +424,7 @@ pub(super) fn replaced_draw(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
-        optional_placement: false,
+        optional_sentence: false,
         vars: site.vars,
         trigger: None,
     };

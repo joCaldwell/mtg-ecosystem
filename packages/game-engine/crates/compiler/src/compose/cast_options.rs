@@ -30,9 +30,12 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
                 .iter()
                 .filter_map(|one| keyword_place(&one.keyword))
                 .collect(),
-            ast::Ability::AdditionalCost(cost) => vec![(u8::from(cost.optional.is_none()), None)],
+            ast::Ability::AdditionalCost(cost) => match cost.costs.as_slice() {
+                [ast::Cost::Choice(choice)] => vec![(2, None); choice.options.len()],
+                _ => vec![(u8::from(cost.optional.is_none()), None)],
+            },
             ast::Ability::Static(printed) if printed_alternative::declared(&printed.effect) => {
-                vec![(2, None)]
+                vec![(3, None)]
             }
             _ => vec![],
         })
@@ -50,17 +53,17 @@ fn keyword_place(name: &str) -> Option<Place> {
         "replicate" => (0, K::Replicate),
         "casualty" => (0, K::Casualty),
         "offspring" => (0, K::Offspring),
-        "evoke" => (2, K::Evoke),
-        "dash" => (2, K::Dash),
-        "overload" => (2, K::Overload),
-        "mutate" => (2, K::Mutate),
-        "spectacle" => (2, K::Spectacle),
-        "disturb" => (3, K::Disturb),
-        "flashback" => (3, K::Flashback),
-        "jump-start" => (3, K::JumpStart),
-        "retrace" => (3, K::Retrace),
-        "escape" => (3, K::Escape),
-        "foretell" => (3, K::Foretell),
+        "evoke" => (3, K::Evoke),
+        "dash" => (3, K::Dash),
+        "overload" => (3, K::Overload),
+        "mutate" => (3, K::Mutate),
+        "spectacle" => (3, K::Spectacle),
+        "disturb" => (4, K::Disturb),
+        "flashback" => (4, K::Flashback),
+        "jump-start" => (4, K::JumpStart),
+        "retrace" => (4, K::Retrace),
+        "escape" => (4, K::Escape),
+        "foretell" => (4, K::Foretell),
         _ => return None,
     };
     Some((group, Some(keyword)))
@@ -71,10 +74,12 @@ fn place(option: &CastOption) -> Place {
         0
     } else if option.required() {
         1
-    } else if option.alternative() {
+    } else if option.branch() {
         2
-    } else {
+    } else if option.alternative() {
         3
+    } else {
+        4
     };
     (group, option.keyword)
 }

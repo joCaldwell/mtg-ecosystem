@@ -477,6 +477,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                             action: ChosenCostAction::Discard,
                             filter: kir::Pred(vec![]),
                             count: CostQuantity::fixed(1),
+                            random: false,
                             minimum_power: None,
                             another: false,
                         }),

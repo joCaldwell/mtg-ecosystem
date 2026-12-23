@@ -751,7 +751,7 @@ fn spell_price(
     optional_costs::validate_cost_selections(
         definition
             .keyed_cast_options()
-            .filter(|(_, option)| option.optional() || option.alternative()),
+            .filter(|(_, option)| option.announced()),
         declared.chosen(),
     )?;
     let mut price = Price::of(base_mana(txn, source, definition, cast, declared)?);
@@ -784,7 +784,7 @@ fn spell_price(
             .option
             .resolve(definition)
             .ok_or("foreign additional cost")?;
-        if let Some(mana) = option.mana.as_ref().filter(|_| option.optional()) {
+        if let Some(mana) = option.mana.as_ref().filter(|_| option.announced_extra()) {
             let mut owed = zero_mana_cost();
             for _ in 0..row.times {
                 owed.generic.add(&mana.generic);

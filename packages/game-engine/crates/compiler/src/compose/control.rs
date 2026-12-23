@@ -215,8 +215,8 @@ pub(super) struct Site<'a> {
     /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
-    /// The spell's one preceding optional placement declaration.
-    pub optional_placement: bool,
+    /// The spell's only optional cost is one an earlier sentence prints.
+    pub optional_sentence: bool,
     /// The block's bound-variable ids.
     pub vars: &'a VarIds,
     /// A non-modal triggered block's lowered event and functioning zone,

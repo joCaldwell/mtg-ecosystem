@@ -1401,25 +1401,19 @@ impl Strategy<'_> {
                     .collect(),
             },
             // CR 601.2b: announce only the optional cost the cast planned
-            // from an engine quote.
+            // from an engine quote, and one of a required choice in any case.
             (Reason::AdditionalCosts, Shape::Pick { slots, .. }) => {
                 let planned = self.memory.selected_cast_cost.take();
                 Answer::Pick {
                     picks: slots
                         .iter()
                         .map(|s| {
-                            if s.min > 0 && s.allowed.len() == 1 {
-                                return s.allowed.clone();
-                            }
-                            s.allowed
-                                .iter()
-                                .copied()
-                                .filter(|i| {
-                                    matches!(&d.candidates[*i as usize],
-                                        Candidate::CastOption { option, .. } if planned == Some(*option))
-                                })
-                                .take(1)
-                                .collect()
+                            let chosen = s.allowed.iter().find(|i| {
+                                matches!(&d.candidates[**i as usize],
+                                    Candidate::CastOption { option, .. } if planned == Some(*option))
+                            });
+                            let forced = s.allowed.first().filter(|_| s.min > 0);
+                            chosen.or(forced).copied().into_iter().collect()
                         })
                         .collect(),
                 }

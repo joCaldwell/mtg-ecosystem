@@ -110,9 +110,15 @@ impl Definition {
             .flat_map(|option| &option.terms)
     }
 
-    /// CR 601.2b, 601.2h: the required additional cost's chosen objects.
+    /// CR 601.2h: the chosen objects of [`Self::required_terms`].
+    pub fn required_objects(&self) -> impl Iterator<Item = &ChosenObjectCost> {
+        self.required_terms().filter_map(CostTerm::chosen_object)
+    }
+
+    /// The only one of them, whose object the card's rules can name.
     pub fn printed_cost_object(&self) -> Option<&ChosenObjectCost> {
-        self.required_terms().find_map(CostTerm::chosen_object)
+        let mut costs = self.required_objects();
+        costs.next().filter(|_| costs.next().is_none())
     }
 
     pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {

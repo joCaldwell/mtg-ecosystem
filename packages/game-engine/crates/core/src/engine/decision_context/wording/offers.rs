@@ -846,6 +846,9 @@ pub(in crate::engine) fn cost_name(option: &CastOption) -> Option<String> {
             format!("{} — {}", option.label, words.join(", "))
         });
     }
+    if words.is_empty() && option.mana_only().is_some() {
+        return Some("Pay".into());
+    }
     let (_, rest) = words.split_first_mut()?;
     for word in rest {
         word.get_mut(..1)?.make_ascii_lowercase();

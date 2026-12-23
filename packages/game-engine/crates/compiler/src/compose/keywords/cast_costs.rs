@@ -45,7 +45,7 @@ fn opening(mut option: CastOption, zone: CastZone) -> CastOption {
 }
 
 /// The printed mana symbols of a keyword cost, as written.
-pub(super) fn printed_mana(symbols: &[String]) -> String {
+pub(in crate::compose) fn printed_mana(symbols: &[String]) -> String {
     symbols.iter().map(|s| format!("{{{s}}}")).collect()
 }
 
@@ -259,6 +259,7 @@ pub(in crate::compose) fn escape(
             action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
             filter: Pred::default(),
             count: CostQuantity::fixed(count),
+            random: false,
             minimum_power: None,
             another: true,
         }),
@@ -319,6 +320,7 @@ pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred)
             action: ChosenCostAction::Discard,
             filter: discarded,
             count: CostQuantity::fixed(1),
+            random: false,
             minimum_power: None,
             another: false,
         }),
@@ -531,6 +533,7 @@ pub(super) fn casualty(keyword: &ast::KeywordInstance, text: &str) -> Result<Cos
             action: ChosenCostAction::Sacrifice,
             filter,
             count: CostQuantity::fixed(1),
+            random: false,
             minimum_power: None,
             another: false,
         }),

@@ -283,7 +283,9 @@ fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a Chosen
         .filter(|_| d.spell.as_ref() == Some(p))
 }
 fn has_required_cost(d: &Definition) -> bool {
-    d.cast_options.iter().any(CastOption::required)
+    d.cast_options
+        .iter()
+        .any(|option| option.required() || option.branch())
 }
 // A sole ordinary destruction has no other mandatory benefit to preserve.
 fn sole_target_destruction(p: &SpellProgram, slot: u32) -> bool {
@@ -1465,7 +1467,7 @@ impl Strategy<'_> {
         definition: &Definition,
         card: Option<&ObjectHandle>,
         cost: ManaCost,
-        quote: Option<(&mtg_core::Game, &Proposal, Option<&Quantity>)>,
+        quote: Option<(&mtg_core::Game, &Proposal, &Declaration)>,
     ) -> Option<(
         Vec<mtg_contracts::HybridPayment>,
         std::collections::VecDeque<mana_policy::PlannedMana>,
@@ -1484,9 +1486,11 @@ impl Strategy<'_> {
         // improvise may pay part of that total.
         mana_policy::first_funded_announcement(view, symbols, |choices, allow_sacrifice| {
             let total = match quote {
-                Some((game, way, x)) => game
-                    .quote(way, &Declaration::announcing([], x, choices))
-                    .ok()?,
+                Some((game, way, declared)) => {
+                    let mut declared = declared.clone();
+                    declared.hybrid = choices.to_vec();
+                    game.quote(way, &declared).ok()?
+                }
                 None => {
                     let mut total = cost.clone();
                     for choice in choices {
@@ -1679,16 +1683,9 @@ impl Strategy<'_> {
                     cost
                 }
             };
-            if self
-                .casting_mana_plan(
-                    v,
-                    d,
-                    card,
-                    cost,
-                    quote.map(|(game, way)| (game, way, Some(&x))),
-                )
-                .is_none()
-            {
+            let declared = Declaration::announcing([], Some(&x), &[]);
+            let quote = quote.map(|(game, way)| (game, way, &declared));
+            if self.casting_mana_plan(v, d, card, cost, quote).is_none() {
                 break;
             }
             // The best card the announced X admits; the smallest such X wins.
@@ -1905,11 +1902,25 @@ impl Strategy<'_> {
         } else {
             None
         };
+        // CR 118.8: the cost it pays of a required choice, mana before
+        // anything it would give up.
+        let mut branch = None;
+        if d.cast_options.iter().any(CastOption::branch) {
+            let (game, way) = quote?;
+            let mut payable = game.payable_branches(way).ok()?;
+            payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.mana.is_none()));
+            branch = Some(payable.into_iter().find(|key| {
+                let declared = Declaration::announcing([*key], x.as_ref(), &[]);
+                game.quote(way, &declared).is_ok_and(|cost| {
+                    let quote = Some((game, way, &declared));
+                    self.casting_mana_plan(v, d, Some(&o.handle), cost, quote)
+                        .is_some()
+                })
+            })?);
+        }
+        let declared = Declaration::announcing(branch, x.as_ref(), &[]);
         let ordinary_cost = match game {
-            Some(game) => own.and_then(|way| {
-                game.quote(way, &Declaration::announcing([], x.as_ref(), &[]))
-                    .ok()
-            }),
+            Some(game) => own.and_then(|way| game.quote(way, &declared).ok()),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
             None if route.is_some_and(|option| !option.terms.is_empty()) => return None,
@@ -1946,14 +1957,14 @@ impl Strategy<'_> {
             }
         };
         let unchanged_cost = d.characteristics.hybrid_mana.is_empty() && !has_required_cost(d);
-        let mut selected_cost = None;
+        let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(key));
         let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(
                 v,
                 d,
                 Some(&o.handle),
                 cost.clone(),
-                quote.map(|(game, way)| (game, way, x.as_ref())),
+                quote.map(|(game, way)| (game, way, &declared)),
             )?;
             Some((cost, choices, plan))
         }) {

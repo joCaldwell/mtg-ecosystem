@@ -117,8 +117,18 @@ impl Definition {
         let graveyard = self
             .opening(CastZone::Graveyard)
             .map_or(0, |(_, option)| option.terms.len());
+        let announced = self
+            .cast_options
+            .iter()
+            .filter(|option| option.announced() && !option.branch() && !option.terms.is_empty())
+            .count()
+            + usize::from(
+                (self.cast_options.iter())
+                    .any(|option| option.branch() && !option.terms.is_empty()),
+            );
         let may_order = |mode: &[CostTerm]| {
             let count = self.required_terms().count()
+                + announced
                 + mode
                     .iter()
                     .filter(|term| !matches!(term, CostTerm::Mana { .. }))

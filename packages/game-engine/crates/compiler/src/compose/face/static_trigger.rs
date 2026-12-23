@@ -98,7 +98,7 @@ pub(super) fn lower_chapter_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: false,
+        optional_sentence: false,
         vars: block.vars,
         trigger: None,
     };
@@ -162,7 +162,7 @@ pub(super) fn lower_triggered_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: false,
+        optional_sentence: false,
         vars: block.vars,
         trigger: None,
     };

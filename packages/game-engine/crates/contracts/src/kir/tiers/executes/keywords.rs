@@ -238,15 +238,16 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             .iter()
             .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
-    let optional_costs = d
+    let extra_costs = d
         .cast_options
         .iter()
-        .filter(|option| option.optional())
-        .filter_map(CastOption::chosen_object);
+        .filter(|option| option.announced_extra() || option.required())
+        .flat_map(|option| &option.terms)
+        .filter_map(CostTerm::chosen_object);
     if d.delve
         && chosen_costs()
             .map(|(_, cost)| cost)
-            .chain(optional_costs)
+            .chain(extra_costs)
             .any(|cost| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
@@ -276,8 +277,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     }) {
         return cell("keyword", "flashback");
     }
-    // The announcement binds one chosen cohort. No admitted term may
-    // choose an object created or moved by an earlier term (CR 400.7).
+    // CR 122.1: counters put for an extra cost are not judged beside the
+    // objects a graveyard cast gives up.
     let chosen_graveyard_cost = route.is_some_and(|option| option.chosen_object().is_some())
         || d.play_permission_cost()
             .is_some_and(|cost| cost.terms.iter().any(|term| term.chosen_object().is_some()));
@@ -285,17 +286,12 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
         .cast_options
         .iter()
         .any(|option| option.alternative() || matches!(option.becomes, Some(CastForm::Face(_))));
-    let optional = || d.cast_options.iter().filter(|option| option.optional());
-    if (chosen_graveyard_cost || d.modal_spell.is_some() || replaces_mana)
-        && optional().any(|option| option.chosen_object().is_some())
-    {
-        return cell("keyword", "combined-object-cost");
-    }
     if chosen_graveyard_cost
-        && (d.printed_cost_object().is_some()
-            || optional()
-                .flat_map(|option| &option.terms)
-                .any(|term| term.chosen_counter_placement().is_some()))
+        && d.cast_options
+            .iter()
+            .filter(|option| option.announced_extra())
+            .flat_map(|option| &option.terms)
+            .any(|term| term.chosen_counter_placement().is_some())
     {
         return cell("keyword", "graveyard-cast-payment");
     }

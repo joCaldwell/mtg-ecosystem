@@ -89,7 +89,7 @@ fn conditional(
         (Header::Spell, "this spell's additional cost was paid")
             if super::costs::this_spell_cost_paid(clause) =>
         {
-            if !site.optional_placement {
+            if !site.optional_sentence {
                 return Err(unsupported_modal("conditional-count-cost"));
             }
             ModalCountCondition::ChosenOption {

@@ -13,29 +13,39 @@ pub(super) fn fixed_mana(mana: &ManaCost) -> bool {
     !mana.generic.is_negative() && !mana.colored.contains(&Color::C)
 }
 
+/// Fixed mana that isn't {0}.
+fn some_mana(mana: &ManaCost) -> bool {
+    fixed_mana(mana) && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
+}
+
+/// A cohort whose objects are paid beside the cast's other costs: no source
+/// exclusion or power threshold.
+fn cohort(cost: &ChosenObjectCost) -> bool {
+    !cost.another && cost.minimum_power.is_none() && cost.valid_counting_x()
+}
+
+/// CR 122.1, 601.2h: counters put on a chosen permanent of the caster's.
+fn counter_placement(term: &SpellCostTerm) -> bool {
+    term.chosen_counter_placement().is_some()
+        && ActivationCost(vec![term.map_life(|_| Quantity::zero())])
+            .validate_terms(FunctioningZone::Battlefield, false)
+}
+
 /// CR 601.2b,f,h: what one announcement of an optional cost pays: positive
-/// mana, at most one fixed cohort, or both, which the payment multiplies by
-/// the times announced.
+/// mana, at most one cohort, or both, which the payment multiplies by the
+/// times announced. An "any number" is announced once, by its objects.
 fn optional_cost_terms(option: &CastOption) -> bool {
-    let cohort = match option.terms.as_slice() {
-        [] => option.mana.is_some(),
+    let objects = match option.terms.as_slice() {
+        [] => option.mana.is_some() && option.less.is_none(),
         [term] => term.chosen_object().is_some_and(|cost| {
-            matches!(
-                cost.action,
-                ChosenCostAction::Sacrifice
-                    | ChosenCostAction::Tap
-                    | ChosenCostAction::Discard
-                    | ChosenCostAction::EXILE_FROM_GRAVEYARD
-            ) && !cost.another
-                && cost.minimum_power.is_none()
-                && cost.valid()
+            !cost.random
+                && !cost.announces_x()
+                && !(option.repeats() && (cost.any_number() || option.less.is_some()))
+                && cohort(cost)
         }),
         _ => false,
     };
-    cohort
-        && option.mana.as_ref().is_none_or(|mana| {
-            fixed_mana(mana) && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
-        })
+    objects && option.mana.as_ref().is_none_or(some_mana)
 }
 
 /// CR 601.2b, 702.33a: an additional cost the caster may announce wherever
@@ -52,59 +62,87 @@ fn optional_extra(d: &Definition, option: &CastOption) -> bool {
             [term] if term.chosen_counter_placement().is_some() => {
                 !option.repeats()
                     && option.mana.is_none()
-                    && d.required_terms().next().is_none()
+                    && option.less.is_none()
+                    && !(d.cast_options.iter()).any(|o| o.required() || o.branch())
                     && d.cast_options.iter().filter(|o| o.optional()).count() == 1
-                    && ActivationCost(option.fixed_terms())
-                        .validate_terms(FunctioningZone::Battlefield, false)
+                    && counter_placement(term)
             }
             _ => optional_cost_terms(option),
         }
 }
 
-/// CR 601.2f-h: an additional cost of every cast: one chosen cohort of a
-/// reviewed quality, or one positive or announced-X life payment (CR 107.3a,
-/// 119.4).
+/// CR 601.2h: a term of an additional cost of every cast.
+fn required_term(term: &SpellCostTerm) -> bool {
+    term.life().is_some_and(|life| match life {
+        CostQuantity::Fixed(n) => *n > Quantity::zero(),
+        CostQuantity::X => true,
+        CostQuantity::AnyNumber => false,
+    }) || term
+        .chosen_object()
+        .is_some_and(|cost| !cost.any_number() && cohort(cost))
+}
+
+/// CR 601.2b, 601.2f-h: an additional cost of every cast: up to two terms
+/// paid together, one of which can announce X (CR 107.3a, 119.4).
 fn required_extra(option: &CastOption) -> bool {
-    option.keyword.is_none()
-        && !option.repeats()
+    !option.repeats()
         && option.mana.is_none()
-        && option.then.is_none()
-        && matches!(option.terms.as_slice(), [term]
-        if term.life().is_some_and(|life| match life {
-            CostQuantity::Fixed(n) => *n > Quantity::zero(),
-            CostQuantity::X => true,
-        }) || term.chosen_object().is_some_and(|cost| {
-            (cost.fixed_count() == Some(1) || cost.announces_x())
-                && !cost.another
-                && cost.minimum_power.is_none()
-                && cost.valid_counting_x()
-        }))
+        && matches!(option.terms.len(), 1 | 2)
+        && option
+            .terms
+            .iter()
+            .filter(|term| term.announces_x())
+            .count()
+            <= 1
+        && option.terms.iter().all(required_term)
+}
+
+/// CR 118.8, 601.2b: one branch of a required choice: only mana, or one
+/// other cost.
+fn branch(option: &CastOption) -> bool {
+    match (&option.mana, option.terms.as_slice()) {
+        (Some(mana), []) => some_mana(mana),
+        (None, [term]) if term.chosen_counter_placement().is_some() => counter_placement(term),
+        (None, [term]) => !term.announces_x() && required_term(term),
+        _ => false,
+    }
 }
 
 /// CR 601.2b, 601.2f-h: a spell's own additional costs: at most one required
-/// cost and optional ones with distinct keywords (CR 702.33a). One cast
-/// chooses at most one cohort. Costs of a graveyard cast are
-/// `keywords::check_cast_keywords`' own.
+/// cost or choice of one, and optional ones with distinct keywords (CR
+/// 702.33a). One cast announces at most one cohort beside the ones it always
+/// pays. Costs of a graveyard cast are `keywords::check_cast_keywords`' own.
 pub(super) fn spell_costs(d: &Definition) -> bool {
     let extras = || {
         d.cast_options
             .iter()
-            .filter(|option| option.optional() || option.required())
+            .filter(|option| option.announced_extra() || option.required())
     };
-    extras().filter(|option| option.required()).count() <= 1
-        && extras()
-            .filter(|option| option.chosen_object().is_some())
-            .count()
-            <= 1
+    let branches = extras().filter(|option| option.branch()).count();
+    let required = extras().filter(|option| option.required()).count();
+    let chooses = |option: &&CastOption| option.chosen_object().is_some();
+    let optional_cohorts = extras().filter(|o| o.optional()).filter(chooses).count();
+    let branch_cohorts = extras().filter(|o| o.branch()).filter(chooses).count();
+    required + usize::from(branches > 0) <= 1
+        && branches != 1
+        && optional_cohorts + branch_cohorts.min(1) <= 1
         && extras().enumerate().all(|(n, option)| {
             option.usable_from.is_empty()
                 && option.when.is_none()
                 && option.becomes.is_none()
                 && option.completion.is_none()
-                && if option.required() {
-                    required_extra(option)
-                } else {
+                && if option.optional() {
                     optional_extra(d, option)
+                } else {
+                    option.keyword.is_none()
+                        && option.then.is_none()
+                        && option.less.is_none()
+                        && option.opens.is_empty()
+                        && if option.branch() {
+                            branch(option)
+                        } else {
+                            required_extra(option)
+                        }
                 }
                 && (option.keyword.is_none()
                     || !extras().take(n).any(|o| o.keyword == option.keyword))
@@ -112,8 +150,8 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
 }
 
 /// CR 118.9, 119.4, 601.2h: the terms a printed alternative cost pays in
-/// place of the mana cost. A chosen object is the cast's only one, so the
-/// spell's own costs then choose none.
+/// place of the mana cost. If they choose objects, no other option the caster
+/// announces does.
 pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> bool {
     let terms = option.fixed_terms();
     let chosen = terms
@@ -125,17 +163,18 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
             CostTerm::PayLife { amount } => *amount > Quantity::zero(),
             _ => term.chosen_object().is_some_and(|cost| {
                 cost.action != ChosenCostAction::Tap
-                    && cost.minimum_power.is_none()
-                    && !cost.another
-                    && cost.valid()
+                    && !cost.random
+                    && !cost.any_number()
+                    && cohort(cost)
             }),
         })
         && option.mana.as_ref().is_none_or(fixed_mana)
+        && option.less.is_none()
         && chosen <= 1
         && (chosen == 0
             || d.cast_options
                 .iter()
-                .all(|o| !(o.optional() || o.required()) || o.terms.is_empty()))
+                .all(|o| !o.announced_extra() || o.chosen_object().is_none()))
 }
 
 pub(super) fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a PaidOptions>) {

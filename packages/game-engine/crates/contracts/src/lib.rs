@@ -61,7 +61,7 @@ pub use card_layout::{
 };
 pub use cast_option::{
     CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastZone,
-    PaidOptions, PermanentCompletion,
+    PaidOptions, PaidReduction, PermanentCompletion,
 };
 pub use catalog::{
     CURRENT_IR_VERSION, Catalog, RULES_EDITION, RULES_SHA256, SCENARIO_PROFILE, Sha256Sink,

@@ -2,6 +2,7 @@
 //! invocation. A spell copy retains those decisions under CR 707.10.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use chosen_cost::SpellPayer;
 
 /// One of a face's cast options with the key that names it.
 pub(super) type KeyedOption<'d> = (CastOptionKey, &'d CastOption);
@@ -45,7 +46,34 @@ pub(super) fn validate_cost_selections<'a>(
             return Err("duplicate optional cost selection".into());
         }
     }
+    if chosen_branches(&declarations, selected) > 1 {
+        return Err("more than one of a required choice of costs".into());
+    }
     Ok(())
+}
+
+fn chosen_branches(
+    declarations: &BTreeMap<CastOptionKey, &CastOption>,
+    selected: &[ChosenOption],
+) -> usize {
+    (declarations.iter())
+        .filter(|(key, option)| option.branch() && selected.iter().any(|row| row.option.is(**key)))
+        .count()
+}
+
+/// CR 118.8, 601.2b: a finished announcement names one branch of a required
+/// choice between costs.
+fn validate_announced_options(
+    declarations: Vec<KeyedOption<'_>>,
+    selected: &[ChosenOption],
+) -> Result<(), String> {
+    let declarations = declarations.into_iter().collect::<BTreeMap<_, _>>();
+    if declarations.values().any(|option| option.branch())
+        && chosen_branches(&declarations, selected) == 0
+    {
+        return Err("a required choice of costs is missing".into());
+    }
+    validate_cost_selections(declarations, selected)
 }
 
 impl RulesTxn {
@@ -143,80 +171,24 @@ fn offered_optional_costs<'a>(
     entry: &'a StackInstance,
     hand: bool,
 ) -> Result<Vec<KeyedOption<'a>>, String> {
+    let payer = SpellPayer::of(txn, entry)?;
     let mut offered = Vec::new();
-    // CR 601.2h: a payment binds one chosen cohort, so a graveyard route that
-    // already chooses objects leaves none for an optional cost.
-    let route_chooses = matches!(entry.cast_zone(), Some(Zone::Graveyard { .. }))
-        && txn
-            .graveyard_route_terms(txn.stack_definition(entry)?, entry.permission())
-            .iter()
-            .any(|term| term.chosen_object().is_some());
-    for (key, cost) in txn.optional_cost_declarations(entry)? {
-        if route_chooses && cost.chosen_object().is_some()
-            || !payable_in_full(txn, entry.controller, entry.source_id()?, cost, hand)?
-            || target_payments(txn, entry, (key, cost))? == Some(0)
+    let declarations = txn.optional_cost_declarations(entry)?;
+    for &(key, cost) in &declarations {
+        let placed = (cost.terms.iter()).any(|term| term.chosen_counter_placement().is_some());
+        if payer.pays(txn, cost, hand)?
+            && target_payments(txn, entry, (key, cost))? != Some(0)
+            && (!placed || txn.modal_allows_optional_cost(entry, key)?)
         {
-            continue;
+            offered.push((key, cost));
         }
-        if let Some((filter, ..)) = cost
-            .terms
-            .iter()
-            .find_map(CostTerm::chosen_counter_placement)
-            && (txn
-                .counter_cost_choices(entry.controller, filter)
-                .is_empty()
-                || !txn.modal_allows_optional_cost(entry, key)?)
-        {
-            continue;
-        }
-        offered.push((key, cost));
+    }
+    // CR 601.2h: one branch has to be named even when none can be paid, and
+    // the payment then reverses the cast.
+    if !offered.iter().any(|(_, cost)| cost.branch()) {
+        offered.extend(declarations.into_iter().filter(|(_, cost)| cost.branch()));
     }
     Ok(offered)
-}
-
-/// CR 119.4, 601.2h: a declaration is offered only if its life and chosen
-/// objects can be paid in full.
-pub(super) fn payable_in_full(
-    txn: &RulesTxn,
-    player: PlayerId,
-    spell: ObjectId,
-    cost: &CastOption,
-    hand: bool,
-) -> Result<bool, String> {
-    for amount in cost.fixed_terms().iter().filter_map(CostTerm::life) {
-        if !txn.can_pay_life(player, amount)? {
-            return Ok(false);
-        }
-    }
-    Ok(object_payments(txn, player, spell, cost, hand)? != Some(0))
-}
-
-/// CR 601.2b, 601.2h: how often `player` has the objects to pay `cost`, each
-/// payment choosing its own; none when no payment is bounded so. The spell is
-/// on the stack as it pays (CR 601.2a), so it is never its own chosen object.
-/// `hand` admits the caster's own hand cards, which only the caster's option
-/// list and quote read.
-fn object_payments(
-    txn: &RulesTxn,
-    player: PlayerId,
-    spell: ObjectId,
-    cost: &CastOption,
-    hand: bool,
-) -> Result<Option<u32>, String> {
-    let Some(chosen) = cost
-        .chosen_object()
-        .filter(|chosen| hand || !chosen.action.takes_hand_cards())
-    else {
-        return Ok(None);
-    };
-    let eligible = txn
-        .eligible_cost_objects(player, spell, chosen, false, true)?
-        .into_iter()
-        .filter(|object| object.card != spell.card)
-        .count();
-    Ok(eligible
-        .checked_div(chosen.least_count())
-        .map(|payments| u32::try_from(payments).unwrap_or(u32::MAX)))
 }
 
 /// CR 601.2b-c: how many payments of `cost` leave a legal target for each one
@@ -253,12 +225,13 @@ pub(super) fn repeat_limits(
     entry: &StackInstance,
     offered: &[KeyedOption<'_>],
 ) -> Result<Vec<(u32, u32)>, String> {
+    let payer = SpellPayer::of(txn, entry)?;
     let mut limits = vec![];
     for (index, &(key, cost)) in (0..).zip(offered) {
         if !cost.repeats() {
             continue;
         }
-        let objects = object_payments(txn, entry.controller, entry.source_id()?, cost, true)?;
+        let objects = payer.times(txn, cost, true)?;
         let targets = target_payments(txn, entry, (key, cost))?;
         let mana = api::most_payments(txn, entry, key);
         let least = objects.into_iter().chain(targets).chain(mana).min();
@@ -341,7 +314,7 @@ fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastO
         let printed = &definition.characteristics;
         let options = txn.optional_cost_declarations(entry)?;
         if let Some((key, _)) = options.iter().find(|(_, option)| option.alternative())
-            && (txn.spell_proposal_obstacle(definition, base, player, printed, source)?).is_some()
+            && (txn.spell_proposal_obstacle(base, player, printed, source)?).is_some()
         {
             return Ok(Some(*key));
         }
@@ -387,14 +360,14 @@ fn optional_cost_declarations<'a>(
     let definition = txn.stack_definition(entry)?;
     let Some(cast) = &entry.cast else {
         return Ok((definition.keyed_cast_options())
-            .filter(|(_, option)| option.optional() || option.alternative())
+            .filter(|(_, option)| option.announced())
             .collect());
     };
     if matches!(cast.base, cast::BasePrice::Effect(_)) {
         // CR 118.9a: the resolving effect's cost is already this
         // spell's one alternative cost.
         return Ok((definition.keyed_cast_options())
-            .filter(|(_, option)| option.optional())
+            .filter(|(_, option)| option.announced_extra())
             .collect());
     }
     // CR 601.2b: the condition was read once, as the cast announced.
@@ -432,7 +405,7 @@ fn validate_additional_cost_selection(
             return Err("optional cost announced more often than it can be paid".into());
         }
     }
-    validate_cost_selections(offered, selected)
+    validate_announced_options(offered, selected)
 }
 fn bind_additional_costs(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     let input = txn
@@ -514,5 +487,5 @@ fn validate_additional_cost_entry(txn: &RulesTxn, entry: &StackInstance) -> Resu
     if !entry.kind.is_spell() {
         return Err("optional cost declaration/selection/locked total invariant".into());
     }
-    validate_cost_selections(declarations, selected)
+    validate_announced_options(declarations, selected)
 }

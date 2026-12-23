@@ -880,7 +880,7 @@ fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), St
         .partition(|row| (row.option.resolve(face)).is_some_and(|option| !option.opens.is_empty()));
     optional_costs::validate_cost_selections(
         face.keyed_cast_options()
-            .filter(|(_, option)| option.optional() || option.alternative()),
+            .filter(|(_, option)| option.announced()),
         &declared,
     )
     .map_err(|_| invalid())?;

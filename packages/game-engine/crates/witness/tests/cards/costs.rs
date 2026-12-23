@@ -24,6 +24,7 @@ mod keyword_actions;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
 mod printed_alternatives;
+mod spell_additions;
 mod target_counts;
 mod vehicles;
 

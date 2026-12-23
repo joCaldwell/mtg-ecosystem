@@ -53,9 +53,9 @@ pub(super) use affinity::{affinity, affinity_atoms, undaunted};
 pub(super) use cast_costs::{
     alternative_mana, announced_zones, cast_option, dash, discard_to_cast, escape, evoke,
     face_down, flashback, foretell, keyword_mana, madness, miracle, mode_cost, mode_cost_instance,
-    optional_cost, suspend,
+    optional_cost, printed_mana, suspend,
 };
-use cast_costs::{casualty, printed_mana, single_mana, spelled_keyword_mana};
+use cast_costs::{casualty, single_mana, spelled_keyword_mana};
 use catalog::{LANDWALK, TABLE, TRIGGERED, amount};
 pub(super) use catalog::{
     admit, deck_construction, deck_construction_line, is_triggered, lower, missing_machinery,

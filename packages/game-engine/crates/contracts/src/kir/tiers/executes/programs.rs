@@ -316,7 +316,7 @@ fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
 fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
     let extras: Vec<_> = d
         .keyed_cast_options()
-        .filter(|(_, option)| option.optional() || option.required())
+        .filter(|(_, option)| option.announced_extra() || option.required())
         .collect();
     let Some((range, keys)) =
         modal

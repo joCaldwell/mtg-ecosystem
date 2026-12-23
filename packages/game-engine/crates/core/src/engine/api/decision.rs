@@ -146,7 +146,13 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     .position(|(key, _)| *key == required)
                     .map(|i| i as u32)
             });
-            if required.is_some() || declarations.iter().any(|(_, c)| c.repeats()) {
+            let branches: Vec<_> = (0..max)
+                .filter(|i| declarations[*i as usize].1.branch())
+                .collect();
+            if required.is_some()
+                || !branches.is_empty()
+                || declarations.iter().any(|(_, c)| c.repeats())
+            {
                 // CR 702.33c: allow any number of selections of the
                 // repeatable cost. Other declarations stay single-use.
                 let singles = declarations
@@ -163,7 +169,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     }]
                 };
                 let limits = optional_costs::repeat_limits(txn, entry, &declarations)?;
-                let allowed: Vec<_> = (0..max).filter(|i| Some(*i) != required).collect();
+                let allowed: Vec<_> = (0..max)
+                    .filter(|i| Some(*i) != required && !branches.contains(i))
+                    .collect();
                 let once = allowed
                     .iter()
                     .filter(|i| !declarations[**i as usize].1.repeats())
@@ -178,11 +186,16 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     JointRule::PickedAtMost { candidates, count }
                 }));
                 let mut slots = Vec::new();
-                if let Some(index) = required {
+                // CR 118.8: exactly one branch of a required choice.
+                let sure = [
+                    required.map_or_else(Vec::new, |index| vec![index]),
+                    branches,
+                ];
+                for allowed in sure.into_iter().filter(|slot| !slot.is_empty()) {
                     slots.push(Slot {
                         role: SlotRole::Choice,
                         subject: None,
-                        allowed: vec![index],
+                        allowed,
                         min: 1,
                         max: 1,
                         repeat: false,

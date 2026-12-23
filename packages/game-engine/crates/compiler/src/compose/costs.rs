@@ -33,11 +33,17 @@ pub(super) fn chosen_quantity(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilt
     let (filter, count) = chosen_ref(what)?;
     match count {
         ast::Amount::X(_) => Some((filter, CostQuantity::X)),
+        count if any_number(count) => Some((filter, CostQuantity::AnyNumber)),
         _ => Some((
             filter,
             CostQuantity::fixed(fixed_count(count).filter(|n| *n > 0)?),
         )),
     }
+}
+
+/// CR 107.1c: "any number of".
+fn any_number(count: &ast::Amount) -> bool {
+    matches!(count, ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none())
 }
 
 /// CR 107.3a: a chosen-object cost term whose count is the announced X.
@@ -745,48 +751,42 @@ fn same_slot<A>(left: &CostTerm<ManaCost, A>, right: &CostTerm<ManaCost, A>) -> 
     std::mem::discriminant(left) == std::mem::discriminant(right)
 }
 
-/// CR 601.2b, 601.2f-h: "As an additional cost to cast this spell, [act on]
-/// a/an [quality]." The caster chooses the one object after mana and acts
-/// on it as part of the total cost; a term that chooses no single object
-/// has no runtime row and rejects. CR 107.3a, 119.4: "...pay N life" pays
-/// N, or the X the caster announced.
-pub(super) fn spell_additional(
-    costs: &[ast::Cost],
-    line: &str,
-    definition: &Definition,
-) -> Result<CastOption, Failure> {
-    let required = |term| {
-        let role = CastRole::Extra {
-            required: true,
-            repeat: false,
-        };
-        CastOption {
-            terms: vec![term],
-            ..CastOption::new(None, role)
-        }
-    };
-    let reject =
-        |detail: &str| unsupported("additional-cost", format!("kind:additional-cost:{detail}"));
-    let [cost] = costs else {
-        return Err(reject("terms"));
-    };
-    if definition.required_terms().next().is_some() {
-        return Err(reject("printed"));
-    }
+fn unread_additional(detail: &str) -> Failure {
+    unsupported("additional-cost", format!("kind:additional-cost:{detail}"))
+}
+
+/// CR 107.3a, 118.8, 601.2f-h: one cost beside the mana cost. "Pay N life"
+/// pays N, or the X the caster announced; "[act on] N [quality]" acts on
+/// objects the caster chooses.
+fn additional_term(cost: &ast::Cost, line: &str) -> Result<SpellCostTerm, Failure> {
     if let ast::Cost::PayLife(pay) = cost {
         let (amount, printed) = if crate::rules::pays_x_life(cost) {
             (CostQuantity::X, "X".to_owned())
         } else if pay.multiplier.is_none() {
-            let amount = fixed_positive_amount(&pay.amount).map_err(|_| reject("life"))?;
+            let amount =
+                fixed_positive_amount(&pay.amount).map_err(|_| unread_additional("life"))?;
             let printed = amount.to_string();
             (CostQuantity::Fixed(amount), printed)
         } else {
-            return Err(reject("life"));
+            return Err(unread_additional("life"));
         };
-        if line != format!("As an additional cost to cast this spell, pay {printed} life.") {
-            return Err(reject("printed"));
+        if !line.contains(&format!("pay {printed} life")) {
+            return Err(unread_additional("printed"));
         }
-        return Ok(required(CostTerm::PayLife { amount }));
+        return Ok(CostTerm::PayLife { amount });
+    }
+    if let ast::Cost::Blight(blight) = cost {
+        let amount = fixed_positive_amount(&blight.amount)?;
+        if !line.contains(&format!("blight {amount}")) {
+            return Err(unread_additional("printed"));
+        }
+        return Ok(CostTerm::PlaceCounters {
+            subject: CounterPlacementSubject::Chosen {
+                filter: kir::Pred::creatures(),
+            },
+            counter: kir::CounterKind::MinusOneMinusOne,
+            amount,
+        });
     }
     if !matches!(
         cost,
@@ -797,55 +797,132 @@ pub(super) fn spell_additional(
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_)
     ) {
-        return Err(reject(&variant(cost)));
+        return Err(unread_additional(&variant(cost)));
     }
-    if !line.starts_with("As an additional cost to cast this spell, ") {
-        return Err(reject("printed"));
+    let cost =
+        chosen::lower(cost).map_err(|_| unread_additional(&format!("{}-filter", variant(cost))))?;
+    if cost.another {
+        return Err(unread_additional("chosen_count"));
     }
-    let cost = chosen::lower(cost).map_err(|_| reject(&format!("{}-filter", variant(cost))))?;
-    if !(cost.fixed_count() == Some(1) || cost.announces_x()) || cost.another {
-        return Err(reject("chosen_count"));
-    }
-    Ok(required(CostTerm::Object {
+    Ok(CostTerm::Object {
         cost: ObjectCost::Chosen(cost),
-    }))
+    })
+}
+
+/// CR 118.8, 601.2b: "As an additional cost to cast this spell, [costs]",
+/// "..., [cost] or [cost]", of which each cast pays one, or "..., you may
+/// [cost]" with what the choice takes off the mana. The option is declared
+/// before targets and paid with the locked total.
+pub(super) fn spell_additional(
+    printed: &ast::AbilityAdditionalCost,
+    line: &str,
+    definition: &Definition,
+) -> Result<Vec<CastOption>, Failure> {
+    let ast::AbilityAdditionalCost {
+        ability_word: _,
+        costs,
+        optional,
+        cost_modifications,
+        variable_constraints: None,
+    } = printed
+    else {
+        return Err(unread_additional("variable-constraints"));
+    };
+    let own = |option: &CastOption| option.announced_extra() || option.required();
+    let prefix = match optional {
+        Some(_) => "As an additional cost to cast this spell, you may ",
+        None => "As an additional cost to cast this spell, ",
+    };
+    if !line.starts_with(prefix) || definition.cast_options.iter().any(own) {
+        return Err(unread_additional("printed"));
+    }
+    let extra = |costs: &[ast::Cost], role| {
+        let mut option = CastOption::new(None, role);
+        for cost in costs {
+            match cost {
+                ast::Cost::Mana(mana) if role == CastRole::Branch && option.mana.is_none() => {
+                    option.mana = Some(mana_cost(&keywords::printed_mana(unmultiplied(mana)?))?);
+                }
+                cost => option.terms.push(additional_term(cost, line)?),
+            }
+        }
+        Ok::<_, Failure>(option)
+    };
+    if let ([ast::Cost::Choice(choice)], None, None) =
+        (costs.as_slice(), optional, cost_modifications)
+    {
+        return choice
+            .options
+            .iter()
+            .map(|costs| extra(costs, CastRole::Branch))
+            .collect();
+    }
+    let role = CastRole::Extra {
+        required: optional.is_none(),
+        repeat: false,
+    };
+    let mut option = extra(costs, role)?;
+    if let Some(changes) = cost_modifications {
+        let less = match (changes.as_slice(), option.chosen_object()) {
+            ([change], Some(cost)) if optional.is_some() => paid_reduction(change, cost),
+            _ => None,
+        };
+        option.less = Some(less.ok_or_else(|| unread_additional("cost-modifications"))?);
+    }
+    Ok(vec![option])
+}
+
+/// CR 601.2f: "This spell costs {N} less to cast for each [object] [paid]
+/// this way."
+fn paid_reduction(
+    change: &ast::CostModification,
+    cost: &ChosenObjectCost,
+) -> Option<mtg_contracts::PaidReduction> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    let ast::CostModification {
+        change,
+        multiplier: Some(multiplier),
+        bindings: None,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+        condition: None,
+    } = change
+    else {
+        return None;
+    };
+    let (ast::CostModificationChangeDirection::Reduce, [amount], ast::Amount::Count(counted)) =
+        (change.direction, change.symbols.as_slice(), &**multiplier)
+    else {
+        return None;
+    };
+    let mut of = (*counted.of).clone();
+    let ast::ObjectRelation::EventResult(paid) = *of.relation.take()? else {
+        return None;
+    };
+    let event = match cost.action {
+        ChosenCostAction::Sacrifice => Event::Sacrifice,
+        ChosenCostAction::Exile { .. } => Event::Exile,
+        ChosenCostAction::Tap => Event::Tap,
+        _ => return None,
+    };
+    // The counted noun names the chosen objects again.
+    let noun = match present_fields(&of).as_slice() {
+        ["cls"] => true,
+        ["types"] => crate::operands::lower_cost_permanent_filter(&of).ok()? == cost.filter,
+        _ => false,
+    };
+    let whole = paid.event == event
+        && paid.scope == ast::ObjectRelationEventResultScope::ThisWay
+        && paid.period.is_none()
+        && paid.who.is_none()
+        && noun;
+    let amount = amount.parse().ok().filter(|amount| *amount > 0)?;
+    whole.then_some(mtg_contracts::PaidReduction::Each(amount))
 }
 
 pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
     matches!(condition, ast::Condition::Variant28(paid)
         if matches!(paid.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell"))
-}
-
-/// CR 601.2b, 701.68: the option is declared before targets and paid with
-/// the locked total. The payer chooses one creature at settlement.
-pub(super) fn optional_additional(
-    costs: &[ast::Cost],
-    line: &str,
-    definition: &Definition,
-) -> Result<CastOption, Failure> {
-    let reject = || unsupported("additional-cost", "kind:additional-cost:optional");
-    let [ast::Cost::Blight(blight)] = costs else {
-        return Err(reject());
-    };
-    let amount = fixed_positive_amount(&blight.amount)?;
-    if line != format!("As an additional cost to cast this spell, you may blight {amount}.")
-        || definition
-            .cast_options
-            .iter()
-            .any(|option| option.optional() || option.required())
-    {
-        return Err(reject());
-    }
-    let placed = CostTerm::PlaceCounters {
-        subject: CounterPlacementSubject::Chosen {
-            filter: kir::Pred::creatures(),
-        },
-        counter: kir::CounterKind::MinusOneMinusOne,
-        amount,
-    };
-    let role = CastRole::Extra {
-        required: false,
-        repeat: false,
-    };
-    Ok(keywords::cast_option(None, role, &[placed]))
 }

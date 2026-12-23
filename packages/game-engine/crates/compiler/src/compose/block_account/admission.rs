@@ -533,6 +533,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
         C::Discard(_)
             | C::Return(_)
             | C::Blight(_)
+            | C::Choice(_)
             | C::Exile(_)
             | C::Mana(_)
             | C::Energy(_)

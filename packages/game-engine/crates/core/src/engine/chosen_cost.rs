@@ -10,8 +10,10 @@ use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
 mod ceiling;
 pub(super) mod contribution;
 mod mana;
+mod payable;
 pub(super) use ceiling::{Bound, ManaCeiling, bound_short, mana_ceiling};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
+pub(super) use payable::SpellPayer;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,11 +155,6 @@ impl RulesTxn {
         source: ObjectId,
     ) -> Result<bool, String> {
         source_tap_payable(self, player, source)
-    }
-
-    #[inline]
-    pub(super) fn spell_cost_payable(&self, player: PlayerId, cost: &ChosenObjectCost) -> bool {
-        spell_cost_payable(self, player, cost)
     }
 
     /// `receipt`: the payment keeps a receipt (a cost, not a resolution
@@ -610,25 +607,6 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
     Ok(Some(Quantity::from(
         i64::try_from(count).map_err(|_| "object X limit")?,
     )))
-}
-/// CR 601.2h: whether `player` has objects to pay a spell's printed chosen
-/// cost. A proposal may count the spell's own card; once it is on the stack
-/// it is no candidate, and an unpayable choice reverses the cast.
-fn spell_cost_payable(txn: &RulesTxn, player: PlayerId, cost: &ChosenObjectCost) -> bool {
-    // CR 107.3a: an X count may be announced as 0.
-    if cost.announces_x() {
-        return true;
-    }
-    if cost.action == Sacrifice {
-        return !txn.sacrifice_candidates(player, &cost.filter).is_empty();
-    }
-    txn.state
-        .rules
-        .objects
-        .values()
-        .filter(|object| cost_candidate(txn, player, cost, object, true))
-        .nth(cost.least_count().saturating_sub(1))
-        .is_some()
 }
 /// Whether the announcement under way reserved `object` to tap for its
 /// cost (`Casting::tap_payment`).

@@ -5,6 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use casting::{GrantRoute, PlayPermissionId, SpellAnnouncement};
+use chosen_cost::SpellPayer;
 use optional_costs::KeyedOption;
 
 /// The permission a cast action names.
@@ -122,6 +123,13 @@ impl RulesTxn {
         quote(self, proposal, declared)
     }
 
+    /// CR 118.8, 601.2b: the costs a required choice of this cast can pay
+    /// with the caster's objects and life; the mana isn't judged.
+    #[inline]
+    pub fn payable_branches(&self, proposal: &Proposal) -> Result<Vec<CastOptionKey>, String> {
+        payable_branches(self, proposal)
+    }
+
     #[inline]
     pub(super) fn can_propose(
         &self,
@@ -156,13 +164,12 @@ impl RulesTxn {
     #[inline]
     pub(super) fn spell_proposal_obstacle(
         &self,
-        definition: &Definition,
         program: &SpellProgram,
         player: PlayerId,
         source: &Characteristics,
         spell: ObjectId,
     ) -> Result<Option<&'static str>, String> {
-        spell_proposal_obstacle(self, definition, program, player, source, spell)
+        spell_proposal_obstacle(self, program, player, source, spell)
     }
 }
 
@@ -178,7 +185,7 @@ pub(super) fn options_for<'d>(
     holds: impl Fn(&mtg_contracts::kir::Cond) -> Result<bool, String>,
 ) -> Result<Vec<KeyedOption<'d>>, String> {
     let mut options: Vec<_> = (definition.keyed_cast_options())
-        .filter(|(_, option)| option.optional())
+        .filter(|(_, option)| option.announced_extra())
         .collect();
     if let Some((key, option)) =
         optional_costs::alternative_cost_in_zone(txn, definition, from, permission)
@@ -363,8 +370,18 @@ pub(super) fn legal_prices(
     prices: Prices,
 ) -> Result<Vec<Option<CastOptionKey>>, RuleError> {
     let (player, spell) = (cast.player, cast.original_object);
+    // CR 601.2h: a resolving instruction's cast pays no graveyard route.
+    let payer = if prices == Prices::Own {
+        SpellPayer::new(player, spell, definition, &[])
+    } else {
+        proposed_payer(txn, cast, definition)
+    };
+    let unpayable = !payer.pays_owed(txn)? || !pays_a_branch(txn, &payer, definition)?;
     let obstacle = |program: &SpellProgram| {
-        txn.spell_proposal_obstacle(definition, program, player, values, spell)
+        if unpayable {
+            return Ok(Some("no payable additional cost"));
+        }
+        txn.spell_proposal_obstacle(program, player, values, spell)
     };
     let own = obstacle(definition.spell.as_ref().ok_or("missing cast program")?)?;
     let mut legal = vec![];
@@ -378,35 +395,13 @@ pub(super) fn legal_prices(
                 Some(program) => obstacle(program)?.is_some(),
                 None => own.is_some(),
             };
-            if option.alternative()
-                && !blocked
-                && optional_costs::payable_in_full(txn, player, spell, option, true)?
-            {
+            if option.alternative() && !blocked && payer.pays(txn, option, true)? {
                 legal.push(Some(key));
             }
         }
     }
     if let (Some(reason), true) = (own, legal.is_empty()) {
         return Err(RuleError::illegal(reason));
-    }
-    // CR 601.2b, 601.2h: the route's chosen objects, all of which it pays.
-    if cast.cast_from == (Zone::Graveyard { owner: player }) && prices != Prices::Own {
-        for cost in txn
-            .graveyard_route_terms(definition, cast.play_permission.as_ref())
-            .iter()
-            .filter_map(CostTerm::chosen_object)
-        {
-            let eligible = txn.eligible_cost_objects(player, spell, cost, false, true)?;
-            if eligible.len() < cost.least_count() {
-                return Err(RuleError::illegal(match cost.action {
-                    ChosenCostAction::Discard => "graveyard cast requires a card to discard",
-                    ChosenCostAction::Sacrifice => {
-                        "graveyard cast requires permanents to sacrifice"
-                    }
-                    _ => "graveyard cast requires other graveyard cards to exile",
-                }));
-            }
-        }
     }
     if let Some(modal) = &definition.modal_spell {
         let source = &definition.characteristics;
@@ -421,8 +416,7 @@ pub(super) fn legal_prices(
             && let Some(key) = optional_costs::mode_count_option(modal)
             && let Some(option) = definition.cast_option(key)
         {
-            offered = optional_costs::payable_in_full(txn, player, spell, option, true)?
-                && selection(&[ChosenOption::printed(key)])?;
+            offered = payer.pays(txn, option, true)? && selection(&[ChosenOption::printed(key)])?;
         }
         if !offered {
             return Err(RuleError::illegal(
@@ -433,20 +427,54 @@ pub(super) fn legal_prices(
     Ok(legal)
 }
 
+/// CR 118.8: whether a required choice between costs leaves one to pay.
+fn pays_a_branch(
+    txn: &RulesTxn,
+    payer: &SpellPayer,
+    definition: &Definition,
+) -> Result<bool, String> {
+    let mut branches = (definition.cast_options.iter().filter(|o| o.branch())).peekable();
+    if branches.peek().is_none() {
+        return Ok(true);
+    }
+    for branch in branches {
+        if payer.pays(txn, branch, true)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>, String> {
+    let cast = &way.cast;
+    let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
+    let payer = proposed_payer(txn, cast, definition);
+    let mut payable = vec![];
+    for (key, option) in definition.keyed_cast_options() {
+        if option.branch() && payer.pays(txn, option, true)? {
+            payable.push(key);
+        }
+    }
+    Ok(payable)
+}
+
+/// The payer of a cast from where its card is.
+fn proposed_payer(txn: &RulesTxn, cast: &SpellAnnouncement, definition: &Definition) -> SpellPayer {
+    let route = if cast.cast_from == (Zone::Graveyard { owner: cast.player }) {
+        txn.graveyard_route_terms(definition, cast.play_permission.as_ref())
+    } else {
+        std::borrow::Cow::Borrowed(&[][..])
+    };
+    SpellPayer::new(cast.player, cast.original_object, definition, &route)
+}
+
 fn spell_proposal_obstacle(
     txn: &RulesTxn,
-    definition: &Definition,
     program: &SpellProgram,
     player: PlayerId,
     source: &Characteristics,
     spell: ObjectId,
 ) -> Result<Option<&'static str>, String> {
-    if definition
-        .printed_cost_object()
-        .is_some_and(|cost| !txn.spell_cost_payable(player, cost))
-    {
-        return Ok(Some("no payable additional cost"));
-    }
     // A spell names no battlefield source, so no target excludes one; only
     // a merge reads its own spell (CR 702.140a).
     let spell = (program.resolution == SpellResolution::Merge).then_some(spell);

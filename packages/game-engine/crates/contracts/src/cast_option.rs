@@ -81,9 +81,9 @@ impl CastKeyword {
 #[serde(rename_all = "snake_case")]
 pub enum CastOptionKey {
     /// The index in the face's finished `cast_options` list. The list holds
-    /// the optional extras, the required extras, the alternatives to
-    /// announce and the options that open a zone, in that order and each
-    /// group in printed order, so an index is not a printed line number.
+    /// the optional extras, the required extras, the branches of a required
+    /// choice, the alternatives to announce and the options that open a zone,
+    /// in that order and each group in printed order, so an index is not a printed line number.
     Printed(u8),
 }
 
@@ -113,6 +113,9 @@ pub enum CastRole {
         #[serde(default, skip_serializing_if = "crate::is_false")]
         repeat: bool,
     },
+    /// CR 118.8, 601.2b: one of the costs a required "[cost] or [cost]"
+    /// chooses from. Every cast of the face pays exactly one of its branches.
+    Branch,
 }
 
 /// A zone a card can be cast from.
@@ -158,6 +161,15 @@ pub struct PermanentCompletion {
     pub delayed: kir::Node,
 }
 
+/// CR 601.2f: what the objects chosen for an option take off the generic
+/// mana of the spell's cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PaidReduction {
+    /// This much for each of them.
+    Each(u32),
+}
+
 /// CR 118.8-9, 601.2b: one way to cast the card, or one extra cost of it.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -188,6 +200,8 @@ pub struct CastOption {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<SpellCostTerm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub less: Option<PaidReduction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub becomes: Option<CastForm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub then: Option<CastDeparture>,
@@ -209,6 +223,7 @@ impl CastOption {
             when: None,
             mana: None,
             terms: vec![],
+            less: None,
             becomes: None,
             then: None,
             completion: None,
@@ -226,6 +241,16 @@ impl CastOption {
         )
     }
 
+    /// [`CastRole::Branch`].
+    pub fn branch(&self) -> bool {
+        self.role == CastRole::Branch
+    }
+
+    /// CR 118.8, 601.2f: it adds to the total cost when it is announced.
+    pub fn announced_extra(&self) -> bool {
+        self.optional() || self.branch()
+    }
+
     /// CR 601.2f-h: an additional cost of every cast of the card.
     pub fn required(&self) -> bool {
         matches!(self.role, CastRole::Extra { required: true, .. }) && self.opens.is_empty()
@@ -235,6 +260,11 @@ impl CastOption {
     /// the card can already be cast.
     pub fn alternative(&self) -> bool {
         self.role == CastRole::Instead && self.opens.is_empty()
+    }
+
+    /// CR 601.2b: the caster says whether they pay this option.
+    pub fn announced(&self) -> bool {
+        self.announced_extra() || self.alternative()
     }
 
     /// CR 702.33c: this option can be announced more than once.
@@ -269,7 +299,8 @@ impl CastOption {
         self.terms.iter().find_map(CostTerm::chosen_object)
     }
 
-    /// The nonmana terms of an option that announces no X.
+    /// The nonmana terms of an option that announces no X. An "any number"
+    /// stays open until its objects are picked.
     pub fn fixed_terms(&self) -> Vec<CostTerm> {
         self.terms
             .iter()
