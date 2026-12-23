@@ -25,6 +25,7 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
 export interface LiveBack {
   readonly recap?: (winner: number | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
+  readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;

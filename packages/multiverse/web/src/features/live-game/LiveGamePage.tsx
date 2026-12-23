@@ -1,9 +1,9 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
-import { api, type GameHistoryItem, type GameRound } from "../../api/client.ts";
+import { api, type GameHistoryItem, type GameRound, type StoredReplay } from "../../api/client.ts";
 import { Recap } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
-import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
+import { REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
 import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
@@ -27,13 +27,17 @@ function useHostedGameHost() {
           await waitForGameRequestCooldown(signal);
           return gameBrowserHost.api.getGame(id, signal);
         },
+        async getReplay(id, signal) {
+          await waitForGameRequestCooldown(signal);
+          return api.getReplay(id, signal);
+        },
       },
     };
   }, [account, count, windowMs]);
   return { userId: session.user?.id, host };
 }
 
-export function LiveGamePage({ gameId }: { gameId: string }) {
+export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: "start" | number }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
@@ -59,9 +63,38 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
       return writing;
     };
   }, [gameId, userId, toast]);
-  const recapHost = useMemo(() => ({ ...host, onRecap: (board: GameHistoryItem["outcome"], replay?: ReplayLink) => setRecap({ board, replay }), recordRounds: flush }), [host, flush]);
+  const saveReplay = useMemo(() => {
+    type Packer = (startIndex?: number) => StoredReplay | null;
+    let latest: Packer | null = null;
+    let inflight: Promise<boolean> | null = null;
+    const drain = async (): Promise<boolean> => {
+      let ok = false;
+      while (latest) {
+        const pack = latest;
+        latest = null;
+        let res = await api.saveReplay(gameId, pack, REPLAY_LIMITS);
+        // Retry once if the host still needs to confirm the result or the upload was interrupted.
+        if (res.status === 409 || res.status === 0 || res.status >= 500) {
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          const retry = latest ?? pack;
+          latest = null;
+          res = await api.saveReplay(gameId, retry, REPLAY_LIMITS);
+        }
+        if (res.status === 200 && (res.data?.saved || res.data?.kept)) ok = true;
+      }
+      // Recap can open while a slow upload is still underway.
+      if (ok) setRecap(current => current?.replay ? { ...current, replay: { ...current.replay, saved: true } } : current);
+      return ok;
+    };
+    return (pack: Packer): Promise<boolean> => {
+      latest = pack;
+      if (!inflight) inflight = drain().finally(() => { inflight = null; });
+      return inflight;
+    };
+  }, [gameId, userId]);
+  const recapHost = useMemo(() => ({ ...host, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), recordRounds: flush, saveReplay }), [host, flush, saveReplay]);
   return <>
-    <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
+    <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
     {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={flush} />}
   </>;
 }

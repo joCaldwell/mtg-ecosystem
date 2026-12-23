@@ -57,7 +57,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -78,6 +78,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
   readonly startHand?: readonly string[] | undefined;
+  /** Archived read-only recording loaded from the server for a finished game. */
+  readonly savedRecording?: Recording | undefined;
+  /** Initial replay position when opened from Play history/recap. */
+  readonly initialReplay?: number | 'start' | undefined;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const interactive = stopped === undefined;
@@ -96,12 +100,16 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [log, setLog] = useState<LiveLog | null>(null);
   // A product tab keeps it, and the passes held, across a reload or Resume.
   const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null } | null>(null);
-  if (account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
+  if (!savedRecording && account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
-  if (coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
-  const recording = useMemo(() => coinScope && way?.recap ? new Recording() : null, [coinScope, !!way?.recap]);
-  const [review, setReview] = useState<{ recording: Recording; position: number } | null>(null);
+  if (!savedRecording && coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
+  const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap ? new Recording() : null), [savedRecording, coinScope, !!way?.recap]);
+  const [review, setReview] = useState<{ recording: Recording; position: number } | null>(() => {
+    if (!savedRecording || initialReplay === undefined) return null;
+    const position = initialReplay === 'start' ? 0 : savedRecording.timeline().rounds.get(initialReplay);
+    return position === undefined ? null : { recording: savedRecording, position };
+  });
   if (review && review.recording !== recording) setReview(null);
   const position = recording && review?.recording === recording ? review.position : null;
   const seek = useCallback((position: number) => {
@@ -110,20 +118,37 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Commit a submitted human decision to the replay only once the host
   // consumes it: rejected, cancelled or abandoned moves are never marked.
   const pendingChoice = useRef<{ recording: Recording; confirm(): void } | null>(null);
+  const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
+  const savedRev = useRef(-1);
   useLayoutEffect(() => {
-    recording?.append(snapshot.trail);
+    if (!savedRecording) recording?.append(snapshot.trail);
     const pending = pendingChoice.current;
     if (pending && (pending.recording !== recording || snapshot.command.phase === 'ready')) {
       pendingChoice.current = null;
       if (pending.recording === recording && snapshot.command.disposition === 'consumed') pending.confirm();
     }
-  }, [recording, snapshot.trail, snapshot.command]);
-  useEffect(() => { if (log?.scope === coinScope) recording?.remember(log); }, [recording, log, coinScope]);
+  }, [savedRecording, recording, snapshot.trail, snapshot.command]);
+  useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
+  // Archive the finished game's recording on the server immediately (even if
+  // recap is never opened), and update if a late final decision confirms.
+  useEffect(() => {
+    if (savedRecording || !outcome || !recording || !way?.saveReplay || !snapshot.read?.outcome || recording.steps.length < 2) return;
+    const version = recording.version;
+    if (savedRev.current === version) return;
+    savedRev.current = version;
+    const finalRead = snapshot.read;
+    const finalMeta = snapshot.metadata;
+    let active = true;
+    void way.saveReplay((startIndex = 0) => recording.pack(finalRead, finalMeta, startIndex)).then(ok => {
+      if (active && ok) setReplaySaved(true);
+    }, () => {});
+    return () => { active = false; };
+  }, [savedRecording, outcome, recording, snapshot.read, snapshot.metadata, snapshot.trail, snapshot.command, way?.saveReplay]);
   function openRecap() {
     setReview(null);
     if (!recording || recording.steps.length < 2) return way?.recap?.(winner);
     const { rounds, partial } = recording.timeline();
-    way?.recap?.(winner, { rounds: [...rounds.keys()], partial, watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
+    way?.recap?.(winner, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
   }
   const latestLog = useRef<(() => LiveLog) | null>(null);
   useEffect(() => {
@@ -156,10 +181,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const creators = useMemo(() => [...passed, ...(cause?.creator_oracle_id ? [cause] : []), ...(candidates ?? []).flatMap((label) =>
     label.departed_creator_oracle_id ? [{ creator_oracle_id: label.departed_creator_oracle_id, source_name: label.text }] : [])],
     [passed, cause, candidates]);
-  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, creators, requestFetch);
+  const tokens = useTokenPrintings(tokenPrintings, savedRecording ? savedRecording.steps : snapshot.trail, creators, requestFetch);
   const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
-  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens, winner) : null,
-    [log, coinScope, view, snapshot.metadata, images, tokens, winner]);
+  const logPanel = useMemo(() => {
+    if (!view || position !== null) return null;
+    const shownLog = savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null;
+    return liveLogPanel(shownLog, view, snapshot.metadata, images, tokens, winner);
+  }, [savedRecording, position === null, log, coinScope, view, snapshot.metadata, images, tokens, winner]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -256,10 +284,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     !request || request.player !== view?.viewer ? 'none' : judged?.token !== request.token ? 'unjudged' : judged.host ? 'host' : 'viewer', warmAttack);
   const frame = playback.step;
   // The log follows the step on screen, never ahead of it.
-  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [snapshot.trail, frame?.cursor, coinScope]);
+  useEffect(() => { if (!savedRecording && coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [savedRecording, snapshot.trail, frame?.cursor, coinScope]);
   const recorded = useRef<string | null>(null);
   useEffect(() => {
-    if (!way?.record || !log || log.scope !== coinScope) return;
+    if (savedRecording || !way?.record || !log || log.scope !== coinScope) return;
     // A finished game is whole at once, whatever the table still has to show.
     const { rounds, cursor } = outcome ? observeLog(log, coinScope, playback.all) : log;
     if (!rounds) return;
@@ -273,10 +301,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     if (end === rounds.length) batch[batch.length - 1] = { ...head, final: true };
     way.record(batch);
     recorded.current = head.cursor;
-  }, [log, coinScope, outcome, snapshot.trail, way?.record]);
+  }, [savedRecording, log, coinScope, outcome, snapshot.trail, way?.record]);
   // Set once shown: a kept log that cannot be drawn is not kept again.
   // It is kept whole, whatever the table still has to show.
-  useEffect(() => { latestLog.current = account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, playback.all) : null; });
+  useEffect(() => { latestLog.current = !savedRecording && account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, playback.all) : null; });
   // The table reads the outcome before the host's record says so: nothing is
   // left to end then, and what is left to end keeps its question. The way
   // back to the playtest comes once the end itself shows.

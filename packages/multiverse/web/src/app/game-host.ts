@@ -77,7 +77,7 @@ export function finishStartingLaunchOnConflict(): void {
 // the live table synchronously instead of triggering Suspense's 300 ms fallback
 // throttle on a chunk that is already cached or prefetched.
 export interface LiveGameModule {
-  LiveGamePage: ComponentType<{ gameId: string }>;
+  LiveGamePage: ComponentType<{ gameId: string; replay?: "start" | number }>;
   LiveGameStarting: ComponentType<{ launch: StartingLaunch }>;
 }
 let liveGameModule: LiveGameModule | null = null;
@@ -138,6 +138,18 @@ function useErrorToast(durationMs?: number) {
   return useCallback((message: ReactNode, action?: { label: string; onAction(): void }) => {
     toast(message, { tone: "error", ...(action ? { action } : {}), ...(durationMs === undefined ? {} : { duration: durationMs }) });
   }, [toast, durationMs]);
+}
+
+export function navigateReplay(gameId: string, round?: number): void {
+  cancelDeckImagePrefetch();
+  clearPendingLaunches();
+  markStartingCancelled = null;
+  const go = () => navigate({ page: "live-game", gameId, replay: round ?? "start" });
+  if (!liveGameModule && liveGameLoader) {
+    void preloadLiveGameModule().finally(go);
+    return;
+  }
+  go();
 }
 
 const keepBoardModule = () => import("../features/playtest/KeepBoard.tsx");

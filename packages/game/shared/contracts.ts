@@ -308,6 +308,11 @@ export interface GameCoordinatorOptions {
 
 import type { GameRound } from "../web/src/presentation/round-types.ts";
 export type { GameRound, RoundSeat } from "../web/src/presentation/round-types.ts";
+export type { StoredReplay } from "../web/src/presentation/replay-format.ts";
+export interface GameReplaySummary {
+  rounds: number[];
+  partial: boolean;
+}
 export interface GameHistoryItem {
   id: string;
   title: string | null;
@@ -322,4 +327,5 @@ export interface GameRecap {
   game: GameRecord;
   rounds: GameRound[];
   cards: { name: string; quantity: number; role: GameCards[number]["role"] }[];
+  replay?: GameReplaySummary;
 }

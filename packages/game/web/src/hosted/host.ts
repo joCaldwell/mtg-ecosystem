@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
-import type { ReplayLink } from "../app/session.ts";
-export type { GameOpening, ReplayLink };
+import type { PackedReplay, ReplayLink } from "../app/session.ts";
+export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
 export interface StashedLaunch {
   readonly game?: GameRecord | undefined;
@@ -33,6 +33,8 @@ export interface GameBrowserHost {
   /** The final table's result, or null when opened from game details. */
   onRecap?: (finalBoard: GameRecord["outcome"], replay?: ReplayLink) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
+  /** Archive a finished game's viewer-only replay on the server. */
+  saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then the three bots'. */
@@ -41,6 +43,7 @@ export interface GameBrowserHost {
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
+    getReplay?(id: string, signal: AbortSignal): Promise<unknown>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameRecord }>;

@@ -152,3 +152,22 @@ test('a concede sends the read revision only when no command is in flight', asyn
 });
 
 // ---- ReadSession + CommandLifecycle integration ----
+
+test('awaitInFlight lets a final-decision confirmation settle when /events wins the submit race, and stays bounded', async () => {
+  const r = lifecycleRig(), reply = deferred<{ status: 'accepted'; command_id: string }>();
+  await r.lifecycle.recover();
+  r.effects.transport.submitExact = async body => { r.bodies.push(body); return reply.promise; };
+  const sending = r.lifecycle.submitIntent(intent);
+  // /events brings the final view ahead of POST /commands returning.
+  r.position({ revision: '2', token: null });
+  const waiting = r.lifecycle.awaitInFlight(500);
+  reply.resolve({ status: 'accepted', command_id: parsePreparedCommand(r.bodies[0]!).envelope.command_id });
+  await Promise.all([sending, waiting]); await flushJournal();
+  assert.deepEqual([r.state().phase, r.state().disposition, r.record()], ['ready', 'consumed', null]);
+  // A hung submit never blocks past the bound.
+  const hung = lifecycleRig(); await hung.lifecycle.recover();
+  hung.effects.transport.submitExact = () => new Promise(() => {});
+  void hung.lifecycle.submitIntent(intent);
+  await hung.lifecycle.awaitInFlight(15);
+  assert.equal(hung.state().phase, 'sending');
+});
