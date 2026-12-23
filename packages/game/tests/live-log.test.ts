@@ -573,7 +573,7 @@ test('a resolution names its keyword actions once, with the cards they put somew
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), put(0), put(1), did({ keyword: 'mill', count: '2' }, ['m0', 'm1']),
     put(2), did({ keyword: 'surveil', count: '1' }, []), { kind: 'library_placed', owner: 1, end: 'bottom', count: 1, cards: [] }, did({ keyword: 'scry', looked: 2 }, []),
     did({ keyword: 'unknown' }, []), ended('k', { successor: 'g' })] }])),
-    ['You: [Zap] resolved · Seat 2 milled 2 cards, Seat 2 surveiled', '  Seat 2 milled 2 cards: [Alpha], [Bear]', '  Seat 2 surveiled, put [Elf] into the graveyard',
+    ['You: [Zap] resolved · Seat 2 milled 2 cards, Seat 2 surveiled, Seat 2 scried 2', '  Seat 2 milled 2 cards: [Alpha], [Bear]', '  Seat 2 surveiled, put [Elf] into the graveyard',
       '  Seat 2 scried 2, put 1 card on the bottom of the library']);
 });
 test('one resolution reads its replaced exiles as one line, its permanent and player counters and the entry choice of a permanent', () => {
@@ -675,7 +675,7 @@ test('a resolution says the library end core proves, the cards put there it name
   const [a, b] = steps(view({ stack: [k], objects: [card('r', 'relic', field), card('b', 'bear', field, 1)] }), view({ objects: [card('r', 'relic', field, 0, { tapped: true })] }));
   const events = [by('resolution'), { kind: 'moved', from: field, to: { zone: 'library', owner: 1 }, previous: 'b', position: 'bottom' },
     { kind: 'library_placed', owner: 0, end: 'top', count: 2, cards: ['bolt'] }, { kind: 'tap_changed', objects: ['r'], tapped: true }, ended('k', { destination: null }), { kind: 'kept_tapped', player: 0, objects: ['r'] }] as Event[];
-  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear into the library, put Zap and 1 more on top of the library',
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear into the library, put Zap and 1 more on top of the library, tapped Relic',
     "  Seat 2's [Bear] was put on the bottom of the library", '  Put [Zap] and 1 more on top of the library', '  Tapped [Relic]', 'You: Kept [Relic] tapped']);
   // CR 401.7: at neither end, cards that went in together share a depth, in no order: one line, its summary saying it too.
   const [c, d] = steps(view({ stack: [k], objects: [card('b', 'bear', field, 1), card('e', 'elf', field, 1)] }), view());
@@ -876,6 +876,21 @@ test('a player leaving reveals their face-down cards by name, once (CR 708.9)', 
 test('the monarch, the city\'s blessing and an emblem read once gained', () => {
   const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }, { owner: 0, name: 'The Ring', abilities: ['Tempt.'] }], players = [seat(0, { monarch: true, citys_blessing: true }), seat(1)];
   assert.deepEqual(lines(read(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]', 'You: Got an emblem named The Ring']);
+  // Its trigger goes by the emblem from the stack to its end, never by its text.
+  const row = (label: string) => ({ ...spell('', 0, { handle: label }), spell: null, triggered: { handle: label, ability: { origin: 'emblem', label } } }) as unknown as View['stack'][number];
+  const [quiet, both, over] = steps(view({ emblems }), view({ emblems, stack: [row('Fly.'), row('Tempt.')] }), view({ emblems }));
+  assert.deepEqual(lines(observeLog(null, 'match', [quiet!, both!, { ...over!, events: [ended('Tempt.', { destination: null }), ended('Fly.', { destination: null })] }])),
+    ['You: [Alpha] emblem triggered — Fly.', 'You: The Ring triggered — Tempt.', 'You: The Ring trigger resolved', 'You: [Alpha] emblem trigger resolved']);
+});
+test('a spell half paid as its player leaves was never cast; what one cause tapped reads as one line', () => {
+  const paying = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', cast_complete: false })] });
+  const [open, left] = steps(paying, view({ players: [seat(0, { status: 'left', lost: 'conceded' }), seat(1)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [open!, { ...left!, events: [ended('k', { outcome: { result: 'removed' }, destination: null })] }])), ['You: Conceded']);
+  const k = spell('', 0, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } });
+  const objects = [card('r', 'relic', field), ...['bear', 'elf', 'alpha'].map((name) => card(name, name, field, 1))];
+  const [a, b] = steps(view({ stack: [k], objects }), view({ objects }));
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [by('resolution'), ...['bear', 'elf', 'alpha'].map((handle) => ({ kind: 'tap_changed' as const, objects: [handle], tapped: true })), ended('k', { destination: null })] }])),
+    ['You: [Relic] ability resolved · tapped Bear, Elf and Alpha', '  Tapped [Bear], [Elf], [Alpha]']);
 });
 
 test('rounds read as the views give them, after the first player leaves and in a log that starts mid-game', () => {
