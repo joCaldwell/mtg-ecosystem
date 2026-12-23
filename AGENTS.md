@@ -37,4 +37,4 @@ Each file has one canonical owner in [README.md](README.md#documentation-map) an
 
 Run `npm run check:docs` (`python3 scripts/check-docs.py`) before every PR. Ceilings: **23 files, 15,000 total words** (fences included). `npm run check:tests` (in `cheap-checks`) caps the repo at **2,000 tests**; like the docs ceilings it is not a target, and new tests replace old ones.
 
-Put raw check receipts in ignored storage; list locations and omissions in handoffs. Use `sh scripts/engine-env.sh` and local locks with `--workspaces=false --ignore-scripts`. Run focused checks and `git diff --check`, then open a draft PR listing checks and omissions.
+Put raw check receipts in ignored storage; list locations and omissions in handoffs. Use `sh scripts/engine-env.sh` and local locks with `--workspaces=false --ignore-scripts`. Finish with `npm run finish` (area checks, commit, push, draft PR; `--gate` at final HEAD).
