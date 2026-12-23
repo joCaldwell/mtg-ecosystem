@@ -158,6 +158,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
   switch (did.what) {
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'counters': return countersPhrase(group, did, cards, n, acted);
+    case 'day_night': return did.phrase!;
     case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;

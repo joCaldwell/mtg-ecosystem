@@ -1,7 +1,7 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
@@ -165,6 +165,10 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   }
   const copied = object.copied_oracle_id;
   if (object.token && !copied) {
+    const two = tokenFaces(object, printed.tokens);
+    // Only the face that is up has what core states of the token now.
+    if (two) return facePair(two.faces.map(({ name, print }, i): PlayFace => ({ name, image: print?.image_normal ? images(print.image_normal, object.zone.zone) : null, manaCost: null,
+      typeLine: (i === two.up ? typeLine : null) ?? print?.type_line ?? null, text: print?.oracle_text ?? null, stats: i === two.up ? stats : null })), two.up);
     const t = tokenPrinting(object, printed.tokens);
     return { face: { name: object.token.name, image: t?.image_normal ? images(t.image_normal, object.zone.zone) : null,
       manaCost: null, typeLine: typeLine ?? t?.type_line ?? null, text: t?.oracle_text ?? keywordText(object.token.keywords), stats } };

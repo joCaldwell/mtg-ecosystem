@@ -23,6 +23,8 @@ export interface TokenFacts {
   image_small: string | null;
   image_normal: string | null;
   image_art_crop: string | null;
+  /** Only a two-faced token's. */
+  image_back?: string;
   artist: string | null;
 }
 
@@ -43,6 +45,7 @@ export interface TokenPrinting extends Omit<ScryfallCard, "oracle_id" | "color_i
 function facts(card: TokenPrinting): TokenFacts {
   const front = card.card_faces?.[0];
   const images = card.image_uris ?? front?.image_uris;
+  const back = card.layout === "double_faced_token" ? card.card_faces?.[1]?.image_uris?.normal : undefined;
   return {
     oracle_id: card.oracle_id!, name: card.name,
     kind: card.layout === "emblem" || /^Emblem\b/.test(card.type_line ?? "") ? "emblem" : "token",
@@ -54,7 +57,7 @@ function facts(card: TokenPrinting): TokenFacts {
     // printing cannot certify the keywords of its front alone.
     ...(card.keywords && !card.card_faces?.length ? { keywords: card.keywords } : {}),
     image_small: images?.small ?? null, image_normal: images?.normal ?? null,
-    image_art_crop: images?.art_crop ?? null, artist: card.artist ?? front?.artist ?? null,
+    image_art_crop: images?.art_crop ?? null, ...(back ? { image_back: back } : {}), artist: card.artist ?? front?.artist ?? null,
   };
 }
 

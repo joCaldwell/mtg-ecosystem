@@ -260,7 +260,7 @@ function gathered(entries: LogEntry[], entry: LogEntry): LogEntry[] {
  * ("Seat 2's Angel died") unless the target line named that card. */
 function worded(entry: LogEntry, by: number, view: View, aimed: readonly Card[]): LogEntry {
   const { player, parts, did } = entry, [first, ...rest] = parts, you = player === view.viewer;
-  if (did?.hits || did?.what === 'prevented') return entry;
+  if (did?.hits || did?.what === 'prevented' || did?.what === 'day_night') return entry;
   // The digest above counts the tokens.
   const words = typeof first === 'string' ? first.replace(/^Created \d+: $/, 'Created ') : null;
   if (player === by) return words === null ? entry : { ...entry, parts: [words, ...rest] };
