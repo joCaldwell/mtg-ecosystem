@@ -147,6 +147,14 @@ fn commander_and_life_loss_candidates_commit_one_simultaneous_wave() {
         (p(3), PlayerLossReason::FailedDraw),
     ];
     assert!(waves[0].player_losses().eq(want));
+    for seat in 0..4 {
+        let view = g.observe_seat(seat).view;
+        let lost = view
+            .players
+            .iter()
+            .filter_map(|x| Some((x.player, x.lost?)));
+        assert!(lost.eq(want));
+    }
     let cd = CommanderDamageBefore {
         commander: c(0),
         recipient: p(1),

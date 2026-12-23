@@ -707,9 +707,13 @@ test('a card that stops showing in another player\'s hand logs nothing', () => {
 });
 test('a player leaving reads after the life it cost, with the permanents removed and no line per card (CR 800.4a)', () => {
   const objects = [card('l1', 'land', field, 1), card('l2', 'land', field, 1)];
-  const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left' })] }));
+  const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left', lost: 'life' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
-    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game\u00a0· 2 permanents removed']);
+    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Lost at -2 life\u00a0· 2 permanents removed']);
+  // CR 903.10a: each commander's damage counts apart, and the most is the one named.
+  const dealt = (oracle_id: string, n: string) => ({ designation: oracle_id, oracle_id, next_tax: '0', history: { owner: 0, casts: {}, combat_damage: { 1: n } } });
+  const out = (biggest: string) => lines(read(view(), view({ players: [seat(0), seat(1, { status: 'left', lost: 'commander_damage' })], commanders: [dealt('alpha', '9'), dealt(biggest, '28')] as unknown as View['commanders'] })));
+  assert.deepEqual([out('bravo'), out('unprinted')], [['Seat 2: Lost to 28 commander damage from [Bravo]'], ['Seat 2: Lost to 28 commander damage']]);
 });
 test('a player leaving reveals their face-down cards by name, once (CR 708.9)', () => {
   const earlier = { owner: 2, oracle_id: 'elf' }, shown = { owner: 1, oracle_id: 'bear' }, gone = [seat(0), seat(1, { status: 'left' }), seat(2, { status: 'left' })];

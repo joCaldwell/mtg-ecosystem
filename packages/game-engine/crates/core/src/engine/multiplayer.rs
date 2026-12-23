@@ -11,6 +11,9 @@ pub struct PlayerLastKnown {
     pub(super) devotion: Vec<(u8, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) restricted_mana: Vec<RestrictedMana>,
+    /// CR 104.3: why the player lost; none for a seat no one played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lost: Option<PlayerLossReason>,
 }
 impl PlayerLastKnown {
     /// CR 800.4i: `row`'s last known information, for a seat with no cards.
@@ -22,6 +25,7 @@ impl PlayerLastKnown {
             hand_count: 0,
             graveyard: vec![],
             devotion: vec![],
+            lost: None,
         }
     }
 }
@@ -363,8 +367,12 @@ impl RulesTxn {
     /// CR 402.3, 404.2: a hand contributes only its size; graveyards are public.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn capture_player_departure(&self, player: PlayerId) -> Result<PlayerLastKnown, String> {
-        capture_player_departure(self, player)
+    fn capture_player_departure(
+        &self,
+        player: PlayerId,
+        lost: PlayerLossReason,
+    ) -> Result<PlayerLastKnown, String> {
+        capture_player_departure(self, player, lost)
     }
 
     #[inline]
@@ -393,8 +401,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn apply_simultaneous_losses(&mut self, players: &[PlayerId]) -> Result<(), String> {
-        apply_simultaneous_losses(self, players)
+    fn apply_simultaneous_losses(
+        &mut self,
+        losses: &[(PlayerId, PlayerLossReason)],
+    ) -> Result<(), String> {
+        apply_simultaneous_losses(self, losses)
     }
 }
 
@@ -424,7 +435,11 @@ fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
             |last| last.hand_count as usize,
         )
 }
-fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLastKnown, String> {
+fn capture_player_departure(
+    txn: &RulesTxn,
+    player: PlayerId,
+    lost: PlayerLossReason,
+) -> Result<PlayerLastKnown, String> {
     let row = txn
         .state
         .rules
@@ -459,6 +474,7 @@ fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLa
             .map_err(|_| "hand count exceeds object limit")?,
         graveyard,
         devotion: devotion.into_iter().collect(),
+        lost: Some(lost),
     })
 }
 fn begin_departure(
@@ -533,7 +549,8 @@ fn begin_departure(
     Ok(())
 }
 fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
-    let last = txn.capture_player_departure(player)?;
+    // CR 104.3a: outside a loss wave, a player leaves only by conceding.
+    let last = txn.capture_player_departure(player, PlayerLossReason::Conceded)?;
     txn.begin_departure(player, last)?;
     txn.finish_departure(player)
 }
@@ -841,29 +858,32 @@ fn finish_committed_player_losses(
     txn: &mut RulesTxn,
     batch: &CommittedBatch,
 ) -> Result<bool, String> {
-    let players: Vec<_> = batch.player_losses().map(|(player, _)| player).collect();
-    if players != txn.state.rules.losing_players {
+    let losses: Vec<_> = batch.player_losses().collect();
+    if !(losses.iter().map(|(player, _)| player)).eq(&txn.state.rules.losing_players) {
         return Err("committed losses disagree with pending departures".into());
     }
-    if players.is_empty() {
+    if losses.is_empty() {
         return Ok(false);
     }
-    txn.apply_simultaneous_losses(&players)?;
+    txn.apply_simultaneous_losses(&losses)?;
     txn.finish_if_ended()
 }
-fn apply_simultaneous_losses(txn: &mut RulesTxn, players: &[PlayerId]) -> Result<(), String> {
+fn apply_simultaneous_losses(
+    txn: &mut RulesTxn,
+    losses: &[(PlayerId, PlayerLossReason)],
+) -> Result<(), String> {
     txn.rules_mut().simultaneous_losses = true;
-    txn.rules_mut().losing_players = players.to_vec();
+    txn.rules_mut().losing_players = losses.iter().map(|(player, _)| *player).collect();
     // 800.4a: every losing owner's objects leave before control grants end.
     // Frozen doomed membership prevents temporary control by another loser.
-    let last_known = players
+    let last_known = losses
         .iter()
-        .map(|player| txn.capture_player_departure(*player))
+        .map(|&(player, lost)| txn.capture_player_departure(player, lost))
         .collect::<Result<Vec<_>, _>>()?;
-    for (&player, last) in players.iter().zip(last_known) {
+    for (&(player, _), last) in losses.iter().zip(last_known) {
         txn.begin_departure(player, last)?;
     }
-    for &player in players {
+    for &(player, _) in losses {
         txn.finish_departure(player)?;
     }
     txn.rules_mut().simultaneous_losses = false;

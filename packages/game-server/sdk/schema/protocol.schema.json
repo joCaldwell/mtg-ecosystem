@@ -8489,6 +8489,7 @@
       "type": "object"
     },
     "PlayerLossReason": {
+      "description": "CR 104.3: why a player lost the game.",
       "oneOf": [
         {
           "enum": [
@@ -8502,6 +8503,11 @@
         {
           "const": "effect",
           "description": "CR 104.3e: an effect states that the player loses the game.",
+          "type": "string"
+        },
+        {
+          "const": "conceded",
+          "description": "CR 104.3a: the player conceded. No loss event carries it.",
           "type": "string"
         }
       ]
@@ -14171,6 +14177,17 @@
         },
         "life": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "lost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayerLossReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 104.3: why this player lost. Absent while they are in the game, and\nfor a seat no one played."
         },
         "mana": {
           "additionalProperties": false,

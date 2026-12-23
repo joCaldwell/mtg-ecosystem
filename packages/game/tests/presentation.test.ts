@@ -343,9 +343,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const seats = livePlayModel(turn, null)!.opponents!;
   assert.deepEqual(seats.map(s => s.id), ['seat:0', 'seat:1', 'seat:3']);
   assert.ok(seats[2]!.out);
-  turn.state.observation.view.players.find(p => p.player === 2)!.status = 'left';
+  Object.assign(turn.state.observation.view.players.find(p => p.player === 2)!, { status: 'left', lost: 'conceded' });
   const gone = livePlayModel(turn, null)!;
-  assert.equal(gone.player.out?.short, 'You, out');
+  assert.deepEqual(gone.player.out, { label: 'You conceded', short: 'You, out' });
   // A seat that has left holds no pool.
   assert.equal(gone.player.pool, undefined);
 

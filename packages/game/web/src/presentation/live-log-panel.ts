@@ -69,14 +69,18 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
   const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first, p.half) : 'word' in p ? { word: p.word, seat: seat(p.player) }
     : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id));
+  const parts = (ps: readonly LogPart[], first?: Map<string, string>) => ps.flatMap((p): PlayLogPart[] => {
+    if (typeof p !== 'object' || !('oracle_id' in p) || !p.lead) return [part(p, first)];
+    return printed.cards.has(p.oracle_id) ? [p.lead, named(p.oracle_id)] : [];
+  });
   /** A line under another opens its long list in place. */
   const openPart = (p: LogPart, first: Map<string, string>): PlayLogPart[] => (typeof p === 'object' && 'more' in p
-    ? [', ', { more: p.more.map((m) => part(m, first)), count: p.count }, ...(p.rest ? [` and ${p.rest} more`] : [])] : [part(p, first)]);
+    ? [', ', { more: p.more.map((m) => part(m, first)), count: p.count }, ...(p.rest ? [` and ${p.rest} more`] : [])] : parts([p], first));
   const here = new Set(view.objects.flatMap((o) => (o.zone.zone === 'battlefield' ? [o.handle] : [])));
   const marks = (e: LogEntry) => ({ ...(e.adds ? { adds: e.adds } : {}), ...(e.on ? { on: [...e.on].sort() } : {}) });
   const line = (e: LogEntry, first: Map<string, string>): PlayLogLine => ({
-    key: e.key, parts: e.parts.map((p) => part(p, first)), ...marks(e), ...(e.details ? { lights: lit(e, here) } : e.lights ? { lights: { cards: e.lights } } : {}),
-    ...(e.digest ? { digest: lineText(e.digest.map((p) => part(p, first))) } : {}),
+    key: e.key, parts: parts(e.parts, first), ...marks(e), ...(e.details ? { lights: lit(e, here) } : e.lights ? { lights: { cards: e.lights } } : {}),
+    ...(e.digest ? { digest: lineText(parts(e.digest, first)) } : {}),
     ...(e.details ? { details: e.details.map((d) => ({ key: d.key, parts: d.parts.flatMap((p) => openPart(p, first)), lights: lit(d, here), ...marks(d) })) } : {}),
   });
   const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [], { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game'] }];
@@ -98,7 +102,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     const yours = lines.filter((e) => e.player === view.viewer);
     const mulligans = yours.filter((e) => e.mulligan).length, kept = [...yours].reverse().find((e) => e.kept !== undefined)?.kept;
     const m = mulligans ? plural(mulligans, 'mulligan') : '';
-    const summary = kept !== undefined ? (m ? `Kept ${kept}, ${m}` : `Kept ${kept}`) : m || lineText(lines.at(-1)!.parts.map((p) => part(p)));
+    const summary = kept !== undefined ? (m ? `Kept ${kept}, ${m}` : `Kept ${kept}`) : m || lineText(parts(lines.at(-1)!.parts));
     return {
       key: `${turn}-${lines[0]!.key}`,
       label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : `Seat ${owner(turn)! + 1}`,
