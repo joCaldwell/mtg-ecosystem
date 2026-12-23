@@ -401,12 +401,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
 test('the bar at a limit names its cause only when told it, the room Go on makes, and the most a game holds', () => {
   const go_on = { to: 1024, next: 1024, player: 0 };
   assert.deepEqual(([
-    [{ limit: 'tokens', number: 512, go_on }, 'Krenko'], [{ limit: 'tokens', number: 512, go_on }, null], [{ limit: 'tokens', number: 2048 }, null],
-    [{ limit: 'things_at_once', number: 2048, go_on }, 'Krenko'], [{ limit: 'damage', number: 8192 }, 'Krenko'], [{ limit: 'view' }, null], [{ limit: 'other' }, null],
+    [{ limit: 'tokens', number: 512, go_on }, 'Krenko'], [{ limit: 'tokens', number: 512, go_on }, null], [{ limit: 'tokens', number: 1024 }, null],
+    [{ limit: 'things_at_once', number: 2048, go_on }, 'Krenko'], [{ limit: 'damage', number: 4096 }, 'Krenko'], [{ limit: 'view' }, null], [{ limit: 'other' }, null],
   ] as [LimitStop, string | null][]).map(([stop, card]) => { const { label, prompt } = limitWords(stop, card); return `${label}: ${prompt}`; }), [
     'Game paused: Krenko would bring the table past 512 tokens and copies.', 'Game paused: This would pass 512 tokens and copies.',
-    'Game stopped: This would pass 2,048 tokens and copies, the most a game can hold.', 'Game paused: Krenko would make more than 2,048 things happen at once.',
-    'Game stopped: Krenko would deal damage more than 8,192 times at once, the most a game can hold.',
+    'Game stopped: This would pass 1,024 tokens and copies, the most a game can hold.', 'Game paused: Krenko would make more than 2,048 things happen at once.',
+    'Game stopped: Krenko would deal damage more than 4,096 times at once, the most a game can hold.',
     'Game stopped: The table has grown too big to send to your screen.', 'Game stopped: This is more than a game can hold.',
   ]);
   assert.equal(goingOnWords('tokens', 1024).prompt, 'Making room for 1,024 tokens and copies.');

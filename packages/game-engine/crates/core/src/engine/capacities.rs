@@ -1,8 +1,9 @@
 //! Catalog-independent structural limits. See docs/game-engine-architecture.md#capacity-faults.
 /// The live-token limits a game can have, smallest first (`RulesTables::room`).
 /// Things in one event and damage at once may each reach `PER_ROOM` times it.
-pub const ROOMS: [u32; 3] = [512, 1_024, LAST_ROOM];
-pub const LAST_ROOM: u32 = 2_048;
+/// Past the last a single step can take ten seconds.
+pub const ROOMS: [u32; 2] = [512, LAST_ROOM];
+pub const LAST_ROOM: u32 = 1_024;
 pub(super) const PER_ROOM: usize = 4;
 /// Tokens a board may start with.
 pub const BOARD_TOKENS: usize = 256;
