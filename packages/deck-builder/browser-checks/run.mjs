@@ -5,12 +5,12 @@
 //
 //   node run.mjs [--dist <dir>] [--concurrency 6] [--only <regex>] [--real-images]
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { seedPaths } from "./lib/paths.mjs";
+import { CHECKS_ROOT, seedPaths } from "./lib/paths.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => {
@@ -70,15 +70,21 @@ const stubImages = !flag("real-images");
 const totalStart = performance.now();
 
 let dist = arg("dist") ? resolve(arg("dist")) : null;
+let runBuildDir = null;
 let buildMs = 0;
 if (!dist) {
   const buildStart = performance.now();
-  const built = spawnSync(process.execPath, [join(HERE, "serve.ts"), "--build-only"], {
+  mkdirSync(join(CHECKS_ROOT, "build"), { recursive: true });
+  runBuildDir = mkdtempSync(join(CHECKS_ROOT, "build", "run-"));
+  const built = spawnSync(process.execPath, [join(HERE, "serve.ts"), "--build-only", "--build-dir", runBuildDir], {
     cwd: HERE,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
   });
-  if (built.status !== 0) throw new Error(`web build failed (${built.status})`);
+  if (built.status !== 0) {
+    rmSync(runBuildDir, { recursive: true, force: true });
+    throw new Error(`web build failed (${built.status})`);
+  }
   dist = built.stdout.trim();
   buildMs = Math.round(performance.now() - buildStart);
   console.log(`Built ${dist} in ${buildMs}ms`);
@@ -182,6 +188,10 @@ function runCheck(entry, origin, wsEndpoint) {
 const cleanup = () => {
   for (const proc of activeServers) proc.kill("SIGTERM");
   for (const srv of activeBrowsers) void srv.close().catch(() => {});
+  if (runBuildDir) {
+    rmSync(runBuildDir, { recursive: true, force: true });
+    runBuildDir = null;
+  }
 };
 process.on("SIGINT", () => { cleanup(); process.exit(130); });
 process.on("SIGTERM", () => { cleanup(); process.exit(143); });

@@ -139,7 +139,3 @@ export function pruneCardDatabases(keep) {
 export function pruneSeeds(keep) {
   prune(SEEDS, /^[0-9a-f]{16}(\.\d+-[0-9a-f]{8}\.partial)?$/, keep);
 }
-
-export function pruneWebBuilds(keep) {
-  prune(join(CHECKS_ROOT, "build"), /^web-[0-9a-f]{16}(\.\d+-[0-9a-f]{8}\.partial)?$/, keep);
-}

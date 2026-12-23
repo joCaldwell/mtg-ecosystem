@@ -21,16 +21,15 @@
 // Rate limits are raised in-process: a check makes hundreds of requests a
 // minute as one user, which a real person never does.
 
-import { CHECKS_ROOT, privateName, pruneWebBuilds, publish, seedPaths } from "./lib/paths.mjs";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { CHECKS_ROOT, seedPaths } from "./lib/paths.mjs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import { computeBuildInputs, hasDotenvExpansion } from "../../multiverse/scripts/build-web.mjs";
 import { ensureSdkBuilt } from "../../game-server/sdk/scripts/build.mjs";
 import { FROZEN_NOW, installClock, installRandom, installSqliteClock } from "./lib/determinism.ts";
 
@@ -64,34 +63,9 @@ export function buildWeb(dir: string): string {
   return dist;
 }
 
-/** Content-addressed cached web build under CHECKS_ROOT/build/web-<hash>/web/dist. */
-export function cachedWebBuild(): string {
-  const noCache = process.env.MTG_ENGINE_GATE_NO_CACHE === "1";
-  ensureSdkBuilt({ force: noCache, quiet: true });
-  if (noCache || hasDotenvExpansion(PRODUCT)) {
-    return buildWeb(join(CHECKS_ROOT, "build", randomUUID().slice(0, 8)));
-  }
-  const buildEnv = { ...process.env, MULTIVERSE_SKIP_PRECOMPRESS: "1" };
-  const key = createHash("sha256").update(JSON.stringify(computeBuildInputs(PRODUCT, buildEnv))).digest("hex").slice(0, 16);
-  const name = `web-${key}`;
-  const target = join(CHECKS_ROOT, "build", name);
-  const dist = join(target, "web", "dist");
-  if (existsSync(join(dist, ".vite", "manifest.json"))) {
-    const now = new Date();
-    try { utimesSync(target, now, now); } catch { /* ignore */ }
-    return dist;
-  }
-  mkdirSync(join(CHECKS_ROOT, "build"), { recursive: true });
-  const partial = privateName(target);
-  buildWeb(partial);
-  publish(partial, target);
-  pruneWebBuilds(name);
-  return dist;
-}
-
 if (flag("build-only")) {
-  const explicitDir = arg("build-dir");
-  console.log(explicitDir ? buildWeb(resolve(explicitDir)) : cachedWebBuild());
+  const dir = resolve(arg("build-dir") ?? join(CHECKS_ROOT, "build", randomUUID().slice(0, 8)));
+  console.log(buildWeb(dir));
   process.exit(0);
 }
 

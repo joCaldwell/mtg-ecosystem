@@ -21,10 +21,8 @@ export type HistoryStep =
 const isObj = (v: Json): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 // JSON leaves out undefined values, so a key holding one is absent.
 const keysOf = (o: Obj) => Object.keys(o).filter((k) => o[k] !== undefined);
-const define = (o: Obj, k: string, value: Json) => {
-  if (k === "__proto__") Object.defineProperty(o, k, { value, enumerable: true, writable: true, configurable: true });
-  else o[k] = value;
-};
+const define = (o: Obj, k: string, value: Json) =>
+  Object.defineProperty(o, k, { value, enumerable: true, writable: true, configurable: true });
 
 /** The same JSON, key order included. */
 function same(a: Json, b: Json): boolean {
@@ -73,16 +71,16 @@ function change(a: Json, b: Json): HistoryStep | null {
   return moved ? { o, k: bk } : { o };
 }
 
-/** The value a step makes from its neighbour. Unchanged parts and the step's
- * own values are shared, so the result is for reading only unless copied
- * (as `restoreFrame` does). */
+/** The value a step makes from its neighbour. Unchanged parts are shared
+ * with `a` and the step's own values are copied, so the result must be
+ * copied before it is changed in place. */
 function restore(a: Json, step: HistoryStep): Json {
-  if ("v" in step) return step.v;
+  if ("v" in step) return structuredClone(step.v);
   if ("s" in step) {
     if (!Array.isArray(a)) throw new Error("An undo step changes a list the table lacks");
     const [at, removed, items] = step.s;
     if (at + removed > a.length) throw new Error("An undo step changes a list the table lacks");
-    return [...a.slice(0, at), ...items, ...a.slice(at + removed)];
+    return [...a.slice(0, at), ...structuredClone(items), ...a.slice(at + removed)];
   }
   if ("e" in step) {
     if (!Array.isArray(a)) throw new Error("An undo step changes a list the table lacks");
@@ -94,57 +92,15 @@ function restore(a: Json, step: HistoryStep): Json {
     return out;
   }
   if (!isObj(a)) throw new Error("An undo step changes a value the table lacks");
+  const changed = new Map<string, HistoryStep | null>(step.o.map(([k, c]) => [k, c ?? null]));
+  const order = step.k ?? [...keysOf(a).filter((k) => changed.get(k) !== null),
+    ...step.o.flatMap(([k, c]) => (c && !(Object.hasOwn(a, k) && a[k] !== undefined) ? [k] : []))];
   const out: Obj = {};
-  if (!step.k && step.o.length <= 2) {
-    // Fast path for the common 0-2 key object diff without Map or intermediate arrays.
-    const o = step.o;
-    const e0 = o[0], e1 = o[1];
-    const k0 = e0?.[0], k1 = e1?.[0];
-    let seen0 = false, seen1 = false;
-    for (const k of Object.keys(a)) {
-      const val = a[k];
-      if (val === undefined) continue;
-      if (k === k0) {
-        seen0 = true;
-        if (e0!.length === 2) define(out, k, restore(val, e0![1]));
-      } else if (k === k1) {
-        seen1 = true;
-        if (e1!.length === 2) define(out, k, restore(val, e1![1]));
-      } else {
-        define(out, k, val);
-      }
-    }
-    if (e0 && !seen0 && e0.length === 2) define(out, k0!, restore(undefined, e0[1]));
-    if (e1 && !seen1 && e1.length === 2) define(out, k1!, restore(undefined, e1[1]));
-    return out;
-  }
-  const changed = new Map<string, HistoryStep | null>();
-  for (let i = 0; i < step.o.length; i++) {
-    const entry = step.o[i]!;
-    changed.set(entry[0], entry.length === 2 ? entry[1] : null);
-  }
-  if (step.k) {
-    for (let i = 0; i < step.k.length; i++) {
-      const k = step.k[i]!;
-      const c = changed.get(k);
-      const had = Object.hasOwn(a, k) && a[k] !== undefined;
-      if (c === null || (!c && !had)) throw new Error("An undo step names a value the table lacks");
-      define(out, k, c ? restore(had ? a[k] : undefined, c) : a[k]);
-    }
-    return out;
-  }
-  for (const k of Object.keys(a)) {
-    const val = a[k];
-    if (val === undefined) continue;
+  for (const k of order) {
     const c = changed.get(k);
-    if (c === null) continue;
-    define(out, k, c ? restore(val, c) : val);
-  }
-  for (let i = 0; i < step.o.length; i++) {
-    const entry = step.o[i]!;
-    const k = entry[0];
-    if (entry.length === 1 || (Object.hasOwn(a, k) && a[k] !== undefined)) continue;
-    define(out, k, restore(undefined, entry[1]));
+    const had = Object.hasOwn(a, k) && a[k] !== undefined;
+    if (c === null || (!c && !had)) throw new Error("An undo step names a value the table lacks");
+    define(out, k, c ? restore(had ? a[k] : undefined, c) : a[k]);
   }
   return out;
 }
@@ -176,41 +132,9 @@ export function stepsOf<F>(frame: F, frames: F[]): HistoryStep[] {
   return frames.map((f, i) => stepTo(frames[i + 1] ?? frame, f));
 }
 
-const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-
-function isHistoryStep(value: unknown): value is HistoryStep {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const o = value as Record<string, unknown>;
-  const keys = Object.keys(o);
-  if (keys.length === 1 && keys[0] === "v") return true;
-  if (keys.length === 1 && keys[0] === "s") {
-    const s = o.s;
-    return Array.isArray(s) && s.length === 3 && isNonNegInt(s[0]) && isNonNegInt(s[1]) && Array.isArray(s[2]);
-  }
-  if (keys.length === 1 && keys[0] === "e") {
-    const e = o.e;
-    if (!Array.isArray(e)) return false;
-    for (let i = 0; i < e.length; i++) {
-      const entry = e[i];
-      if (!Array.isArray(entry) || entry.length !== 2 || !isNonNegInt(entry[0]) || !isHistoryStep(entry[1])) return false;
-    }
-    return true;
-  }
-  if ((keys.length === 1 && keys[0] === "o") || (keys.length === 2 && Object.hasOwn(o, "o") && Object.hasOwn(o, "k"))) {
-    const entries = o.o;
-    if (!Array.isArray(entries)) return false;
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      if (!Array.isArray(entry) || (entry.length !== 1 && entry.length !== 2) || typeof entry[0] !== "string") return false;
-      if (entry.length === 2 && !isHistoryStep(entry[1])) return false;
-    }
-    if (keys.length === 2) {
-      const k = o.k;
-      if (k !== undefined && (!Array.isArray(k) || !k.every((item) => typeof item === "string"))) return false;
-    }
-    return true;
-  }
-  return false;
-}
-
-export const historyStepSchema: z.ZodType<HistoryStep> = z.custom<HistoryStep>(isHistoryStep, { message: "Invalid history step" });
+export const historyStepSchema: z.ZodType<HistoryStep> = z.lazy(() => z.union([
+  z.object({ v: z.unknown() }).strict().refine((x) => "v" in x),
+  z.object({ o: z.array(z.union([z.tuple([z.string()]), z.tuple([z.string(), historyStepSchema])])), k: z.array(z.string()).optional() }).strict(),
+  z.object({ s: z.tuple([z.number().int().min(0), z.number().int().min(0), z.array(z.unknown())]) }).strict(),
+  z.object({ e: z.array(z.tuple([z.number().int().min(0), historyStepSchema])) }).strict(),
+])) as z.ZodType<HistoryStep>;
