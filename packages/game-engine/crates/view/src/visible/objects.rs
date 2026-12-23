@@ -175,11 +175,12 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub entered_this_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_ability_used: Option<bool>,
-    /// CR 602.5b: this permanent's activated abilities, mana abilities
-    /// included, that were used as often as they may be; public to every
-    /// player, and gone from the list once they can be used again.
+    /// CR 602.5b, 702.177a: the activated abilities, mana abilities
+    /// included, this permanent has now that can be used only once while it
+    /// is this permanent, used or not, and any other it can't use again this
+    /// turn. Public to every player.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub used_abilities: Vec<VisibleUsedAbility>,
+    pub limited_abilities: Vec<VisibleLimitedAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<H>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -346,7 +347,7 @@ impl<H, E> VisibleObject<H, E> {
             entry_selection: self.entry_selection,
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
-            used_abilities: self.used_abilities,
+            limited_abilities: self.limited_abilities,
             attached_to: self.attached_to.map(&mut convert),
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
@@ -403,7 +404,7 @@ impl<H, E> VisibleObject<H, E> {
             entry_selection: self.entry_selection.clone(),
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
-            used_abilities: self.used_abilities.clone(),
+            limited_abilities: self.limited_abilities.clone(),
             attached_to: self.attached_to.as_ref().map(&mut convert),
             attached_player: self.attached_player,
             attachments: self.attachments.iter().map(&mut convert).collect(),
@@ -523,11 +524,11 @@ pub enum GainedAbilityLocation {
     },
 }
 
-/// Which of a permanent's lists of abilities a used one is in, and where.
+/// Which of a permanent's lists of abilities a limited one is in, and where.
 #[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum UsedAbility {
+pub enum LimitedAbilityId {
     /// The index of `ActivatedAbilityIdentity::Printed`.
     Activated { index: u32 },
     /// The index of `ActivatedAbilityIdentity::Gained`.
@@ -536,15 +537,17 @@ pub enum UsedAbility {
     Mana { index: u32 },
 }
 
-/// CR 602.5b, 702.177a: an ability that can't be activated again.
+/// CR 602.5b, 702.177a: an ability with a limit on how often it is used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VisibleUsedAbility {
-    pub ability: UsedAbility,
-    /// Whether it stays used for as long as this is the same permanent
+pub struct VisibleLimitedAbility {
+    pub ability: LimitedAbilityId,
+    /// Whether the limit lasts as long as this is the same permanent
     /// (exhaust, power-up), not just this turn.
     pub once: bool,
-    /// The line it is printed in.
+    /// Whether it can't be used again within its limit.
+    pub used: bool,
+    /// The line it is printed in, without its reminder text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }

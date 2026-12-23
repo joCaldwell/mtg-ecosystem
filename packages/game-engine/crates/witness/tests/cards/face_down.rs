@@ -4,6 +4,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
+const ENGINEER: &str = record!(witness_only "2f920bf2-6a49-47c2-be3c-9787c377673b");
 const NOTE: &str = record!("49c0aac5-d650-4ada-a194-3bf77f104bc1");
 const WHISPERWOOD: &str = record!("8ec7c7ce-23a5-4ba7-8cfd-4caf8601a9c8");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
@@ -219,8 +220,8 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
 fn manifest_manifest_dread_and_hideaway() {
     // CR 701.58, 702.21: cloak, decline ward, then pay the creature's mana cost.
     let mut g = setup(
-        &[NOTE],
-        "any; empty; 0B Ransom Note; 0L Grizzly Bears; 0B Forest*4; 1H Unsummon; 1B Island*3",
+        &[NOTE, ENGINEER],
+        "any; empty; 0B Ransom Note; 0L Skystreak Engineer; 0B Island*4; 1H Unsummon; 1B Island*3",
     );
     exec(
         &mut g,
@@ -231,6 +232,7 @@ fn manifest_manifest_dread_and_hideaway() {
         let row = seen(&view, Zone::Battlefield);
         assert_eq!(row.face_down_abilities.len(), 1);
         assert_eq!(row.oracle_id.is_empty(), seat != 0);
+        assert!(row.limited_abilities.is_empty());
         assert!(row.names.as_ref().is_none_or(Vec::is_empty));
         let ward = view.view.stack.last().unwrap().triggered.as_ref().unwrap();
         assert!(ward.oracle_id.is_none() && ward.source_name.is_none());
@@ -240,7 +242,7 @@ fn manifest_manifest_dread_and_hideaway() {
     exec(&mut paid, "choice; opt y; pay 8,9; settle; chk zone 1=H0");
     exec(
         &mut g,
-        "choice; chk reason=1:OptionalEffect; opt n; settle; chk zone 6=G1; chk zone 1=B; face_up_cost 1; pay 4,5; chk face_down 1=n",
+        "choice; chk reason=1:OptionalEffect; opt n; settle; chk zone 6=G1; chk zone 1=B; face_up_cost 1; pay 4,5; chk face_down 1=n; chk limited 1=ready",
     );
 
     // CR 702.168, 707.10: {3} to cast, {G} to turn up, then search.

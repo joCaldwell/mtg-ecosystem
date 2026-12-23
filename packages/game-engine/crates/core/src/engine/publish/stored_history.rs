@@ -916,7 +916,7 @@ fn sync_visible_object_in_place(
         entry_selection,
         entered_this_turn,
         mana_ability_used,
-        used_abilities,
+        limited_abilities,
         attached_to,
         attached_player,
         attachments,
@@ -1020,8 +1020,8 @@ fn sync_visible_object_in_place(
     if old.statics != *statics {
         target.statics.clone_from(statics);
     }
-    if old.used_abilities != *used_abilities {
-        target.used_abilities.clone_from(used_abilities);
+    if old.limited_abilities != *limited_abilities {
+        target.limited_abilities.clone_from(limited_abilities);
     }
     if old.gained_abilities != *gained_abilities {
         target.gained_abilities.clone_from(gained_abilities);

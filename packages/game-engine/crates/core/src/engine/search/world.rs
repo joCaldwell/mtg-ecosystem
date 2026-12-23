@@ -594,7 +594,7 @@ impl SampleBuildWork {
             }
         }
         for row in &self.capture.data().context.observation.view.objects {
-            for used in &row.used_abilities {
+            for used in row.limited_abilities.iter().filter(|a| a.used) {
                 let object = *(self.mapping.get(&row.handle.0))
                     .ok_or_else(|| invariant("object with a used ability"))?;
                 stack_costs::install_use(&mut self.game, object, used.ability)

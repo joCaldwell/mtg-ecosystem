@@ -427,21 +427,21 @@ pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
     }
 }
 
-/// The first use of an ability a sampled world's row lists as used up.
+/// The first use of an ability a sampled world's row lists as used.
 pub(super) fn install_use(
     txn: &mut RulesTxn,
     source: ObjectId,
-    ability: mtg_view::UsedAbility,
+    ability: mtg_view::LimitedAbilityId,
 ) -> Result<(), String> {
-    use mtg_view::UsedAbility;
+    use mtg_view::LimitedAbilityId;
     let named = match ability {
-        UsedAbility::Mana { index } => {
+        LimitedAbilityId::Mana { index } => {
             let used = txn.mana_use_key(source, mana_permanents::ManaSlot::Printed(index))?;
             txn.rules_mut().mana_ability_uses.insert(used);
             return Ok(());
         }
-        UsedAbility::Activated { index } => ActivatedAbilityIdentity::Printed { index },
-        UsedAbility::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+        LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
+        LimitedAbilityId::Gained { index } => ActivatedAbilityIdentity::Gained { index },
     };
     let (key, origin) = txn.activated_origin(source, named)?;
     let ability = origin.printed_index().ok_or("unprinted limited ability")?;

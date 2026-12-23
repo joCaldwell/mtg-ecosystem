@@ -247,7 +247,7 @@ fn labelled_abilities() {
             "CR 605.1a: an exhaust mana ability is used up alone",
             &[LOOT],
             "any; 0B Loot, the Pathfinder; 0B Forest; 0B Island; 0B Mountain; libs Forest*9",
-            "mana 0; pay 1; col U; req; chk mana 0=U:3; to_turn 1; to_main 0; restore; chk can_mana 0=0; use 0.0 pay=2 prio; settle",
+            "mana 0; pay 1; col U; req; chk mana 0=U:3; chk limited 0=ready,ready,used; to_turn 1; to_main 0; restore; chk can_mana 0=0; use 0.0 pay=2 prio; settle",
             "hand 0=4",
         ),
         (
@@ -262,7 +262,7 @@ fn labelled_abilities() {
             &[USHER],
             "any; unstarted; 0B Usher of the Fallen; 0B Plains*4; libs Forest*9",
             "chk can_act 0=0; atk 0->1; to Main2; use 0 pay=1,2 prio; settle; chk can_act 0=0; to_turn 1; to_main 0",
-            "tok 0=1; can_act 0=0",
+            "tok 0=1; can_act 0=0; limited 0=-",
         ),
     ]);
 }

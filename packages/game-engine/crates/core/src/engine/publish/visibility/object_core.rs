@@ -32,7 +32,7 @@ pub(super) struct ObjectCore {
     pub(super) copy_exceptions: Option<mtg_view::VisibleCopyExceptions>,
     pub(super) gained: Vec<mtg_view::VisibleGainedAbility>,
     pub(super) mana_ability_used: Option<bool>,
-    pub(super) used_abilities: Vec<mtg_view::VisibleUsedAbility>,
+    pub(super) limited_abilities: Vec<mtg_view::VisibleLimitedAbility>,
     pub(super) characteristics: mtg_view::VisibleCharacteristics,
     pub(super) names: Vec<String>,
     pub(super) designations: mtg_view::ObjectDesignations,
@@ -578,7 +578,11 @@ fn object_core(
         } else {
             vec![]
         },
-        used_abilities: used_abilities(txn, object.id)?,
+        limited_abilities: if printed_active && object.zone == Zone::Battlefield {
+            limited_abilities(txn, object, definition)?
+        } else {
+            vec![]
+        },
         mana_ability_used: definition
             .mana_abilities
             .first()
@@ -590,58 +594,80 @@ fn object_core(
     })
 }
 
-/// CR 602.5b: the object's limited abilities that can't be activated again,
-/// this turn or for as long as it is this object.
-fn used_abilities(
+/// CR 602.5b: the object's abilities that can be used only once while it is
+/// this object, used or not, and those it can't use again this turn. The
+/// caller has made sure that the object has its printed abilities.
+fn limited_abilities(
     txn: &RulesTxn,
-    object: ObjectId,
-) -> Result<Vec<mtg_view::VisibleUsedAbility>, String> {
-    use mtg_view::{UsedAbility, VisibleUsedAbility};
-    let rules = &txn.state.rules;
-    let mut used = vec![];
-    let mut push = |ability, limit, key, block: fn(&mtg_contracts::SourceLabels) -> &[u32], at| {
-        let labels = txn.face_definition(key)?.source_labels.as_ref();
-        used.push(VisibleUsedAbility {
-            ability,
-            once: limit == Limit::Once {},
-            text: labels.and_then(|labels| {
-                let block = *block(labels).get(at as usize)?;
-                decision_context::block_line(labels, None, block).map(str::to_owned)
-            }),
-        });
-        Ok::<_, String>(())
-    };
-    if (rules.activation_uses.iter()).any(|k| k.source == object) {
-        let printed = txn.copiable_definition(object)?.activated.len();
-        let gained = txn.gained_abilities(txn.current(object)?).len();
-        let printed = (0..printed as u32).map(|index| UsedAbility::Activated { index });
-        for ability in printed.chain((0..gained as u32).map(|index| UsedAbility::Gained { index }))
-        {
-            let named = match ability {
-                UsedAbility::Gained { index } => ActivatedAbilityIdentity::Gained { index },
-                UsedAbility::Activated { index } | UsedAbility::Mana { index } => {
-                    ActivatedAbilityIdentity::Printed { index }
+    object: &Object,
+    definition: &Definition,
+) -> Result<Vec<mtg_view::VisibleLimitedAbility>, String> {
+    use mtg_view::{LimitedAbilityId as Id, VisibleLimitedAbility};
+    let gained = txn.gained_abilities(object);
+    let activated = (0..)
+        .zip(&definition.activated)
+        .filter(|(_, a)| a.limit().is_some())
+        .map(|(index, _)| Id::Activated { index });
+    let copied = (0..gained.len() as u32).map(|index| Id::Gained { index });
+    let mana = (0..)
+        .zip(&definition.mana_abilities)
+        .filter(|(_, a)| a.limit.is_some())
+        .map(|(index, _)| Id::Mana { index });
+    let mut rows = vec![];
+    for ability in activated.chain(copied).chain(mana) {
+        let (key, at, limit, used) = match ability {
+            Id::Mana { index } => {
+                let slot = mana_permanents::ManaSlot::Printed(index);
+                let row = txn.mana_use_key(object.id, slot)?;
+                let used = txn.mana_slot_used(object.id, slot);
+                (row.key, row.index, txn.mana_limit(&row), used)
+            }
+            Id::Activated { index } | Id::Gained { index } => {
+                let named = match ability {
+                    Id::Gained { .. } => ActivatedAbilityIdentity::Gained { index },
+                    _ => ActivatedAbilityIdentity::Printed { index },
+                };
+                if matches!(ability, Id::Gained { .. })
+                    && !matches!(
+                        gained[index as usize].resolve(txn)?,
+                        copiable_identity::Gained::Activated(_)
+                    )
+                {
+                    continue;
                 }
+                let (key, origin) = txn.activated_origin(object.id, named)?;
+                let Some(at) = origin.printed_index() else {
+                    continue;
+                };
+                let limit = txn.activation_limit(key, at)?;
+                let used = limit.is_some_and(|limit| {
+                    txn.activation_use_count(object.id, key, at) >= limit.uses()
+                });
+                (key, at, limit, used)
+            }
+        };
+        let once = limit == Some(Limit::Once {});
+        if !once && !used {
+            continue;
+        }
+        let text = (txn.face_definition(key)?.source_labels.as_ref()).and_then(|labels| {
+            let blocks = match ability {
+                Id::Mana { .. } => &labels.mana,
+                _ => &labels.activated,
             };
-            let (key, origin) = txn.activated_origin(object, named)?;
-            if let Some(at) = origin.printed_index()
-                && let Some(limit) = txn.activation_limit(key, at)?
-                && txn.activation_use_count(object, key, at) >= limit.uses()
-            {
-                push(ability, limit, key, |labels| &labels.activated, at)?;
-            }
-        }
+            let line = decision_context::block_line(labels, None, *blocks.get(at as usize)?)?;
+            // CR 207.2: reminder text has no effect on play.
+            let bare = line
+                .strip_suffix(')')
+                .and_then(|line| line.rsplit_once(" ("));
+            Some(bare.map_or(line, |(line, _)| line).to_owned())
+        });
+        rows.push(VisibleLimitedAbility {
+            ability,
+            once,
+            used,
+            text,
+        });
     }
-    if (rules.mana_ability_uses.iter()).any(|k| k.source == object) {
-        for index in 0..txn.copiable_definition(object)?.mana_abilities.len() as u32 {
-            let key = txn.mana_use_key(object, mana_permanents::ManaSlot::Printed(index))?;
-            if let Some(limit) = (txn.mana_limit(&key))
-                .filter(|_| txn.mana_slot_used(object, mana_permanents::ManaSlot::Printed(index)))
-            {
-                let ability = UsedAbility::Mana { index };
-                push(ability, limit, key.key, |labels| &labels.mana, key.index)?;
-            }
-        }
-    }
-    Ok(used)
+    Ok(rows)
 }
