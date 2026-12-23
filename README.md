@@ -22,7 +22,7 @@ Kind: Architecture.
 - Deck-builder contracts and privacy: [deck-builder-contract.md](docs/deck-builder-contract.md)
 - Production runbook: [OPERATIONS.md](packages/deck-builder/OPERATIONS.md)
 - Frontend boundaries, layers, game launch: [ARCHITECTURE.md](packages/multiverse/web/ARCHITECTURE.md)
-- Visual design system and inventory: [DESIGN.md](packages/multiverse/web/DESIGN.md)
+- Visual design system: [DESIGN.md](packages/multiverse/web/DESIGN.md)
 - Shared play table: [play-table.md](docs/play-table.md)
 - Self-hosted server: [self-hosted-server.md](docs/self-hosted-server.md)
 - Deck-building method skill: [SKILL.md](packages/deck-builder/skill/commander-deck-building/SKILL.md)

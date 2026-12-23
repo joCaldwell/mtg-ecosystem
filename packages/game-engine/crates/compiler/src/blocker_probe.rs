@@ -17,7 +17,7 @@
 //!
 //! The only JSON this module holds is the archived input it edits:
 //! `removable`, `remove_pointer` and `rebuild` remove elements from a read
-//! card before composition (scripts/rework_sweep_guardrails.py lists them).
+//! card before composition.
 use super::*;
 use crate::Failure;
 use crate::compose::{probe, probe_blockers};

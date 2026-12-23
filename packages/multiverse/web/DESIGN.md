@@ -41,22 +41,6 @@ Kind: Architecture.
 - Everything on card art, credits included, is lineless frosted glass (`--glass*`; contrast and fallbacks in tokens.css): grouped as a `Toolbar` (gold primary, ghost text actions, a separator, labelled icons), alone as `Button variant="glass"`.
 - `Dialog` has two layouts. With `art`, the stored commander or card crop stands beside the form (a band on narrow screens), only on dialogs about one deck or card that already has credited art (Share, Fork, Rename, Lifecycle); every other dialog is plain. `ConfirmDialog` asks a question, states one line of consequence and offers a ghost "Keep …" before a solid red action. A toast is a pill with the deck or card's round art, else a neutral mark.
 
-<!-- inventory:start -->
-
-| Exports | Role |
-| --- | --- |
-| `Button`, `ButtonLink`, `IconButton`, `Toolbar`, `ToolbarSeparator`, `Icon`, `Chevron`, `Kbd` | Actions |
-| `Chip`, `Badge`, `Pill`, `Dot`, `Byline` | Tags; a name with an agent mark |
-| `Tabs`, `Segmented`, `Menu`, `ContextMenu` | Menus |
-| `TextField`, `TextArea`, `Select`, `Checkbox`, `MultiSelect`, `Field`, `Stepper` | Inputs |
-| `Meter`, `Box`, `Eyebrow`, `Section`, `Stack`, `Row`, `Spacer`, `Text` | Layout |
-| `Banner`, `ErrorLine`, `ErrorPanel`, `EmptyState`, `Loading` | Feedback |
-| `Dialog`, `ConfirmDialog`, `Explainer`, `Popover`, `placeNear`, `ToastProvider`, `useToast` | Overlays |
-| `DiffView`, `Table`, `ClickableRow`, `CounterControl`, `KeyValue`, `ResizeHandle` | Data |
-| `Page`, `PageHeader`, `SplitPane` | Frames |
-| `useHotkeys`, `pressesFocusedControl`, `useLocalStorage`, `tokenPx`, `useNearView` | Hooks |
-<!-- inventory:end -->
-
 ## Art
 
 Stored, credited card art only (`/api/card-images/{scope}/art/` with nonblank artist). Full-screen backdrops may use a licensed higher-resolution copy of the same illustration with a recorded grant, matching crop path and artist. Never use generated, stock or uncredited art.

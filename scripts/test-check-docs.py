@@ -25,15 +25,14 @@ class DocumentationTests(unittest.TestCase):
         path.write_text(text)
 
     def test_budgets_accept_the_boundary_and_reject_file_and_total_growth(self):
-        with patch.multiple(docs, MAX_FILES=2, MAX_WORDS=6, MAX_FILE_WORDS=3):
-            self.write("one.md", "one two three")
-            self.write("two.md", "four five six")
+        with patch.multiple(docs, MAX_FILES=2, MAX_WORDS=6):
+            self.write("one.md", "one two three four five")
+            self.write("two.md", "six")
             self.assertEqual(docs.inspect_docs(self.root)[0], [])
             self.write("three.md", "seven eight nine ten")
             errors = docs.inspect_docs(self.root)[0]
             self.assertTrue(any("file budget" in error for error in errors))
             self.assertTrue(any("word budget;" in error for error in errors))
-            self.assertTrue(any("three.md:" in error and "document budget" in error for error in errors))
 
     def test_links_validate_fragments_and_reject_generated_locators(self):
         self.write("README.md", "[contract](guide.md#use-api)\n"

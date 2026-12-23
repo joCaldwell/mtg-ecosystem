@@ -196,7 +196,7 @@ pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
     /// `resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,
-    /// `piles_separated`, `pile_chosen`, `turn_began` and `skipped` stand on their own: a
+    /// `piles_separated`, `pile_chosen`, `kept_tapped`, `turn_began` and `skipped` stand on their own: a
     /// `batch` says nothing about them and they do not end it. Sent only before a result this seat
     /// sees, or when a continuous effect begins.
     Batch {
@@ -323,6 +323,12 @@ pub enum VisibleTableEvent {
     TapChanged {
         objects: Vec<ObjectHandle>,
         tapped: bool,
+    },
+    /// CR 502.3: permanents `player` chose not to untap in their untap step,
+    /// in this seat's handle order. What a limit leaves tapped sends none.
+    KeptTapped {
+        player: PlayerId,
+        objects: Vec<ObjectHandle>,
     },
     TokenCreated {
         creator: PlayerId,

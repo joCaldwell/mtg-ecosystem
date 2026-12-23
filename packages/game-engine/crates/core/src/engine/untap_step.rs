@@ -219,6 +219,16 @@ fn settle(txn: &mut RulesTxn, player: PlayerId, choice: LimitedUntap) -> Result<
             .chain(&allowed)
             .copied()
             .collect();
+        // CR 502.3: told once no question is left, since a player leaving at
+        // the limit question starts the step again.
+        if !choice.stays.is_empty()
+            && let Some(events) = &mut txn.table_events
+        {
+            events.push(publish::table_events::Beat::KeptTapped(
+                player,
+                choice.stays,
+            ));
+        }
         return commit(txn, set);
     }
     txn.rules_mut().frame = Frame::UntapStep {

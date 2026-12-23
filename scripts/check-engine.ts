@@ -39,7 +39,7 @@ try {
       const result = mode === "gate"
         ? await runFastGate({ ...options, lockFd }, changedPaths(root))
         : mode === "check"
-          ? await runFastCheck({ ...options, lockFd })
+          ? await runFastCheck({ ...options, lockFd }, changedPaths(root))
           : await runCheckPhases(phases, { ...options, lockFd });
       record({ kind: "phases-complete", mode, code: result.code, completed: result.completed, failed: result.failed });
       process.exitCode = result.code;

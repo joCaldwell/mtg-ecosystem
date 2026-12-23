@@ -124,9 +124,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the
-   primary and notes rightward, and combat opens as a tray over the track. Browser
-   owns stops (Standard; held Ctrl = full control) and trigger rules; host sees
-   plain passes. `PlayLog` diffs seen views. Remaining: graveyard order (SDK-3),
+   primary and notes rightward, and combat opens as a tray over the track. Host
+   `autopilot.rs` owns stops (Standard; held Ctrl = full control), yields and
+   Always pass rules; browser sends settings and draws status. `PlayLog` diffs seen views. Remaining: graveyard order (SDK-3),
    event list; Dice and Concede await client support.
 4. **Rules on from a board.** A board built by hand starts a new game with the
    rules on; the playtest stays as it was. Switching the rules off ends that game,
