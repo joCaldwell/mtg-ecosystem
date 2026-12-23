@@ -127,7 +127,8 @@ test('a published lost call queues beside its source or under the seat strip', a
 
   // A new human prompt expires the notice but leaves its toss time intact.
   const toss = page.locator('[data-play-table] canvas[data-toss]');
-  publish([1, 2, 3]);
+  view.players[0]!.life = '37';
+  publish([1, 2, 3], undefined, [{ kind: 'life_changed', player: 0, previous: '40', current: '37' }]);
   await expect(toss).toHaveCount(1);
   publish([1, 2, 3], (next) => {
     // In Main 1, a Standard stop: priority waits for the player.
@@ -140,6 +141,9 @@ test('a published lost call queues beside its source or under the seat strip', a
     // A decision is read only with its engine-authored words (#1207).
     next.decision_context = { name: 'Priority', prompt: 'Pass priority?', submit: 'Pass', candidates: [{ text: 'pass' }] };
   });
+  // Priority can hurry a resolution, but its effect cannot give away the toss.
+  await expect(page.getByRole('button', { name: /^You life 37\b/ })).toBeVisible();
+  expect(await panel.getByText('Flipping…').isVisible()).toBe(false);
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(toss).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);

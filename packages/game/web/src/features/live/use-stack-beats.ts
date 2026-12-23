@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { decodeHandles, departStack, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
+import { decodeHandles, departStack, SLIDE, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { TrailStep } from '../../session/read-state.ts';
 import { beatLength, beatPhases, decisionBudget, enqueue, overdue, owedBy, remainingLandings, ROLL_MS, stackDots, stepBeats, toLand, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-printings.ts';
@@ -79,15 +79,22 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly landing: ReadonlySet<string>;
   /** To now, as Esc. */
   readonly skip: () => void;
+  readonly onRollLand: (id: number) => void;
   /** Life and hand changes still to land, by seat handle: the chips show the counts from before them. */
   readonly owed: ReadonlyMap<string, Owed>;
 } {
   const last = trail.at(-1)?.cursor ?? null;
   const [state, setState] = useState<State>({ seen: last, queue: [], shown: null, fresh: [] });
   const fx = useRef<Effects | null>(null);
-  fx.current ??= new Effects();
-  // When the table has told the last coin or die.
-  const told = useRef(0);
+  const [flying, setFlying] = useState(NONE);
+  fx.current ??= new Effects((id, active) => setFlying(was => {
+    const next = new Set(was);
+    if (active) next.add(id);
+    else next.delete(id);
+    return next;
+  }));
+  // A notice can be dropped during catch-up. Never depend on it indefinitely.
+  const rollLimit = useRef(0);
   let now = state;
   if (last !== state.seen) {
     // Past what was dropped (`live-playback.ts`), only what follows the
@@ -124,7 +131,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const queued = all.slice(0, kept.length), beats = all.slice(kept.length);
     const onScreen = kept.at(-1)?.settled ?? (trail[from] ? stackAt(trail[from]) : null) ?? [];
     const arriving = withArrivals(onScreen, beats);
-    if (arriving.some((beat) => beat.rolled)) told.current = performance.now() + ROLL_MS;
+    if (arriving.some((beat) => beat.rollId !== undefined)) rollLimit.current = performance.now() + ROLL_MS + 310;
     // What leaves the board is gone once this view commits: keep a copy now.
     if (arriving.length && scope.current) fx.current.capture(scope.current, arriving);
     now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
@@ -159,7 +166,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     deadline.current = yours && pending
       ? performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion()) : null;
     // A result to come is worth the wait.
-    if (deadline.current !== null && now.queue.some((beat) => beat.rolled)) deadline.current = Math.max(deadline.current, told.current + 310);
+    if (deadline.current !== null && now.queue.some((beat) => beat.rollId !== undefined)) deadline.current = Math.max(deadline.current, rollLimit.current);
   }
   if (!pending) deadline.current = null;
   else if (onStackIdle && until !== undefined) deadline.current = until;
@@ -176,13 +183,6 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const current = { view, speed, objects, queue: now.queue, landed: !!now.shown?.landed };
   const latest = useRef(current);
   latest.current = current;
-  const [flying, setFlying] = useState(NONE);
-  // A pile takes its card once the flight there ends, also when the beat ends first.
-  const launch = (cards: ReadonlySet<string>, ms: number) => {
-    if (!cards.size) return;
-    setFlying((was) => new Set([...was, ...cards]));
-    setTimeout(() => setFlying((was) => new Set([...was].filter((id) => !cards.has(id)))), ms);
-  };
   // The controls and the final board must describe the live view. Collapse
   // outstanding results together instead of erasing them like a manual skip.
   const catchUp = (root: HTMLElement, count = latest.current.queue.length) => {
@@ -192,7 +192,6 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const reduced = reducedMotion();
     const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
-    launch(toLand(through), 310);
     if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed, reduced).tag);
     fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
     if (!rest.length) return toNow(false);
@@ -274,11 +273,14 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
         // Gone with the commit; a row still listed shows again.
         requestAnimationFrame(() => requestAnimationFrame(() => fading.cancel()));
       }
-      if (beat.rolled && !reduced) await wait(Math.min(told.current, (deadline.current ?? Infinity) - phases.land) - performance.now());
+      if (!reduced && beat.rollId !== undefined && beat.rollId > fx.current!.told) {
+        run.roll = beat.rollId;
+        await wait(Math.min(rollLimit.current, deadline.current ?? Infinity) - performance.now());
+        run.roll = null;
+      }
       const land = duration(phases.land);
       if (latest.current.queue[0]?.key !== beat.key) return;
       latest.current.landed = true;
-      launch(toLand([beat]), Math.max(land, 280));
       run.land(root, beat.lands, latest.current.view.viewer, latest.current.objects, Math.max(land, 280), reduced);
       show({ stack: beat.settled, landed: true });
       await wait(land);
@@ -293,6 +295,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const shown = now.shown;
   const owed = useMemo(() => owedBy(now.queue, !!shown?.landed), [now.queue, shown?.landed]);
   const landing = useMemo(() => now.queue.length ? new Set([...flying, ...toLand(now.queue)]) : flying, [now.queue, flying]);
+  useLayoutEffect(() => fx.current!.retire(landing), [landing]);
   const pendingIds = useMemo(() => new Set(now.queue.flatMap((beat) => beat.top === null ? [] : [beat.top])), [now.queue]);
   // The viewer's filled dot on an object they never saw is the host's pass:
   // while a beat plays, the object its dots are for.
@@ -302,7 +305,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const at = onStackIdle && first ? trail.findIndex(s => s.cursor === first.cursor) : -1;
   const playingView = at > 0 ? trail[shown?.landed ? at : at - 1]?.observation : undefined;
   return {
-    playingView, owed, skip, pending: pendingIds, landing,
+    playingView, owed, skip, onRollLand: id => fx.current!.tell(id), pending: pendingIds, landing,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),
     hurried: !!playing && deadline.current !== null,
@@ -337,11 +340,15 @@ const playerOf = (seat: string | undefined) => seat?.startsWith('seat:') ? Numbe
  * table, new objects held hidden until they land, pulses and floats. Only
  * transform and opacity animate. */
 class Effects {
+  private readonly flight: (id: string, active: boolean) => void;
+  private arrived = new Map<string, HTMLElement>();
+  constructor(flight: Effects['flight']) { this.flight = flight; }
   private animations = new Set<Animation>();
   private life = new Set<Animation>();
   clearLife() { for (const animation of this.life) animation.finish(); }
   private hidden = new Map<string, { animations: Animation[]; elements: HTMLElement[] }>();
-  private captured = new Map<string, { node: HTMLElement; box: DOMRect }>();
+  private captured = new Map<string, { node: HTMLElement; box: DOMRect; lane: Element | null }>();
+  private slides = new Map<Animation, Set<HTMLElement>>();
   private hand = new Set<string>();
   private runs = new Set<Run>();
   private result: { key: string; animation: Animation } | null = null;
@@ -357,7 +364,7 @@ class Effects {
       const node = copy(element);
       node.inert = true;
       if (element.parentElement?.dataset.size === 'tucked') node.style.zIndex = '-1';
-      this.captured.set(landing.id, { node, box });
+      this.captured.set(landing.id, { node, box, lane: element.closest('[data-play-lane]') });
     }
     this.hand = new Set([...root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')].map((card) => card.dataset.playId!));
   }
@@ -368,6 +375,7 @@ class Effects {
     if (manual) {
       for (const node of scope.querySelectorAll(`[data-beat-layer] > .${styles.ghost}`)) node.remove();
       this.captured.clear();
+      this.resumeSlides();
     }
     for (const node of scope.querySelectorAll(`[data-beat-layer] > .${styles.ring}`)) node.remove();
     for (const [key, held] of this.hidden) if (!held.elements[0]?.isConnected) this.show(key);
@@ -395,7 +403,19 @@ class Effects {
         // The committed board no longer has this card. Keep its copy in
         // place from this paint until its own resolution takes it away.
         const kept = this.captured.get(landing.id);
-        if (kept) this.place(root, kept.node, kept.box);
+        if (!kept) continue;
+        this.place(root, kept.node, kept.box);
+        // The lane has already re-centred. Hold its new slides at their
+        // starting positions until the departing copies are out of the way.
+        const lane = kept.lane;
+        if (lane) for (const slide of lane.getAnimations({ subtree: true })) {
+          if (slide.id !== SLIDE) continue;
+          if (!this.slides.has(slide)) {
+            slide.pause();
+            this.slides.set(slide, new Set());
+          }
+          this.slides.get(slide)!.add(kept.node);
+        }
       }
       if (landing.kind === 'appear') {
         const card = boardElement(root, landing.id);
@@ -454,7 +474,28 @@ class Effects {
     this.layer(root).append(node);
   }
 
-  private fly(node: HTMLElement, from: DOMRect, to: DOMRect | null, ms: number) {
+  /** Retire the copy on the same paint that puts the card in its pile. */
+  retire(landing: ReadonlySet<string>) {
+    for (const [id, node] of this.arrived) if (!landing.has(id)) {
+      node.remove();
+      this.arrived.delete(id);
+    }
+    this.resumeSlides();
+  }
+
+  private resumeSlides(finish = false) {
+    for (const [slide, copies] of this.slides) {
+      if (!finish && [...copies].some(node => node.isConnected)) continue;
+      if (slide.playState === 'paused') {
+        if (finish) slide.finish();
+        else slide.play();
+      }
+      this.slides.delete(slide);
+    }
+  }
+
+  private fly(node: HTMLElement, from: DOMRect, to: DOMRect | null, ms: number, id?: string) {
+    if (id) this.flight(id, true);
     const dx = to ? to.left + to.width / 2 - (from.left + from.width / 2) : 0, dy = to ? to.top + to.height / 2 - (from.top + from.height / 2) : 0;
     const scale = to ? Math.max(.2, Math.min(1, to.height / from.height)) : .6;
     this.play(node, [
@@ -462,7 +503,15 @@ class Effects {
       { transform: 'translateY(-9px) rotate(-3deg) scale(1.055)', opacity: 1, offset: .24 },
       { transform: `translate(${dx * .76}px, ${dy * .76 - 9}px) rotate(2deg) scale(${scale + .12})`, opacity: .94, offset: .72 },
       { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: to ? .35 : 0 },
-    ], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }, () => node.remove());
+    ], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }, () => {
+      if (id) {
+        this.arrived.set(id, node);
+        this.flight(id, false);
+      } else {
+        node.remove();
+        this.resumeSlides();
+      }
+    });
   }
 
   /** Hold the latest exception below the stack button even when a new decision replaces the stack. */
@@ -515,8 +564,13 @@ class Effects {
     return run;
   }
   finish(run: Run) { this.runs.delete(run); }
-  /** Every phase waiting ends now. */
-  hurry() { for (const run of this.runs) run.hurry(); }
+  told = -1;
+  tell(id: number) {
+    this.told = Math.max(this.told, id);
+    for (const run of this.runs) if (run.roll === id) run.hurry();
+  }
+  /** A new decision can shorten travel, but cannot reveal a roll's effect. */
+  hurry() { for (const run of this.runs) if (run.roll === null) run.hurry(); }
 
   /** The departing object leaves within its own area: in the drawer its row
    * fades in place, and the list holds (the caller shows what is left once
@@ -596,9 +650,9 @@ class Effects {
           const kept = this.captured.get(landing.id);
           this.captured.delete(landing.id);
           if (!kept) break;
-          if (reduced) { kept.node.remove(); break; }
+          if (reduced) { kept.node.remove(); this.resumeSlides(); break; }
           const owner = 'owner' in landing.to ? landing.to.owner : playerOf(objects.get(landing.id)?.seat) ?? viewer;
-          this.fly(kept.node, kept.box, zoneBox(root, landing.to, owner, viewer), Math.max(200, span));
+          this.fly(kept.node, kept.box, zoneBox(root, landing.to, owner, viewer), Math.max(200, span), landing.as);
           break;
         }
       }
@@ -618,6 +672,7 @@ class Effects {
         this.captured.delete(landing.id);
       }
     }
+    this.resumeSlides();
   }
 
   /** To now: every held object shows, and every flight ends unless it may `finish` by itself. */
@@ -627,12 +682,14 @@ class Effects {
     for (const key of [...this.hidden.keys()]) this.show(key);
     for (const { node } of this.captured.values()) node.remove();
     this.captured.clear();
+    this.resumeSlides(finish);
   }
 }
 
 /** One beat's timers, stopped together. */
 class Run {
   private timers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  roll: number | null = null;
   private stopped = false;
   private readonly fx: Effects;
   constructor(fx: Effects) { this.fx = fx; }

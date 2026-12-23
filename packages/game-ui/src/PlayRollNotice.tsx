@@ -66,6 +66,12 @@ export function PlayRollNotice({
     if (early) setExpired(true);
   }, [early]);
 
+  // Release dependent effects only once this result is on screen, including
+  // when the notice clears for a choice or the canvas misses its last frame.
+  useLayoutEffect(() => {
+    if (landed) onLand?.(id);
+  }, [landed, id]);
+
   useEffect(() => {
     if (!landed) return;
     announce(id, message);
@@ -98,10 +104,7 @@ export function PlayRollNotice({
     <>
       {!dice && <TableThrow
         result={outcome}
-        onFinish={() => {
-          setFlipped(true);
-          onLand?.(id);
-        }}
+        onFinish={() => setFlipped(true)}
         fading={fading}
       />}
       <section

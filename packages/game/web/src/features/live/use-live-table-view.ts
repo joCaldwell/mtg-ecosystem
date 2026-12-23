@@ -38,7 +38,7 @@ export interface LiveTableViewInput {
   readonly payment: LivePayment;
   readonly acting: number | null;
   readonly passing: boolean;
-  readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string> };
+  readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string>; readonly onRollLand: (id: number) => void };
   readonly ended: boolean;
   readonly forecast: readonly CombatForecast[] | undefined;
   /** The viewer picks attackers: any seat may come to have a forecast. */
@@ -138,7 +138,7 @@ export function useLiveTableView({
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
     // A choice among permanents or a payment: the notice never stands in its way.
     clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
-    onDone: onCoinDone,
+    onLand: beat.onRollLand, onDone: onCoinDone,
   } : null;
   const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
 
