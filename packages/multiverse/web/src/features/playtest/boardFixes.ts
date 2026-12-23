@@ -3,7 +3,7 @@ import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
 import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
-import { resolvesInto } from "./playAdapter.ts";
+import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
 
 // What the rules engine refuses of a table, in the player's words, each with

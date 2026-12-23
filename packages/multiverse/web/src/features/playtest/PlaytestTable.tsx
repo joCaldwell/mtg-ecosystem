@@ -13,7 +13,8 @@ import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.ts
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { tableOffers } from "./tableOffers.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
-import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
+import { playtestActions } from "./playAdapter.ts";
+import { livePick, type Destination, type PlaytestPick } from "./playPicks.ts";
 import {
   PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, publicNames, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
