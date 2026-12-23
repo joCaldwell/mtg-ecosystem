@@ -33,9 +33,7 @@ pub(super) fn lower(
     }
     let Instruction::Kernel { node, source_block } = lower_move(cx, movement)?;
     let you = PlayerExpr::you(cx.context);
-    let yours = matches!(&node, kir::Node::Do(Verb::Search { player, search })
-        if *player == you && search.from != kir::SelectionZone::Library);
-    if !yours {
+    if node.card_pick().is_none_or(|pick| *pick.player != you) {
         return Err(step("move-zone", "optional"));
     }
     Ok(Instruction::Kernel {
@@ -155,13 +153,17 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         }
         if let Some(set) = owners_set(cx, who.as_deref(), what, controller.as_ref())? {
             unmodified()?;
-            return Ok(owner_return(
-                cx,
-                set,
-                *tapped == Some(true),
-                attacking,
-                face,
-            ));
+            return Ok(Instruction::Kernel {
+                node: owner_return(cx, set, faced(own_entry(attacking), face)),
+                source_block: cx.source_block,
+            });
+        }
+        if let Some(who) = who.as_deref()
+            && !matches!(controller, Some(ast::EffectMoveZoneController::You))
+            && let Some(pick) = moving::own_pick(cx, who, what, own_entry(attacking))?
+        {
+            unmodified()?;
+            return Ok(pick);
         }
         // CR 701.20a, 110.2a: "they put" gives control to the
         // inspected library's owner only if the account names that player.
@@ -235,13 +237,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                     PlayerExpr::OwnerOf { object }
                 }
                 (Some(ast::EffectMoveZoneController::Owner), None) => {
-                    return Ok(owner_return(
-                        cx,
-                        what,
-                        *tapped == Some(true),
-                        attacking,
-                        face,
-                    ));
+                    return Ok(Instruction::Kernel {
+                        node: owner_return(cx, what, faced(own_entry(attacking), face)),
+                        source_block: cx.source_block,
+                    });
                 }
                 (None | Some(ast::EffectMoveZoneController::You), _) => PlayerExpr::you(cx.context),
             };
@@ -287,7 +286,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 to: entry,
             }));
         }
-        if let Some(choice) = chosen(cx, what, entry.clone(), None)? {
+        if let Some(choice) = chosen(cx, what, entry.clone())? {
             unmodified()?;
             return Ok(choice);
         }
@@ -373,7 +372,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         && entry.is_none()
         && who.is_none()
         && controller.is_none()
-        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop, None)?
+        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop)?
     {
         return Ok(choice);
     }
@@ -459,33 +458,29 @@ fn owners_set(
     }
 }
 
+/// CR 712.11: `to` with the face its entrants show.
+fn faced(mut to: Destination, entering: kir::EntryFace) -> Destination {
+    if let Destination::Battlefield { face, .. } = &mut to {
+        *face = entering;
+    }
+    to
+}
+
 /// CR 110.2a, 608.2f: each member of `set` enters under its owner's
 /// control, all in one entry event.
-fn owner_return(
-    cx: &mut StepCx<'_>,
-    set: SetExpr,
-    tapped: bool,
-    attacking: Option<kir::AttackEntry>,
-    face: kir::EntryFace,
-) -> Instruction {
+pub(super) fn owner_return(cx: &StepCx<'_>, set: SetExpr, mut to: Destination) -> kir::Node {
     let member = cx.vars.bind();
     let object = Ref::BoundVar { id: member.id() };
-    Instruction::Kernel {
-        node: kir::Node::ForEach {
-            var: member.id(),
-            over: kir::Domain::Objects { set },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::One { object },
-                to: Destination::Battlefield {
-                    face,
-                    controller: PlayerExpr::OwnerOf { object },
-                    tapped,
-                    counters: vec![],
-                    attacking,
-                },
-            })),
-        },
-        source_block: cx.source_block,
+    if let Destination::Battlefield { controller, .. } = &mut to {
+        *controller = PlayerExpr::OwnerOf { object };
+    }
+    kir::Node::ForEach {
+        var: member.id(),
+        over: kir::Domain::Objects { set },
+        body: Box::new(kir::Node::Do(Verb::Move {
+            what: SetExpr::One { object },
+            to,
+        })),
     }
 }
 
@@ -544,80 +539,35 @@ pub(super) fn own_zone_card(
     })
 }
 
-/// CR 608.2c-d, 110.2: move cards of the acting player’s hand or graveyard chosen as the
+/// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
     to: Destination,
-    mover: Option<PlayerExpr>,
 ) -> Result<Option<Instruction>, Failure> {
-    let owner = if mover.is_some() {
-        &Owner::Their
-    } else {
-        &Owner::Your
-    };
-    let Some(ChosenCards {
-        from,
-        filter,
-        count,
-        up_to,
-        random,
-    }) = chosen_cards(what, owner)?
-    else {
+    let Some(cards) = chosen_cards(what, &Owner::Your)? else {
         return Ok(None);
     };
-    if mover.is_some() && (from != kir::SelectionZone::Graveyard || random || up_to) {
-        return Err(operand("chosen_cards", "mover"));
-    }
+    let ChosenCards {
+        from,
+        ref filter,
+        up_to,
+        ..
+    } = cards;
     if to == Destination::OwnerLibraryTop {
-        if from != kir::SelectionZone::Hand || up_to || !filter.is_empty() {
+        if from != ast::Zone::Hand || up_to || !filter.is_empty() {
             return Err(operand("chosen_cards", "library_top"));
         }
-    } else if from == kir::SelectionZone::Hand && !matches!(to, Destination::Battlefield { .. }) {
+    } else if from == ast::Zone::Hand && !matches!(to, Destination::Battlefield { .. }) {
         return Err(operand("chosen_cards", "hand_destination"));
     }
-    // CR 608.2d: cards chosen at random from your graveyard, a public pool,
-    // are picked by the one random choice and then moved together.
-    if random {
-        let you = PlayerExpr::you(cx.context);
-        let chosen = cx.vars.bind();
-        return Ok(Some(Instruction::Kernel {
-            node: kir::Node::Choose {
-                var: chosen.id(),
-                chooser: kir::ChoiceBy::Random {
-                    player: you.clone(),
-                },
-                domain: kir::ChoiceDomain::Objects {
-                    set: SetExpr::Matching {
-                        zone: kir::ZoneExpr::Graveyard { of: you },
-                        filter,
-                    },
-                    minimum: Amount::fixed(i64::from(count)),
-                    maximum: Amount::fixed(i64::from(count)),
-                },
-                body: Box::new(kir::Node::Do(Verb::Move {
-                    what: SetExpr::Pool {
-                        pool: kir::Ref::BoundVar { id: chosen.id() },
-                    },
-                    to,
-                })),
-            },
-            source_block: cx.source_block,
-        }));
-    }
-    Ok(Some(cx.act(Verb::Search {
-        player: mover.unwrap_or_else(|| PlayerExpr::you(cx.context)),
-        search: kir::SearchSpec {
-            group: None,
-            filter,
-            maximum: Amount::fixed(i64::from(count)),
-            to,
-            reveal: false,
-            from,
-            optional: up_to,
-        },
-    })))
+    Ok(Some(moving::picked(
+        cx,
+        PlayerExpr::you(cx.context),
+        cards,
+        to,
+    )))
 }
 
 /// CR 122.6, 614.1c, 712.11: the counters a battlefield move gives its

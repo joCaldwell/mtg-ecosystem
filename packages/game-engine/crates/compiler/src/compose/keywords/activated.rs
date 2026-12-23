@@ -410,8 +410,6 @@ fn search_to_hand(quality: Vec<kir::Atom>, block: u32) -> [Instruction; 2] {
                     maximum: Amount::fixed(1),
                     to: kir::Destination::OwnerHand,
                     reveal: true,
-                    from: kir::SelectionZone::Library,
-                    optional: false,
                 },
             },
             block,

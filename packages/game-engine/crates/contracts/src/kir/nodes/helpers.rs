@@ -228,6 +228,31 @@ impl Take {
     }
 }
 
+/// What [`Node::card_pick`] reads.
+pub struct CardPick<'a> {
+    pub player: &'a PlayerExpr,
+    pub zone: &'a ZoneExpr,
+    /// Whose hand or graveyard it is.
+    pub of: &'a PlayerExpr,
+    pub filter: &'a Pred,
+    pub minimum: &'a Amount,
+    pub maximum: &'a Amount,
+    /// Where the whole body moves the cards.
+    pub to: Option<&'a Destination>,
+}
+
+impl CardPick<'_> {
+    pub fn hidden(&self) -> bool {
+        matches!(self.zone, ZoneExpr::Hand { .. })
+    }
+
+    /// CR 401.4: the player who picks also orders the cards, in one answer:
+    /// the first card picked is the new top card.
+    pub fn ordered(&self) -> bool {
+        self.to == Some(&Destination::OwnerLibraryTop)
+    }
+}
+
 impl Node {
     /// CR 603.7c: what the trigger this node creates takes.
     pub fn takes(&self) -> &[Take] {
@@ -652,22 +677,63 @@ impl Node {
         }
     }
 
-    /// CR 118.12, 608.2d: one player's "you may put a card from your hand"
-    /// or graveyard somewhere: done if a card was picked. A hand never
-    /// shows whether it held such a card (CR 402.3), so the answer is only
-    /// "did" or "didn't".
-    pub fn decided_search(&self) -> Option<&PlayerExpr> {
-        match self.unnamed() {
-            Self::Do(Verb::Search { player, search })
-                if search.optional
-                    && !search.from.is_library()
-                    && !player.is_group()
-                    && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
-            {
-                Some(player)
-            }
+    /// CR 400.1, 608.2c-d: one player's pick of cards from one player's hand
+    /// or graveyard, and where its body then moves them. A hand hides whether
+    /// it holds such a card (CR 402.3).
+    pub fn card_pick(&self) -> Option<CardPick<'_>> {
+        let Self::Choose {
+            var,
+            chooser: ChoiceBy::Decision { player },
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching { zone, filter },
+                    minimum,
+                    maximum,
+                },
+            body,
+        } = self.unnamed()
+        else {
+            return None;
+        };
+        let (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of }) = zone else {
+            return None;
+        };
+        let to = match body.verb() {
+            Some(Verb::Move {
+                what:
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { id },
+                    },
+                to,
+            }) if id == var => Some(to),
             _ => None,
-        }
+        };
+        Some(CardPick {
+            player,
+            zone,
+            of,
+            filter,
+            minimum,
+            maximum,
+            to,
+        })
+    }
+
+    /// CR 101.4a, 402.3: a choice of cards from a hand, whoever makes it.
+    pub fn picks_from_hand(&self) -> bool {
+        matches!(
+            self.unnamed(),
+            Self::Choose {
+                domain: ChoiceDomain::Objects {
+                    set: SetExpr::Matching {
+                        zone: ZoneExpr::Hand { .. },
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        )
     }
 
     /// CR 608.2d, 609.3: a single public selection of exactly or up to

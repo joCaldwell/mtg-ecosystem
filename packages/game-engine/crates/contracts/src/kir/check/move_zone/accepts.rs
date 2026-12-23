@@ -190,6 +190,20 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
             &[&[P::ExileUntil, P::Graveyard, P::Changed], LIBRARY],
         ),
         (
+            &[Pick],
+            &[Hand],
+            &[&[
+                P::ExileUntil,
+                P::Hand,
+                P::Graveyard,
+                P::Bottom,
+                P::Nth,
+                P::BottomRandom,
+                P::Shuffled,
+                P::Changed,
+            ]],
+        ),
+        (
             &[Shown],
             &[Hidden],
             &[&[P::ExileUntil, P::Nth, P::Shuffled, P::Changed]],
@@ -411,6 +425,15 @@ impl Walk<'_, '_> {
         } = to
             && unlisted(face)
         {
+            // CR 701.40a: so may one card its player chose from their hand.
+            if from.is_some_and(|from| {
+                from.named == Named::Pick
+                    && from.at == At::Hand
+                    && from.one
+                    && from.taker.as_ref() == Some(controller)
+            }) {
+                return Ok(());
+            }
             return match from.and_then(|from| from.object) {
                 Some(Ref::BoundVar { id })
                     if (self.manifested.iter())
@@ -423,8 +446,7 @@ impl Walk<'_, '_> {
         }
         // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
         // or a dies trigger's returned card. CR 702.62a: a spell exiles
-        // itself with counters on it. CR 607.2a: so does one card chosen
-        // among public cards.
+        // itself with counters on it. So do cards a player chose.
         let counters = to.entry_counters();
         if counters.is_empty() {
             return Ok(());
@@ -434,7 +456,7 @@ impl Walk<'_, '_> {
         if !from.is_some_and(|from| match from.named {
             Named::Target | Named::Targets | Named::Became => true,
             Named::Spell => exiled,
-            Named::Pick => entered && from.at == At::Public,
+            Named::Pick => entered && from.at != At::Unproven,
             _ => false,
         }) {
             return unaudited("entry counters on this move");
@@ -613,7 +635,8 @@ impl Walk<'_, '_> {
                         ))
             }
             Named::Source | Named::AuraCard | Named::Pick | Named::Filter | Named::Targets => {
-                you && !matches!(from.at, At::Battlefield | At::Unproven)
+                (you || from.taker.as_ref() == Some(controller))
+                    && !matches!(from.at, At::Battlefield | At::Unproven)
             }
             Named::Spell => you,
             Named::Host | Named::Event | Named::Manifested | Named::Other => false,

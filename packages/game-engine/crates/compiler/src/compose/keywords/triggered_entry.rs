@@ -200,8 +200,6 @@ pub(in crate::compose) fn partner_with(
                         maximum: kir::Amount::fixed(1),
                         to: Destination::OwnerHand,
                         reveal: true,
-                        from: kir::SelectionZone::Library,
-                        optional: false,
                     },
                 }),
                 Node::Do(Verb::Shuffle { player }),

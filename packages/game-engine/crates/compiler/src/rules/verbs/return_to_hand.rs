@@ -32,7 +32,7 @@ pub(super) fn lower(
         return Err(step("return-to-hand", "mover"));
     }
     if let Some(who) = who {
-        if optional.is_some() || from.is_some() || to.as_str() != "their" {
+        if optional.is_some() || from.is_some() || to.as_str() == "your" {
             return Err(step("return-to-hand", "mover"));
         }
         let player = pilot_player(cx, who)?;
@@ -48,10 +48,7 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if !referent::mover_matches(cx, who, &player, what)? {
-            return Err(step("return-to-hand", "mover"));
-        }
-        return move_zone::chosen(cx, what, Destination::OwnerHand, Some(player))?
+        return moving::own_pick(cx, who, what, Destination::OwnerHand)?
             .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
     let optional = optional.is_some().then_some(true);
@@ -108,23 +105,11 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand, None)? {
-            return match (optional, choice) {
-                (None, choice) => Ok(choice),
-                (
-                    Some(true),
-                    Instruction::Kernel {
-                        node: kir::Node::Do(Verb::Search { player, mut search }),
-                        source_block,
-                    },
-                ) => {
-                    search.optional = true;
-                    Ok(Instruction::act(
-                        Verb::Search { player, search },
-                        source_block,
-                    ))
-                }
-                _ => Err(step("return-to-hand", "optional")),
+        if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand)? {
+            return match optional {
+                None => Ok(choice),
+                Some(true) => exile::optional_step(cx, choice),
+                Some(false) => Err(step("return-to-hand", "optional")),
             };
         }
         // CR 400.3: from the battlefield, the hand is its owner's too.

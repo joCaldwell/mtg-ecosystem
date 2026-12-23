@@ -21,7 +21,7 @@ pub use counters::{
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
-    LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
+    LibraryPartitionDestination, SearchGroup, SearchSpec,
 };
 pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,

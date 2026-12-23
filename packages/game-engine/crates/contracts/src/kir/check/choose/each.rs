@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use crate::Capability;
-use crate::kir::check::{KirError, RefKind, Walk, kind, unaudited};
+use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
     Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
 };
@@ -84,7 +84,7 @@ impl Walk<'_, '_> {
                 return unaudited("choice for each player domain");
             }
         };
-        let mut graveyard = false;
+        let mut cards = None;
         let result = match set {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
@@ -127,7 +127,7 @@ impl Walk<'_, '_> {
                     )
                 }) =>
             {
-                graveyard = true;
+                cards = Some(false);
                 self.set(set).and_then(|()| {
                     let rest = filter
                         .0
@@ -135,6 +135,25 @@ impl Walk<'_, '_> {
                         .filter(|atom| !matches!(atom, Atom::OwnedBy { .. }));
                     Self::graveyard_card_filter(&Pred(rest.cloned().collect()))
                 })
+            }
+            // CR 101.4a, 402.3: or among the cards in that member's own hand,
+            // which no other player sees them pick from.
+            SetExpr::Matching {
+                zone:
+                    ZoneExpr::Hand {
+                        of:
+                            PlayerExpr::Is {
+                                who: Ref::BoundVar { id },
+                            },
+                    },
+                filter,
+            } if matches!(domain, ChoiceDomain::Objects { .. })
+                && *id == member
+                && decider.is_none() =>
+            {
+                cards = Some(true);
+                self.set(set)
+                    .and_then(|()| Self::library_card_filter(filter))
             }
             _ => Err(KirError::Unaudited(
                 "a choice for each player is among that player's own objects".into(),
@@ -148,8 +167,12 @@ impl Walk<'_, '_> {
                 .insert(Capability::ResolutionObjectChoiceV1);
         }
         self.bind(var, RefKind::Pool)?;
-        if graveyard {
-            self.graveyard_pools.push(var);
+        if let Some(hand) = cards {
+            self.card_pools.push(CardPool {
+                var,
+                hand,
+                taker: None,
+            });
         } else {
             self.permanent_choices.push((var, set.clone(), false));
         }
@@ -158,8 +181,8 @@ impl Walk<'_, '_> {
         let outer = std::mem::replace(&mut self.random_value, true);
         let result = self.nested_with(body, true, false);
         self.random_value = outer;
-        if graveyard {
-            self.graveyard_pools.pop();
+        if cards.is_some() {
+            self.card_pools.pop();
         } else {
             self.permanent_choices.pop();
         }

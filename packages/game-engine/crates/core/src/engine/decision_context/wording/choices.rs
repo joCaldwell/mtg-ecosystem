@@ -301,7 +301,9 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
                     ..
                 },
             ..
-        }) if *zone == ZoneExpr::Graveyards => ("card", Some(filter)),
+        }) if matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Hand { .. }) => {
+            ("card", Some(filter))
+        }
         Some(Node::Choose {
             domain:
                 ChoiceDomain::Objects {
@@ -527,16 +529,13 @@ fn describe_selection(
             }
             ctx.detail = both(ctx.detail.take(), node.and_then(rest));
             // CR 608.2c-d: say which of your zones the cards come from.
-            let put: Vec<_> = match node.and_then(Node::verb) {
-                Some(Verb::Search { player, search }) if action == "Put into play" => {
-                    menu::chosen_cards(player, search, action)
-                }
-                _ => None,
-            }
-            .into_iter()
-            .flatten()
-            .flatten()
-            .collect();
+            let put: Vec<_> = (node.and_then(Node::card_pick))
+                .filter(|_| action == "Put into play")
+                .and_then(|pick| menu::chosen_cards(&pick, action))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect();
             let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
             // The button already says where they go, so the zone comes first.
             let from = (whole.is_none() && prompt == offers::PUT_INTO_PLAY)

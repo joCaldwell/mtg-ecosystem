@@ -11,7 +11,7 @@ use mtg_contracts::{
     CostTerm,
     kir::{
         Atom, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry, KeywordAction, Node,
-        PlayCost, PlayerExpr, Ref, SelectionZone, SetExpr, Verb, ZoneExpr,
+        PlayCost, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
     },
 };
 
@@ -42,23 +42,21 @@ fn from_battlefield(node: Option<&Node>) -> bool {
     )
 }
 
-/// The instruction takes its cards only from graveyards.
+/// The choice takes its cards only from graveyards.
 fn from_graveyard(node: Option<&Node>) -> bool {
-    match node {
+    matches!(
+        node,
         Some(Node::Choose {
-            domain:
-                ChoiceDomain::Objects {
-                    set: SetExpr::Matching { zone, .. },
+            domain: ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
                     ..
                 },
+                ..
+            },
             ..
-        }) => matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
-        Some(node) => matches!(
-            node.verb(),
-            Some(Verb::Search { search, .. }) if search.from == SelectionZone::Graveyard
-        ),
-        None => false,
-    }
+        })
+    )
 }
 
 /// Asked until the zone of the offered cards says more (`one_place`).
@@ -163,7 +161,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Return none",
         ),
         // CR 400.7: every card the instruction offers comes from a graveyard.
-        Some(OwnerHand) if from_graveyard(effect) => (
+        Some(OwnerHand) if from_graveyard(node) || from_graveyard(effect) => (
             if max == 1 {
                 "Return a card from graveyard to hand"
             } else {
@@ -198,7 +196,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         },
         Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
             let land = max == 1
-                && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));
+                && (node.and_then(Node::card_pick)).is_some_and(|pick| {
+                    (pick.filter.0).contains(&Atom::Type {
+                        kind: CardKind::Land,
+                    })
+                });
             (
                 if land {
                     "Put a land into play"
@@ -217,28 +219,21 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. }) => {
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
-            let prompt = match node {
-                Some(Node::Choose {
+            let other = matches!(node, Some(Node::Choose {
                     chooser: ChoiceBy::Decision { player },
                     domain: ChoiceDomain::Objects { .. },
                     ..
-                }) if player.is_target() || player.is_event_player() => match max {
-                    1 => "Exile one of your permanents",
-                    2 => "Exile 2 of your permanents",
-                    _ => "Exile permanents you control",
-                },
-                _ => match effect.and_then(Node::verb) {
-                    Some(Verb::Search { search, .. })
-                        if search.from == SelectionZone::Graveyard =>
-                    {
-                        if max == 1 {
-                            "Exile a card from your graveyard"
-                        } else {
-                            "Exile cards from your graveyard"
-                        }
-                    }
-                    _ => "Choose what to exile",
-                },
+                }) if player.is_target() || player.is_event_player());
+            let cards = node.and_then(Node::card_pick);
+            let prompt = match (cards.map(|pick| pick.hidden()), max) {
+                (Some(false), 1) => "Exile a card from your graveyard",
+                (Some(false), _) => "Exile cards from your graveyard",
+                (Some(true), 1) if other => "Exile a card from your hand",
+                (Some(true), _) if other => "Exile cards from your hand",
+                (None, 1) if other => "Exile one of your permanents",
+                (None, 2) if other => "Exile 2 of your permanents",
+                (None, _) if other => "Exile permanents you control",
+                _ => "Choose what to exile",
             };
             (prompt, "Exile", "Exile none")
         }
@@ -298,10 +293,7 @@ pub(super) fn action_words(step: &Node) -> Option<Selection> {
             ("Draw a card?", "Draw", "Skip draw")
         }
         Some(Draw { .. }) => ("Draw cards?", "Draw", "Skip draw"),
-        Some(Search { search, .. }) if search.from.is_library() => {
-            ("Search your library?", "Search", "Skip search")
-        }
-        Some(Search { search, .. }) => move_words(&search.to),
+        Some(Search { .. }) => ("Search your library?", "Search", "Skip search"),
         Some(Discard { .. }) => ("Discard?", "Discard", "Skip discard"),
         Some(Sacrifice {
             what: SetExpr::One { .. },

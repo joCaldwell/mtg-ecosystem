@@ -30,8 +30,8 @@ pub(super) use origins::linked_matching;
 use library::{library_depth, library_placements, next_library_order, order_library_entrants};
 use origins::{
     MoveOrigin, entering_face, exiled_present, exiled_source_move, manifest_member,
-    manifest_member_present, move_controller, owner_return, reads_filter, stack_spell_target,
-    surviving_move_members,
+    manifest_member_present, move_controller, owner_return, picked_in_order, reads_filter,
+    stack_spell_target, surviving_move_members,
 };
 use validate::entry_question;
 
@@ -728,7 +728,12 @@ fn commit_moves(
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
     let placements = library_placements(rules_txn, &to, &mut live, orders)?;
-    order_library_entrants(rules_txn, &to, &mut live, orders)?;
+    let picked = picked_in_order(rules_txn, task, &what)?;
+    if picked {
+        live.reverse();
+    } else {
+        order_library_entrants(rules_txn, &to, &mut live, orders)?;
+    }
     // CR 401.4: each owner's cards go beneath their library in a random
     // order, drawn from that owner's seat-local stream.
     if to == Destination::OwnerLibraryBottomRandom {
@@ -799,6 +804,21 @@ fn commit_moves(
             )
         }
     })?;
+    // CR 401.4, 614.6: only its owner knows the order of the cards that
+    // actually reached the library.
+    if picked {
+        let mut tops: BTreeMap<PlayerId, Vec<ObjectId>> = BTreeMap::new();
+        for movement in journal.actuals.iter().rev().filter_map(|a| a.zone_change()) {
+            if let Zone::Library { owner } = movement.destination
+                && live.contains(&movement.previous)
+            {
+                tops.entry(owner).or_default().push(movement.successor);
+            }
+        }
+        for (owner, top) in tops {
+            rules_txn.remember_library_order(owner, &top)?;
+        }
+    }
     // CR 400.7, 405.1: retire the exact spell once its movement has
     // settled. During a replacement question it still belongs on the stack.
     if let Some(stack) = stack_move {

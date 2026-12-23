@@ -323,11 +323,15 @@ impl Walk<'_, '_> {
             self.counted_pool = Some(var);
         }
         if graveyard {
-            self.graveyard_pools.push(var);
+            self.card_pools.push(CardPool {
+                var,
+                hand: false,
+                taker: None,
+            });
         }
         let result = self.nested_with(body, true, false);
         if graveyard {
-            self.graveyard_pools.pop();
+            self.card_pools.pop();
         }
         self.counted_pool = None;
         self.linked_pool = None;

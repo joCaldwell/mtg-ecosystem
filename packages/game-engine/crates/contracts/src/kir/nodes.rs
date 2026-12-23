@@ -8,7 +8,7 @@ use crate::{ColorHybridSymbol, CostTerm, SpellProgram};
 mod helpers;
 mod walk;
 
-pub use helpers::colors_within;
+pub use helpers::{CardPick, colors_within};
 
 // ---------------------------------------------------------------------------
 // Control

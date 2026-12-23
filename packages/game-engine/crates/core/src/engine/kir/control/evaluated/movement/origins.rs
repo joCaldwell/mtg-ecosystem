@@ -163,7 +163,7 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
 }
 
 /// CR 608.2d, 701.17c: where the cards are that an enclosing choice took from
-/// a mill's live result or from exiled ones (CR 607.2a).
+/// a hand, a mill's live result or exiled cards (CR 607.2a).
 fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<MoveOrigin>, String> {
     let SetExpr::Pool {
         pool: Ref::BoundVar { id },
@@ -180,6 +180,10 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                 return Ok(None);
             };
             return Ok(match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { .. },
+                    ..
+                } => Some(MoveOrigin::Hand),
                 SetExpr::LinkedExile { .. }
                 | SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),
@@ -196,6 +200,25 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
         }
     }
     Ok(None)
+}
+
+/// CR 401.4: whether an enclosing choice already put `what` in order, the
+/// first card picked on top.
+pub(super) fn picked_in_order(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
+    let SetExpr::Pool {
+        pool: Ref::BoundVar { id },
+    } = what
+    else {
+        return Ok(false);
+    };
+    let mut binder = task.clone();
+    while binder.path.pop().is_some() {
+        let node = txn.node_at(&binder)?.0;
+        if matches!(node.unnamed(), Node::Choose { var, .. } if var == id) {
+            return Ok(node.card_pick().is_some_and(|pick| pick.ordered()));
+        }
+    }
+    Ok(false)
 }
 
 fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {

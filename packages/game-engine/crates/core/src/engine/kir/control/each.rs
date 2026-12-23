@@ -1,7 +1,7 @@
 //! CR 101.4, 101.4b, 101.4c: a choice made for each player in APNAP order.
 //! Every member's choices finish before the body acts once on the kept set.
 
-use super::execution::{capped, ordered};
+use super::execution::{capped, hidden_pick, ordered};
 use super::*;
 use mtg_contracts::kir::CardTypeName;
 
@@ -12,12 +12,17 @@ struct Part {
     candidates: Vec<ObjectId>,
     minimum: usize,
     maximum: usize,
+    /// CR 402.3: from a hand, whether to ask ([`hidden_pick`]).
+    hidden: Option<bool>,
 }
 
 impl Part {
     /// Nothing is left to choose: none may be taken, or all must be.
     fn forced(&self) -> bool {
-        self.maximum == 0 || self.candidates.len() <= self.minimum
+        match self.hidden {
+            Some(asked) => !asked,
+            None => self.maximum == 0 || self.candidates.len() <= self.minimum,
+        }
     }
 
     fn admits(&self, objects: &[ObjectId]) -> bool {
@@ -96,6 +101,7 @@ fn parts(
                     candidates: txn.control_objects(&probe, &set)?,
                     minimum: 1,
                     maximum: 1,
+                    hidden: None,
                 });
             }
         }
@@ -110,16 +116,18 @@ fn parts(
             if min.is_negative() || max < min {
                 return Err("invalid kernel choice bounds".into());
             }
+            let minimum = capped(&min, candidates.len());
             parts.push(Part {
                 kind: None,
-                minimum: capped(&min, candidates.len()),
+                hidden: hidden_pick(txn, &probe, set, candidates.len(), minimum)?,
+                minimum,
                 maximum: capped(&max, candidates.len()),
                 candidates,
             });
         }
         _ => return Err("invalid choice for each player".into()),
     }
-    parts.retain(|part| !part.candidates.is_empty());
+    parts.retain(|part| part.hidden == Some(true) || !part.candidates.is_empty());
     for part in &mut parts {
         part.candidates = ordered(txn, asked, std::mem::take(&mut part.candidates));
     }
@@ -243,7 +251,8 @@ impl RulesTxn {
         answer_each_choice(self, task, node)
     }
 
-    /// CR 101.4b: the asked player sees every earlier choice.
+    /// CR 101.4a-b: the asked player sees every earlier choice, but not what
+    /// was picked from a hand.
     #[inline]
     pub(super) fn each_request(
         &self,

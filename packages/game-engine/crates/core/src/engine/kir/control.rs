@@ -943,6 +943,9 @@ impl Task {
             ),
             _ => return None,
         };
+        // CR 101.4a: a card picked from a hand stays hidden until every
+        // player has picked; the turn order says who has.
+        let picks = if node.picks_from_hand() { &[] } else { picks };
         let member = *remaining.first()?;
         Some(PublicChoice {
             chooser: decider.unwrap_or(member),

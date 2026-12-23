@@ -231,6 +231,11 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
         } = node
         {
             match (chooser, domain) {
+                (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { .. })
+                    if node.card_pick().is_some() =>
+                {
+                    out.insert(Capability::ResolutionCardChoiceV1);
+                }
                 (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
                     if !matches!(set, SetExpr::Revealed { .. }) =>
                 {

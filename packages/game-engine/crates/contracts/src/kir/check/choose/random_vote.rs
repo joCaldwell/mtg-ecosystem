@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use crate::Quantity;
-use crate::kir::check::{KirError, RefKind, VOTE_WORDS, Walk, kind, unaudited};
+use crate::kir::check::{CardPool, KirError, RefKind, VOTE_WORDS, Walk, kind, unaudited};
 use crate::kir::{Amount, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr};
 
 impl Walk<'_, '_> {
@@ -63,7 +63,11 @@ impl Walk<'_, '_> {
         );
         self.bind(var, bound)?;
         if graveyard {
-            self.graveyard_pools.push(var);
+            self.card_pools.push(CardPool {
+                var,
+                hand: false,
+                taker: Some(player.clone()),
+            });
         }
         // CR 705.1, 706.1: one flip or roll performs its body once.
         let result = if matches!(domain, ChoiceDomain::Value { .. }) {
@@ -75,7 +79,7 @@ impl Walk<'_, '_> {
             self.nested(body, true)
         };
         if graveyard {
-            self.graveyard_pools.pop();
+            self.card_pools.pop();
         }
         self.bound.pop();
         result

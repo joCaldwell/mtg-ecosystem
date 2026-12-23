@@ -18,7 +18,7 @@ mod payment;
 mod validate;
 mod verbs;
 
-pub(super) use choose::{capped, current_pick, ordered};
+pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
 
 impl RulesTxn {

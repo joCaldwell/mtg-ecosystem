@@ -493,6 +493,11 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// What an enclosing choice or count took as `id`, when it took cards.
+    pub(super) fn card_pool(&self, id: u32) -> Option<&CardPool> {
+        self.card_pools.iter().rev().find(|pool| pool.var == id)
+    }
+
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
@@ -505,7 +510,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// earlier step acted on or put there.
     pub(super) fn counted_permanents(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
-            if self.counted_pool == Some(*id) && !self.graveyard_pools.contains(id))
+            if self.counted_pool == Some(*id) && self.card_pool(*id).is_none())
             || self.earlier_permanents(what)
     }
 

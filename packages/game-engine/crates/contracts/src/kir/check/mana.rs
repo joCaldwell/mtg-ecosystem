@@ -274,14 +274,12 @@ pub(crate) fn immediate_mana_program(program: &SpellProgram) -> bool {
             Verb::AddMana { .. } => adds = true,
             Verb::Draw { .. }
             | Verb::Mill { .. }
+            | Verb::Search { .. }
             | Verb::ExileLibraryTop { .. }
             | Verb::PartitionLibraryTop {
                 destination: LibraryPartitionDestination::Graveyard,
                 ..
             } => moves_library_card = true,
-            Verb::Search { search, .. } => {
-                moves_library_card |= search.from.is_library() || to_library(&search.to);
-            }
             Verb::Move { what, to } => {
                 moves_library_card |= from_library(what) || to_library(to);
             }

@@ -65,6 +65,7 @@ pub(crate) use targets::{
     ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
     bind_graveyard_target, bind_optional_target_group, bind_printed_target, bind_target,
     chosen_cards, object_target_occurrence, optional_targets, target_occurrence, target_zone,
+    zoned_card_filter,
 };
 pub(crate) use tokens::lower_token_recipe;
 

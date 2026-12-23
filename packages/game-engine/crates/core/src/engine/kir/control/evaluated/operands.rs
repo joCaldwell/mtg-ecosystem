@@ -123,7 +123,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn evaluated_set(
+    pub(in crate::engine::kir::control) fn evaluated_set(
         &self,
         task: &Task,
         zone: &ZoneExpr,

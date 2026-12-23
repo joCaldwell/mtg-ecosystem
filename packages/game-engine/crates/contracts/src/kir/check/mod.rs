@@ -232,6 +232,16 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// CR 608.2d: cards taken from a hand, a graveyard or what an earlier step
+/// moved, so not permanents.
+struct CardPool {
+    var: u32,
+    /// They are in their owners' hands.
+    hand: bool,
+    /// CR 110.2a: the one player who took them.
+    taker: Option<PlayerExpr>,
+}
+
 struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
@@ -274,9 +284,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d, 707.2: the chosen set is on the battlefield. Only a
     /// mandatory singleton can also serve as a copy original.
     permanent_choices: Vec<(u32, SetExpr, bool)>,
-    /// CR 608.2d: object choices taken from the controller's graveyard, or
-    /// from cards an earlier step moved, which may be put onto the battlefield.
-    graveyard_pools: Vec<u32>,
+    /// CR 608.2d: the cards enclosing choices and counts took.
+    card_pools: Vec<CardPool>,
     /// Variables that hold at most one object, however they are chosen.
     single_vars: BTreeSet<u32>,
     /// CR 701.20a: inspected variables whose cards every player saw.
@@ -447,7 +456,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             permanent_choices: vec![],
             single_vars: BTreeSet::new(),
             shown_vars: BTreeSet::new(),
-            graveyard_pools: vec![],
+            card_pools: vec![],
             counted_pool: None,
             linked_pool: None,
             attachment_choices: vec![],

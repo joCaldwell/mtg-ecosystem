@@ -72,7 +72,7 @@ impl VerbDesc for MoveZone {
                 .map(drop),
             Verb::Move { what, to } => {
                 walk.set(what)?;
-                walk.destination(to)
+                walk.move_destination(to, false, walk.hand_pick(what))
             }
             _ => foreign(verb),
         }
@@ -157,9 +157,7 @@ impl Walk<'_, '_> {
         self.move_destination(to, false, false)
     }
 
-    /// CR 701.40a: a card a player chooses from their hand may enter face
-    /// down. Several would arrive in an order read from their hidden faces
-    /// (CR 708.5), so only one may.
+    /// Where a search puts its cards.
     pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
         if matches!(
             search.to,
@@ -170,8 +168,15 @@ impl Walk<'_, '_> {
         ) {
             return unaudited("transformed search entry");
         }
-        let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
-        self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
+        self.destination(&search.to)
+    }
+
+    /// CR 701.40a: whether `what` is a card a player chose from their hand,
+    /// which may enter face down. Several would arrive in an order read from
+    /// their hidden faces (CR 708.5), so only one may.
+    fn hand_pick(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+            if self.single_vars.contains(id) && self.card_pool(*id).is_some_and(|pool| pool.hand))
     }
 
     fn move_destination(
@@ -247,8 +252,8 @@ impl Walk<'_, '_> {
 
     /// CR 110.2a, 608.2f: every member of `set` enters in one event, each
     /// under its owner's control. The set is the cards a trigger took, matching
-    /// cards of the graveyards, an earlier step's exiled cards, or the cards
-    /// linked to the source (CR 607.2a).
+    /// cards of the graveyards, an earlier step's exiled cards, the cards linked
+    /// to the source (CR 607.2a), or cards the players chose.
     pub(super) fn owner_return(
         &mut self,
         var: u32,
@@ -268,6 +273,10 @@ impl Walk<'_, '_> {
                     ..
                 }
                 | SetExpr::LinkedExile { .. } => {}
+                // CR 608.2d: what each player picked from their own cards.
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                } if self.card_pool(*id).is_some() => {}
                 _ => return unaudited("owner return set"),
             }
         }

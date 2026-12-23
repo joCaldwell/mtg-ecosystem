@@ -8,10 +8,9 @@ use crate::kir::{
 
 use super::slots::{
     CHANGE_FACE, CLEAR_STATUS, COPY_CARD, COUNTER, COUNTERS, DAMAGE, DESTROY, DISCARD, DRAW,
-    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, GRAVEYARD_RETURN,
-    LAND_PLAYS, LOSS, MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SEARCH,
-    SEARCH_ENTRY, SEARCH_ENTRY_GROUP, SEARCH_GROUP, SET_LIFE, SHUFFLE, SHUFFLE_GROUP, TAP_STATUS,
-    TOKENS,
+    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, LAND_PLAYS, LOSS,
+    MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SEARCH, SEARCH_ENTRY,
+    SEARCH_ENTRY_GROUP, SEARCH_GROUP, SET_LIFE, SHUFFLE, SHUFFLE_GROUP, TAP_STATUS, TOKENS,
 };
 use super::{OperandClass, OperandSlot, VerbSignature};
 
@@ -385,7 +384,6 @@ impl Verb {
             Self::Search { player, search } => {
                 let signature = match (search.result_zone().is_some(), player.is_group()) {
                     (true, false) => &SEARCH_ENTRY,
-                    (false, false) if search.returns_from_graveyard() => &GRAVEYARD_RETURN,
                     (false, false) => &SEARCH,
                     (true, true) => &SEARCH_ENTRY_GROUP,
                     (false, true) => &SEARCH_GROUP,

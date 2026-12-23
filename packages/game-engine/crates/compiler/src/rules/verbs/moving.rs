@@ -38,6 +38,130 @@ pub(super) fn whole_graveyard(of: PlayerExpr) -> SetExpr {
     SetExpr::Matching { zone, filter }
 }
 
+/// CR 608.2c-d: `player` picks these cards of their own hand or graveyard,
+/// or chance does, and they move together.
+pub(super) fn picked(
+    cx: &StepCx<'_>,
+    player: PlayerExpr,
+    cards: ChosenCards,
+    to: Destination,
+) -> Instruction {
+    let of = player.clone();
+    let count = |n| Amount::fixed(i64::from(n));
+    let picked = cx.vars.bind();
+    let var = picked.id();
+    Instruction::Kernel {
+        node: kir::Node::Choose {
+            var,
+            chooser: if cards.random {
+                kir::ChoiceBy::Random { player }
+            } else {
+                kir::ChoiceBy::Decision { player }
+            },
+            domain: kir::ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: match cards.from {
+                        ast::Zone::Hand => kir::ZoneExpr::Hand { of },
+                        _ => kir::ZoneExpr::Graveyard { of },
+                    },
+                    filter: cards.filter,
+                },
+                minimum: count(if cards.up_to { 0 } else { cards.count }),
+                maximum: count(cards.count),
+            },
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::Pool {
+                    pool: kir::Ref::BoundVar { id: var },
+                },
+                to,
+            })),
+        },
+        source_block: cx.source_block,
+    }
+}
+
+/// CR 101.4, 608.2c-d: the player or each of the players `who` names picks
+/// from their own permanents, graveyard or hand; then everything picked moves
+/// together, onto the battlefield under its owner (CR 110.2a). `None` when
+/// `what` is no such pick.
+pub(super) fn own_pick(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    what: &ast::ObjectRef,
+    to: Destination,
+) -> Result<Option<Instruction>, Failure> {
+    let ast::ObjectRef::Filter(selection) = what else {
+        return Ok(None);
+    };
+    let hand = match selection.filter.zone.as_deref() {
+        None => false,
+        Some(zone) => match zone.zone {
+            ast::Zone::Hand => true,
+            ast::Zone::Graveyard => false,
+            _ => return Ok(None),
+        },
+    };
+    let refused = || operand("own_pick", "selection");
+    if selection.random.is_some() || selection.group_constraints.is_some() {
+        return Err(refused());
+    }
+    let players = pilot_player(cx, who)?;
+    if !players.is_group() {
+        if !referent::mover_matches(cx, who, &players, what)? {
+            return Err(operand("own_pick", "mover"));
+        }
+        if let Some(cards) = chosen_cards(what, &Owner::Their)? {
+            return Ok(Some(picked(cx, players, cards, to)));
+        }
+        let what = SetExpr::Pool {
+            pool: choose_permanents(cx, selection, players, false)?,
+        };
+        return Ok(Some(cx.act(Verb::Move { what, to })));
+    }
+    let path = crate::references::player_path(who).ok_or_else(refused)?;
+    let vars = cx.vars;
+    let member = vars.bind_named(&path);
+    let subject = PlayerExpr::Is {
+        who: Ref::BoundVar { id: member.id() },
+    };
+    let set = if hand {
+        if selection.filter.cls != Some(ast::ObjectFilterCls::Card)
+            || referent::zone_owner(cx, &selection.filter)?.as_ref() != Some(&subject)
+        {
+            return Err(refused());
+        }
+        SetExpr::Matching {
+            zone: kir::ZoneExpr::Hand { of: subject },
+            filter: crate::operands::zoned_card_filter(&selection.filter)?,
+        }
+    } else {
+        choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?.0
+    };
+    let count = (selection.count.as_ref(), selection.up_to == Some(true));
+    let domain = choose_object::selected(set, Some(count), None)?;
+    let picks = vars.bind();
+    let picked = SetExpr::Pool {
+        pool: Ref::BoundVar { id: picks.id() },
+    };
+    let body = match to {
+        Destination::Battlefield { .. } => move_zone::owner_return(cx, picked, to),
+        to => kir::Node::Do(Verb::Move { what: picked, to }),
+    };
+    Ok(Some(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var: picks.id(),
+            chooser: kir::ChoiceBy::Each {
+                member: member.id(),
+                players,
+                decider: None,
+            },
+            domain,
+            body: Box::new(body),
+        },
+        source_block: cx.source_block,
+    }))
+}
+
 /// Which objects a move acts on, once no zone or earlier look supplied
 /// them: the card the event's object became (CR 400.7e), the source (CR
 /// 700.7: a source that left through its trigger is the event object), its

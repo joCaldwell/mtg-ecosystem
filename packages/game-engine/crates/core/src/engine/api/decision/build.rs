@@ -178,7 +178,10 @@ fn public_candidate_order(
     };
     // CR 608.2d, 701.20a: the kernel already ordered this offer by
     // reveal position or viewer handle. Entry timestamps must not reorder it.
-    if matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_public_object_choice()) {
+    // Cards picked from a hand or graveyard have the order of a search.
+    if *reason != Reason::ResolveCardChoice
+        && matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_public_object_choice())
+    {
         return (candidates, shape);
     }
     // These choices already present the sequence of cards the viewer

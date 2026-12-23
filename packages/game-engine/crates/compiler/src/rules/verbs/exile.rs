@@ -97,6 +97,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     }
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
+        if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
+            return Ok(pick);
+        }
         let player = pilot_player(cx, who)?;
         // CR 101.4, 406.2: all the players' cards are exiled in one event.
         // Only graveyards: `exiled_by_each` relies on each player owning what
@@ -111,31 +114,15 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     } else {
         None
     };
-    // CR 608.2d, 607.2a: choose from the acting player's own zone.
-    // The controller's own hand selection still needs its source link.
-    let chosen = match &mover {
-        Some(_) => crate::operands::chosen_cards(what, &Owner::Their)?
-            .filter(|c| c.from == kir::SelectionZone::Graveyard && !c.random && !c.up_to),
-        None => crate::operands::chosen_cards(what, &Owner::Your)
-            .ok()
-            .flatten()
-            .filter(|c| c.from == kir::SelectionZone::Hand),
+    // CR 608.2d, 607.2a: or a card you choose from your own hand.
+    let chosen = crate::operands::chosen_cards(what, &Owner::Your)
+        .ok()
+        .flatten()
+        .filter(|c| c.from == ast::Zone::Hand && mover.is_none());
+    let movement = match chosen {
+        Some(cards) => moving::picked(cx, PlayerExpr::you(cx.context), cards, Destination::exile()),
+        None => exile_object(cx, what, mover)?,
     };
-    if let Some(chosen) = chosen {
-        return Ok(cx.act(Verb::Search {
-            player: mover.unwrap_or_else(|| PlayerExpr::you(cx.context)),
-            search: kir::SearchSpec {
-                group: None,
-                filter: chosen.filter,
-                maximum: Amount::fixed(i64::from(chosen.count)),
-                to: Destination::exile(),
-                reveal: false,
-                from: chosen.from,
-                optional: chosen.up_to || optional.is_some(),
-            },
-        }));
-    }
-    let movement = exile_object(cx, what, mover)?;
     Ok(match optional {
         None => movement,
         Some(_) => optional_step(cx, movement)?,
@@ -264,13 +251,6 @@ fn exile_object(
         let what = match what {
             ast::ObjectRef::All(set) => graveyard_filter(cx, &set.filter, Some(player))?
                 .ok_or_else(|| step("exile", "mover_zone"))?,
-            ast::ObjectRef::Filter(choice)
-                if choice.filter.zone.is_none() && choice.up_to.is_none() =>
-            {
-                SetExpr::Pool {
-                    pool: choose_permanents(cx, choice, player, false)?,
-                }
-            }
             _ => return Err(step("exile", "mover_selection")),
         };
         return Ok(cx.act(Verb::Move {
@@ -312,17 +292,19 @@ pub(super) fn optional_step(
     movement: Instruction,
 ) -> Result<Instruction, Failure> {
     let Instruction::Kernel { node, source_block } = movement;
-    if kir::target_slots(&node).len() != 1 || node.verb().is_none() {
-        return Err(step("exile", "optional"));
-    }
-    Ok(Instruction::Kernel {
-        node: kir::Node::Optional {
-            chooser: PlayerExpr::you(cx.context),
+    let chooser = PlayerExpr::you(cx.context);
+    let node = if node.card_pick().is_some() {
+        crate::compose::control::optional(chooser, Box::new(node))?
+    } else if kir::target_slots(&node).len() == 1 && node.verb().is_some() {
+        kir::Node::Optional {
+            chooser,
             up_to: false,
             node: Box::new(node),
-        },
-        source_block,
-    })
+        }
+    } else {
+        return Err(step("exile", "optional"));
+    };
+    Ok(Instruction::Kernel { node, source_block })
 }
 
 /// CR 401.2, 406.3: "the top N cards of [a player's] library", printed as a

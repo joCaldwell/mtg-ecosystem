@@ -584,8 +584,6 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                             },
                             group: None,
                             reveal: false,
-                            from: kir::SelectionZone::Library,
-                            optional: false,
                         },
                     },
                     Verb::Shuffle { player: you() },

@@ -29,7 +29,7 @@ pub(super) enum Named {
     Member,
     /// CR 701.40a: one card of an unshown prefix.
     Manifested,
-    /// What an enclosing choice took from a public set.
+    /// What an enclosing choice took.
     Pick,
     /// Cards an enclosing inspection shows, or a choice among them.
     Shown,
@@ -88,6 +88,8 @@ pub(super) struct Origin<'a> {
     pub(super) sole: bool,
     /// Only you have seen the cards (CR 406.3).
     pub(super) looked: bool,
+    /// CR 110.2a: the one player who chose the cards.
+    pub(super) taker: Option<PlayerExpr>,
     /// Why the set itself can't be read, whatever the destination.
     pub(super) refusal: Option<KirError>,
 }
@@ -104,6 +106,7 @@ impl<'a> Origin<'a> {
             creature: false,
             sole: false,
             looked: false,
+            taker: None,
             refusal: None,
         }
     }
@@ -168,8 +171,17 @@ impl Walk<'_, '_> {
             SetExpr::Pool {
                 pool: Ref::BoundVar { id },
             } if (self.bound.iter()).any(|(var, kind)| var == id && *kind == RefKind::Pool) => {
-                let cards = self.graveyard_pools.contains(id);
-                Origin::new(Named::Pick, if cards { At::Public } else { At::Unproven })
+                let pool = self.card_pool(*id);
+                let at = match pool {
+                    Some(pool) if pool.hand => At::Hand,
+                    Some(_) => At::Public,
+                    None => At::Unproven,
+                };
+                Origin {
+                    one: self.single_vars.contains(id),
+                    taker: pool.and_then(|pool| pool.taker.clone()),
+                    ..Origin::new(Named::Pick, at)
+                }
             }
             SetExpr::Revealed { var, .. } => Origin {
                 looked: self.looked.contains(var),

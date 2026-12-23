@@ -146,8 +146,6 @@ pub(super) fn search(
                     maximum: Amount::fixed(1),
                     to: Destination::OwnerLibraryTop,
                     reveal,
-                    from: kir::SelectionZone::Library,
-                    optional: false,
                 },
             })],
             at + 2,
@@ -195,8 +193,6 @@ pub(super) fn search(
                 maximum,
                 to: Destination::OneTappedRestOwnerHand,
                 reveal,
-                from: kir::SelectionZone::Library,
-                optional: false,
             },
         });
         return Ok((vec![search, cx.act(Verb::Shuffle { player })], at + 2));
@@ -238,8 +234,6 @@ pub(super) fn search(
             maximum,
             to,
             reveal,
-            from: kir::SelectionZone::Library,
-            optional: false,
         },
     });
     // CR 400.7j: the printed move belongs to Search. Shuffle has
