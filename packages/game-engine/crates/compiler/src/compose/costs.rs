@@ -828,7 +828,9 @@ pub(super) fn spell_additional(
     else {
         return Err(unread_additional("variable-constraints"));
     };
-    let own = |option: &CastOption| option.announced_extra() || option.required();
+    let own = |option: &CastOption| {
+        option.keyword.is_none() && (option.announced_extra() || option.required())
+    };
     let prefix = match optional {
         Some(_) => "As an additional cost to cast this spell, you may ",
         None => "As an additional cost to cast this spell, ",
