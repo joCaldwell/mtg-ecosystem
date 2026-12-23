@@ -946,6 +946,16 @@
       ],
       "type": "object"
     },
+    "BasicLandType": {
+      "enum": [
+        "plains",
+        "island",
+        "swamp",
+        "mountain",
+        "forest"
+      ],
+      "type": "string"
+    },
     "BoardAnswer": {
       "description": "A running board match as a board (`BOARD_ROUTE`), or why not now.",
       "oneOf": [
@@ -3064,6 +3074,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 305.6: one basic land type a value choice names.",
+          "properties": {
+            "candidate": {
+              "const": "basic_land_type",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/BasicLandType"
+            }
+          },
+          "required": [
+            "candidate",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 122.5: a kind present on the permanent supplying a counter.",
           "properties": {
             "candidate": {
@@ -3939,6 +3967,7 @@
       "enum": [
         "counter_kind",
         "creature_type",
+        "basic_land_type",
         "card_type",
         "colors",
         "instruction",
@@ -9439,6 +9468,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 502.3: which of the offered permanents \"you may choose not to\nuntap\" stay tapped: none to all.",
+          "properties": {
+            "reason": {
+              "const": "stay_tapped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "reason": {
               "const": "additional_costs",
@@ -13080,6 +13123,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "Starts as `player`'s next turn begins and ends with it (CR 611.2a);\n`pending` until then.",
+          "properties": {
+            "duration": {
+              "const": "during_next_turn_of",
+              "type": "string"
+            },
+            "pending": {
+              "type": "boolean"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "duration",
+            "player",
+            "pending"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 611.2b: lasts while `condition` holds (formatted for display, or\n`None` for the fallback \"a condition holds\").",
           "properties": {
             "condition": {
@@ -13204,6 +13272,10 @@
             "$ref": "#/$defs/VisibleUnmet"
           },
           "type": "array"
+        },
+        "while_tapped": {
+          "description": "CR 611.2b: it lasts only as long as its source remains tapped.",
+          "type": "boolean"
         }
       },
       "required": [

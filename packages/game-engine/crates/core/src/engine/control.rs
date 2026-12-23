@@ -161,15 +161,14 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         .effects
         .iter()
         .filter_map(|effect| {
-            let (targets, controller) = effect.kind.control_change()?;
+            let change = effect.kind.control_change()?;
             // A phase-out preserves its incarnation (CR 702.26d).
-            (controller.is_some_and(|controller| !txn.is_live(controller))
-                || !targets.iter().any(|&id| {
-                    txn.current(id)
-                        .is_ok_and(|object| object.zone == Zone::Battlefield)
-                        && txn.is_live(txn.state.rules.cards[&id.card].owner)
-                }))
-            .then_some(effect.id)
+            let holds = change.grants(txn).any(|(id, _)| {
+                txn.current(id)
+                    .is_ok_and(|object| object.zone == Zone::Battlefield)
+                    && txn.is_live(txn.state.rules.cards[&id.card].owner)
+            });
+            (!holds).then_some(effect.id)
         })
         .collect::<BTreeSet<_>>();
     if !ended.is_empty() {
@@ -247,16 +246,9 @@ fn phased_out_controllers(txn: &RulesTxn) -> Vec<(ObjectId, PlayerId)> {
         .rules
         .effects
         .iter()
-        .filter_map(|effect| {
-            let (targets, player) = effect.kind.control_change()?;
-            player.is_none_or(|player| txn.is_live(player)).then_some((
-                effect.timestamp,
-                targets,
-                player,
-            ))
-        })
+        .filter_map(|effect| Some((effect.timestamp, effect.kind.control_change()?)))
         .collect();
-    grants.sort_by_key(|(timestamp, _, _)| *timestamp);
+    grants.sort_by_key(|(timestamp, _)| *timestamp);
     txn.state
         .rules
         .objects
@@ -268,13 +260,15 @@ fn phased_out_controllers(txn: &RulesTxn) -> Vec<(ObjectId, PlayerId)> {
                 && txn.is_live(txn.state.rules.cards[&o.id.card].owner)
         })
         .map(|o| {
-            let controller = grants
+            let last = grants
                 .iter()
-                .filter(|(_, targets, _)| targets.contains(&o.id))
-                .fold(o.default_controller, |_, (_, _, player)| {
-                    player.unwrap_or(txn.state.rules.cards[&o.id.card].owner)
-                });
-            (o.id, controller)
+                .flat_map(|(_, change)| change.grants(txn))
+                .filter(|(object, _)| *object == o.id)
+                .last();
+            (
+                o.id,
+                last.map_or(o.default_controller, |(_, player)| player),
+            )
         })
         .collect()
 }

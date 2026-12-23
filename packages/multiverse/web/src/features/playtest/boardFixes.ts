@@ -55,7 +55,7 @@ const PRINTED = /^-?\d+$/;
 const TOKENS = 256, OWNED = 100;
 
 const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);
-const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
+const leaveOut = (id: string, label = "Leave it out of this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
 const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
   return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
@@ -284,7 +284,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (!id || !obj) return remove(s, "It depends on something that happened earlier.");
     const said = effectAsked(s.view.session.frame, id);
     return { reason: "Is something it did still going on (something it took, a card it lets you play), or was it unearthed?", question: true, ask: "Choose an answer",
-      fixes: [{ label: "No", choose: (c) => ({ ...c, noEffect: { ...c.noEffect, [id]: said } }) }, leaveOut(id, "Leave it out of this game")] };
+      fixes: [{ label: "No", choose: (c) => ({ ...c, noEffect: { ...c.noEffect, [id]: said } }) }, leaveOut(id)] };
   },
   remembers_choice: (s, { ask }) => {
     const { id, obj } = s;

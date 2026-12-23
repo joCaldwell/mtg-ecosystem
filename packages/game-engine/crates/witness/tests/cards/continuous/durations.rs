@@ -122,11 +122,11 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         },
         Instruction::Kernel {
             source_block,
-            node: Node::Do(Verb::Continuous {
-                what: SetExpr::source(),
-                changes: vec![Change::Controller { player: you }],
-                until: Until::Indefinite,
-            }),
+            node: Node::Do(Verb::continuous(
+                SetExpr::source(),
+                Until::Indefinite,
+                vec![Change::Controller { player: you }],
+            )),
         },
     ]);
     warden.source_labels = None;

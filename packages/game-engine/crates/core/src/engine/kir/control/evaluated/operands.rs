@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Fixed, Lasting};
 
 impl RulesTxn {
     #[inline]
@@ -1272,8 +1273,14 @@ fn nested_continuous_kind(
     task: &Task,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::{Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily};
-    let Verb::Continuous { what, changes, .. } = verb else {
+    use mtg_contracts::kir::{
+        Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily, SubtypesValue,
+    };
+    let Verb::Continuous(Lasting {
+        hold: Fixed { what, .. },
+        changes,
+    }) = verb
+    else {
         return Err("unexpected nested continuous effect".into());
     };
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
@@ -1309,7 +1316,7 @@ fn nested_continuous_kind(
             Change::Subtypes {
                 op: ChangeOp::Add,
                 family: SubtypeFamily::Creature,
-                subtypes,
+                subtypes: SubtypesValue::Listed { subtypes },
             } => Some(subtypes),
             _ => None,
         })
@@ -1369,6 +1376,26 @@ fn nested_continuous_kind(
                     colors: colors.clone(),
                 }
             }
+            // CR 608.2d, 608.2h: the type the enclosing choice named, saved
+            // as the effect begins.
+            Change::Subtypes {
+                op,
+                family,
+                subtypes: SubtypesValue::Chosen { var },
+            } => {
+                let subtype = match task.bindings.get(var) {
+                    Some(Binding::Value(value)) => value.subtype(),
+                    _ => None,
+                };
+                let subtype = subtype.ok_or("missing chosen subtype")?;
+                ResolvedChange::Types {
+                    types: Change::Subtypes {
+                        op: *op,
+                        family: *family,
+                        subtypes: SubtypesValue::list([subtype]),
+                    },
+                }
+            }
             // CR 608.2d, 105.4: the colour the enclosing choice named, saved
             // as its protection keyword.
             Change::ColorProtection {
@@ -1394,15 +1421,37 @@ fn nested_continuous_kind(
             },
             // CR 608.2h, 611.2c: save a settled count as the effect begins.
             Change::PowerToughness { power, toughness } if !change.fixed_amounts() => {
-                let (Resolved::Present(power), Resolved::Present(toughness)) = (
-                    txn.evaluated_amount(task, power)?,
-                    txn.evaluated_amount(task, toughness)?,
-                ) else {
+                let delta = |amount: &Amount| {
+                    if let Some(value) = amount.as_fixed() {
+                        return Ok(Some(value.clone()));
+                    }
+                    let (negated, count) = amount.sign_split();
+                    Ok::<_, String>(match txn.evaluated_amount(task, count)? {
+                        Resolved::Present(count) => Some(
+                            crate::engine::kir::exec::continuous::signed_delta(negated, count),
+                        ),
+                        Resolved::Absent(_) => None,
+                    })
+                };
+                let (Some(power), Some(toughness)) = (delta(power)?, delta(toughness)?) else {
                     return Ok(None);
                 };
                 ResolvedChange::PowerToughness {
                     deltas: vec![VisiblePtDelta { power, toughness }; targets.len()],
                 }
+            }
+            // CR 107.1b, 611.2d, 613.4b: a base stat keeps its sign.
+            Change::SetPowerToughness { power, toughness } => {
+                let mut stats = [None, None];
+                for (stat, amount) in stats.iter_mut().zip([power, toughness]) {
+                    let Some(amount) = amount else { continue };
+                    let Resolved::Present(value) = txn.evaluated_amount(task, amount)? else {
+                        return Ok(None);
+                    };
+                    *stat = Some(value);
+                }
+                let [power, toughness] = stats;
+                ResolvedChange::SetPowerToughness { power, toughness }
             }
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,
@@ -1424,7 +1473,11 @@ fn nested_continuous(
     let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     };
-    let Verb::Continuous { until, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { until, .. },
+        ..
+    }) = verb
+    else {
         return Err("unexpected nested continuous effect".into());
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect
@@ -1470,9 +1523,10 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             replacement::installed(txn, &frame, Some(&task), rule)?,
             until,
         ),
-        Verb::InstallRule { rule, until } => {
-            (txn.installed_rule_kinds(&frame, Some(&task), rule)?, until)
-        }
+        Verb::InstallRule { rule, until } => (
+            txn.installed_rule_kinds(&frame, Some(&task), rule, until)?,
+            until,
+        ),
         _ => return Err("unexpected nested effect".into()),
     };
     if kinds.is_empty() {
@@ -2132,6 +2186,8 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
+        // CR 701.12a: only a whole exchange can happen.
+        Evaluated::ExchangeControl { what } => exchanged_control(txn, task, what)?.is_some(),
         // CR 506.4: a permanent in combat can still leave it.
         Evaluated::ClearStatus {
             what,
@@ -2244,6 +2300,13 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     }
     if matches!(operands, Evaluated::GrantPlay { .. }) {
         return txn.grant_play(task, operands, block);
+    }
+    if let Evaluated::ExchangeControl { what } = operands {
+        // A lone instruction is performed without its task running.
+        txn.install_kernel(task.clone());
+        let outcome =
+            super::super::super::exec::exchange_control::exchange_control(txn, &task, what, block)?;
+        return txn.complete_evaluated(&task, None, [outcome]);
     }
     if let Evaluated::TapStatus { what, tap } = operands {
         let objects = match txn.evaluated_objects(&task, what)? {

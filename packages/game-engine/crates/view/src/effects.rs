@@ -22,6 +22,9 @@ pub enum VisibleDuration {
     /// Ends as `step` next begins in a turn of `player` (CR 500.4).
     /// `step` is already display-formatted ("upkeep", "end step", ...).
     UntilStepOf { player: PlayerId, step: String },
+    /// Starts as `player`'s next turn begins and ends with it (CR 611.2a);
+    /// `pending` until then.
+    DuringNextTurnOf { player: PlayerId, pending: bool },
     /// CR 611.2b: lasts while `condition` holds (formatted for display, or
     /// `None` for the fallback "a condition holds").
     AsLongAs {
@@ -150,6 +153,9 @@ pub struct VisibleEffect<H = EffectHandle, O = ObjectHandle> {
     /// CR 602.5: player rule banning activations of a tap-unstable filter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tap_unstable_ban: bool,
+    /// CR 611.2b: it lasts only as long as its source remains tapped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub while_tapped: bool,
 }
 
 impl<H, O> VisibleEffect<H, O> {
@@ -181,6 +187,7 @@ impl<H, O> VisibleEffect<H, O> {
             additional_land_plays: self.additional_land_plays,
             removes_all_abilities: self.removes_all_abilities,
             tap_unstable_ban: self.tap_unstable_ban,
+            while_tapped: self.while_tapped,
         }
     }
 }

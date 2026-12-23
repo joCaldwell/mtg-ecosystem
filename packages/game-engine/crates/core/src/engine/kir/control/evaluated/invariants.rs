@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Fixed, Lasting};
 
 impl RulesTxn {
     #[inline]
@@ -999,7 +1000,7 @@ fn validate_battlefield_result(
         }
         Verb::Move {
             what,
-            to: Destination::Battlefield { .. },
+            to: Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. },
         } => match what {
             SetExpr::LiveResult {
                 step,
@@ -1038,15 +1039,18 @@ fn validate_battlefield_result(
             }
             _ => return Ok(()),
         },
-        Verb::Continuous {
-            what:
-                SetExpr::LiveResult {
-                    zone: ResultZone::Battlefield,
-                    ..
+        Verb::Continuous(Lasting {
+            hold:
+                Fixed {
+                    what:
+                        SetExpr::LiveResult {
+                            zone: ResultZone::Battlefield,
+                            ..
+                        },
+                    until,
                 },
-            until,
             ..
-        } => return validate_captured_result(txn, task, until, result),
+        }) => return validate_captured_result(txn, task, until, result),
         _ => return Ok(()),
     }
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {

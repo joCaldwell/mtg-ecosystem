@@ -21,7 +21,7 @@ type Zone = VisibleObject['zone'];
 const base = opening.resume.state.observation.view as unknown as View;
 const NAMES: Record<string, string> = { alpha: 'Alpha', bravo: 'Bravo', land: 'Plain Land', bolt: 'Zap', bear: 'Bear', elf: 'Elf', relic: 'Relic' };
 const faces = (...names: string[]) => names.map((name, face_index) => ({ face_index, name, image_url: null, mana_cost: null, type_line: null, oracle_text: null }));
-const metadata = { cards: [...Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: faces(name) })), { oracle_id: 'room', faces: faces('Glass Door', 'Yard Door') }] } as unknown as PresentationArtifact;
+const metadata = { cards: [...Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: faces(name) })), { oracle_id: 'room', faces: faces('Glass Door', 'Yard Door').map((f) => ({ ...f, type_line: 'Enchantment — Room' })) }] } as unknown as PresentationArtifact;
 const KIND: Record<string, string> = { alpha: 'creature', bravo: 'creature', land: 'land', bolt: 'instant', bear: 'creature', relic: 'artifact' };
 
 const hand = (owner = 0): Zone => ({ zone: 'hand', owner });
@@ -394,6 +394,11 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const rule = (does: string) => ({ kind: 'player_rule', handle: does, text: does, players: [0], origin: { source: { announced: 's', current: null }, oracle_id: 'bolt', controller: 0 }, duration: { duration: 'until_turn_of', player: 0 }, mark: { icon: 'shield', tone: 'good' }, player_rule: { does } });
   const [given] = steps(view({ objects: left, effects: [rule('can’t lose life'), rule('have hexproof')] as unknown as NonNullable<View['effects']> }));
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...given!, cursor: last.cursor, events: last.events }])), ['You: [Zap] resolved · you can’t lose life and have hexproof until your next turn']);
+  // What it does to its target comes from them too.
+  const shrink = { ...rule('shrink'), kind: 'continuous', players: [], player_rule: null, cards: ['e1'], text: '−4/−4', duration: { duration: 'end_of_turn', turn: view().turn.number } };
+  const [aimed, shrunk] = steps(view({ ...zap, objects: [...zap.objects, bears[2]!], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'e1', current: 'e1', legal: true }] })] }),
+    view({ objects: [...left, bears[2]!], effects: [shrink] as unknown as NonNullable<View['effects']> }));
+  assert.equal(lines(observeLog(null, 'match', [aimed!, { ...shrunk!, events: [begun, by('resolution'), done] }]))[0], 'You: [Zap] resolved · your Elf: −4/−4 this turn');
   // A permanent that enters is a change, and a spell pushed in an earlier view keeps its own line.
   const [paying, cast, entered] = steps(view({ ...zap, stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), view(zap), view({ objects: [card('g', 'bolt', field)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [paying!, { ...cast!, events: [begun] }, { ...entered!, events: [ended('k', { destination: field, successor: 'g' })] }])),
@@ -582,10 +587,12 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its pu
 });
 test("core's designations: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
   const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field), card('r2', 'relic', field, 0, { copied_oracle_id: 'room' })];
+  // A Room merged under a creature keeps its doors; a copy of that pile names only the creature (CR 709.5, 731.2).
+  objects.push(card('m1', 'bear', field, 0, { merged: [{ oracle_id: 'bear' }, { oracle_id: 'room' }] }), card('m2', 'elf', field, 0, { copied_oracle_id: 'bear' }));
   const [p, q] = steps(view({ objects }), view({ objects }));
   const designated = (object: string, designation: unknown) => ({ kind: 'object_designated', player: 0, object, designation }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } })] }])),
-    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2']);
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } }), designated('m1', { unlocked: { half: 'left' } }), designated('m2', { unlocked: { half: 'left' } })] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2', 'You: Unlocked [Glass Door]', 'You: Unlocked [Bear (left door)]']);
 });
 test('turning face up and transforming read once, a transformed card by both its faces, never a name this seat was not sent', () => {
   const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));

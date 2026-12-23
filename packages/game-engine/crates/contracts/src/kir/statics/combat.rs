@@ -38,6 +38,9 @@ pub enum UntapStepRule {
     /// The affected permanents don't untap during their controller's untap
     /// step. "Your untap step" on the source is that same step.
     Skip { affects: Scope },
+    /// The source's controller may choose not to untap the source during
+    /// their own untap step.
+    Optional,
     /// The affected permanents also untap during the untap step of each of
     /// `players`, whoever controls them.
     Join { affects: Scope, players: PlayerExpr },
@@ -578,6 +581,9 @@ pub(super) fn validate_combat_rule(
                     || *players == PlayerExpr::static_controller())
                 && declaration_pred_valid(filter)
         }
+        StaticRule::UntapStep {
+            step: UntapStepRule::Optional,
+        } => on_battlefield,
         StaticRule::UntapStep {
             step: step @ (UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. }),
         } => {

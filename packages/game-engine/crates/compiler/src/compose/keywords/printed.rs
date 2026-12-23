@@ -21,11 +21,14 @@ pub(in crate::compose) fn printed_with_grants(
     let mut printed = std::borrow::Cow::Borrowed(&definition.keywords);
     if source.is_leveler() {
         for ability in &definition.static_abilities {
-            if let StaticEffect::Continuous {
-                affects: kir::Scope::Source,
-                condition: Some(_),
+            if let StaticEffect::Continuous(kir::Lasting {
+                hold:
+                    kir::Open {
+                        scope: kir::Scope::Source,
+                        condition: Some(_),
+                    },
                 changes,
-            } = &ability.effect
+            }) = &ability.effect
             {
                 for change in changes {
                     if let kir::Change::AddKeywords { keywords } = change {
@@ -47,7 +50,7 @@ pub(in crate::compose) fn printed_with_grants(
             .spell_programs()
             .flat_map(|program| &program.instructions)
             .any(|instruction| {
-                matches!(instruction.verb(), Some(kir::Verb::Continuous { changes, .. })
+                matches!(instruction.verb(), Some(kir::Verb::Continuous(kir::Lasting { changes, .. }))
                     if changes.iter().any(|change| match ability {
                         Some(k) => change.grants_keywords() && change.possible_keywords().contains(k),
                         None => matches!(change, kir::Change::ColorProtection { .. } | kir::Change::QualityProtection { .. }),

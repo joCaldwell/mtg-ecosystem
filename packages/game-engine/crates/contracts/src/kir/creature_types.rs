@@ -141,6 +141,13 @@ pub fn basic_land_types() -> &'static [&'static str] {
     &LAND_SUBTYPES[..5]
 }
 
+/// CR 205.3i: every land type that is not basic, as cards print it.
+pub fn nonbasic_land_types() -> Vec<String> {
+    (LAND_SUBTYPES[5..].iter())
+        .map(|subtype| subtype.replace('’', "'"))
+        .collect()
+}
+
 /// CR 305.6: one of the five basic land types.
 pub fn is_basic_land_type(subtype: &str) -> bool {
     basic_land_types().contains(&subtype)

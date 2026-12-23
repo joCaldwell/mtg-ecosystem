@@ -15,6 +15,8 @@ const isProduction = (pick: HandPick): pick is Production => 'plan' in pick;
 const isReserve = (pick: HandPick): pick is ReservePick => 'color' in pick;
 /** A source's production, or reserve mana meant for that source. */
 const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.source === id : isReserve(pick) && pick.pays.use === 'source' && pick.pays.source === id;
+/** The note a question leaves when it ends a run mid-payment. */
+const PAUSED = 'Payment paused';
 /** The cost symbol the player chose to pay next: its part, and which of that color's symbols. */
 export interface NextSymbol { readonly part: CostPart; readonly at: number }
 /** What the player has done to one decision's payment. */
@@ -93,7 +95,7 @@ export function useLivePayment({
   useSyncHostStops(pilot, autopilot, !!running);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
   useEffect(() => {
-    if (run && runState === 'stopped') stopRun(run, 'Payment paused');
+    if (run && runState === 'stopped') stopRun(run, PAUSED);
     else if (run && runState === 'done') { setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
@@ -526,7 +528,9 @@ export function useLivePayment({
     status: !paid ? 'checking' : told ? told.covered ? 'paid' : null : paid.covered ? 'covered by advice' : null, byHand: !!edited?.picks && !running };
   // Core judges no plan with a pick it can't spend that way; Undo takes the pick back.
   const refused = !!readNow && readNow !== 'failed' && !staging && handed && !!edited?.picks?.length;
-  const attention = refused ? "That mana can't pay for this" : note && note.key === payKey && note.resolving === payResolving ? note.text : null;
+  // What is picked or paid already covers the cost: nothing is paused, and Pay is ready.
+  const resumed = note?.text === PAUSED && !!(told ?? staging?.paid)?.covered;
+  const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text : null;
   // Core has no plan of its own, which doesn't say the player has none.
   const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;

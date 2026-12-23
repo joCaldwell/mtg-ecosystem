@@ -234,8 +234,11 @@ pub(super) fn gate(
         if ability.functioning_zone != FunctioningZone::Battlefield {
             return Err(reject());
         }
-        let (StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. }) =
-            &mut ability.effect
+        let (StaticEffect::Continuous(kir::Lasting {
+            hold: kir::Open { condition, .. },
+            ..
+        })
+        | StaticEffect::Rule { condition, .. }) = &mut ability.effect
         else {
             return Err(unsupported(group, format!("{group}:static-condition")));
         };
@@ -268,11 +271,13 @@ pub(super) fn gate(
         labels.mana.truncate(before.mana_abilities.len());
         statics.push(StaticAbility {
             functioning_zone: FunctioningZone::Battlefield,
-            effect: StaticEffect::Continuous {
-                affects: Scope::Source,
+            effect: StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open {
+                    scope: Scope::Source,
+                    condition: Some(gate),
+                },
                 changes,
-                condition: Some(gate),
-            },
+            }),
         });
         labels.statics.push(label);
     }

@@ -433,10 +433,19 @@ impl Strategy<'_> {
                 None => Some(d),
             }
         };
+        // The face an ability of card `id` is printed on: the one its source
+        // has up, else the front.
+        let source_face = |id: &str, source: Option<&ObjectHandle>| {
+            let d = self.def(id).ok()?;
+            let source = source.and_then(visible);
+            let source = source.filter(|o| o.values_oracle_id() == id);
+            Some(source.map_or(d, |o| face_up(o, d)))
+        };
         let (d, p) = if let Some(t) = &s.triggered {
             match &t.ability {
                 VisibleTriggerAbility::Intrinsic { index } => {
-                    let d = self.def(t.oracle_id.as_deref()?).ok()?;
+                    let source = t.source.as_ref().and_then(|s| s.current.as_ref());
+                    let d = source_face(t.oracle_id.as_deref()?, source)?;
                     let a = d.triggered.get(*index as usize)?;
                     (d, ability_program(s, &a.program, a.modal.as_ref())?)
                 }
@@ -496,11 +505,7 @@ impl Strategy<'_> {
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
         } else if let Some(a) = &s.ability {
-            let source = a.source.current.as_ref().and_then(visible);
-            let d = self.def(&a.oracle_id).ok()?;
-            let d = source
-                .filter(|o| o.values_oracle_id() == a.oracle_id)
-                .map_or(d, |o| face_up(o, d));
+            let d = source_face(&a.oracle_id, a.source.current.as_ref())?;
             let ActivatedAbilityIdentity::Printed { index } = a.ability else {
                 return None;
             };
@@ -625,7 +630,7 @@ impl Strategy<'_> {
     fn harmful_attachment(&self, d: &Definition) -> bool {
         use mtg_contracts::kir::{Change, CombatRule, StaticRule};
         d.static_abilities.iter().any(|ability| match &ability.effect {
-            StaticEffect::Continuous { affects, changes, .. } if affects.attachment().is_some() => changes.iter().any(|change| {
+            StaticEffect::Continuous(kir::Lasting { hold: kir::Open { scope: affects, .. }, changes }) if affects.attachment().is_some() => changes.iter().any(|change| {
                 matches!(change, Change::PowerToughness { power, toughness }
                     if [power, toughness].into_iter().filter_map(|n| n.as_fixed()).any(Quantity::is_negative))
             }),

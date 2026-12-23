@@ -589,18 +589,17 @@ fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
         .filter(|o| txn.current(*o).is_ok() && txn.is_live(txn.state.rules.cards[&o.card].owner))
         .collect()
 }
-/// CR 110.2a: a return with entry effects is under the resolving
-/// controller. Other entries can designate a different player.
+/// CR 110.2a: the player the move names controls the entrant.
 fn move_controller(
     txn: &RulesTxn,
     task: &Task,
     to: &Destination,
 ) -> Result<Option<Resolved<PlayerId>>, String> {
     Ok(match to {
-        Destination::Battlefield { controller, .. } => Some(txn.measured_player(task, controller)?),
-        Destination::BattlefieldWithEffects { .. } => Some(Resolved::Present(
-            txn.entry(txn.kernel_root()?.stack_id)?.controller,
-        )),
+        Destination::Battlefield { controller, .. }
+        | Destination::BattlefieldWithEffects { controller, .. } => {
+            Some(txn.measured_player(task, controller)?)
+        }
         _ => None,
     })
 }

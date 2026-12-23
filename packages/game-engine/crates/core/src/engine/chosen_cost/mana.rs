@@ -3,6 +3,7 @@
 use super::*;
 use crate::payments::ManaUse;
 use crate::query::production::{BoardReads, moves_no_counter};
+use mtg_contracts::kir::Lasting;
 
 pub(in crate::engine) struct ChosenFunding<'a> {
     pub player: PlayerId,
@@ -240,7 +241,7 @@ pub(super) fn board_interference(
 
     let static_reads = |effect: &StaticEffect, board: &mut BoardReads| {
         board.counters_move |= damage_moves_counters(effect);
-        if let StaticEffect::Continuous { changes, .. } = effect {
+        if let StaticEffect::Continuous(Lasting { changes, .. }) = effect {
             board.reads_pt |= changes.iter().any(|change| {
                 matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
                     if mana_reads_pt(mana))
@@ -422,14 +423,13 @@ fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) 
         }
         // CR 702.16: protection never changes what a tap can do.
         ResolvedChange::QualityProtection { .. } => false,
-        ResolvedChange::RemoveAllAbilities { .. }
+        ResolvedChange::RemoveAllAbilities
         | ResolvedChange::GrantAbility { .. }
         | ResolvedChange::Colors { .. }
-        | ResolvedChange::AddTypes { .. }
-        | ResolvedChange::Subtypes { .. }
-        | ResolvedChange::AllCreatureTypes
+        | ResolvedChange::Types { .. }
         | ResolvedChange::Controller { .. }
-        | ResolvedChange::Owners => true,
+        | ResolvedChange::Owners
+        | ResolvedChange::Exchange { .. } => true,
     }
 }
 

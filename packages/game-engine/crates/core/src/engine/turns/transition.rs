@@ -144,6 +144,20 @@ fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId>
             |o| o.designations.goaders.retain(|p| !began.contains(p)),
         );
     }
+    // CR 611.2a, 800.4m: an effect "during a player's next turn" ends with
+    // that turn. A waiting one starts with it, or never does if the player
+    // left before it.
+    let during = |e: &ResolvedEffect| e.next_turn_of();
+    if !began.is_empty() && txn.state.rules.effects.iter().any(|e| during(e).is_some()) {
+        txn.rules_mut().effects.retain(|e| during(e).is_none());
+    }
+    let due = |e: &ResolvedEffect| during(e).is_some_and(|p| began.contains(&p));
+    if txn.state.rules.pending_effects.iter().any(due) {
+        let owner = txn.state.rules.turn_owner;
+        let rules = txn.rules_mut();
+        (rules.pending_effects).retain(|e| !due(e) || during(e) == Some(owner));
+        effects::damage::start_pending(rules, due);
+    }
     if txn.state.rules.effects.is_empty() {
         return vec![];
     }

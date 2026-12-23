@@ -285,10 +285,7 @@ fn facts(
     authority: BatchAuthority<'_>,
 ) -> Result<PreEventFacts, String> {
     let entries = authority.entry_overrides();
-    let entry_effect = events.iter().any(|event| {
-        matches!(event, ProposedEvent::Move { object, .. }
-        if authority.entry_effect(*object).is_some())
-    });
+    let entry_effect = authority.entry_effect().is_some();
     let mut damage_sources = vec![];
     let effects_event = entry_effect
         || events.iter().any(|e| {
@@ -878,23 +875,27 @@ fn commit_ordered_payment_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
-/// CR 400.7, 608.2b, 611.2e: the card a Move changes as it enters, and the
-/// Move's source block. Only the Move for this exact card can affect its
-/// successor. An immediate step still has its Resolve frame.
+/// CR 400.7, 608.2b, 611.2e: the source block of a Move that changes what it
+/// puts onto the battlefield: its target, or the card its event's object
+/// became (each card of a merged permanent, CR 731.3c). Only the Move for
+/// these exact cards can affect their successors. An immediate step still
+/// has its Resolve frame.
 /// A saved entry choice resumes at the same instruction via Kernel.
 fn entry_effect(
     txn: &RulesTxn,
     cause: &BatchCause,
     events: &[&ProposedEvent],
-) -> Result<Option<(ObjectId, u32)>, String> {
+) -> Result<Option<u32>, String> {
     use mtg_contracts::kir::{Destination, Ref, SetExpr};
-    let Some(ProposedEvent::Move {
-        object,
-        destination: Zone::Battlefield,
-    }) = events.last()
-    else {
+    if !matches!(
+        events.last(),
+        Some(ProposedEvent::Move {
+            destination: Zone::Battlefield,
+            ..
+        })
+    ) {
         return Ok(None);
-    };
+    }
     let frame = match &txn.state.rules.frame {
         Frame::Resolve { frame } => frame,
         Frame::Kernel { task } if task.path().is_empty() => txn.kernel_root()?,
@@ -903,7 +904,7 @@ fn entry_effect(
     let entry = txn.entry(frame.stack_id)?;
     let Some(
         kernel!(Move {
-        what: SetExpr::One { object: Ref::Target { slot } },
+        what: SetExpr::One { object: named },
         to: Destination::BattlefieldWithEffects { .. },
     } @ block),
     ) = txn
@@ -916,14 +917,29 @@ fn entry_effect(
     if *cause != txn.instruction_cause(frame, *block)? {
         return Err("unbound entry effects".into());
     }
-    let from = txn.current(*object)?.zone;
-    if txn.bound_object_target(entry, *slot as usize) != Some(object)
-        || frame.legal_targets.get(*slot as usize) != Some(&true)
-        || !matches!(from, Zone::Graveyard { .. })
-    {
-        return Err("entry effects require the resolving move's card".into());
+    let named = match named {
+        Ref::Target { slot } if frame.legal_targets.get(*slot as usize) == Some(&true) => txn
+            .bound_object_target(entry, *slot as usize)
+            .copied()
+            .into_iter()
+            .collect(),
+        Ref::EventObject { role } => entry.kind.event_binding()?.live_objects(txn, *role),
+        _ => vec![],
+    };
+    for event in events {
+        let ProposedEvent::Move {
+            object,
+            destination: Zone::Battlefield,
+        } = event
+        else {
+            return Err("entry effects beside another event".into());
+        };
+        if !named.contains(object) || !matches!(txn.current(*object)?.zone, Zone::Graveyard { .. })
+        {
+            return Err("entry effects require the resolving move's card".into());
+        }
     }
-    Ok(Some((*object, *block)))
+    Ok(Some(*block))
 }
 
 fn commit_batch_inner(

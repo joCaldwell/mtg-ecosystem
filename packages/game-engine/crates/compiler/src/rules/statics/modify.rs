@@ -45,8 +45,7 @@ fn signed(n: &ast::SignedAmount) -> Result<Amount, Failure> {
 
 /// CR 608.2h, 613.4c: "+N/+M for each [filter]": each stat gains its
 /// printed bonus times the number of matching public objects, recounted
-/// whenever it is read. A bonus of zero contributes nothing. A penalty
-/// ("-1/-1 for each") has no nonnegative count form and rejects by name.
+/// whenever it is read. A bonus of zero contributes nothing.
 fn counted(n: &ast::SignedAmount, set: &SetExpr) -> Result<Amount, Failure> {
     scaled(n, Amount::Count { set: set.clone() })
 }
@@ -56,14 +55,15 @@ fn scaled(n: &ast::SignedAmount, count: Amount) -> Result<Amount, Failure> {
     if value == Quantity::zero() {
         return Ok(Amount::fixed(0));
     }
-    if matches!(&*n.sign, ast::SignedAmountSign::Minus1) {
-        return Err(gap("modifier:for-each:negative"));
-    }
-    Ok(if value == Quantity::from(1) {
+    let factor = match &*n.sign {
+        ast::SignedAmountSign::N1 => value,
+        ast::SignedAmountSign::Minus1 => negative(&value),
+    };
+    Ok(if factor == Quantity::from(1) {
         count
     } else {
         Amount::Times {
-            factor: value,
+            factor,
             of: Box::new(count),
         }
     })
@@ -106,19 +106,21 @@ fn own_color_protection(
             filter.0.push(kir::Atom::Color { color });
             Ok(ability(
                 FunctioningZone::Battlefield,
-                StaticEffect::Continuous {
-                    affects: Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: kir::ZoneExpr::Battlefield,
+                StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: Scope::Matching {
+                            filter,
+                            member: None,
+                            zone: kir::ZoneExpr::Battlefield,
+                        },
+                        condition: condition.clone(),
                     },
                     changes: vec![Change::ColorProtection {
                         colors: kir::ColorsValue::Listed {
                             colors: vec![color],
                         },
                     }],
-                    condition: condition.clone(),
-                },
+                }),
             ))
         })
         .collect()
@@ -200,11 +202,13 @@ fn pt_modifier(
         _ => {
             plain!(m);
             let mut stat = |n: &ast::SignedAmount| match (bound, &*n.amount, &*n.sign) {
-                (Some(bound), ast::Amount::X(_), ast::SignedAmountSign::N1) => {
+                (Some(bound), ast::Amount::X(_), sign) => {
                     *bound_read = true;
-                    Ok(bound.clone())
+                    Ok(match sign {
+                        ast::SignedAmountSign::N1 => bound.clone(),
+                        ast::SignedAmountSign::Minus1 => Amount::negated(bound.clone()),
+                    })
                 }
-                (Some(_), ast::Amount::X(_), _) => Err(gap("modifier:bound-penalty")),
                 _ => signed(n),
             };
             Ok(Change::PowerToughness {
@@ -228,9 +232,9 @@ fn base_pt_modifier(
     {
         return Err(gap("modifier:qualified"));
     }
-    let (Some(power), Some(toughness)) = (&m.power, &m.toughness) else {
-        return Err(gap("modifier:partial-base-pt"));
-    };
+    if m.power.is_none() && m.toughness.is_none() {
+        return Err(gap("modifier:missing-base-pt"));
+    }
     // "each equal to its mana value": the grammar's value scope
     // and the account's member answer must agree.
     let each = m.value_scope.is_some();
@@ -243,8 +247,8 @@ fn base_pt_modifier(
         None => Ok(Amount::fixed(fixed_value(n)?)),
     };
     let change = Change::SetPowerToughness {
-        power: Some(base(power)?),
-        toughness: Some(base(toughness)?),
+        power: m.power.as_deref().map(&mut base).transpose()?,
+        toughness: m.toughness.as_deref().map(&mut base).transpose()?,
     };
     if each && !*reads_member {
         return Err(gap("modifier:qualified"));
@@ -266,15 +270,18 @@ fn abilities_modifier(
     let mut qualities = vec![];
     let (mut keywords, mut quoted, mut protection) = (Vec::new(), Vec::new(), Vec::new());
     for grant in &m.abilities {
+        if let Some(ability) = (site.keyword)(grant, affects)? {
+            quoted.push(ability);
+            continue;
+        }
         match grant {
             ast::GainedAbility::Quoted(ability) => {
                 quoted.push(match (site.quoted)(&ability.ability)? {
                     QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
                     QuotedAbility::Activated(ability) => GrantedAbility::Activated(ability),
                     QuotedAbility::Triggered(ability) => GrantedAbility::Triggered(ability),
-                    QuotedAbility::Static(_) => {
-                        return Err(gap("modifier:grant:quoted:static"));
-                    }
+                    QuotedAbility::Static(statics) => held_keywords(&statics)
+                        .ok_or_else(|| gap("modifier:grant:quoted:static"))?,
                 });
             }
             // CR 113.10, 607.2a: every activated ability of the linked cards.
@@ -284,10 +291,6 @@ fn abilities_modifier(
                 changes.push(Change::AbilitiesOf { of });
             }
             other => {
-                if let Some(ability) = (site.keyword)(other, affects)? {
-                    quoted.push(ability);
-                    continue;
-                }
                 if let Some(grants) = granted_keywords(other, what)? {
                     for grant in grants {
                         match grant {
@@ -378,7 +381,7 @@ pub(super) fn modify(
             )
         };
         if !out.iter().all(|s| match &s.effect {
-            StaticEffect::Continuous { changes, .. } => changes.iter().all(additive),
+            StaticEffect::Continuous(kir::Lasting { changes, .. }) => changes.iter().all(additive),
             _ => false,
         }) {
             return Err(gap("scope:class-alternatives"));
@@ -419,24 +422,9 @@ pub(super) fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                let colors = match &*m.colors {
-                    ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
-                        colors: colors.iter().map(color).collect(),
-                    },
-                    // CR 607.2d: "the chosen color" is the source's linked
-                    // entry choice; the checker requires that choice.
-                    ast::StaticModifierColorsColors::Choice(choice)
-                        if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
-                    {
-                        kir::ColorsValue::SourceChosen {}
-                    }
-                    ast::StaticModifierColorsColors::Choice(_) => {
-                        return Err(gap("modifier:chosen-color:which"));
-                    }
-                };
                 Change::Colors {
                     op: super::super::verbs::change_op(m.operation),
-                    colors,
+                    colors: static_colors(&m.colors)?,
                 }
             }
             M::Types(m) if every_creature_type(&m.change) => {
@@ -461,30 +449,38 @@ pub(super) fn modify(
                 }
                 every_type.push(ability(
                     FunctioningZone::Battlefield,
-                    StaticEffect::Continuous {
-                        affects,
+                    StaticEffect::Continuous(kir::Lasting {
+                        hold: kir::Open {
+                            scope: affects,
+                            condition: None,
+                        },
                         changes: vec![Change::AllCreatureTypes],
-                        condition: None,
-                    },
+                    }),
                 ));
                 continue;
             }
             M::Types(m) => {
                 plain!(m);
-                changes.extend(type_changes::Site::Static.lower(&m.change)?);
+                let gap = |reason: &str| gap(&format!("modifier:{reason}"));
+                match type_changes::of_chosen_type(&m.change) {
+                    Some(change) => changes.push(change),
+                    None => changes.extend(type_changes::lower(&m.change, &gap, &mut |_| None)?),
+                }
                 continue;
             }
             M::LoseAbilities(m) => {
                 plain!(m);
                 use ast::AbilityRemoval as R;
                 match &*m.removal {
-                    R::All(_) => Change::RemoveAllAbilities {
-                        except_own_grants: false,
-                    },
-                    // "loses all other abilities": the grants of this effect stay.
-                    R::AllOther(_) => Change::RemoveAllAbilities {
-                        except_own_grants: true,
-                    },
+                    R::All(_) => Change::RemoveAllAbilities,
+                    // "loses all other abilities": the grants of this effect
+                    // stay, so they follow it.
+                    R::AllOther(_) => {
+                        let grant = |c: &Change| c.grants_unquoted() || c.grants_ability();
+                        let first = changes.iter().position(grant).unwrap_or(changes.len());
+                        changes.insert(first, Change::RemoveAllAbilities);
+                        continue;
+                    }
                     R::Listed(listed) => Change::RemoveKeywords {
                         keywords: listed
                             .abilities
@@ -549,7 +545,13 @@ pub(super) fn modify(
     if bound.is_some() && !bound_read {
         return Err(gap("modifier:bindings"));
     }
-    if !rules.is_empty() && changes.iter().any(|c| c.layer() <= kir::Layer::Color) {
+    // The rule reads a filtered set anew once every layer has applied. What
+    // the source is, or is attached to, doesn't move with its own changes
+    // (CR 303.4m).
+    if !rules.is_empty()
+        && affects.is_set()
+        && changes.iter().any(|c| c.layer() <= kir::Layer::Color)
+    {
         return Err(gap("modifier:mixed-selection-layer"));
     }
     if own_colors {
@@ -569,11 +571,13 @@ pub(super) fn modify(
             0,
             ability(
                 FunctioningZone::Battlefield,
-                StaticEffect::Continuous {
-                    affects,
+                StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: affects,
+                        condition,
+                    },
                     changes,
-                    condition,
-                },
+                }),
             ),
         );
     }
@@ -630,4 +634,22 @@ pub(in crate::rules) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bo
         && prototype.is_none()
         && additional_costs.is_none()
         && gift.is_none()
+}
+
+/// The colors a static names (CR 105.4).
+pub(super) fn static_colors(
+    colors: &ast::StaticModifierColorsColors,
+) -> Result<kir::ColorsValue, Failure> {
+    use ast::StaticModifierColorsColors as Colors;
+    match colors {
+        Colors::Array(colors) => Ok(kir::ColorsValue::Listed {
+            colors: colors.iter().map(color).collect(),
+        }),
+        // CR 607.2d: "the chosen color" is the source's linked entry
+        // choice; the checker requires that choice.
+        Colors::Choice(choice) if choice.which == ast::ObjectFilterChosenColorWhich::Chosen => {
+            Ok(kir::ColorsValue::SourceChosen {})
+        }
+        Colors::Choice(_) => Err(gap("modifier:chosen-color:which")),
+    }
 }

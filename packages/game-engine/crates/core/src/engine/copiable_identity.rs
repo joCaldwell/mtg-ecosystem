@@ -155,6 +155,7 @@ impl AbilityKey {
                 GrantedAbility::Activated(a) => Ok(Gained::Activated(a)),
                 GrantedAbility::Triggered(a) => Ok(Gained::Triggered(a)),
                 GrantedAbility::Mana(_) => Err("copy exception mana ability".into()),
+                GrantedAbility::Keywords(_) => Err("copy exception static ability".into()),
             },
         }
     }
@@ -656,19 +657,17 @@ pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyExce
 
 /// CR 707.9a, 707.9b, 707.9d: one face with copy exceptions applied:
 /// its characteristics and keywords changed, and a characteristic-defining
-/// ability that defines the power and toughness an exception sets is not
-/// copied.
+/// ability that defines a value an exception sets is not copied.
 fn change_face(definition: &mut Definition, changes: &[CopyException]) {
     change_characteristics(&mut definition.characteristics, changes);
     change_keywords(&mut definition.keywords, changes);
-    if changes.iter().any(CopyException::sets_power_toughness) {
+    let replaced =
+        |effect: &mtg_contracts::kir::StaticEffect| changes.iter().any(|c| c.replaces(effect));
+    if (definition.static_abilities.iter()).any(|a| replaced(&a.effect)) {
         // Work backwards so each removal uses the original ability and label index.
         let statics = &mut definition.static_abilities;
         for index in (0..statics.len()).rev() {
-            if !matches!(
-                statics[index].effect,
-                mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
-            ) {
+            if !replaced(&statics[index].effect) {
                 continue;
             }
             statics.remove(index);

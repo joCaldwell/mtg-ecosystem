@@ -14,6 +14,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
     use ast::Effect as E;
     match s {
         E::GainControl(_)
+        | E::ExchangeControl(_)
         | E::LoseAbilities(_)
         | E::CantHaveAbilities(_)
         | E::Become(_)
@@ -174,7 +175,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
-        | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
         | E::ScanLibrary(_)
@@ -352,8 +352,16 @@ fn dispatch_continuous_and_rules(
     let name = s.tag();
     match s {
         E::GainControl(e) => {
-            reads_only(s, &["who", "what", "duration"])?;
-            continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
+            reads_only(s, &["who", "what", "duration", "optional", "decidedBy"])?;
+            let lowered = continuous::control(cx, &e.who, &e.what, e.duration.as_deref());
+            let decided_by = e.decided_by.as_deref();
+            optional_setter(cx, name, e.optional.is_some(), decided_by, lowered)
+        }
+        E::ExchangeControl(e) => {
+            reads_only(s, &["what", "optional", "decidedBy"])?;
+            let lowered = continuous::exchange_control(cx, &e.what);
+            let decided_by = e.decided_by.as_deref();
+            optional_setter(cx, name, e.optional.is_some(), decided_by, lowered)
         }
         E::LoseAbilities(e) => {
             reads_only(s, &["what", "removal", "duration"])?;
@@ -680,24 +688,35 @@ fn dispatch_combat_and_counters(
             counters::remove(cx, &e.from, &e.counter, &e.count)
         }
         E::Pump(e) => {
-            reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;
-            let duration = required(name, &e.duration)?;
-            pump::lower(
+            reads_only(
+                s,
+                &[
+                    "what",
+                    "power",
+                    "toughness",
+                    "duration",
+                    "forEach",
+                    "optional",
+                ],
+            )?;
+            let lowered = pump::lower(
                 cx,
                 &e.what,
                 &e.power,
                 &e.toughness,
-                duration,
+                e.duration.as_deref(),
                 e.for_each.as_deref(),
-            )
+            );
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::MultiplyPt(e) => {
             reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
             pump::multiply(cx, e)
         }
         E::SwitchPt(e) => {
-            reads_only(s, &["what", "duration"])?;
-            pump::switch(cx, &e.what, required(name, &e.duration)?)
+            reads_only(s, &["what", "duration", "optional"])?;
+            let lowered = pump::switch(cx, &e.what, required(name, &e.duration)?);
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
@@ -732,7 +751,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             compose::resolution_triggers::reflexive(cx, e)
         }
         E::Choice(e) => {
-            reads_only(s, &["who", "options"])?;
+            reads_only(s, &["who", "options", "duration"])?;
             instruction_choice(cx, e)
         }
         E::ForEach(e) => {

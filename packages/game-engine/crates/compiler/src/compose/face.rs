@@ -295,19 +295,9 @@ fn lower_block(
             keywords::admit(keyword)?;
         }
     }
-    // CR 603.2c: a trigger's turn window, ordinal and grouping are
-    // read apart from its event, before the account table borrows
-    // the block.
+    // Before the account table borrows the block.
     let trigger_modifiers = match &mut ability {
-        ast::Ability::Triggered(ability) => Some(trigger_limit(ability.limit.as_deref()).map(
-            |once_each_turn| {
-                // CR 508.1m: even under a turn limit the declaration
-                // is one event, with no individual attacker binding.
-                let fold =
-                    once_each_turn && !matches!(ability.trigger.as_ref(), ast::Trigger::Attacks(_));
-                (once_each_turn, ability.trigger.take_modifiers(fold))
-            },
-        )),
+        ast::Ability::Triggered(ability) => Some(trigger_limit(ability)),
         _ => None,
     };
     // CR 608.2c: the account answers what each of this block's
