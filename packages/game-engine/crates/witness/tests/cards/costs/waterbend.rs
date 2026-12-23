@@ -36,6 +36,13 @@ fn taps_pay_a_waterbend_cost() {
             "pt 0=5/2; tap 0=y; tap 7=y; tap 8=y",
         ),
         (
+            "and once a mana ability has asked its color, if it was asking when the owner left",
+            &[FLEXIBLE, CONTROL],
+            "any; 0B Flexible Waterbender; 0H Control Magic; 0B Island*4; 1B Grizzly Bears; 0B Grizzly Bears; 0B Darksteel Relic; 0B Gilded Lotus",
+            "cast 1; t 6; pay 2..=5; settle; act 0; reserve 6,7,8; mana 9; req; concede 1; recover; col U; recover; reserve 0,7,8; finish; settle",
+            "pt 0=5/2; tap 0=y; tap 7=y; tap 8=y; mana 0=U:3",
+        ),
+        (
             "creatures stop being black with a player who left, and the taps are asked again",
             &[SCHEME, DARKEST_HOUR],
             "any; 0H Lethal Scheme; 0B Grizzly Bears*4; 1B Darkest Hour; 2B Grizzly Bears; 0B Swamp*2",
