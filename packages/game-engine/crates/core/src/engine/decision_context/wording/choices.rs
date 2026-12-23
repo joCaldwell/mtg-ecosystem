@@ -10,7 +10,8 @@ use crate::engine::{
     Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb,
+    ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -88,15 +89,18 @@ pub(super) fn moved(to: &Destination, object: &str, limit: usize) -> Option<Stri
     let place = destination(to);
     let library = place.contains("library") && !matches!(to, Destination::OwnerLibraryShuffled);
     let short = library.then_some("Put into the library");
-    [Some(place), short].into_iter().flatten().find_map(|place| {
-        let words = match place.split_once(' ') {
-            // One of several goes elsewhere, so no object fits between.
-            Some(("Put", rest)) if rest.starts_with("one ") => place.into(),
-            Some((verb, rest)) => format!("{verb} {object} {rest}"),
-            None => format!("{place} {object}"),
-        };
-        Some(words).filter(|words| words.chars().count() <= limit)
-    })
+    [Some(place), short]
+        .into_iter()
+        .flatten()
+        .find_map(|place| {
+            let words = match place.split_once(' ') {
+                // One of several goes elsewhere, so no object fits between.
+                Some(("Put", rest)) if rest.starts_with("one ") => place.into(),
+                Some((verb, rest)) => format!("{verb} {object} {rest}"),
+                None => format!("{place} {object}"),
+            };
+            Some(words).filter(|words| words.chars().count() <= limit)
+        })
 }
 
 /// Refusing a move.
@@ -267,7 +271,9 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
     let (action, what) = match offers::first_step(body).verb()? {
         Verb::Move { what, to } => match to {
             Destination::OwnerHand => ("Return", what),
-            Destination::Exile { face_down: false, .. }
+            Destination::Exile {
+                face_down: false, ..
+            }
             | Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { face_down: false } => ("Exile", what),
             _ => return None,

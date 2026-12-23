@@ -203,7 +203,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 }),
             ..
         }) => match (ward, max == 1) {
-            (false, true) => ("Put a card into play face down", "Manifest", "Manifest none"),
+            (false, true) => (
+                "Put a card into play face down",
+                "Manifest",
+                "Manifest none",
+            ),
             (false, false) => ("Put cards into play face down", "Manifest", "Manifest none"),
             (true, true) => ("Put a card into play face down", "Cloak", "Cloak none"),
             (true, false) => ("Put cards into play face down", "Cloak", "Cloak none"),
@@ -646,7 +650,11 @@ fn step_words(node: &Node) -> Option<StepWords> {
                 return alone("Skip both", true);
             }
             // Where the one card ends up is on the button.
-            if single && steps.iter().all(|s| matches!(s.verb(), Some(Verb::Move { .. }))) {
+            if single
+                && steps
+                    .iter()
+                    .all(|s| matches!(s.verb(), Some(Verb::Move { .. })))
+            {
                 return Some(StepWords {
                     yes: joined(yes, and),
                     ..alone("Skip both", true)?
