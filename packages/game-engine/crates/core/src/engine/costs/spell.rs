@@ -60,7 +60,10 @@ fn quote_declared_impl(
 ) -> Result<(ManaCost, OpenCut), String> {
     let mut quoted = entry.clone();
     declare(&mut quoted.declaration);
-    quote_declared(txn, quoted)
+    match optional_costs::as_announced(txn, entry, &quoted.declaration)? {
+        Some(aura) => quote_declared(&aura, quoted),
+        None => quote_declared(txn, quoted),
+    }
 }
 
 /// CR 601.3b: the option of the cast face that lets it be cast from this
