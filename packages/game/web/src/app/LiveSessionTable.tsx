@@ -18,7 +18,6 @@ import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../s
 import { keepHand, keepLog, keepPasses, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
-import { wireRows } from '../presentation/combat-forecast.ts';
 import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
 import { observeLog, type LiveLog } from '../presentation/live-log.ts';
@@ -236,7 +235,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} forecast={wireRows(observation)} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={draft} request={request} enabled={openingEnabled}
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} forecast={observation.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={draft} request={request} enabled={openingEnabled}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}

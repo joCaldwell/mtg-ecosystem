@@ -27,16 +27,15 @@ test('a basic land moves straight from hand into its matching stack before confi
 });
 
 test('a combat forecast says each outcome in core\'s own numbers, before and after blocks', () => {
-  const says = (result: Partial<CombatForecast['result']>) => [false, true].map((blocks) => {
-    const said = combatForecast({ player: 1, blocks, result: { damage: '0', life: '40', poison_added: '0', poison: '0', ...result } }, new Map([['c1', 'Emmara']]))!;
-    return [said.lead, said.total, '/', said.note].filter(Boolean).join(' ');
-  });
+  const says = (result: Partial<NonNullable<CombatForecast['result']>>) => [false, true].map((blocks) =>
+    combatForecast({ player: 1, blocks, result: { damage: '0', life: '40', poison_added: '0', poison: '0', ...result } }, new Map([['c1', 'Emmara']]))!)
+    .map(({ lead, total, note }) => `${lead ? `${lead} ` : ''}${total} / ${note}`);
   assert.deepEqual([
-    says({ damage: '6', life: '33' }), says({ poison_added: '3', poison: '7' }), says({ damage: '12', life: '28', poison_added: '3', poison: '10' }),
+    says({ damage: '6', life: '33' }), says({ poison_added: '3', poison: '7' }), says({ damage: '12', life: '28', poison_added: '3', poison: '9' }),
     says({ damage: '11', life: '-2', loses: 'life' }), says({ poison_added: '3', poison: '10', loses: 'poison' }),
     says({ damage: '8', commanders: [{ designation: 'c1', damage: '22' }], loses: 'commander_damage' }), says({ damage: '8', loses: 'commander_damage' }),
   ], [
-    ['→ 33 / 6 if unblocked', '→ 33 / 6 damage'], ['Poison 7 / 3 if unblocked', 'Poison 7 / 3 poison'], ['→ 28 / 12 if unblocked · Poison 10', '→ 28 / 12 damage · Poison 10'],
+    ['→ 33 / 6 if unblocked', '→ 33 / 6 damage'], ['Poison 7 / 3 if unblocked', 'Poison 7 / 3 poison'], ['→ 28 / 12 if unblocked · Poison 9', '→ 28 / 12 damage · Poison 9'],
     ['Lethal / 11 if unblocked', 'Lethal / 11 damage'], ['Lethal / Poison 10 if unblocked', 'Lethal / Poison 10'],
     ['Lethal / Emmara 22 if unblocked', 'Lethal / Emmara 22'], ['Lethal / 8 if unblocked', 'Lethal / 8 damage'],
   ]);

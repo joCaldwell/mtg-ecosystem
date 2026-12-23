@@ -867,11 +867,6 @@ test('a blocker with room for more blocks several attackers before confirming', 
 });
 
 test("a drafted block's damage replaces the view's on the seat, and goes when a reply has none", async ({ page }) => {
-  // Until the SDK knows the rows (BOARD-14) its strict reader refuses them: parsed as hidden keys, they pass.
-  await page.addInitScript(() => { const parse = JSON.parse; JSON.parse = (text) => parse(text, (_, value) => {
-    for (const key of ['combat_forecast', 'forecast']) if (value?.[key]) Object.defineProperty(value, key, { enumerable: false });
-    return value;
-  }); });
   const row = (blocks: boolean, damage: string, life: string) => [{ player: 0, blocks, result: { damage, life, poison_added: '0', poison: '0' } }];
   await host(page, 'block', { forecast: row(false, '7', '33'), drafted: { '[[1]]': row(true, '3', '37') } });
   const said = page.getByText(/combat damage/);
