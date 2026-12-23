@@ -3,11 +3,17 @@
 //! a price or option missing there is one it goes without.
 use crate::policy::{Automation, PolicyInput, Scripted, SeatMode, SeatPolicy, Seats};
 use mtg_contracts::Catalog;
-use mtg_core::{Answer, Reason, TurnStep};
-use mtg_sim::policy::{Policy, PolicyMemory};
+use mtg_core::{Answer, Candidate, Flag, Observation, Reason, TurnStep, Zone};
+use mtg_sim::policy::{Policy, PolicyMemory, is_land};
 use std::sync::Arc;
 
-/// `Policy::Develop`, with [`Scripted`] for what it can't answer.
+/// CR 103.5: a mulligan draws this many cards, then some go to the bottom.
+const OPENING_HAND: u8 = 7;
+/// The smallest hand a mulligan may leave the bot.
+const SMALLEST_HAND: u8 = 5;
+
+/// `Policy::Develop`, with [`Scripted`] for what it can't answer. It takes a
+/// mulligan only for a hand with no land.
 pub struct Practice {
     catalog: Arc<Catalog>,
     memory: PolicyMemory,
@@ -40,6 +46,35 @@ impl Practice {
         seats
     }
 }
+/// CR 103.5: whether the bot takes a mulligan: its hand has no land, and the
+/// next one, `bottom` cards short, isn't too small.
+fn mulligans(observation: &Observation, bottom: u8) -> bool {
+    let owner = observation.view.viewer;
+    let mut hand = (observation.view.objects.iter()).filter(|o| o.zone == Zone::Hand { owner });
+    bottom + SMALLEST_HAND <= OPENING_HAND && !hand.any(is_land)
+}
+/// CR 103.5: swaps another card into `order`, the cards going to the bottom,
+/// when it holds every land in the hand.
+fn keep_a_land(observation: &Observation, order: &mut [u32]) {
+    let Some(d) = &observation.decision else {
+        return;
+    };
+    let land = |i: u32| match d.candidates.get(i as usize) {
+        Some(Candidate::Object { object }) => {
+            (observation.view.objects.iter()).any(|o| o.handle == *object && is_land(o))
+        }
+        _ => false,
+    };
+    let kept: Vec<u32> = (0..d.candidates.len() as u32)
+        .filter(|i| !order.contains(i))
+        .collect();
+    if !kept.iter().any(|&i| land(i))
+        && let Some(&spare) = kept.first()
+        && let Some(put_back) = order.iter_mut().find(|i| land(**i))
+    {
+        *put_back = spare;
+    }
+}
 impl SeatPolicy for Practice {
     fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
         let observation = input.observation;
@@ -55,7 +90,21 @@ impl SeatPolicy for Practice {
             }
             self.declared = declaration;
         }
-        let checked = |answer: Answer| d.check(&answer).map(|()| answer);
+        if let Reason::OpeningHand {
+            bottom_if_mulligan, ..
+        } = d.reason
+            && mulligans(observation, bottom_if_mulligan)
+        {
+            return d.pick_one(&Candidate::Flag {
+                flag: Flag::Mulligan,
+            });
+        }
+        let checked = |mut answer: Answer| {
+            if let (Reason::BottomOpening, Answer::Order { order }) = (&d.reason, &mut answer) {
+                keep_a_land(observation, order);
+            }
+            d.check(&answer).map(|()| answer)
+        };
         if self.handed_over != Some(turn)
             && let Ok(answer) = self
                 .memory
