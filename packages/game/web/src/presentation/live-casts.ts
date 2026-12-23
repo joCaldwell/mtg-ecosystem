@@ -59,11 +59,15 @@ export function observeCasts(feed: CastFeed | null, scope: string | null, trail:
   }
   return next;
 }
-/** The viewer answered, or put the list away. */
-export const clearCasts = (feed: CastFeed): CastFeed => feed.casts.length || feed.triggers.length ? { ...feed, casts: [], triggers: [] } : feed;
-
 /** The row on the table: from its first cast to the last one known, by cursor. */
 export interface CastRow { readonly from: string; readonly to: string }
+
+/** The viewer answered, or put the list away: what the table shows from the
+ * row (`from`), or after the step on screen (`at`), is still to come. */
+export function clearCasts(feed: CastFeed, at: string | null, from: string | undefined): CastFeed {
+  const later = ({ step: { cursor } }: Cast | Trigger) => (at !== null && BigInt(cursor) > BigInt(at)) || (from !== undefined && BigInt(cursor) >= BigInt(from));
+  return { ...feed, casts: feed.casts.filter(later), triggers: feed.triggers.filter(later) };
+}
 
 /** The row and the list as of the step on screen (`at`, else the latest):
  * the same card of one player's is one entry with its count, a trigger
@@ -71,6 +75,8 @@ export interface CastRow { readonly from: string; readonly to: string }
 export function castsAt(feed: CastFeed, at: string | null, row: CastRow | null, cardsAt: (step: LogStep) => readonly PlayCard[] | null): Pick<PlayCasts, 'row' | 'groups'> {
   const view = feed.last?.observation.view;
   if (!view || !feed.casts.length) return { row: null, groups: [] };
+  // Out of the game, the viewer has no answer left to clear it: the next turn does.
+  if (at === null && view.players.some((p) => p.player === view.viewer && p.status === 'left') && feed.casts.at(-1)!.step.observation.view.turn.number !== view.turn.number) return { row: null, groups: [] };
   const by = (cursor: string, end: string | null) => end === null || BigInt(cursor) <= BigInt(end);
   const inRow = (cursor: string) => row !== null && BigInt(cursor) >= BigInt(row.from);
   const tones = seatTones(view), seat = (player: number) => ({ name: `Seat ${player + 1}`, tone: tones.get(player) ?? 1 });

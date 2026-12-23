@@ -22,5 +22,5 @@ export function useCasts(trail: readonly TrailStep[], scope: string | null, { st
       if (src) Object.assign(new Image(), { referrerPolicy: 'no-referrer', fetchPriority: 'high', src });
     }
   }, [feed.casts, stackAt, textCards]);
-  return { casts, clear: useCallback(() => setFeed((was) => was && clearCasts(was)), []) };
+  return { casts, clear: useCallback(() => setFeed((was) => was && clearCasts(was, at, from)), [at, from]) };
 }

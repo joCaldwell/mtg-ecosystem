@@ -4,7 +4,7 @@ export interface Lane { x: number; y: number; w: number; h: number }
 /** What dice land clear of: field cards, drawers and the rail, the prompt,
  * mana pools, open overlays and roll panels, plus an open roll tray
  * (`data-roll-tray`) anywhere on the page. */
-const BLOCKS = '[data-play-field] [data-play-card], [data-play-hand] [data-play-card], aside, [data-play-prompt], [data-play-pool], [data-play-overlay], [data-roll-placement], [data-cast-row] [data-cast]';
+const BLOCKS = '[data-play-field] [data-play-card], [data-play-hand] [data-play-card], aside, [data-play-prompt], [data-play-pool], [data-play-overlay], [data-roll-placement], [data-cast-row]:not([data-leaving]) [data-cast]';
 /** Room kept between dice and what they avoid. */
 const MARGIN = 6;
 

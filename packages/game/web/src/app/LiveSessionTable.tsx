@@ -114,20 +114,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     const { rounds, partial } = recording.timeline();
     way?.recap?.(winner, { rounds: [...rounds.keys()], partial, watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
   }
-  const recorded = useRef<string | null>(null);
-  useEffect(() => {
-    if (!way?.record || !log?.rounds || log.scope !== coinScope) return;
-    // Flush closed rounds together, including the last only once its view
-    // has reached the log. A resume may bring several in a single paint.
-    const end = outcome && log.cursor === snapshot.trail.at(-1)?.cursor ? log.rounds.length : log.rounds.length - 1;
-    const head = log.rounds[end - 1];
-    if (!head || recorded.current === head.cursor) return;
-    const start = log.rounds.findIndex(r => r.cursor === recorded.current) + 1;
-    const batch = log.rounds.slice(start, end);
-    if (end === log.rounds.length) batch[batch.length - 1] = { ...head, final: true };
-    way.record(batch);
-    recorded.current = head.cursor;
-  }, [log, coinScope, outcome, snapshot.trail, way?.record]);
   const latestLog = useRef<(() => LiveLog) | null>(null);
   useEffect(() => {
     const save = () => { if (latestLog.current) keepLog(latestLog.current()); };
@@ -260,6 +246,23 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const frame = playback.step;
   // The log follows the step on screen, never ahead of it.
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [snapshot.trail, frame?.cursor, coinScope]);
+  const recorded = useRef<string | null>(null);
+  useEffect(() => {
+    if (!way?.record || !log || log.scope !== coinScope) return;
+    // A finished game is whole at once, whatever the table still has to show.
+    const { rounds, cursor } = outcome ? observeLog(log, coinScope, playback.all) : log;
+    if (!rounds) return;
+    // Flush closed rounds together, including the last only once its view
+    // has reached the log. A resume may bring several in a single paint.
+    const end = outcome && cursor === snapshot.trail.at(-1)?.cursor ? rounds.length : rounds.length - 1;
+    const head = rounds[end - 1];
+    if (!head || recorded.current === head.cursor) return;
+    const start = rounds.findIndex(r => r.cursor === recorded.current) + 1;
+    const batch = rounds.slice(start, end);
+    if (end === rounds.length) batch[batch.length - 1] = { ...head, final: true };
+    way.record(batch);
+    recorded.current = head.cursor;
+  }, [log, coinScope, outcome, snapshot.trail, way?.record]);
   // Set once shown: a kept log that cannot be drawn is not kept again.
   // It is kept whole, whatever the table still has to show.
   useEffect(() => { latestLog.current = account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, playback.all) : null; });

@@ -6,7 +6,7 @@ import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, toLand, withArrivals } from '../web/src/presentation/live-beats.ts';
-import { castsAt, observeCasts } from '../web/src/presentation/live-casts.ts';
+import { castsAt, clearCasts, observeCasts } from '../web/src/presentation/live-casts.ts';
 import { advance, live, next, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
@@ -325,20 +325,23 @@ const shows = (from: Playback) => {
   return seen;
 };
 /** What the table lists as cast once it is up to date. */
-const listed = (trail: LogStep[]) => castsAt(observeCasts(null, 'match', trail), null, null, ({ observation: { view: { stack } } }) =>
+const listed = (trail: LogStep[], feed = observeCasts(null, 'match', trail)) => castsAt(feed, null, null, ({ observation: { view: { stack } } }) =>
   stack.map((e) => ({ id: e.handle, face: { name: e.handle } }) as PlayCard)).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
 test('the bots\' turns show once and in order: their casts in a row, then the attack that puts you out, still at the table until it is over', () => {
-  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3), on = (handle: string, more: object = {}) => view({ ...theirs, stack: [spell(handle, 1, { handle, ...more })] });
+  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3), out = [seat(0, { life: '-4', status: 'left' }), seat(1)], on = (handle: string, more: object = {}) => view({ ...theirs, stack: [spell(handle, 1, { handle, ...more })] });
   const failed = (result: string) => ({ outcome: { result } });
   const trail = story([view()], [on('one')], [view(theirs), ended('one')], [on('back', { cast_complete: false })], [view(theirs), ended('back', failed('withdrawn'))],
     [on('two')], [view(theirs), ended('two', failed('countered'))], [view({ ...theirs, step: 'declare_attackers', combat }), attacks],
-    [view({ ...theirs, step: 'combat_damage', players: [seat(0, { life: '-4', status: 'left' }), seat(1)] })], [view({ ...theirs, turn: 6 }), ended()]);
+    [view({ ...theirs, step: 'combat_damage', players: out })], [view({ ...theirs, turn: 6, players: out }), ended()]);
   const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' }));
   assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]),
     [['cast', 1], ['cast', 5], ['stand', 6], ['fly', 6], ['art', 6], ['attack', 7], ['damage', 8]]);
   assert.deepEqual(shown.at(-1)!.view.players[0], seat(0, { life: '-4' }));
   assert.equal(shown.find(({ kind }) => kind === 'attack')!.ms, 1300);
   assert.deepEqual(listed(trail.slice(0, 8)), [['Seat 2', 'one 1 resolved', 'two 1 countered']]);
+  // Put away while a round plays, the list still gets what is yet to show; once you are out, the next turn puts it away.
+  assert.deepEqual(listed(trail.slice(0, 8), clearCasts(observeCasts(null, 'match', trail.slice(0, 8)), trail[2]!.cursor, undefined)), [['Seat 2', 'two 1 countered']]);
+  assert.deepEqual(listed(trail), []);
   // Once the latest view is on the table, nothing before it shows again.
   assert.deepEqual(shows(advance(live(trail[8]), trail, { now: 0, speed: 'normal' })), []);
 });
