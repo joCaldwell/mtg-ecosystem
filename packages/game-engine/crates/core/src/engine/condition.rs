@@ -1216,7 +1216,7 @@ impl Walk<'_, '_, '_> {
                 CondCtx::Effect {
                     recipients: [one], ..
                 },
-                Ref::Target { .. },
+                Ref::Recipient,
             ) => Ok(*one),
             // CR 301.5a, 303.4b: a battlefield static's own permanent.
             (

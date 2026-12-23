@@ -13,12 +13,11 @@ pub(crate) fn damage_kind(kind: ast::ReplacementEventDamageKind) -> DamageKindFi
     }
 }
 
-/// CR 611.2a: the turn both kinds of effect last.
-fn this_turn(duration: &ast::Duration) -> Result<kir::Until, Failure> {
-    match duration {
-        ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_) => Ok(kir::Until::EndOfTurn),
-        other => Err(operand("duration", variant(other))),
-    }
+/// CR 611.2a: how long either kind of effect lasts; the checker admits it
+/// (`Until::admits`).
+fn until(cx: &mut StepCx<'_>, duration: &ast::Duration) -> Result<kir::Until, Failure> {
+    continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))
 }
 
 pub(super) fn each_or_next(
@@ -40,7 +39,7 @@ pub(super) fn lower(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     let reject = |detail: &str| step("prevent-damage", detail);
-    let until = this_turn(duration)?;
+    let until = until(cx, duration)?;
     if p.incoming_amount.is_some()
         || p.condition.is_some()
         || p.optional.is_some()
@@ -115,7 +114,7 @@ pub(super) fn redirect(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     let reject = |detail: &str| step("redirect-damage", detail);
-    let until = this_turn(duration)?;
+    let until = until(cx, duration)?;
     if r.optional.is_some() {
         return Err(reject("optional"));
     }

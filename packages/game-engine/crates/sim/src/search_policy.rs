@@ -94,6 +94,7 @@ pub fn choose(
         }
         (Reason::CommanderReturn { .. }, _) => crate::policy::flag(d, Flag::CommandZone)?,
         (Reason::OpeningHand { .. }, _) => crate::policy::flag(d, Flag::Keep)?,
+        (Reason::StayTapped, _) => crate::policy::stay_tapped(view, d),
         // CR 508.1g: exert every attacker that can be.
         (Reason::OptionalAttackCosts, Shape::Pick { slots, .. }) => Answer::Pick {
             picks: slots.iter().map(|s| s.allowed.clone()).collect(),

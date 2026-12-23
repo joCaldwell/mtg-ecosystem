@@ -347,7 +347,7 @@ impl CreatorProgram {
             {
                 kir::GrantedAbility::Activated(a) => Some(&a.program),
                 kir::GrantedAbility::Triggered(a) => Some(&a.program),
-                kir::GrantedAbility::Mana(_) => None,
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => None,
             },
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)

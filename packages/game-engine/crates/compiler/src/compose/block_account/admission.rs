@@ -269,6 +269,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant52(_)
                 | E::Variant99(_)
                 | E::SetLifeTotal(_)
+                | E::ExchangeControl(_)
                 | E::ExchangeValues(_)
                 | E::Variant104(_)
                 | E::AddPhases(_)
@@ -377,6 +378,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::BeginOnBattlefield(_)
             | S::Cant(_)
             | S::CastSpellAbilities(_)
+            | S::CdaColors(_)
             | S::CdaPt(_)
             | S::CdaTypes(_)
             | S::CombatRule(_)
@@ -393,6 +395,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Modify(_)
             | S::LevelBand(_)
             | S::LookPermission(_)
+            | S::OptionalUntap(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
             | S::PlayerAbilities(_)
@@ -607,6 +610,8 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::ThisCombat(_)
             | D::YourNextTurn(_)
             | D::EndOfYourNextTurn(_)
+            | D::YourNextUpkeep(_)
+            | D::DuringNextTurnOf(_)
     )
 }
 

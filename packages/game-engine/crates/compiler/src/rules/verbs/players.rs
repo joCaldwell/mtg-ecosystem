@@ -105,6 +105,23 @@ pub(super) fn pilot_player(
     }
 }
 
+/// CR 608.2c: whether `named` ("they", "that player") is each player of
+/// the group `who` in turn. The member is bound only to compare the two.
+pub(super) fn names_each(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    named: &ast::PlayerRef,
+) -> Result<bool, Failure> {
+    let path =
+        crate::references::player_path(who).ok_or_else(|| operand("player", "member_unplaced"))?;
+    let vars = cx.vars;
+    let bound = vars.bind_named(&path);
+    let member = PlayerExpr::Is {
+        who: Ref::BoundVar { id: bound.id() },
+    };
+    Ok(pilot_player(cx, named)? == member && pilot_player(cx, who)? == member)
+}
+
 /// CR 608.2c: a controller and an opponent cannot be the same player, so
 /// the printed occurrences can be lowered as a set. The block account
 /// proves that "that player" is an opponent (`Walker::player_antecedent`).

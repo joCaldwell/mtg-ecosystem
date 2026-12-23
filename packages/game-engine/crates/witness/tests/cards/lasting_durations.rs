@@ -1,10 +1,10 @@
-//! CR 611.2a–b, 800.4a/m: as-long-as bounds, pending grants starting mid-resolution, and until-next-turn after departure.
+//! CR 500.7, 611.2a–b, 800.4a/m: as-long-as bounds, pending grants starting mid-resolution, next turns, and departed players.
 use mtg_contracts::kir::{
     Change, Context, Node, PlayerExpr, SetExpr, Tiers, Until, Verb, definition_tiers,
 };
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const AEGIS_ANGEL: &str = record!("5902e074-7154-4fc7-8776-b87e8b1925e7");
 const MU_YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
@@ -44,13 +44,13 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
         .instructions
         .push(Instruction::Kernel {
             source_block,
-            node: Node::Do(Verb::Continuous {
-                what: SetExpr::source(),
-                changes: vec![Change::Controller {
+            node: Node::Do(Verb::continuous(
+                SetExpr::source(),
+                Until::Indefinite,
+                vec![Change::Controller {
                     player: PlayerExpr::you(Context::Triggered),
                 }],
-                until: Until::Indefinite,
-            }),
+            )),
         });
     angel.capabilities = angel.requirements();
     assert_eq!(definition_tiers(&angel).unwrap(), Tiers::EXECUTES);
@@ -94,4 +94,131 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
     }
     exec(&mut g, "to_main 1; recover; chk pt 7=2/2");
     check(&g, "pt 7=2/2");
+}
+
+/// CR 500.7, 608.2d, 611.2a-b, 800.4a: when stated durations begin and end, and which change is chosen.
+#[test]
+fn stated_durations_and_chosen_changes() {
+    const POSSESSION_ENGINE: &str = record!("ab7c0256-eea9-4e0d-932d-c25460eed836");
+    const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+    const AQUITECTS_WILL: &str = record!("d02befcb-3e2c-4cfe-a913-9bb648e5bb2c");
+    const VAMPIRE_HEXMAGE: &str = record!("fcb2a95b-cef0-4b29-8b2b-538f380aff2b");
+    const TAUNT: &str = record!("24cf7fad-233b-49fd-b2a1-a29e3e30041c");
+    const SPHINXS_DECREE: &str = record!("7d615b37-8dc6-4142-bf9a-9815dd99025a");
+    const TIME_WARP: &str = record!("dbd6a94b-62ff-4a10-9d52-bdd90b26e425");
+    const BRIGHTLING: &str = record!("909ff4a8-8bdd-4478-bd43-ce5175a02d68");
+    const RESILIENT_KHENRA: &str = record!("eb23f999-e7f9-4082-b322-5b00ba64b458");
+    run_cases(&[
+        (
+            "a Vehicle destroyed before its trigger resolves neither steals nor stops the creature",
+            &[POSSESSION_ENGINE, DISENCHANT],
+            "any; 0H Possession Engine; 1B Grizzly Bears; 1H Disenchant; 0B Island*5; 1B Plains*2; libs Forest*6",
+            "cast 0; pay 3..=7; choice; t 1; pass; req; cast 2; t 0; pay 8,9; settle; chk zone 0=G0; chk ctrl 1=1; to_turn 1; atk 1->0; to PostcombatMain",
+            "life 0=38",
+        ),
+        (
+            "removing one land's flood counter leaves the other an Island",
+            &[AQUITECTS_WILL, VAMPIRE_HEXMAGE],
+            "any; 0H Aquitect's Will*2; 1B Mountain*2; 0B Vampire Hexmage; 0B Island*2; libs Forest*6",
+            "play 0 t=2 pay=5 check; play 1 t=3 pay=6 check; chk subtypes 2=Mountain,Island; use 4 t=2 check",
+            "subtypes 2=Mountain; subtypes 3=Mountain,Island",
+        ),
+        (
+            "an extra turn is the taunted player's next turn, and the one after it is free",
+            &[TAUNT, TIME_WARP],
+            "any; 0H Taunt; 0H Time Warp; 1B Grizzly Bears; 0B Island*6; libs Forest*6",
+            "play 0 t=p1 pay=3 check; play 1 t=p1 pay=4..=8 check; to_turn 1; refuse -; atk 2->0; to End; next_turn; atk -; settle",
+            "live 1=y; life 0=38",
+        ),
+        (
+            "a taunted player who leaves takes the effect along",
+            &[TAUNT],
+            "any; 0H Taunt; 1B Grizzly Bears; 2B Grizzly Bears; 0B Island; libs Forest*6",
+            "play 0 t=p1 pay=3 check; concede 1; recover; to_turn 2; atk -; recover",
+            "live 1=n; life 0=40",
+        ),
+        (
+            "each opponent's instants wait through that player's own next turn alone",
+            &[SPHINXS_DECREE],
+            "any; 0H Sphinx's Decree; 1H Lightning Bolt; 2H Lightning Bolt; 1B Mountain; 2B Mountain; 0B Plains*2; libs Forest*6",
+            "play 0 pay=5,6 check; pass; chk can_cast 1=y; to_turn 1; chk can_cast 1=n; pass; chk can_cast 2=y; to_turn 2; chk can_cast 2=n; pass 3",
+            "can_cast 1=y",
+        ),
+        (
+            "Brightling's one ability offers either change",
+            &[BRIGHTLING],
+            "any; 0B Brightling; 0B Island*3; libs Forest*6",
+            "act 0.3; pay 1; choice; inst 1; settle; chk pt 0=2/4; act 0.3; pay 2; choice; inst 0; settle; act 0.3; pay 3; choice; inst 0; settle",
+            "pt 0=4/2",
+        ),
+        (
+            "Khenra's optional pump reads its power once",
+            &[RESILIENT_KHENRA],
+            "any; 0H Resilient Khenra*2; 1B Grizzly Bears; 0B Forest*4; libs Forest*6",
+            "cast 0; pay 3,4; choice; t 0; choice; opt y; settle; chk pt 0=4/4; cast 1; pay 5,6; choice; t 2; choice; opt n; settle",
+            "pt 0=4/4; pt 2=2/2",
+        ),
+    ]);
+}
+
+/// CR 608.2d, 701.12a-b, 800.4a: exchanged control, and control given to a chosen opponent.
+#[test]
+fn exchanged_and_given_control() {
+    const SWITCHEROO: &str = record!("68227969-39cf-42cf-b3b8-cf8a04647d7e");
+    const LIGHTNING_BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+    const AVARICE_TOTEM: &str = record!("c4698dcc-baa0-44c5-a283-22f9dfe150f5");
+    const AKROAN_HORSE: &str = record!("8d0213d7-9e25-49d2-93fa-1d346cb2e869");
+    run_cases(&[
+        (
+            "an exchange with one target gone moves neither creature",
+            &[SWITCHEROO, LIGHTNING_BOLT],
+            "any; 0H Switcheroo; 0B Grizzly Bears; 1B Grizzly Bears; 1H Lightning Bolt; 0B Island*5; 1B Mountain; libs Forest*6",
+            "cast 0; t 1,2; pay 4..=8; pass; req; cast 3; t 1; pay 9; settle",
+            "zone 1=G0; ctrl 2=1",
+        ),
+        (
+            "an exchanged creature stays when the control effect it was under ends",
+            &[SWITCHEROO, ACT_OF_TREASON],
+            "any; 0H Switcheroo; 0H Act of Treason; 1B Grizzly Bears; 2B Grizzly Bears; 0B Island*5; 0B Mountain*3; libs Forest*6",
+            "play 1 t=2 pay=9..=11 check; cast 0; t 2,3; pay 4..=8; settle; chk ctrl 2=2; chk ctrl 3=0; to_turn 1; recover",
+            "ctrl 2=2; ctrl 3=0",
+        ),
+        (
+            "a creature given in exchange comes back when its new controller leaves",
+            &[SWITCHEROO],
+            "any; 0H Switcheroo; 0B Grizzly Bears; 1B Grizzly Bears; 0B Island*5; libs Forest*6",
+            "cast 0; t 1,2; pay 3..=7; settle; chk ctrl 1=1; chk ctrl 2=0; concede 1; recover; to End",
+            "ctrl 1=0; zone 2=gone",
+        ),
+        (
+            "Avarice Totem trades itself for a permanent of another player only",
+            &[AVARICE_TOTEM],
+            "any; 0B Avarice Totem; 0B Grizzly Bears; 1B Grizzly Bears; 0B Forest*10; libs Forest*6",
+            "use 0 t=1 pay=3..=7 check; chk ctrl 0=0; chk ctrl 1=0; use 0 t=2 pay=8..=12 check",
+            "ctrl 0=1; ctrl 2=0",
+        ),
+        (
+            "you choose the opponent who gets the Horse",
+            &[AKROAN_HORSE],
+            "any; 0H Akroan Horse; 0B Forest*4; libs Forest*6",
+            "cast 0; pay 1..=4; choice; pickp 2; settle; recover; chk ctrl 0=2; to_main 2; settle",
+            "tok 0=1; tok 1=1; tok 2=0; tok 3=1",
+        ),
+    ]);
+}
+
+#[test]
+fn kept_tapped_for_as_long_as_it_stays_tapped() {
+    const RUBINIA_SOULSINGER: &str = record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c");
+    const EVERGLOVE_COURIER: &str = record!("31da3df3-5b79-42d0-9018-76bc73411954");
+    const STATIC_ORB: &str = record!("0004ebd0-dfd6-4276-b4a6-de0003e94237");
+    run_cases(&[(
+        "CR 502.3: what stays tapped keeps its effect and leaves the limit to the rest",
+        &[RUBINIA_SOULSINGER, EVERGLOVE_COURIER, STATIC_ORB],
+        "any; 0B Rubinia Soulsinger; 0B Everglove Courier; 0B Static Orb; 0B Forest*3; 1B Grizzly Bears; libs Forest*6",
+        "use 0 t=6 check; use 1 t=1 pay=3..=5 check; chk ctrl 6=0; chk pt 1=4/3; \
+         to_choice; recover; pickc 0,1; recover; pickc 3,4; to_main 0; chk tap 5=y; chk ctrl 6=0; chk pt 1=4/3; \
+         to_choice; pickc 1; to_main 0; chk tap 0=n",
+        "ctrl 6=1; pt 1=4/3",
+    )]);
 }

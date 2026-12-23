@@ -469,6 +469,35 @@ fn lower_clause(
                 })),
             }
         }
+        // CR 119.1, 603.4: "if [no] opponent has more life than that player":
+        // some opponent of yours has more than the event's player.
+        C::LifeTotal(life)
+            if site.at == ReadAt::Source
+                && matches!(*life.who, ast::PlayerRef::AnOpponent(_))
+                && let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
+                && matches!(*total.of, ast::PlayerRef::ThatPlayer(_)) =>
+        {
+            require(
+                site,
+                life.comparison.op == ast::ComparisonOp::Gt,
+                "comparison",
+            )?;
+            let than = event_participant(site, &total.of)?;
+            let member = site.vars.bind();
+            Cond::AnyPlayer {
+                var: member.id(),
+                players: PlayerExpr::opponents_of(site.you.clone()),
+                condition: Box::new(not(Cond::Compare {
+                    left: kir::Amount::LifeOf { player: than },
+                    cmp: Cmp::AtLeast,
+                    right: kir::Amount::LifeOf {
+                        player: PlayerExpr::Is {
+                            who: kir::Ref::BoundVar { id: member.id() },
+                        },
+                    },
+                })),
+            }
+        }
         C::LifeTotal(life) => {
             let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
             if let ast::Amount::LifeTotal(total) = comparison.value.as_ref() {

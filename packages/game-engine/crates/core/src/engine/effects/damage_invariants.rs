@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::Lasting;
 
 impl RulesTxn {
     /// Every change a continuous static ability of the catalog can make.
@@ -119,7 +120,7 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
         .flat_map(|d| d.static_abilities.iter().chain(d.emblem_statics()))
         .chain(ring)
         .filter_map(|a| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => Some(changes),
+            StaticEffect::Continuous(Lasting { changes, .. }) => Some(changes),
             _ => None,
         })
         .flatten()
@@ -139,7 +140,7 @@ fn historical_grant(txn: &RulesTxn, grants: impl Fn(&Change) -> bool + Copy) -> 
         || catalog_programs(txn).flat_map(|p| &p.instructions).any(
             |Instruction::Kernel { node, .. }| {
                 node.any_verb(&mut |verb| match verb {
-                    Verb::Continuous { changes, .. } => changes.iter().any(grants),
+                    Verb::Continuous(Lasting { changes, .. }) => changes.iter().any(grants),
                     _ => verb
                         .entry_changes()
                         .is_some_and(|changes| changes.iter().any(grants)),
@@ -286,9 +287,12 @@ fn validate_characteristic_identity(
     base.power = c.power.clone();
     base.toughness = c.toughness.clone();
     // CR 613.1: layers 4 and 5 can change types, subtypes and colors. The
-    // engine derives the result, and restore replays it. No effect removes a
-    // supertype.
-    base.legendary |= zone == Zone::Battlefield && c.legendary;
+    // engine derives the result, and restore replays it. No effect changes
+    // basic or removes legendary.
+    if zone == Zone::Battlefield {
+        base.legendary |= c.legendary;
+        base.snow = c.snow;
+    }
     base.kind = c.kind;
     base.additional_types.clone_from(&c.additional_types);
     base.subtypes.clone_from(&c.subtypes);
@@ -489,7 +493,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                             ..
                         }
                 )
-            }) || historical_grant(txn, |c| matches!(c, Change::RemoveAllAbilities { .. })));
+            }) || historical_grant(txn, |c| matches!(c, Change::RemoveAllAbilities)));
         let keywords_valid = expected_keywords
                 .iter()
                 .all(|k| removable || d.source.keywords.contains(k))

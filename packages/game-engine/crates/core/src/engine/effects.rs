@@ -10,7 +10,7 @@ use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
 pub(super) use characteristics::entry_effect;
-mod damage;
+pub(in crate::engine) mod damage;
 mod damage_invariants;
 pub(in crate::engine) mod display;
 mod effect_invariants;
@@ -44,9 +44,7 @@ pub enum ResolvedChange {
     ForbidKeywords {
         keywords: Vec<KeywordAbility>,
     },
-    RemoveAllAbilities {
-        except_own_grants: bool,
-    },
+    RemoveAllAbilities,
     GrantAbility {
         step: u32,
     },
@@ -54,19 +52,60 @@ pub enum ResolvedChange {
         op: ChangeOp,
         colors: Vec<Color>,
     },
-    AddTypes {
-        kinds: Vec<CardKind>,
+    /// CR 613.1d: a layer-4 change. A chosen subtype is saved as listed
+    /// (CR 608.2h).
+    Types {
+        types: Change,
     },
-    Subtypes {
-        op: ChangeOp,
-        family: SubtypeFamily,
-        subtypes: Vec<String>,
-    },
-    AllCreatureTypes,
     Controller {
         player: PlayerId,
     },
     Owners,
+    /// CR 701.12b: each captured object goes to the player in its place.
+    Exchange {
+        controllers: Vec<PlayerId>,
+    },
+}
+
+/// CR 613.1b: who a resolved control change gives its captured objects to.
+#[derive(Clone, Copy)]
+pub(super) struct ControlChange<'a> {
+    pub(super) targets: &'a [ObjectId],
+    to: ControlTo<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum ControlTo<'a> {
+    Player(PlayerId),
+    /// CR 108.3: each object's own owner.
+    Owners,
+    /// The player in each object's place.
+    Each(&'a [PlayerId]),
+}
+
+impl ControlChange<'_> {
+    /// CR 800.4a: each object and the player who gets it, without a player
+    /// who has left the game.
+    pub(super) fn grants(self, txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, PlayerId)> {
+        let grant = move |(place, &object): (usize, &ObjectId)| {
+            let player = match self.to {
+                ControlTo::Player(player) => player,
+                ControlTo::Owners => txn.state.rules.cards[&object.card].owner,
+                ControlTo::Each(players) => *players.get(place)?,
+            };
+            txn.is_live(player).then_some((object, player))
+        };
+        self.targets.iter().enumerate().filter_map(grant)
+    }
+}
+
+impl ResolvedChange {
+    pub(in crate::engine) fn type_change(&self) -> Option<&Change> {
+        match self {
+            Self::Types { types } => Some(types),
+            _ => None,
+        }
+    }
 }
 
 /// CR 613.4c: one member's signed power and toughness delta.
@@ -79,10 +118,11 @@ pub struct VisiblePtDelta {
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
-    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
-    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
+    Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
+    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until,
+    Verb, ZoneExpr,
 };
-pub(in crate::engine) use statics::Holder;
+pub(in crate::engine) use statics::{Holder, UntapStepSet};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -213,6 +253,25 @@ pub struct EffectDuration {
 impl ResolvedEffect {
     fn extends_beyond_creation_turn(&self) -> bool {
         !matches!(self.duration.until, Until::EndOfTurn | Until::EndOfCombat)
+    }
+
+    /// CR 611.2a: the player whose next turn an effect "during [their] next
+    /// turn" waits for.
+    pub(in crate::engine) fn next_turn_of(&self) -> Option<PlayerId> {
+        if self.duration.until != Until::DuringNextTurn {
+            return None;
+        }
+        match &self.kind {
+            ResolvedEffectKind::PlayerRestriction { players, .. } => match players.as_slice() {
+                [player] => Some(*player),
+                _ => None,
+            },
+            ResolvedEffectKind::Combat {
+                affects: CombatScope::Matching { of, .. },
+                ..
+            } => *of,
+            _ => None,
+        }
     }
 
     /// CR 514.2: "until end of turn" effects end in this cleanup step. One
@@ -354,11 +413,15 @@ impl ResolvedEffectKind {
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
             Self::Continuous { .. }
-                if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) =>
+                if verb.entry_changes().is_some()
+                    || matches!(
+                        verb,
+                        Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+                    ) =>
             {
                 true
             }
-            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
+            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous(_)),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
@@ -373,19 +436,22 @@ impl ResolvedEffectKind {
             | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
-    /// CR 613.1b: the captured objects and the player a resolved control
-    /// change gives them to; `None` gives each to its owner (CR 108.3).
-    pub(super) fn control_change(&self) -> Option<(&[ObjectId], Option<PlayerId>)> {
+    /// CR 613.1b: this effect's change of control.
+    pub(super) fn control_change(&self) -> Option<ControlChange<'_>> {
         let Self::Continuous {
             targets, changes, ..
         } = self
         else {
             return None;
         };
-        changes.iter().find_map(|change| match change {
-            ResolvedChange::Controller { player } => Some((targets.as_slice(), Some(*player))),
-            ResolvedChange::Owners => Some((targets.as_slice(), None)),
-            _ => None,
+        changes.iter().find_map(|change| {
+            let to = match change {
+                ResolvedChange::Controller { player } => ControlTo::Player(*player),
+                ResolvedChange::Owners => ControlTo::Owners,
+                ResolvedChange::Exchange { controllers } => ControlTo::Each(controllers),
+                _ => return None,
+            };
+            Some(ControlChange { targets, to })
         })
     }
 }
@@ -624,7 +690,10 @@ fn instruction_until(instruction: &Instruction) -> Until {
         Instruction::Kernel {
             node:
                 Node::Do(
-                    Verb::Continuous { until, .. }
+                    Verb::Continuous(Lasting {
+                        hold: Fixed { until, .. },
+                        ..
+                    })
                     | Verb::InstallReplacement { until, .. }
                     | Verb::InstallRule { until, .. }
                     | Verb::SetCombatRules { until, .. }
@@ -635,7 +704,12 @@ fn instruction_until(instruction: &Instruction) -> Until {
         Instruction::Kernel {
             node: Node::Do(verb),
             ..
-        } if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) => {
+        } if verb.entry_changes().is_some()
+            || matches!(
+                verb,
+                Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+            ) =>
+        {
             Until::Indefinite
         }
         _ => Until::EndOfTurn,

@@ -30,7 +30,7 @@ mod turn_steps;
 use body::*;
 pub(super) use body::{plain_steps, with_body};
 pub(super) use cda::cda_value;
-pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
+pub(crate) use cda::{characteristic_pt, define, defined_characteristic, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
@@ -76,6 +76,35 @@ pub(crate) enum QuotedAbility {
     Triggered(mtg_contracts::TriggeredAbility),
     /// Only an emblem's or a token's creation admits it (CR 114.4, 111.3).
     Static(Vec<StaticAbility>),
+}
+
+/// CR 113.10a, 604.1: the one quoted static another object can have: a
+/// keyword of its own, under a condition.
+pub(crate) fn held_keywords(statics: &[StaticAbility]) -> Option<GrantedAbility> {
+    let [
+        StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect:
+                kir::StaticEffect::Continuous(kir::Lasting {
+                    hold:
+                        kir::Open {
+                            scope: Scope::Source,
+                            condition: Some(condition),
+                        },
+                    changes,
+                }),
+        },
+    ] = statics
+    else {
+        return None;
+    };
+    let [Change::AddKeywords { keywords }] = changes.as_slice() else {
+        return None;
+    };
+    Some(GrantedAbility::Keywords(kir::HeldKeywords {
+        keywords: keywords.clone(),
+        condition: condition.clone(),
+    }))
 }
 
 /// Lowers a granted keyword for the recipients of a scope.
@@ -203,7 +232,11 @@ fn lower_conditional(
             }
             let mut abilities = modify(modification, site)?;
             for ability in &mut abilities {
-                let StaticEffect::Continuous { condition, .. } = &mut ability.effect else {
+                let StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open { condition, .. },
+                    ..
+                }) = &mut ability.effect
+                else {
                     return Err(gap("conditional:graveyard-grant"));
                 };
                 ability.functioning_zone = FunctioningZone::Graveyard;
@@ -245,7 +278,7 @@ fn lower_conditional(
         let condition = match &mut a.effect {
             // CR 613.8: a condition on a layer-4 creature-type change
             // would need dependency ordering.
-            StaticEffect::Continuous { changes, .. }
+            StaticEffect::Continuous(kir::Lasting { changes, .. })
                 if changes.contains(&Change::AllCreatureTypes) =>
             {
                 return Err(gap("modifier:all-creature-types:condition"));
@@ -256,9 +289,11 @@ fn lower_conditional(
                 rule: StaticRule::SpellAbility(_),
                 ..
             } => return Err(gap("spell-grant:condition")),
-            StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. } => {
-                condition
-            }
+            StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open { condition, .. },
+                ..
+            })
+            | StaticEffect::Rule { condition, .. } => condition,
             StaticEffect::EntersTapped {
                 condition: Some(_), ..
             } => {
@@ -447,7 +482,7 @@ pub(crate) fn lower_static(
         S::Reveal(_) => return Err(gap("reveal")),
         S::PregameDeckReveal(_) => return Err(gap("pregame-deck-reveal")),
         S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
-        S::OptionalUntap(_) => return Err(gap("optional-untap")),
+        S::OptionalUntap(x) => optional_untap(x)?,
         S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(x) => untap_step_limit(x)?,
         S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
@@ -471,13 +506,15 @@ pub(crate) fn lower_static(
             }
             ability(
                 Battlefield,
-                StaticEffect::Continuous {
-                    affects,
+                StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: affects,
+                        condition: None,
+                    },
                     changes: vec![Change::Controller {
                         player: PlayerExpr::static_controller(),
                     }],
-                    condition: None,
-                },
+                }),
             )
         }
         S::LinkedCreatureCharacteristics(_) => {

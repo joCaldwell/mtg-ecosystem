@@ -4,7 +4,7 @@ use crate::query::{
     self,
     production::{TextLoss, text_loss},
 };
-use mtg_contracts::kir::{Amount, Atom, Layer, Pred, Ref, Scope, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{Amount, Atom, Lasting, Layer, Open, Pred, Ref, Scope, SetExpr, ZoneExpr};
 use mtg_contracts::mana_spend::{Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
@@ -1443,11 +1443,14 @@ fn possible_ability_loss<'a>(
                         if ability.functioning_zone != FunctioningZone::Battlefield {
                             continue;
                         }
-                        let StaticEffect::Continuous {
-                            affects: Scope::Source,
+                        let StaticEffect::Continuous(Lasting {
+                            hold:
+                                Open {
+                                    scope: Scope::Source,
+                                    ..
+                                },
                             changes,
-                            ..
-                        } = &ability.effect
+                        }) = &ability.effect
                         else {
                             continue;
                         };
@@ -1471,9 +1474,10 @@ fn possible_ability_loss<'a>(
                 if ability.functioning_zone != FunctioningZone::Battlefield {
                     continue;
                 }
-                let StaticEffect::Continuous {
-                    affects, changes, ..
-                } = &ability.effect
+                let StaticEffect::Continuous(Lasting {
+                    hold: Open { scope: affects, .. },
+                    changes,
+                }) = &ability.effect
                 else {
                     continue;
                 };
@@ -1816,7 +1820,7 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
                 let keeps_stable = |ability: &mtg_contracts::StaticAbility| {
                     !matches!(
                         ability.effect,
-                        StaticEffect::Continuous { .. } | StaticEffect::DefinePowerToughness { .. }
+                        StaticEffect::Continuous(_) | StaticEffect::DefinePowerToughness { .. }
                     )
                 };
                 object_rows(catalog, object)

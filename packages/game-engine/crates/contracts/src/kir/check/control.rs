@@ -4,11 +4,12 @@ use super::*;
 
 /// Whether `verb` is a continuous effect one of whose changes sets the
 /// colors bound to `var`.
-fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
-    matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
+fn saves_choice(verb: &Verb, var: u32) -> bool {
+    matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
         change,
         Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
-        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } } if *read == var
+        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } }
+        | Change::Subtypes { subtypes: SubtypesValue::Chosen { var: read }, .. } if *read == var
     )))
 }
 
@@ -17,7 +18,7 @@ fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
 /// is fixed, so nothing it reads later depends on an enclosing choice.
 fn locks_its_reads(verb: &Verb) -> bool {
     let fixed = |amount: &Amount| amount.as_fixed().is_some();
-    matches!(verb, Verb::Continuous { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, changes, .. }
+    matches!(verb, Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, .. }, changes })
     if changes.iter().all(|change| match change {
         Change::PowerToughness { power, toughness } => fixed(power) && fixed(toughness),
         Change::SetPowerToughness { power, toughness } => {
@@ -30,9 +31,9 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::QualityProtection { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
-        | Change::RemoveAllAbilities { .. }
-        | Change::AddSupertype { .. } | Change::AddTypes { .. }
-        | Change::Subtypes { .. }
+        | Change::RemoveAllAbilities
+        | Change::AddSupertype { .. } | Change::RemoveSupertype { .. } | Change::AddTypes { .. }
+        | Change::Subtypes { subtypes: SubtypesValue::Listed { .. }, .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }
         | Change::AllCreatureTypes
@@ -171,11 +172,11 @@ impl Walk<'_, '_> {
         }
         // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed
         // once; a durable result there is admitted only when everything it
-        // reads of the choice is saved as it begins (the chosen colors, or
+        // reads of the choice is saved as it begins (the chosen colors or type, or
         // the affected set it locks), so its origin needs no binding.
         if self
             .value_choice
-            .is_some_and(|var| !saves_chosen_colors(verb, var) && !locks_its_reads(verb))
+            .is_some_and(|(var, _)| !saves_choice(verb, var) && !locks_its_reads(verb))
         {
             return unaudited("durable result inside a value choice that does not read it");
         }
@@ -212,15 +213,23 @@ impl Walk<'_, '_> {
                 && index == 0
                 && matches!(
                     node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
+                    Node::Do(Verb::Continuous(Lasting {
+                        hold: Fixed {
+                            what: SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            },
                             ..
                         },
                         ..
-                    })
+                    }))
                 );
-            if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
+            if own_effect
+                && let Node::Do(Verb::Continuous(Lasting {
+                    hold: Fixed { until, .. },
+                    ..
+                })) = node
+            {
                 own_until = Some(until);
             }
             // CR 608.2c, 611.2c: a later member may be a continuous
@@ -231,16 +240,12 @@ impl Walk<'_, '_> {
                 && index > 0
                 && matches!(
                     node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Pool {
+                    Node::Do(Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Pool {
                             pool: Ref::StepResult {
                                 step: 0,
                                 role: StepRole::Objects,
                             },
-                        },
-                        until,
-                        ..
-                    }) if own_until == Some(until)
+                        }, until }, .. })) if own_until == Some(until)
                 );
             // CR 110.2a, 608.2f: the owner return still moves its whole set
             // in one event, and that set may be an earlier step's result.
@@ -677,16 +682,16 @@ impl Walk<'_, '_> {
             }
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
-                // the proved recipes have a durable address here.
+                // the proved actions have a durable address here.
                 distributable = self.at_most_one_member(over);
-                let creates = self
+                let once = self
                     .chosen_opponent
                     .is_some_and(|(_, member)| member == var)
-                    && body.creates_chosen_recipes();
+                    && body.durable_for(var);
                 self.nested_with(
                     body,
                     true,
-                    !(creates || node.creates_after_controller_declines()),
+                    !(once || node.creates_after_controller_declines()),
                 )
             }
             // CR 120.3, 608.2f, 608.2h: every member deals its damage,

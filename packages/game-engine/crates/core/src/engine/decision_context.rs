@@ -1505,6 +1505,7 @@ fn candidate_label(
             .into()
         }
         Candidate::CreatureType { kind } => kind.clone(),
+        Candidate::BasicLandType { kind } => kind.subtype().into(),
         Candidate::CounterKind { counter } => {
             if let Some(Candidate::CounterKind { counter }) = rules_candidate {
                 use mtg_contracts::kir::CounterKind;
@@ -1731,7 +1732,7 @@ fn provenance(
                 });
         }
         (Frame::UntapStep { choice }, _) if choice.player == viewer => {
-            let source = untap_step::limit_source(txn)
+            let source = untap_step::question_source(txn, choice)
                 .filter(|&source| identified_candidate_object(txn, viewer, source).is_some())?;
             return txn
                 .described_source(viewer, source, DecisionSourceKind::Effect, None)

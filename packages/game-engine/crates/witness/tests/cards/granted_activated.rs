@@ -31,7 +31,7 @@ pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg
         .iter()
         .enumerate()
         .find_map(|(s, a)| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => changes
+            StaticEffect::Continuous(kir::Lasting { changes, .. }) => changes
                 .iter()
                 .position(|c| matches!(c, Change::GrantAbility { .. }))
                 .map(|c| (s as u32, c as u32)),

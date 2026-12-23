@@ -195,7 +195,7 @@ pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
         .iter()
         .any(|crate::Instruction::Kernel { node, .. }| {
             node.any_node(&mut |node| {
-                matches!(node, Node::Do(super::super::Verb::Continuous { changes, .. })
+                matches!(node, Node::Do(super::super::Verb::Continuous(super::super::Lasting { changes, .. }))
                     if changes.iter().any(|c| matches!(c, Change::GrantAbility { .. })))
             })
         })

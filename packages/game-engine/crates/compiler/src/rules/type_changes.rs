@@ -1,126 +1,178 @@
-//! CR 205.1a–b, 205.3, 305.6–7, 613.1d: one layer-four change
-//! per named card type operation and subtype family.
+//! CR 205.1a–b, 205.3, 205.4, 305.6–7, 613.1d: one layer-four change
+//! per named card type operation, subtype family and supertype.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ast::TypeChangeCardTypesOperation as Op;
-use kir::{Change, ChangeOp, SubtypeFamily};
+use kir::{Change, ChangeOp, SubtypeFamily, SubtypesValue, Supertype, ValueDomain};
 
-#[derive(Clone, Copy)]
-pub(super) enum Site {
-    Static,
-    Resolving,
-}
-
-impl Site {
-    fn gap(self, reason: &str) -> Failure {
-        match self {
-            Self::Static => unsupported("static", format!("static:modifier:{reason}")),
-            Self::Resolving => verbs::step("modify-characteristics", reason),
+/// The changes `change` prints, in the order one effect applies them: card
+/// types, their subtypes, then supertypes. `choose` binds a type its player
+/// names as the effect is applied (CR 608.2d); a static has none.
+pub(super) fn lower(
+    change: &ast::TypeChange,
+    gap: &dyn Fn(&str) -> Failure,
+    choose: &mut dyn FnMut(ValueDomain) -> Option<u32>,
+) -> Result<Vec<Change>, Failure> {
+    let ast::TypeChange {
+        card_types,
+        subtypes,
+        chosen_subtype: None,
+        supertypes,
+    } = change
+    else {
+        return Err(gap("chosen_subtype"));
+    };
+    let mut out = vec![];
+    if let Some(cards) = card_types {
+        let mut kinds = (cards.types.iter())
+            .map(|k| card_kind(k, "static"))
+            .collect::<Result<Vec<_>, _>>()?;
+        if cards.operation != Op::Add {
+            kinds.sort_unstable();
+        }
+        out.push(match cards.operation {
+            Op::Add => Change::AddTypes { kinds },
+            Op::Set => Change::SetCardTypes { kinds },
+            Op::Remove => Change::RemoveCardTypes { kinds },
+        });
+    }
+    for item in subtypes.iter().flatten() {
+        use ast::TypeChangeSubtypesItemTypes as Types;
+        let family = match item.family {
+            ast::SubtypeFamily::Creature => SubtypeFamily::Creature,
+            ast::SubtypeFamily::Land => SubtypeFamily::Land,
+            ast::SubtypeFamily::Artifact => SubtypeFamily::Artifact,
+            ast::SubtypeFamily::Enchantment if matches!(&*item.types, Types::Array(names) if names.iter().any(|n| n == "Aura")) =>
+            {
+                return Err(gap("becomes_aura"));
+            }
+            _ => return Err(gap("type_family")),
+        };
+        let op = match item.operation {
+            Op::Add => ChangeOp::Add,
+            Op::Set => ChangeOp::Set,
+            Op::Remove => match (&*item.types, family) {
+                // CR 205.3i, 205.3m, 613.1d: replace the whole family.
+                (Types::All(_), SubtypeFamily::Creature | SubtypeFamily::Land) => {
+                    out.push(Change::Subtypes {
+                        op: ChangeOp::Set,
+                        family,
+                        subtypes: SubtypesValue::list::<String>([]),
+                    });
+                    continue;
+                }
+                _ => return Err(gap("subtype_operation")),
+            },
+        };
+        let subtypes = match &*item.types {
+            Types::Array(names) if !names.is_empty() => SubtypesValue::list(names.iter().cloned()),
+            Types::All(all) => match (family, op, all.basic) {
+                (SubtypeFamily::Creature, ChangeOp::Add, None) => {
+                    out.push(Change::AllCreatureTypes);
+                    continue;
+                }
+                (SubtypeFamily::Land, ChangeOp::Add, Some(true)) => {
+                    SubtypesValue::list(kir::basic_land_types().iter().copied())
+                }
+                _ => return Err(gap("subtype_list")),
+            },
+            Types::Choice(choice) if matches!(*choice.who, ast::PlayerRef::You(_)) => {
+                use ast::TypeChangeSubtypesItemTypesChoiceCategory as Category;
+                let domain = match choice.category {
+                    Category::CreatureType => ValueDomain::CreatureType,
+                    Category::BasicLandType => ValueDomain::BasicLandType,
+                };
+                let var = choose(domain).ok_or_else(|| gap("subtype_choice"))?;
+                SubtypesValue::Chosen { var }
+            }
+            _ => return Err(gap("subtype_list")),
+        };
+        out.push(Change::Subtypes {
+            op,
+            family,
+            subtypes,
+        });
+    }
+    if let Some(supertypes) = supertypes {
+        use ast::TypeChangeSupertypesOperation as Operation;
+        for name in &supertypes.types {
+            let supertype = match name.as_str() {
+                "basic" => Supertype::Basic,
+                "legendary" => Supertype::Legendary,
+                "snow" => Supertype::Snow,
+                _ => return Err(gap("supertype")),
+            };
+            out.push(match supertypes.operation {
+                Operation::Add => Change::AddSupertype { supertype },
+                Operation::Remove => Change::RemoveSupertype { supertype },
+            });
         }
     }
+    if out.is_empty() {
+        return Err(gap("type_operands"));
+    }
+    Ok(out)
+}
 
-    pub(super) fn lower(self, change: &ast::TypeChange) -> Result<Vec<Change>, Failure> {
-        let resolving = matches!(self, Self::Resolving);
-        if change.chosen_subtype.is_some() {
-            return Err(self.gap("chosen_subtype"));
-        }
-        if resolving
-            && change
-                .card_types
-                .as_ref()
-                .is_some_and(|cards| cards.operation == Op::Set)
+/// CR 607.2d: "is the chosen type", with or without its other types: the
+/// creature type a static's source chose as it entered, alone in `change`.
+pub(super) fn of_chosen_type(change: &ast::TypeChange) -> Option<Change> {
+    use ast::ObjectFilterChosenTypeKind::Creature;
+    match change {
+        ast::TypeChange {
+            card_types: None,
+            subtypes: None,
+            chosen_subtype: Some(chosen),
+            supertypes: None,
+        } if matches!(chosen.choice.kind, None | Some(Creature)) => Some(Change::Subtypes {
+            op: super::verbs::change_op(chosen.operation),
+            family: SubtypeFamily::Creature,
+            subtypes: SubtypesValue::SourceChosen {},
+        }),
+        _ => None,
+    }
+}
+
+/// CR 205.1a-b: what "becomes a [types]" changes. "In addition" keeps every
+/// other type; "artifact creature" keeps the other card types but replaces
+/// the creature types; anything else replaces the types it names.
+pub(super) fn becomes(spec: &ast::BecomeSpec) -> ast::TypeChange {
+    let adds = spec.in_addition == Some(ast::BecomeSpecInAddition::Types);
+    let operation = if adds { Op::Add } else { Op::Set };
+    let names = |types: &[String], kind: &str| types.iter().any(|t| t == kind);
+    let mut subtypes: Vec<ast::TypeChangeSubtypesItem> = vec![];
+    for subtype in spec.subtypes.iter().flatten() {
+        let family = match kir::subtype_card_type(subtype) {
+            Some(CardKind::Creature) => ast::SubtypeFamily::Creature,
+            Some(CardKind::Land) => ast::SubtypeFamily::Land,
+            Some(CardKind::Artifact) => ast::SubtypeFamily::Artifact,
+            Some(CardKind::Enchantment) => ast::SubtypeFamily::Enchantment,
+            _ => ast::SubtypeFamily::Spell,
+        };
+        if let Some(item) = subtypes.iter_mut().find(|item| item.family == family)
+            && let ast::TypeChangeSubtypesItemTypes::Array(listed) = &mut *item.types
         {
-            return Err(self.gap("card_type_set"));
+            listed.push(subtype.clone());
+            continue;
         }
-        if change.supertypes.is_some() {
-            return Err(self.gap("supertype"));
-        }
-        let mut out = vec![];
-        if let Some(cards) = &change.card_types {
-            if resolving {
-                // CR 205.1b: animation retains the other card types.
-                if cards.operation != Op::Add {
-                    return Err(self.gap("card_type_operation"));
-                }
-                let artifact = cards.types.iter().any(|k| k == "artifact");
-                if cards.types.len() != 1 + usize::from(artifact)
-                    || !cards.types.iter().any(|k| k == "creature")
-                {
-                    return Err(self.gap("animation_card_types"));
-                }
-                out.push(Change::AddTypes {
-                    kinds: if artifact {
-                        vec![CardKind::Artifact, CardKind::Creature]
-                    } else {
-                        vec![CardKind::Creature]
-                    },
-                });
-            } else {
-                let mut kinds = cards
-                    .types
-                    .iter()
-                    .map(|k| card_kind(k, "static"))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if cards.operation != Op::Add {
-                    kinds.sort_unstable();
-                }
-                out.push(match cards.operation {
-                    Op::Add if change.subtypes.is_none() => Change::AddTypes { kinds },
-                    Op::Set => Change::SetCardTypes { kinds },
-                    Op::Remove => Change::RemoveCardTypes { kinds },
-                    _ => return Err(self.gap("type-operation")),
-                });
-            }
-        }
-        if let Some(items) = &change.subtypes {
-            if resolving && items.len() != 1 {
-                return Err(self.gap("type_family"));
-            }
-            for item in items {
-                let family = match item.family {
-                    ast::SubtypeFamily::Creature => SubtypeFamily::Creature,
-                    ast::SubtypeFamily::Land if !resolving => SubtypeFamily::Land,
-                    ast::SubtypeFamily::Land => return Err(self.gap("land_subtypes")),
-                    ast::SubtypeFamily::Enchantment
-                        if matches!(&*item.types,
-                        ast::TypeChangeSubtypesItemTypes::Array(names) if names.iter().any(|name| name == "Aura")) =>
-                    {
-                        return Err(self.gap("becomes_aura"));
-                    }
-                    _ => return Err(self.gap("type_family")),
-                };
-                let op = match item.operation {
-                    Op::Add if resolving || (items.len() == 1 && change.card_types.is_none()) => {
-                        ChangeOp::Add
-                    }
-                    Op::Set => ChangeOp::Set,
-                    _ => return Err(self.gap("subtype_operation")),
-                };
-                let subtypes = match &*item.types {
-                    ast::TypeChangeSubtypesItemTypes::Array(names)
-                        if !resolving || !names.is_empty() =>
-                    {
-                        names.clone()
-                    }
-                    ast::TypeChangeSubtypesItemTypes::All(all)
-                        if family == SubtypeFamily::Land
-                            && op == ChangeOp::Add
-                            && all.basic == Some(true) =>
-                    {
-                        kir::basic_land_types().iter().map(|&s| s.into()).collect()
-                    }
-                    _ => return Err(self.gap("subtype_list")),
-                };
-                out.push(Change::Subtypes {
-                    op,
-                    family,
-                    subtypes,
-                });
-            }
-        }
-        if out.is_empty() {
-            return Err(self.gap("type_operands"));
-        }
-        Ok(out)
+        subtypes.push(ast::TypeChangeSubtypesItem {
+            family,
+            operation,
+            types: Box::new(ast::TypeChangeSubtypesItemTypes::Array(vec![
+                subtype.clone(),
+            ])),
+        });
+    }
+    ast::TypeChange {
+        card_types: spec.types.as_ref().map(|types| {
+            let keeps = adds || names(types, "artifact") && names(types, "creature");
+            Box::new(ast::TypeChangeCardTypes {
+                operation: if keeps { Op::Add } else { Op::Set },
+                types: types.clone(),
+            })
+        }),
+        subtypes: (!subtypes.is_empty()).then_some(subtypes),
+        chosen_subtype: None,
+        supertypes: None,
     }
 }

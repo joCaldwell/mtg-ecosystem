@@ -2,7 +2,8 @@
 //! Verbs that keep an established executor (targeted removal, damage,
 //! tokens, player actions) are dispatched by `execute_kernel` to it.
 mod combat;
-mod continuous;
+pub(super) mod continuous;
+pub(super) mod exchange_control;
 pub(super) mod exchange_life;
 mod fight;
 mod game_result;

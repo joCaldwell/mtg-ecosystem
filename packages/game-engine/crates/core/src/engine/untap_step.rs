@@ -1,6 +1,8 @@
 //! CR 502.3, 101.2: the active player determines which of their permanents
-//! untap. Each "can't untap more than N" limit wins over the normal untap,
-//! so a permanent stays tapped only when untapping it would break a limit.
+//! untap. First they name which of those they may choose not to untap stay
+//! tapped; the limits count what is left. Each "can't untap more than N" limit wins over the normal untap,
+//! so another permanent stays tapped only when untapping it would break a
+//! limit.
 //! Under one limit the player picks its whole number at once. Under several
 //! they pick one at a time until no further pick fits: every limit is "at
 //! most N", so any pick that fits still extends to a full set.
@@ -15,12 +17,30 @@ pub struct UntapLimit {
     pub maximum: Quantity,
 }
 
-/// The untap step's saved choice. `untaps` untap whatever is chosen;
-/// `candidates` are the active player's permanents some limit counts.
+/// The untap step's saved choice.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UntapChoice {
     pub player: PlayerId,
+    pub question: UntapQuestion,
+}
+
+/// CR 502.3: what the active player determines, in this order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum UntapQuestion {
+    /// Which of the permanents "you may choose not to untap" stay tapped.
+    Stay { optional: Vec<ObjectId> },
+    /// Which permanents untap under the limits.
+    Limits(LimitedUntap),
+}
+
+/// `untaps` untap whatever is chosen; `candidates` are the active player's
+/// permanents some limit counts. `stays` stay tapped by choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitedUntap {
+    pub stays: Vec<ObjectId>,
     pub untaps: Vec<ObjectId>,
     pub candidates: Vec<ObjectId>,
     pub limits: Vec<UntapLimit>,
@@ -56,9 +76,16 @@ fn within(limits: &[UntapLimit], untaps: impl Fn(&ObjectId) -> bool) -> bool {
     })
 }
 
-/// The limits that decide something. One that can't bind goes, and so does
-/// one implied by another still kept, so equal limits leave the first.
-fn kept_limits(mut limits: Vec<(ObjectId, UntapLimit)>) -> Vec<(ObjectId, UntapLimit)> {
+/// The limits that decide something once `stays` stay tapped. One that
+/// can't bind goes, and so does one implied by another still kept, so equal
+/// limits leave the first.
+fn kept_limits(
+    mut limits: Vec<(ObjectId, UntapLimit)>,
+    stays: &[ObjectId],
+) -> Vec<(ObjectId, UntapLimit)> {
+    for (_, limit) in &mut limits {
+        limit.members.retain(|m| !stays.contains(m));
+    }
     for i in (0..limits.len()).rev() {
         let limit = &limits[i].1;
         let implied = limits.iter().enumerate().any(|(j, (_, other))| {
@@ -73,17 +100,26 @@ fn kept_limits(mut limits: Vec<(ObjectId, UntapLimit)>) -> Vec<(ObjectId, UntapL
     limits
 }
 
-/// The permanent whose limit alone decides the pending choice. It isn't
-/// saved: the board can't change while the choice waits.
-pub(super) fn limit_source(txn: &RulesTxn) -> Option<ObjectId> {
-    let (_, _, limits) = txn.untap_step_set().ok()??;
-    match kept_limits(limits).as_slice() {
-        [(source, _)] => Some(*source),
-        _ => None,
+/// The permanent whose rule alone asks the pending question: the one that
+/// may stay tapped, or the one whose limit decides. It isn't saved: the
+/// board can't change while the choice waits.
+pub(super) fn question_source(txn: &RulesTxn, choice: &UntapChoice) -> Option<ObjectId> {
+    match &choice.question {
+        UntapQuestion::Stay { optional } => match optional.as_slice() {
+            [source] => Some(*source),
+            _ => None,
+        },
+        UntapQuestion::Limits(limited) => {
+            let limits = txn.untap_step_set().ok()??.limits;
+            match kept_limits(limits, &limited.stays).as_slice() {
+                [(source, _)] => Some(*source),
+                _ => None,
+            }
+        }
     }
 }
 
-impl UntapChoice {
+impl LimitedUntap {
     /// How many permanents one answer names. Under a single limit that is
     /// all it lets untap: CR 502.3 leaves none tapped by choice.
     fn count(&self) -> Result<usize, String> {
@@ -104,19 +140,62 @@ impl UntapChoice {
             })
             .collect()
     }
+
+    /// Whether these limits, with what is chosen, still ask something.
+    fn valid(&self) -> bool {
+        let allowed = self.allowed();
+        self.chosen.iter().all(|c| self.candidates.contains(c))
+            // One limit asks once.
+            && (self.limits.len() != 1 || self.chosen.is_empty())
+            && self.limits.iter().all(|l| {
+                l.members.iter().all(|m| self.candidates.contains(m))
+            })
+            && self.stays.iter().all(|s| {
+                !self.candidates.contains(s) && !self.untaps.contains(s)
+            })
+            && within(&self.limits, |o| self.chosen.contains(o))
+            && !allowed.is_empty()
+            && !within(&self.limits, |o| {
+                self.chosen.contains(o) || allowed.contains(o)
+            })
+    }
 }
 
 fn begin_untap_step(txn: &mut RulesTxn) -> Result<(), String> {
-    let Some((player, set, limits)) = txn.untap_step_set()? else {
+    let Some(set) = txn.untap_step_set()? else {
         return commit(txn, vec![]);
     };
-    let limits: Vec<_> = kept_limits(limits).into_iter().map(|(_, l)| l).collect();
-    let limited = |o: &ObjectId| limits.iter().any(|l| l.members.contains(o));
-    let (candidates, untaps) = set.into_iter().partition(limited);
+    if set.optional.is_empty() {
+        return ask_limits(txn, set, vec![]);
+    }
+    txn.rules_mut().frame = Frame::UntapStep {
+        choice: UntapChoice {
+            player: set.player,
+            question: UntapQuestion::Stay {
+                optional: set.optional,
+            },
+        },
+    };
+    Ok(())
+}
+
+/// CR 101.2: the limits count what the player still untaps.
+fn ask_limits(
+    txn: &mut RulesTxn,
+    set: effects::UntapStepSet,
+    stays: Vec<ObjectId>,
+) -> Result<(), String> {
+    let limits: Vec<_> = (kept_limits(set.limits, &stays).into_iter())
+        .map(|(_, limit)| limit)
+        .collect();
+    let (candidates, untaps) = (set.untaps.into_iter())
+        .filter(|o| !stays.contains(o))
+        .partition(|o| limits.iter().any(|l| l.members.contains(o)));
     settle(
         txn,
-        UntapChoice {
-            player,
+        set.player,
+        LimitedUntap {
+            stays,
             untaps,
             candidates,
             limits,
@@ -126,7 +205,7 @@ fn begin_untap_step(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 /// Untap once no question is left; otherwise ask the next one.
-fn settle(txn: &mut RulesTxn, choice: UntapChoice) -> Result<(), String> {
+fn settle(txn: &mut RulesTxn, player: PlayerId, choice: LimitedUntap) -> Result<(), String> {
     let allowed = choice.allowed();
     if allowed.is_empty()
         || within(&choice.limits, |o| {
@@ -142,7 +221,12 @@ fn settle(txn: &mut RulesTxn, choice: UntapChoice) -> Result<(), String> {
             .collect();
         return commit(txn, set);
     }
-    txn.rules_mut().frame = Frame::UntapStep { choice };
+    txn.rules_mut().frame = Frame::UntapStep {
+        choice: UntapChoice {
+            player,
+            question: UntapQuestion::Limits(choice),
+        },
+    };
     Ok(())
 }
 
@@ -195,53 +279,69 @@ fn untap_step_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String>
     let Frame::UntapStep { choice } = &txn.state.rules.frame else {
         return Ok(None);
     };
-    Ok(Some(txn.pick_objects(
-        choice.player,
-        Reason::UntapStep {
-            previous: choice.chosen.clone(),
-        },
-        choice.allowed(),
-        choice.count()?,
-    )))
+    Ok(Some(match &choice.question {
+        UntapQuestion::Stay { optional } => txn.pick(
+            choice.player,
+            Reason::StayTapped,
+            (optional.iter())
+                .map(|&object| Candidate::Object { object })
+                .collect(),
+            0,
+            optional.len() as u32,
+        ),
+        UntapQuestion::Limits(limited) => txn.pick_objects(
+            choice.player,
+            Reason::UntapStep {
+                previous: limited.chosen.clone(),
+            },
+            limited.allowed(),
+            limited.count()?,
+        ),
+    }))
 }
 
-fn untap_step_answer(txn: &mut RulesTxn, mut choice: UntapChoice) -> Result<(), String> {
+fn untap_step_answer(txn: &mut RulesTxn, choice: UntapChoice) -> Result<(), String> {
     let input = txn
         .rules_mut()
         .pending
         .take()
         .ok_or("missing untap choice")?;
     let picks = input.objects()?;
-    let allowed = choice.allowed();
-    if picks.len() != choice.count()? || picks.iter().any(|pick| !allowed.contains(pick)) {
+    let mut limited = match choice.question {
+        UntapQuestion::Stay { optional } => {
+            if picks.iter().any(|pick| !optional.contains(pick)) {
+                return Err("untap choice outside the optional permanents".into());
+            }
+            let set = txn.untap_step_set()?.ok_or("untap choice without a step")?;
+            return ask_limits(txn, set, picks);
+        }
+        UntapQuestion::Limits(limited) => limited,
+    };
+    let allowed = limited.allowed();
+    if picks.len() != limited.count()? || picks.iter().any(|pick| !allowed.contains(pick)) {
         return Err("untap choice outside the allowed permanents".into());
     }
-    choice.chosen.extend(picks);
-    if !within(&choice.limits, |o| choice.chosen.contains(o)) {
+    limited.chosen.extend(picks);
+    if !within(&limited.limits, |o| limited.chosen.contains(o)) {
         return Err("untap choice breaks a limit".into());
     }
-    settle(txn, choice)
+    settle(txn, choice.player, limited)
 }
 
 fn validate_untap_step_state(txn: &RulesTxn) -> Result<(), String> {
     let Frame::UntapStep { choice } = &txn.state.rules.frame else {
         return Ok(());
     };
-    let allowed = choice.allowed();
+    let asked = match &choice.question {
+        UntapQuestion::Stay { optional } => {
+            !optional.is_empty()
+                && (txn.untap_step_set()?).is_some_and(|set| set.optional == *optional)
+        }
+        UntapQuestion::Limits(limited) => limited.valid(),
+    };
     if txn.state.rules.turn.step != TurnStep::Untap
         || txn.state.rules.active != Some(choice.player)
-        || choice.chosen.iter().any(|c| !choice.candidates.contains(c))
-        // One limit asks once.
-        || choice.limits.len() == 1 && !choice.chosen.is_empty()
-        || choice
-            .limits
-            .iter()
-            .any(|l| l.members.iter().any(|m| !choice.candidates.contains(m)))
-        || !within(&choice.limits, |o| choice.chosen.contains(o))
-        || allowed.is_empty()
-        || within(&choice.limits, |o| {
-            choice.chosen.contains(o) || allowed.contains(o)
-        })
+        || !asked
     {
         return Err("snapshot untap-step choice invariant".into());
     }
