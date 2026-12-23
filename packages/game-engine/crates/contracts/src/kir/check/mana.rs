@@ -7,8 +7,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::{
-    CardKind, Definition, HybridPayment, ManaAbility, ManaCost, ManaProduction,
-    ManaReplacementCondition,
+    CardKind, Definition, HybridPayment, Instruction, ManaAbility, ManaColors, ManaCost,
+    ManaOutput, ManaProduction, ManaSplit,
 };
 
 pub(super) struct Mana;
@@ -22,13 +22,7 @@ impl VerbDesc for Mana {
             foreign(verb)
         };
         walk.player(player)?;
-        if let crate::ManaProduction::Repeated { count, .. }
-        | crate::ManaProduction::Combination { count, .. }
-        | crate::ManaProduction::Choose { amount: count, .. } = production
-        {
-            walk.amount(count)?;
-        }
-        Ok(())
+        (production.outputs()).try_for_each(|output| walk.amount(&output.amount))
     }
 
     fn audit(
@@ -61,8 +55,9 @@ fn mana_ability_event(pattern: &EventPattern) -> bool {
     })
 }
 
-/// CR 605.1b, 608.2c: a mana trigger has one output and that output
-/// names the player who receives the mana and makes its choices.
+/// CR 605.1b, 605.4a: whether an immediate mana trigger can add this. Its
+/// output names the player who gets the mana and makes its choices; what it
+/// reads needs no resolving frame.
 pub(crate) fn immediate_trigger_mana_output(
     player: &PlayerExpr,
     production: &ManaProduction,
@@ -77,74 +72,27 @@ pub(crate) fn immediate_trigger_mana_output(
                 }
             }
         );
+    let counted = |amount: &Amount| match amount {
+        Amount::Count {
+            set: SetExpr::Matching { zone, filter },
+        } => matches!(zone, ZoneExpr::Battlefield) && Walk::audited_filter(zone, filter).is_ok(),
+        amount => amount.as_fixed().is_some(),
+    };
     recipient
-        && (matches!(
-            production,
-            ManaProduction::AnyColor
-                | ManaProduction::EventProducedType {}
-                | ManaProduction::SourceChosenColor
-        ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()))
+        && production.instead.is_none()
+        && mana_production_supported(production)
+        && production.outputs().all(|output| {
+            counted(&output.amount)
+                && matches!(
+                    output.colors,
+                    ManaColors::Listed { .. }
+                        | ManaColors::Produced {}
+                        | ManaColors::SourceChosen {}
+                )
+        })
 }
 
 impl Walk<'_, '_> {
-    /// CR 608.2h: a mana ability reads a public count or source counter
-    /// balance once. Its departure supplies last-known facts from its
-    /// settlement.
-    fn mana_count(&self, count: &Amount, a: &ManaAbility) -> Result<(), KirError> {
-        if count.as_fixed().is_some() {
-            return Ok(());
-        }
-        let operand = match count {
-            Amount::Times { factor, of } if *factor > Quantity::from(1) => of,
-            count => count,
-        };
-        match operand {
-            Amount::Count {
-                set: SetExpr::Matching { zone, filter },
-            } => match zone {
-                ZoneExpr::Battlefield | ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
-                ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
-                    Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
-                }
-                _ => return unaudited("counted mana zone"),
-            },
-            // CR 208.3, 608.2h: the greatest stat among permanents, the
-            // source's own "other" aside; only a creature has power.
-            greatest @ Amount::Greatest { .. }
-                if let Some((
-                    SetExpr::Matching {
-                        zone: zone @ ZoneExpr::Battlefield,
-                        filter,
-                    },
-                    stat,
-                )) = greatest.greatest_stat() =>
-            {
-                if stat != Stat::ManaValue && !filter.only_creatures() {
-                    return unaudited("greatest stat of noncreatures");
-                }
-                return Self::audited_filter(zone, &self.without_source_exclusion(filter)?);
-            }
-            Amount::CountersOn {
-                object: Ref::Source,
-                counter: Some(counter),
-            } if counter.admitted() => {
-                if !a.costs.taps_source()
-                    || a.costs.0.len()
-                        != 1 + usize::from(
-                            a.costs.has_source_object_cost(ChosenCostAction::Sacrifice),
-                        )
-                    || !a.hybrid_mana.is_empty()
-                {
-                    return unaudited(
-                        "source-counter mana requires an own tap with optional source sacrifice",
-                    );
-                }
-            }
-            _ => return unaudited("mana amount"),
-        };
-        self.audit_verb_amount(count)
-    }
-
     fn stack_mana_output(
         &self,
         player: &PlayerExpr,
@@ -181,20 +129,17 @@ impl Walk<'_, '_> {
         }
         // CR 605.5a, 608.2d, 608.2h: the amount is read and the colors chosen
         // while the spell or ability resolves.
-        match production {
-            production if !mana_production_supported(production) => {
-                unaudited("unbound mana production choice")
-            }
-            ManaProduction::Fixed { .. } | ManaProduction::AnyColor => Ok(()),
-            ManaProduction::Repeated { count, .. }
-            | ManaProduction::Combination { count, .. }
-            | ManaProduction::Choose {
-                amount: count,
-                source_chosen: false,
-                ..
-            } => self.audit_quantity(count),
-            _ => unaudited("unbound mana production choice"),
+        let listed = |output: &ManaOutput| output.colors.listed().is_some();
+        if !mana_production_supported(production)
+            || production.instead.is_some()
+            || !production.outputs().all(listed)
+        {
+            return unaudited("unbound mana production choice");
         }
+        (production.outputs()).try_for_each(|output| match output.amount.as_fixed() {
+            Some(_) => Ok(()),
+            None => self.audit_quantity(&output.amount),
+        })
     }
 }
 
@@ -328,15 +273,12 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
     }
 }
 
-/// CR 605.3b: what a mana ability may do after adding its mana, on top of
-/// the ordinary check of its program. It resolves while a spell or ability is
-/// being paid for, so nothing here casts a spell or ends the turn.
-fn mana_steps(a: &ManaAbility) -> Result<(), &'static str> {
-    let Some(program) = &a.then else {
-        return Ok(());
-    };
+/// CR 605.3b, 605.4a: what a mana ability may do after adding its mana, on
+/// top of the ordinary check of its program. It resolves while a spell or
+/// ability is being paid for, so nothing here casts a spell or ends the turn.
+pub(crate) fn mana_steps(steps: &[Instruction]) -> Result<(), &'static str> {
     let mut refused = None;
-    for node in a.steps() {
+    for Instruction::Kernel { node, .. } in steps {
         visit_verbs(node, &mut |verb| {
             refused = refused.or(match verb {
                 Verb::AddMana { .. } => Some("adds_mana"),
@@ -346,78 +288,92 @@ fn mana_steps(a: &ManaAbility) -> Result<(), &'static str> {
             });
         });
     }
-    match refused {
-        Some(refused) => Err(refused),
-        None if program.instructions.is_empty() => Err("empty"),
-        None if !program.targets.is_empty() => Err("target"),
-        None => Ok(()),
+    refused.map_or(Ok(()), Err)
+}
+
+/// Whether one part of an option has a printed form the rules read.
+fn output_supported(output: &ManaOutput) -> bool {
+    let listed = output.colors.listed();
+    let distinct = |colors: &[Color]| {
+        colors.len() >= 2 && (colors.iter().enumerate()).all(|(i, c)| !colors[..i].contains(c))
+    };
+    let split = |colors: &[Color]| distinct(colors) && !colors.contains(&Color::C);
+    let amount = output.amount.as_fixed();
+    amount.is_none_or(|amount| *amount >= Quantity::from(1))
+        && match output.split {
+            ManaSplit::Each => match &output.colors {
+                ManaColors::Listed { colors } => !colors.is_empty(),
+                colors => matches!(colors, ManaColors::Among { .. }),
+            },
+            ManaSplit::One => listed.is_none_or(distinct),
+            // CR 106.1a: two or more listed colors, never colorless.
+            ManaSplit::Combination => listed.is_some_and(split),
+            ManaSplit::Different => listed.is_some_and(|colors| {
+                split(colors)
+                    && amount.is_some_and(|n| {
+                        (2.into()..=Quantity::from(colors.len() as i64)).contains(n)
+                    })
+            }),
+        }
+}
+
+/// How many ways there are to add one part, none past a listed question or
+/// when an amount read later decides it. Colors read later are at most six.
+fn output_ways(output: &ManaOutput) -> Option<usize> {
+    let colors = output.colors.listed().map_or(6, <[Color]>::len);
+    let picks = |among: usize, count: usize| {
+        (0..count).try_fold(1_usize, |ways, i| {
+            Some(ways.checked_mul(among - i)? / (i + 1))
+        })
+    };
+    let amount = output.amount.as_fixed().and_then(Quantity::to_usize);
+    match output.split {
+        ManaSplit::Each => Some(1),
+        ManaSplit::One => Some(colors),
+        ManaSplit::Combination => {
+            let amount = amount.filter(|n| *n <= crate::MAX_MANA_BUNDLES)?;
+            picks(colors + amount - 1, amount)
+        }
+        ManaSplit::Different => picks(colors, amount?),
     }
 }
 
-pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
-    let distinct = |colors: &[Color]| {
-        colors
-            .iter()
-            .enumerate()
-            .all(|(i, c)| !colors[..i].contains(c))
-    };
-    match production {
-        ManaProduction::EachColorAmong { set } => matches!(
-            set,
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                ..
-            }
-        ),
-        ManaProduction::Fixed { symbols } => !symbols.is_empty(),
-        ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
-        ManaProduction::Bundles { options } => {
-            (2..=crate::MAX_MANA_BUNDLES).contains(&options.len())
-                && options.iter().enumerate().all(|(i, bundle)| {
-                    (1..=5).contains(&bundle.len())
-                        && bundle.windows(2).all(|pair| pair[0] <= pair[1])
-                        && !options[..i].contains(bundle)
-                })
-        }
-        // CR 106.1a: two or more distinct listed colors, never colorless.
-        ManaProduction::Combination { colors, count } => {
-            colors.len() >= 2
-                && distinct(colors)
-                && !colors.contains(&Color::C)
-                && count
-                    .as_fixed()
-                    .is_none_or(|count| *count >= Quantity::from(1))
-        }
-        ManaProduction::AnyColor
-        | ManaProduction::SourceChosenColor
-        | ManaProduction::CommanderColor
-        | ManaProduction::ChooseDevotion {}
-        | ManaProduction::LandsCouldProduce { .. } => true,
-        ManaProduction::Choose {
-            colors,
-            amount,
-            source_chosen: false,
-        } => {
-            colors.len() >= 2
-                && distinct(colors)
-                && amount
-                    .as_fixed()
-                    .is_none_or(|amount| *amount >= Quantity::from(1))
-        }
-        // CR 105.1, 607.2d: the printed options and one chosen color, which
-        // is never colorless.
-        ManaProduction::Choose {
-            colors,
-            amount,
-            source_chosen: true,
-        } => {
-            !colors.is_empty()
-                && distinct(colors)
-                && !colors.contains(&Color::C)
-                && amount.as_fixed() == Some(&Quantity::from(1))
-        }
-        ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => false,
+/// Whether one branch asks at most one question the seat can be shown: a
+/// color, a split of one amount, or a short list of fixed bundles.
+fn branch_supported(branch: &ManaProduction) -> bool {
+    let options = branch.options.as_slice();
+    let distinct = (options.iter().enumerate()).all(|(i, option)| !options[..i].contains(option));
+    if !distinct
+        || options.is_empty()
+        || !(options.iter()).all(|o| !o.is_empty() && o.iter().all(output_supported))
+    {
+        return false;
     }
+    if matches!(options, [option] if option.len() == 1) {
+        return true;
+    }
+    let ways = |option: &Vec<ManaOutput>| {
+        (option.iter()).try_fold(1_usize, |ways, part| ways.checked_mul(output_ways(part)?))
+    };
+    let total = (options.iter()).try_fold(0_usize, |sum, option| sum.checked_add(ways(option)?));
+    // A list shows each bundle whole, so it needs its amounts; one way to add
+    // the mana, or one color to each way, lists none.
+    let fixed = || (options.iter().flatten()).all(|part| part.amount.as_fixed().is_some());
+    let color = |option: &Vec<ManaOutput>| match option.as_slice() {
+        [part] if part.split == ManaSplit::Each => match part.colors.listed() {
+            Some([color]) => Some(*color),
+            _ => None,
+        },
+        _ => None,
+    };
+    let colors: Vec<_> = options.iter().filter_map(color).collect();
+    let apart = colors.len() == options.len()
+        && (colors.iter().enumerate()).all(|(i, color)| !colors[..i].contains(color));
+    total.is_some_and(|n| n <= crate::MAX_MANA_BUNDLES && (n == 1 || apart || fixed()))
+}
+
+pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
+    production.branches().all(branch_supported)
 }
 
 /// CR 118.3, 602.5, 605.1a: the costs an immediate activation can pay. One
@@ -441,22 +397,6 @@ fn mana_cell(detail: impl AsRef<str>) -> Result<(), String> {
     Err(format!("cell:mana:{}", detail.as_ref()))
 }
 
-fn production_name(production: &ManaProduction) -> String {
-    let debug = format!("{production:?}");
-    let mut name = String::new();
-    for (index, c) in debug
-        .chars()
-        .take_while(|c| c.is_alphanumeric())
-        .enumerate()
-    {
-        if index > 0 && c.is_uppercase() {
-            name.push('_');
-        }
-        name.push(c.to_ascii_lowercase());
-    }
-    name
-}
-
 pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     if a.costs.chosen().is_some_and(|c| c.minimum_power.is_some()) {
         return mana_cell("chosen-total-power");
@@ -476,20 +416,28 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
                         )
                     })
         })
-        || !(mana_production_supported(&a.production) || mana_replacement(a))
+        || !mana_production_supported(&a.production)
         || a.production.reads_source_chosen()
             && !d.static_abilities.iter().any(|a| {
                 matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
             })
     {
-        return mana_cell(production_name(&a.production));
+        return mana_cell("production");
     }
-    // CR 608.2h: a chosen color needs the source at restore, and a count
-    // must be one a departed source can still answer.
+    // CR 608.2h: a chosen color or type needs the source as the mana is made.
     if a.costs.moves_source()
-        && (a.production.reads_source_chosen() || mana_ability_tiers(a).is_err())
+        && (a.production.reads_source_chosen() || a.production.reads_source_type())
+        || a.production.reads_source_type()
+            && !d.static_abilities.iter().any(|a| {
+                matches!(
+                    a.effect,
+                    StaticEffect::ChooseOnEntry {
+                        choice: EntryChoiceSpec::CreatureType
+                    }
+                )
+            })
     {
-        return mana_cell(production_name(&a.production));
+        return mana_cell("source_choice");
     }
     // CR 107.4e, 605.3a: each hybrid symbol names two distinct colors and is
     // announced before the nested payment; a Phyrexian life alternative is
@@ -506,8 +454,15 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
     {
         return mana_cell("hybrid");
     }
-    if let Err(refused) = mana_steps(a) {
-        return mana_cell(format!("then:{refused}"));
+    if let Some(then) = &a.then {
+        let refused = match (then.instructions.is_empty(), then.targets.is_empty()) {
+            (true, _) => Err("empty"),
+            (_, false) => Err("target"),
+            _ => mana_steps(&then.instructions),
+        };
+        if let Err(refused) = refused {
+            return mana_cell(format!("then:{refused}"));
+        }
     }
     if a.limit == Some(crate::Limit::EachTurn { times: 0 })
         || !a.window.as_ref().is_none_or(crate::PlayWindow::admitted)
@@ -527,96 +482,44 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
     Ok(())
 }
 
-/// Check the production, then qualify the activation executor.
-/// Only the single-color and fixed-bundle production paths and their
-/// reviewed payment routes have earned the capability's higher tiers.
+/// Check what the production reads, then qualify the activation executor.
+/// Only one mana of a printed or chosen color and fixed bundles, and their
+/// reviewed payment routes, have earned the capability's higher tiers.
 pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
-    let chosen_counter_removal = a.costs.chosen_counter_removal().is_some();
-    if chosen_counter_removal
+    let paid = a.production.paid_output();
+    if a.costs.chosen_counter_removal().is_some()
         && (!a.costs.validate_terms(FunctioningZone::Battlefield, true)
             || !a.hybrid_mana.is_empty()
-            || a.production.counter_removal_colors().is_none())
+            || !paid.is_some_and(|output| output.colors.listed().is_some())
+            || a.production.instead.is_some())
     {
         return unaudited("chosen counter removal mana activation");
     }
-    let reviewed_production = match &a.production {
-        ManaProduction::EachColorAmong { set } => {
-            let SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } = set
-            else {
-                return unaudited("mana colors outside battlefield");
-            };
-            if a.costs.chosen().is_some()
-                || super::super::events::any_atom(filter, &|atom| {
-                    matches!(
-                        atom,
-                        Atom::Tapped
-                            | Atom::Untapped
-                            | Atom::IsNot { .. }
-                            | Atom::History { .. }
-                            | Atom::ChosenValue { .. }
-                    )
-                })
-            {
-                return unaudited("mana colors require a source-independent set");
-            }
-            // CR 608.2h: audit membership as an immediate count, then
-            // read the members' colors instead of their number.
-            counted_mana(a, &Amount::Count { set: set.clone() }, false)?;
-            false
+    if !mana_production_supported(&a.production) {
+        return unaudited("mana production");
+    }
+    for output in a.production.outputs() {
+        activation_amount(a, &output.amount)?;
+        match &output.colors {
+            ManaColors::Listed { .. } | ManaColors::Commander {} | ManaColors::SourceChosen {} => {}
+            ManaColors::Produced {} => return unaudited("unbound event mana production"),
+            ManaColors::CouldProduce { lands, .. } => could_produce_lands(lands)?,
+            ManaColors::Among { set } => colors_among(a, set)?,
         }
-        ManaProduction::Fixed { .. }
-        | ManaProduction::AnyColor
-        | ManaProduction::CommanderColor
-        | ManaProduction::SourceChosenColor => true,
-        // CR 608.2h: a count other than a fixed one is read as the ability
-        // resolves, through the audited immediate mana counts.
-        ManaProduction::Repeated { symbols, count }
-        | ManaProduction::Combination {
-            colors: symbols,
-            count,
-        } => {
-            if symbols.is_empty() {
-                return unaudited("empty repeated mana bundle");
-            }
-            counted_mana(a, count, chosen_counter_removal)?;
-            false
+    }
+    for condition in a.production.conditions() {
+        check_cond(CondSite::Activation { source: true }, condition)?;
+    }
+    let one = Amount::fixed(1);
+    let reviewed = matches!(a.production.options.as_slice(), [option] if matches!(option.as_slice(),
+    [output] if output.amount == one && match &output.colors {
+        ManaColors::Listed { colors } => {
+            output.split == ManaSplit::Each || colors.as_slice() == ManaProduction::COLORS
         }
-        ManaProduction::Choose {
-            colors,
-            amount,
-            source_chosen: false,
-        } if amount.as_fixed().is_none() && !chosen_counter_removal => {
-            if colors.is_empty() {
-                return unaudited("empty counted mana choice");
-            }
-            counted_mana(a, amount, false)?;
-            false
-        }
-        ManaProduction::Instead { original, .. } => {
-            if !mana_replacement(a) {
-                return unaudited("conditional mana production");
-            }
-            matches!(original.as_ref(), ManaProduction::Fixed { .. })
-        }
-        // CR 608.2h: any other counted one-color amount is only the count
-        // of this activation's paid counters.
-        ManaProduction::Choose { amount, .. }
-            if amount.as_fixed().is_none()
-                && (!chosen_counter_removal || a.production.counter_removal_colors().is_none()) =>
-        {
-            return unaudited("counted one-color mana production");
-        }
-        ManaProduction::ChooseDevotion {}
-        | ManaProduction::Choose { .. }
-        | ManaProduction::Bundles { .. }
-        | ManaProduction::LandsCouldProduce { .. } => false,
-        ManaProduction::EventProducedType {} => return unaudited("unbound event mana production"),
-    };
+        colors => matches!(colors, ManaColors::Commander {} | ManaColors::SourceChosen {}),
+    }));
     Ok(
-        if reviewed_production
+        if reviewed
             && a.spend_restriction.is_none()
             && a.costs.mana().is_none()
             && a.hybrid_mana.is_empty()
@@ -633,124 +536,159 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     )
 }
 
-/// Audit an activation's counted amount, read once as it resolves.
-fn counted_mana(
-    a: &ManaAbility,
-    count: &Amount,
-    chosen_counter_removal: bool,
-) -> Result<(), KirError> {
-    let env = Env {
-        in_combat: false,
-        cast_options: &[],
-        given: None,
-        linked_type: false,
-        aura: false,
-        granted: false,
-        context: Context::Activated,
-        source_zone: FunctioningZone::Battlefield,
-        targets: &[],
-        event: None,
-        announced_x: false,
-        divided: false,
-        single_cost_object: false,
-        exiles_graveyard_source: false,
-        chosen_counter_removal,
+/// CR 106.7: only a land's abilities are read for the mana it could produce.
+fn could_produce_lands(lands: &SetExpr) -> Result<(), KirError> {
+    let land = Atom::Type {
+        kind: CardKind::Land,
     };
-    let mut walk = Walk::new(&env);
-    Walk::amount(&mut walk, count)?;
-    if !chosen_counter_removal {
-        walk.mana_count(count, a)?;
-    }
-    Ok(())
-}
-
-/// CR 614.15: a tap ability may replace its fixed bundle or its amount of
-/// one chosen color. Both branches offer the same kind of announcement.
-pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
-    use ManaProduction::{AnyColor, Choose, Fixed, Instead};
-    let Instead {
-        condition,
-        original,
-        replacement,
-    } = &a.production
-    else {
-        return false;
-    };
-    let condition_supported = match condition {
-        // "if you control a [filter]", alone or joined: "an Urza's Mine and
-        // an Urza's Power-Plant" (CR 205.3i).
-        ManaReplacementCondition::Controlled { condition } => {
-            check_cond(CondSite::Activation { source: true }, condition).is_ok()
-                && controlled(condition)
+    match lands {
+        SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        } if filter.0.contains(&land) && !super::super::events::any_atom(filter, &on_payment) => {
+            activation_reads(&Amount::Count { set: lands.clone() })
         }
-        ManaReplacementCondition::LandPlayedThisTurn => true,
-    };
-    let colors = |p: &ManaProduction| match p {
-        AnyColor => Some(vec![
-            crate::Color::W,
-            crate::Color::U,
-            crate::Color::B,
-            crate::Color::R,
-            crate::Color::G,
-        ]),
-        // A counted amount inside a replacement is not audited.
-        Choose { colors, amount, .. } if amount.as_fixed().is_some() => Some(colors.clone()),
-        _ => None,
-    };
-    condition_supported
-        && a.costs.0.as_slice() == [crate::CostTerm::TapSource]
-        && a.hybrid_mana.is_empty()
-        && a.condition.is_none()
-        && a.limit.is_none()
-        && a.window.is_none()
-        && a.timing.is_none()
-        && a.then.is_none()
-        && a.spend_restriction.is_none()
-        && mana_production_supported(original)
-        && mana_production_supported(replacement)
-        && (matches!(
-            (original.as_ref(), replacement.as_ref()),
-            (Fixed { .. }, Fixed { .. })
-        ) || colors(original).is_some_and(|first| colors(replacement) == Some(first)))
+        _ => unaudited("mana a set of nonlands could produce"),
+    }
 }
 
-/// Each leaf counts battlefield permanents by control, type, subtype or
-/// power, the facts the mana policy predicts (CR 205.3i), or asks whether
-/// a card is exiled linked to the source (CR 607.2a).
-fn controlled(condition: &Cond) -> bool {
-    match condition {
-        Cond::Not { condition } => controlled(condition),
-        Cond::All { conditions } => conditions.iter().all(controlled),
-        Cond::Exists {
-            set: SetExpr::LinkedExile { filter },
-        } => filter.is_empty(),
-        Cond::Exists {
+/// CR 105.2, 608.2h: the colors of permanents, or of cards in "your"
+/// graveyard, audited as an immediate count of them.
+fn colors_among(a: &ManaAbility, set: &SetExpr) -> Result<(), KirError> {
+    let SetExpr::Matching { zone, filter } = set else {
+        return unaudited("mana colors outside a zone");
+    };
+    if a.costs.chosen().is_some() || super::super::events::any_atom(filter, &on_payment) {
+        return unaudited("mana colors require a source-independent set");
+    }
+    match zone {
+        ZoneExpr::Battlefield => activation_amount(a, &Amount::Count { set: set.clone() }),
+        ZoneExpr::Graveyard { of } if of.is_you() => {
+            activation_reads(&Amount::Count { set: set.clone() })
+        }
+        _ => unaudited("mana colors outside a public zone"),
+    }
+}
+
+/// What paying for something can change about a permanent beside where it is.
+fn on_payment(atom: &Atom) -> bool {
+    matches!(
+        atom,
+        Atom::Tapped
+            | Atom::Untapped
+            | Atom::IsNot { .. }
+            | Atom::History { .. }
+            | Atom::ChosenValue { .. }
+    )
+}
+
+/// CR 608.2h: an amount a mana ability reads once as it adds its mana. What
+/// it reads of its source is the source as it is then, or as it last was.
+fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
+    let changes_source = || {
+        a.costs.0.iter().any(|term| {
+            matches!(
+                term,
+                crate::CostTerm::RemoveSourceCounters { .. }
+                    | crate::CostTerm::RemoveChosenCounters { .. }
+                    | crate::CostTerm::PlaceCounters { .. }
+            )
+        })
+    };
+    let own = |ok: bool| {
+        if ok && !changes_source() {
+            Ok(())
+        } else {
+            unaudited("mana amount its own cost changes")
+        }
+    };
+    match amount {
+        Amount::Fixed { .. } => Ok(()),
+        Amount::Times { factor, of } if *factor > Quantity::from(1) => activation_amount(a, of),
+        Amount::Sum { terms } if !terms.is_empty() => {
+            terms.iter().try_for_each(|term| activation_amount(a, term))
+        }
+        Amount::Var {
+            of: Ref::CostResult {
+                role: StepRole::Amount,
+            },
+        } if a.costs.chosen_counter_removal().is_some() => Ok(()),
+        // CR 122.1, 208.1: "its power", "each counter on it".
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter,
+        } => own(counter.as_ref().is_none_or(CounterKind::admitted)),
+        Amount::StatOf {
+            object: Ref::Source,
+            stat: Stat::Power | Stat::Toughness,
+        }
+        | Amount::SignedStatOf {
+            object: Ref::Source,
+            stat: Stat::Power | Stat::Toughness,
+        } => own(true),
+        // CR 700.5.
+        Amount::Devotion { player, colors }
+            if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
+        {
+            Ok(())
+        }
+        // CR 208.3: only a creature has power.
+        Amount::Distinct {
             set:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-        }
-        | Cond::Compare {
-            left:
-                Amount::Count {
-                    set:
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                },
-            right: Amount::Fixed { .. },
-            ..
-        } => filter.0.iter().all(|atom| {
-            matches!(
-                atom,
-                Atom::ControlledBy { .. }
-                    | Atom::Type { .. }
-                    | Atom::Subtype { .. }
-                    | Atom::Power { .. }
-            )
+            characteristic: DistinctCharacteristic::Power,
+        } if filter.only_creatures() => activation_reads(&Amount::Count {
+            set: SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter: filter.clone(),
+            },
         }),
-        _ => false,
+        Amount::Count {
+            set: SetExpr::Matching { zone, filter },
+        } if match zone {
+            ZoneExpr::Battlefield | ZoneExpr::Graveyards => true,
+            ZoneExpr::Graveyard { of } => of.is_you(),
+            _ => false,
+        } =>
+        {
+            // CR 607.2d: the chosen type is read in before the set is.
+            let mut rest = filter.clone();
+            rest.0
+                .retain(|atom| *atom != Atom::SourceChosenCreatureType {});
+            let audited = match zone {
+                ZoneExpr::Battlefield => Walk::audited_filter(zone, &rest),
+                _ => Walk::audited_filter(&ZoneExpr::Graveyards, &rest),
+            };
+            audited.or_else(|_| {
+                activation_reads(&Amount::Count {
+                    set: SetExpr::Matching {
+                        zone: zone.clone(),
+                        filter: rest,
+                    },
+                })
+            })
+        }
+        greatest @ Amount::Greatest { .. }
+            if let Some((
+                SetExpr::Matching {
+                    zone: zone @ ZoneExpr::Battlefield,
+                    filter,
+                },
+                stat,
+            )) = greatest.greatest_stat()
+                && (stat == Stat::ManaValue || filter.only_creatures()) =>
+        {
+            // "Other" leaves the source out.
+            let other = Atom::IsNot {
+                object: Ref::Source,
+            };
+            let mut rest = filter.clone();
+            rest.0.retain(|atom| *atom != other);
+            Walk::audited_filter(zone, &rest).or_else(|_| activation_reads(greatest))
+        }
+        amount => activation_reads(amount),
     }
 }

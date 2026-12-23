@@ -788,7 +788,9 @@ fn apply_effect_event(
                 StackKind::Activated { source_handles, .. }
                 | StackKind::Triggered { source_handles, .. }
                 | StackKind::Body {
-                    by: BodyCause::ManaAbility { source_handles, .. },
+                    by:
+                        BodyCause::ManaAbility { source_handles, .. }
+                        | BodyCause::ManaTrigger { source_handles },
                     ..
                 } => *source_handles == effect.origin.source_handles,
                 StackKind::Spell => {

@@ -939,7 +939,9 @@ fn resolved_effect(
         StackKind::Activated { source_handles, .. }
         | StackKind::Triggered { source_handles, .. }
         | StackKind::Body {
-            by: BodyCause::ManaAbility { source_handles, .. },
+            by:
+                BodyCause::ManaAbility { source_handles, .. }
+                | BodyCause::ManaTrigger { source_handles },
             ..
         } => source_handles.clone(),
         StackKind::Spell => txn.entry(frame.stack_id)?.effect_source_handles.clone(),

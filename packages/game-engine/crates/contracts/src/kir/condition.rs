@@ -141,6 +141,13 @@ pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), Kir
     check_cond(CondSite::Trigger { pattern }, cond)
 }
 
+/// Whether an activation of a permanent's ability reads `amount`.
+pub(crate) fn activation_reads(amount: &Amount) -> Result<(), KirError> {
+    let site = CondSite::Activation { source: true };
+    let absent = Checker { site, vars: vec![] }.amount(amount)?;
+    require(!absent, "amount")
+}
+
 fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
@@ -816,7 +823,7 @@ impl Checker<'_> {
         let ok = match measure {
             Measure::SharedName { filter } => yours(filter),
             Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
-            Measure::LifeAboveStarting {} => true,
+            Measure::LifeAboveStarting {} | Measure::LandsPlayed {} => true,
         };
         require(ok, "measure")
     }
@@ -1254,6 +1261,8 @@ fn card_pred(filter: &Pred) -> bool {
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
         // CR 201.2: a graveyard card's names (CR 709.4a, 712.6a).
         | Atom::Named { .. }
         | Atom::NotNamed { .. } => true,

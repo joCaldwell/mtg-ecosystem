@@ -8,7 +8,7 @@ use super::*;
 pub(super) enum Block {
     /// Its sentences up to the mana, and what follows it.
     Mana(crate::references::Copied<Vec<ast::Sentence>>, SpellProgram),
-    /// The mana is all it does.
+    /// Mana is all it adds.
     Plain,
     /// It moves a card to or from a library, so it uses the stack.
     Stack(ActivatedAbility),
@@ -27,13 +27,13 @@ pub(super) fn split(
         .find_map(|(at, sentence)| Some((at, sentence.steps.iter().position(adds)?)));
     let count =
         |sentences: &[ast::Sentence]| sentences.iter().map(|s| s.steps.len()).sum::<usize>();
-    let steps = count(effects);
     let Some((sentence, step)) = first else {
         return stack(lower(effects)?);
     };
     let before = count(&effects[..sentence]) + step;
     let chose = matches!(effects[0].steps.first(), Some(ast::Effect::Color(_)));
-    if steps == before + 1 && (before == 0 || before == 1 && chose) {
+    let only_adds = (effects.iter().flat_map(|s| &s.steps).skip(before)).all(adds);
+    if only_adds && (before == 0 || before == 1 && chose) {
         return Ok(Block::Plain);
     }
     if before > 0 {
@@ -61,7 +61,7 @@ pub(super) fn split(
     }
     let only_c = |node: &kir::Node| {
         matches!(node, kir::Node::Do(Verb::AddMana { production, .. })
-            if matches!(production, ManaProduction::Fixed { symbols } if symbols == &[Color::C]))
+            if production.symbols() == Some(&[Color::C]))
     };
     if program.instructions.is_empty() {
         return Err(reject("unsupported mana control"));

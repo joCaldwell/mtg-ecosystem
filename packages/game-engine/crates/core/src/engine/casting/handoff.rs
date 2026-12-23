@@ -70,13 +70,14 @@ pub(super) fn activate_selected_intrinsic_mana(
         credits: vec![],
         pending_triggers: vec![],
         child_uses: BTreeSet::new(),
+        child_steps: false,
         own_tap: Some(own_tap.clone()),
         own_tap_facts: row
             .actual
             .mana
             .as_ref()
             .and_then(|mana| mana.production.as_ref())
-            .and_then(|production| production.producer_at_tap.clone()),
+            .and_then(|production| production.producer.clone()),
         spent: ManaUnits::new(),
         sacrificed: false,
         sacrifice_handles: None,

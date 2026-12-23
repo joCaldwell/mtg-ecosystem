@@ -407,6 +407,16 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "",
         ),
+        (
+            // CR 106.7: what an opponent's land could produce stays the same.
+            &[
+                record!("27b047e3-0d41-45e2-98e9-9391d7923a1e"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Grizzly Bears; 0B Exotic Orchard; 0B Lotus Petal; 1B Forest",
+            "cast 0",
+            "",
+        ),
         // CR 605.3a: a converter without a tap makes each missing colour.
         (
             &[record!("3c9535a2-7995-42de-a56f-0a445f2dd697")][..],
@@ -898,7 +908,9 @@ fn payment_advice_pays_what_it_names() {
         flare,
         record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2"),
         record!("8dc067bf-f78f-4ac4-b6e7-b305c42cf0bc"),
+        record!("43a86d36-9653-4498-a533-8b30b919cdbf"),
     ]);
+    let gift = "cast 0; t 2; pay 2..=4; settle; to_main 1; to_main 0; cast 1";
     let flared = [
         flare,
         record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a"),
@@ -941,6 +953,20 @@ fn payment_advice_pays_what_it_names() {
             "0H Matter Reshaper; 0B Forest*2; 0B Mountain",
             grow,
             None,
+        ),
+        // An Aura that gives the land an ability of its own, for two of one
+        // color: all three lands for {3}{R}, two of them for {2}{R}.
+        (
+            &enchanted[..],
+            "0H Gift of Paradise; 0H Bonded Horncrest; 0B Forest; 0B Mountain; 0B Swamp",
+            gift,
+            Some((&[2, 3, 4], false)),
+        ),
+        (
+            &enchanted[..],
+            "0H Gift of Paradise; 0H Mana Flare; 0B Forest; 0B Mountain; 0B Swamp",
+            gift,
+            Some((&[2, 3], false)),
         ),
         // Mana Flare gives {G} or {U} for the Chamber's {G}{U}.
         (

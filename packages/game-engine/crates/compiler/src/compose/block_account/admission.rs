@@ -421,7 +421,10 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {
-    if matches!(trigger, ast::Trigger::TapsForMana(_)) {
+    if matches!(
+        trigger,
+        ast::Trigger::TapsForMana(_) | ast::Trigger::AddsManaFromAbility(_)
+    ) {
         return true;
     }
     use ast::Trigger as T;

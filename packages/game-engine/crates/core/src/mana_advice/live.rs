@@ -2,10 +2,11 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    AbilityRows, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work,
-    active_face, add_mana, definition_faces, departure_stable, granted_ability, granted_mana,
-    kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
+    AbilityRows, Makes, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work,
+    active_face, add_mana, chosen_color, definition_faces, departure_stable, granted_ability,
+    granted_mana, kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
 };
+use crate::engine::step_effects;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
     offer_reads_pt, on_cast, static_interference, tap_stable, triggers_on_mana_tap,
@@ -18,8 +19,9 @@ use mtg_contracts::kir::{
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
-    CounterPlacementSubject, FunctioningZone, ManaAbility, ManaCost, ManaProduction, ObjectCost,
-    Quantity, QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
+    CounterPlacementSubject, FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaSplit,
+    ObjectCost, Quantity, QuantityModification, TriggerCondition, TriggeredAbility,
+    reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
@@ -747,7 +749,7 @@ fn plan(
                 stable_after_counters: true,
                 tap_other: None,
                 amount: 1.into(),
-                production: ManaProduction::Fixed {
+                makes: Makes::Fixed {
                     symbols: vec![color],
                 },
                 choose_bundle: false,
@@ -836,11 +838,15 @@ fn plan(
         by_class: false,
     };
     let start = planner.save();
-    let Some(first) = attempt(&mut planner, payment, &offered, work)? else {
-        return Some(None);
+    let first = match attempt(&mut planner, payment, &offered, work)? {
+        Some(first) => life_covers(payment, &offered, &first.plan)?.then_some(first),
+        // The careful passes know which source gives more than one mana.
+        None if planner.sources.iter().any(Source::makes_several) => {
+            planner.chosen.clear();
+            None
+        }
+        None => return Some(None),
     };
-    let covered = life_covers(payment, &offered, &first.plan)?;
-    let first = covered.then_some(first);
     let Some(found) = spare(planner, payment, &offered, start, first) else {
         return Some(None);
     };
@@ -1155,7 +1161,11 @@ fn spare(
 ) -> Option<Found> {
     let mut best = first;
     let mut by_class = None::<Found>;
-    if (best.as_ref()).is_some_and(|best| best.score == Score::default()) {
+    // A source that gives more than one mana may stand for two others.
+    let several = planner.sources.iter().any(Source::makes_several);
+    let size = |found: &Found| if several { found.plan.len() } else { 0 };
+    let rank = |found: &Found| (found.score, size(found));
+    if (best.as_ref()).is_some_and(|best| best.score == Score::default() && size(best) < 2) {
         return best;
     }
     let mut work = Work {
@@ -1217,13 +1227,13 @@ fn spare(
             planner.by_class = true;
             let found = without(&mut planner, &BTreeSet::new(), &mut class_work);
             planner.by_class = false;
-            by_class = (by_class.into_iter().chain(found.flatten())).min_by_key(|plan| plan.score);
+            by_class = (by_class.into_iter().chain(found.flatten())).min_by_key(rank);
         }
         for out in &outs {
             let Some(found) = without(&mut planner, out, &mut work) else {
                 break 'search;
             };
-            let better = |found: &Found| best.as_ref().is_none_or(|best| found.score < best.score);
+            let better = |found: &Found| best.as_ref().is_none_or(|best| rank(found) < rank(best));
             if let Some(found) = found.filter(better) {
                 (best, left_out) = (Some(found), out.clone());
             }
@@ -1240,11 +1250,11 @@ fn spare(
             (best, left_out) = (found, out.clone());
         }
         let mut tried = BTreeSet::new();
-        while let Some((score, next)) = best.as_ref().and_then(|best| {
+        while let Some((least, next)) = best.as_ref().and_then(|best| {
             let next = (best.uses.iter().map(|(index, _)| *index))
                 .filter(|index| creatures.contains_key(index) && !tried.contains(index))
                 .min_by_key(|index| (!other(index), *index))?;
-            Some((best.score, next))
+            Some((rank(best), next))
         }) {
             tried.insert(next);
             let mut out = left_out.clone();
@@ -1252,12 +1262,12 @@ fn spare(
             let Some(found) = without(&mut planner, &out, &mut work) else {
                 break 'search;
             };
-            if let Some(found) = found.filter(|found| found.score <= score) {
+            if let Some(found) = found.filter(|found| rank(found) <= least) {
                 (best, left_out) = (Some(found), out);
             }
         }
     }
-    (best.into_iter().chain(by_class)).min_by_key(|plan| plan.score)
+    (best.into_iter().chain(by_class)).min_by_key(rank)
 }
 
 /// The life and damage that one offered option of `source` costs. `None`
@@ -1659,7 +1669,7 @@ fn source<'a>(
                     stable_after_counters,
                     tap_other: None,
                     amount: 1.into(),
-                    production: ManaProduction::Fixed {
+                    makes: Makes::Fixed {
                         symbols: symbols.clone(),
                     },
                     choose_bundle: false,
@@ -1735,15 +1745,18 @@ type Options<'a> = BTreeSet<(&'a String, u32)>;
 fn may_be(option: &ManaOption, ability: &ManaAbility) -> bool {
     let outputs = &option.outputs;
     outputs.is_empty()
-        || match &ability.production {
-            ManaProduction::Fixed { symbols } => outputs.iter().all(|output| output == symbols),
-            ManaProduction::Bundles { options } => outputs == options,
-            // CR 106.1b: each of the five colors is an output.
-            ManaProduction::AnyColor => outputs.len() == 5,
-            ManaProduction::Repeated { symbols, .. } => {
-                (outputs.iter().flatten()).all(|color| symbols.contains(color))
+        || match ability.production.symbols() {
+            Some(symbols) => outputs.iter().all(|output| output == symbols),
+            None => {
+                let mut listed = BTreeSet::<Color>::new();
+                for output in ability.production.outputs() {
+                    let Some(colors) = output.colors.listed() else {
+                        return true;
+                    };
+                    listed.extend(colors);
+                }
+                outputs.iter().flatten().all(|color| listed.contains(color))
             }
-            _ => true,
         }
 }
 
@@ -1964,8 +1977,7 @@ impl<'a> ManaTaps<'a> {
             let rows = object_rows(catalog, object);
             let printed = (rows.iter().flat_map(ObjectRows::possible)).flat_map(|rows| rows.mana);
             let mut abilities = printed.chain(granted_mana(catalog, object).map(|(_, a)| a));
-            let as_lands =
-                |a: &ManaAbility| matches!(a.production, ManaProduction::LandsCouldProduce { .. });
+            let as_lands = |a: &ManaAbility| a.production.reads_lands();
             let mut lands_read = false;
             if abilities.any(as_lands) {
                 work.charge(view.objects.len())?;
@@ -2103,23 +2115,26 @@ impl<'a> ManaTaps<'a> {
                 waits = true;
                 continue;
             };
-            let mut colors = vec![];
-            let extra = match production.bind_color(chosen_color(trigger.holder)) {
-                ManaProduction::Fixed { symbols } => Some(symbols),
-                ManaProduction::EventProducedType {} if types.len() == 1 => {
-                    Some(types.iter().copied().collect())
-                }
-                ManaProduction::EventProducedType {} => {
-                    colors.extend(&types);
-                    None
-                }
-                ManaProduction::AnyColor => {
-                    colors = vec![Color::W, Color::U, Color::B, Color::R, Color::G];
-                    None
+            waits |= step_effects(trigger.ability.immediate_steps()).0 > ManaSteps::Harmless;
+            let production = production.bind_color(chosen_color(trigger.holder));
+            let output = production.outputs().next();
+            let mut colors: Vec<Color> = match output.map(|output| &output.colors) {
+                Some(ManaColors::Listed { colors }) => colors.clone(),
+                Some(ManaColors::Produced {}) => types.iter().copied().collect(),
+                _ => vec![],
+            };
+            let count = output.and_then(|output| output.amount.as_fixed()?.to_usize());
+            let each = output.is_some_and(|output| output.split == ManaSplit::Each);
+            let extra = match count {
+                Some(count) if (each || colors.len() == 1) && count <= MAX_MULTIPLIED => {
+                    Some(colors.repeat(count))
                 }
                 _ => None,
             };
-            asks |= extra.is_none();
+            asks |= !each && colors.len() != 1;
+            if count != Some(1) || each {
+                colors.clear();
+            }
             // Every other recipient is the player who tapped `object`.
             if certain
                 && matched.is_yes()
@@ -2129,7 +2144,6 @@ impl<'a> ManaTaps<'a> {
             {
                 match extra {
                     Some(extra) => made.extend(extra),
-                    // One mana (`immediate_trigger_mana_output`).
                     None if !colors.is_empty() => asked.push(AskedMana {
                         by: trigger.holder.handle.clone(),
                         colors,
@@ -2255,11 +2269,6 @@ impl TapTrigger<'_> {
         }
         Some(Tri::No)
     }
-}
-
-/// CR 607.2d: the color an object's controller chose as it entered.
-fn chosen_color(object: &VisibleObject) -> Option<Color> {
-    object.entry_selection.as_ref()?.color()
 }
 
 /// The abilities in `rows` that trigger as a spell is cast, those a rule there

@@ -62,7 +62,7 @@ pub struct PendingTrigger {
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
-    fn instance(&self) -> TriggerInstance<'_> {
+    pub(super) fn instance(&self) -> TriggerInstance<'_> {
         TriggerInstance {
             ability: self.ability,
             source: self.source,
@@ -1725,7 +1725,7 @@ impl TriggerEventWitness {
                 Role::AbilitySource,
             ) => &payment.source,
             (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
-                production.producer_at_tap.as_deref()?
+                production.producer.as_deref()?
             }
             (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
             (

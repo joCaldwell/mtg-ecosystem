@@ -9,8 +9,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
-    ManaProduction, ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
-    reads_colors_spent,
+    ManaColors, ManaProduction, ObjectCost, StaticEffect, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::ManaText;
 
@@ -100,11 +99,7 @@ pub(crate) fn static_interference(
                             triggers_on_mana_tap(ability, &mut charge)?
                         }
                         GrantedAbility::Mana(mana) => {
-                            reaches_source
-                                || matches!(
-                                    mana.production,
-                                    mtg_contracts::ManaProduction::EachColorAmong { .. }
-                                )
+                            reaches_source || mana.production.reads_colors()
                         }
                         GrantedAbility::Activated(_) => false,
                         // CR 611.3a: a tap can end the holder's own condition.
@@ -593,7 +588,7 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
         // CR 106.7: what it adds may follow the power another land reads.
         || merged
             && (definition.mana_abilities.iter())
-                .any(|a| matches!(a.production, ManaProduction::LandsCouldProduce { .. }))
+                .any(|a| a.production.reads_lands())
     {
         return ManaText::Unproved;
     }
@@ -640,32 +635,12 @@ pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
 }
 
 pub(crate) fn production_reads_pt(production: &ManaProduction) -> bool {
-    match production {
-        ManaProduction::Repeated { count, .. } | ManaProduction::Combination { count, .. } => {
-            amount_reads_pt(count)
-        }
-        ManaProduction::Choose { amount, .. } => amount_reads_pt(amount),
-        ManaProduction::EachColorAmong { set } => set_reads_pt(set),
-        ManaProduction::Instead {
-            condition,
-            original,
-            replacement,
-        } => {
-            (match condition {
-                ManaReplacementCondition::Controlled { condition } => cond_reads_pt(condition),
-                ManaReplacementCondition::LandPlayedThisTurn => false,
-            }) || production_reads_pt(original)
-                || production_reads_pt(replacement)
-        }
-        ManaProduction::Fixed { .. }
-        | ManaProduction::Bundles { .. }
-        | ManaProduction::AnyColor
-        | ManaProduction::SourceChosenColor
-        | ManaProduction::CommanderColor
-        | ManaProduction::ChooseDevotion {}
-        | ManaProduction::LandsCouldProduce { .. }
-        | ManaProduction::EventProducedType {} => false,
-    }
+    production.conditions().any(cond_reads_pt)
+        || production.outputs().any(|output| {
+            amount_reads_pt(&output.amount)
+                || matches!(&output.colors, ManaColors::Among { set } | ManaColors::CouldProduce { lands: set, .. }
+                    if set_reads_pt(set))
+        })
 }
 
 fn amount_reads_pt(amount: &Amount) -> bool {
@@ -673,6 +648,8 @@ fn amount_reads_pt(amount: &Amount) -> bool {
         Amount::Fixed { .. } | Amount::CountersOn { .. } | Amount::Var { .. } => false,
         Amount::Count { set } => set_reads_pt(set),
         Amount::Times { of, .. } => amount_reads_pt(of),
+        Amount::Sum { terms } => terms.iter().any(amount_reads_pt),
+        Amount::Devotion { .. } | Amount::History { .. } | Amount::LifeOf { .. } => false,
         _ => true,
     }
 }
@@ -694,7 +671,9 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Satisfies { filter, .. } => pred_reads_pt(filter),
         Cond::Measured { measure, .. } => match measure {
             Measure::SharedName { filter } => pred_reads_pt(filter),
-            Measure::LifeAboveStarting {} | Measure::SourceEnteredThisTurn {} => false,
+            Measure::LifeAboveStarting {}
+            | Measure::LandsPlayed {}
+            | Measure::SourceEnteredThisTurn {} => false,
         },
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),

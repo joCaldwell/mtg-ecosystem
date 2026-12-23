@@ -68,11 +68,12 @@ pub(in crate::engine) fn life_gained(ability: &ManaAbility) -> Vec<Option<Quanti
     gained
 }
 
-/// What the ability's steps mean to the player who activates it, and each
-/// step, its damage as printed.
-pub(crate) fn step_effects(ability: &ManaAbility) -> (ManaSteps, Vec<ManaEffect>) {
+/// What the steps of a mana ability mean to the player who activates it, and
+/// each step, its damage as printed.
+pub(crate) fn step_effects(steps: &[Instruction]) -> (ManaSteps, Vec<ManaEffect>) {
     let mut effects = vec![];
-    let class = ability.steps().map(|node| step(node, false, &mut effects));
+    let class =
+        (steps.iter()).map(|Instruction::Kernel { node, .. }| step(node, false, &mut effects));
     (class.max().unwrap_or_default(), effects)
 }
 

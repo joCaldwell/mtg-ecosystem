@@ -807,7 +807,7 @@ fn collect_triggers(
                 recipient,
                 production,
             }) = member.facet(FacetKind::ManaProduced)
-                && production.producer_at_tap.is_some()
+                && production.producer.is_some()
             {
                 witnesses.push(TriggerEventWitness::ManaProduced {
                     member: member.id.clone(),

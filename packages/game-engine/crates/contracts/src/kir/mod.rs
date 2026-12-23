@@ -71,6 +71,7 @@ mod verbs;
 pub use activation::*;
 pub use amount::*;
 pub use check::*;
+pub(crate) use condition::activation_reads;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
 pub use events::*;
 pub use history::*;

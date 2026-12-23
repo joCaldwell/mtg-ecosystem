@@ -1081,7 +1081,7 @@ fn apply_occurrence_leaf(
                         source: *source,
                         units: units.clone(),
                         activation: activation.clone(),
-                        producer_at_tap: None,
+                        producer: None,
                     }),
                     ..Default::default()
                 }),

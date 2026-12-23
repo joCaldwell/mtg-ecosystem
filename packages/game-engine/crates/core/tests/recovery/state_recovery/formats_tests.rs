@@ -1032,7 +1032,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     patch_def(&mut cat, "Sol Ring", |r| {
         let ability = &mut r.mana_abilities[0];
         ability.costs.0.push(jval(term));
-        ability.production = mtg_contracts::ManaProduction::AnyColor;
+        ability.production = mtg_contracts::ManaProduction::any_color();
     });
     let mut g = g4(cat, "Unsummon", "0:Island;0:Sol Ring", "Forest");
     cast_res(&mut g, 0, None, &[1]);

@@ -375,6 +375,7 @@ pub(super) fn stack_description(
             let kind = match by {
                 crate::engine::BodyCause::Replacement { .. } => DecisionSourceKind::Effect,
                 crate::engine::BodyCause::ManaAbility { .. } => DecisionSourceKind::ManaAbility,
+                crate::engine::BodyCause::ManaTrigger { .. } => DecisionSourceKind::Triggered,
             };
             return recipient_description(txn, viewer, entry, kind);
         }
@@ -594,6 +595,7 @@ fn direct_frame_provenance(
             let source = txn
                 .mana_child_request(mana)
                 .ok()
+                .flatten()
                 .filter(|decision| decision.player == viewer)
                 .and_then(|decision| match decision.reason {
                     Reason::ManaColor {

@@ -1445,23 +1445,24 @@ fn validate_trigger_branch(
             recipient,
             production,
         } => {
-            let Some(facts) = production.producer_at_tap.as_deref() else {
+            let Some(facts) = production.producer.as_deref() else {
                 return Err("missing mana producer facts".into());
             };
             txn.validate_fact_identity(facts)?;
             facts.zone == Zone::Battlefield
-                && facts.tapped
+                && (facts.tapped || !production.tapped())
                 && facts.object == production.source
                 && member.member == 0
                 && member.occurrence.batch < txn.state.rules.next_batch_id
                 && production.activation.as_ref().is_some_and(|evidence| {
                     evidence.activator == *recipient
                         && evidence.source == facts.object
-                        && evidence.tap.as_ref().is_some_and(|tap| tap < member)
+                        && evidence.tap.as_ref().is_none_or(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
                             object: pred, activator: Some(who), untapped: false,payment:None,
-                            produced,
-                        } if player_in(who, Some(evidence.activator), players)
+                            produced, any_ability,
+                        } if (*any_ability || production.tapped())
+                            && player_in(who, Some(evidence.activator), players)
                             && produced_type_holds(*produced, production)
                             && mana_producer_holds(txn, source, pred, frozen(facts), players,
                                 &identity(facts.object)))
@@ -1483,7 +1484,7 @@ fn validate_trigger_branch(
                     .original_seating
                     .contains(&object.controller)
                 && matches!(pattern, EventPattern::BecomesTapped {
-                        object: pred, activator: None, untapped: expected,payment:required, produced: None,
+                        object: pred, activator: None, untapped: expected,payment:required, produced: None, any_ability: false,
                     } if expected == untapped && tap_payment_holds(required.as_ref(),payment.as_deref(),|filter,facts|{
                             holds(filter,Some(&frozen(facts)),players,facts.object,&identity(facts.object))
                         })

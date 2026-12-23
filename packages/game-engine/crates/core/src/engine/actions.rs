@@ -72,6 +72,11 @@ pub enum BodyCause {
         index: u32,
         source_handles: Vec<publish::StoredObjectHandle>,
     },
+    /// CR 605.4a, 608.2c: what a triggered mana ability does after adding
+    /// its mana.
+    ManaTrigger {
+        source_handles: Vec<publish::StoredObjectHandle>,
+    },
 }
 impl StackKind {
     pub(super) fn frozen_cast(&self) -> Option<StackId> {

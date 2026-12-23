@@ -1601,7 +1601,10 @@ fn apply_leaf(
         .as_mut()
         .and_then(|change| change.production.as_mut())
     {
-        production.producer_at_tap = producer;
+        production.producer = producer.or_else(|| match authority {
+            BatchAuthority::ActivateMana(Some(paid)) => Some(Box::new(paid.source.clone())),
+            _ => None,
+        });
     }
     // CR 702.29a, d, f: cycling (including typecycling) is a discard
     // paying the discarded card's own cycling cost.

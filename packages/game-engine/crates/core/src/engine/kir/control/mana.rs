@@ -4,57 +4,8 @@
 //! never comes here: it resolves in its own frame (CR 605.3b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::mana_made::{ManaMade, ManaQuestion, Units};
 use mtg_contracts::ManaProduction;
-
-/// The printed part of a production, before its amount is read.
-struct Printed<'n> {
-    colors: Vec<Color>,
-    /// One, where the production prints no amount.
-    amount: Option<&'n Amount>,
-    colors_chosen: ColorsChosen,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ColorsChosen {
-    /// The whole amount of every printed symbol.
-    None,
-    /// The whole amount of one color.
-    One,
-    /// A color for each mana.
-    Each,
-}
-
-fn printed<'n>(
-    txn: &RulesTxn,
-    recipient: PlayerId,
-    production: &'n ManaProduction,
-) -> Result<Printed<'n>, String> {
-    let (colors, amount, colors_chosen) = match production {
-        ManaProduction::Fixed { symbols } => (symbols.clone(), None, ColorsChosen::None),
-        ManaProduction::Repeated { symbols, count } => {
-            (symbols.clone(), Some(&**count), ColorsChosen::None)
-        }
-        ManaProduction::AnyColor => (
-            txn.mana_colors(recipient, production, None)?,
-            None,
-            ColorsChosen::One,
-        ),
-        ManaProduction::Choose {
-            colors,
-            amount,
-            source_chosen: false,
-        } => (colors.clone(), Some(&**amount), ColorsChosen::One),
-        ManaProduction::Combination { colors, count } => {
-            (colors.clone(), Some(&**count), ColorsChosen::Each)
-        }
-        _ => return Err("mana production has no resolving executor".into()),
-    };
-    Ok(Printed {
-        colors,
-        amount,
-        colors_chosen,
-    })
-}
 
 fn added(node: &Node) -> Result<(&PlayerExpr, &ManaProduction), String> {
     match node {
@@ -65,20 +16,26 @@ fn added(node: &Node) -> Result<(&PlayerExpr, &ManaProduction), String> {
     }
 }
 
-/// CR 107.1b, 608.2h: how much is added now; none when nothing is.
-fn read_amount(
+/// CR 107.1b, 608.2h: what is added now, and what the recipient is asked.
+fn question(
     txn: &RulesTxn,
     task: &Task,
-    amount: Option<&Amount>,
-) -> Result<Option<Quantity>, String> {
-    let amount = match amount {
-        None => Quantity::from(1),
-        Some(amount) => match txn.evaluated_amount(task, amount)? {
-            Resolved::Present(amount) => amount,
-            Resolved::Absent(_) => return Ok(None),
+    production: &ManaProduction,
+) -> Result<ManaQuestion, String> {
+    let made = ManaMade::read(
+        production,
+        |colors| match colors.listed() {
+            Some(colors) => Ok(colors.to_vec()),
+            None => Err("mana production has no resolving executor".to_string()),
         },
-    };
-    Ok((amount > Quantity::zero()).then_some(amount))
+        |amount| {
+            Ok(match txn.evaluated_amount(task, amount)? {
+                Resolved::Present(amount) => amount,
+                Resolved::Absent(_) => Quantity::zero(),
+            })
+        },
+    )?;
+    made.question()
 }
 
 impl RulesTxn {
@@ -118,36 +75,25 @@ fn start_mana(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), Str
     let Some(recipient) = txn.chooser(&task, player)? else {
         return txn.return_kernel(task.resume);
     };
-    let Printed {
-        colors,
-        amount,
-        colors_chosen,
-    } = printed(txn, recipient, production)?;
-    let Some(amount) = read_amount(txn, &task, amount)? else {
-        return txn.return_kernel(task.resume);
-    };
-    if colors_chosen == ColorsChosen::None {
-        let units = colors
-            .into_iter()
-            .map(|color| (color, amount.clone()))
-            .collect();
-        return credit(txn, &task, recipient, units);
+    match question(txn, &task, production)? {
+        ManaQuestion::Nothing { units } if units.is_empty() => txn.return_kernel(task.resume),
+        ManaQuestion::Nothing { units } => credit(txn, &task, recipient, units),
+        question => {
+            task.stage = Stage::Ask(AskKind::Mana {
+                recipient,
+                question,
+            });
+            txn.install_kernel(task);
+            Ok(())
+        }
     }
-    task.stage = Stage::Ask(AskKind::Mana {
-        recipient,
-        colors,
-        amount,
-        split: colors_chosen == ColorsChosen::Each,
-    });
-    txn.install_kernel(task);
-    Ok(())
 }
 
 fn credit(
     txn: &mut RulesTxn,
     task: &Task,
     recipient: PlayerId,
-    units: Vec<(Color, Quantity)>,
+    units: Units,
 ) -> Result<(), String> {
     let (node, block) = txn.node_at(task)?;
     let Node::Do(Verb::AddMana {
@@ -176,9 +122,7 @@ fn credit(
 fn answer_mana(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let Stage::Ask(AskKind::Mana {
         recipient,
-        colors,
-        amount,
-        split,
+        question,
     }) = std::mem::take(&mut task.stage)
     else {
         return Err("missing mana stage".into());
@@ -188,55 +132,23 @@ fn answer_mana(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return txn.return_kernel(task.resume);
     }
     let input = input.ok_or("missing mana answer")?;
-    let offered = |candidate: &Candidate<Rules>| match candidate {
-        Candidate::Color { color } if colors.contains(color) => Ok(*color),
-        _ => Err("mana color was not offered"),
-    };
-    let units = if split {
-        let mut units = vec![];
-        let mut sum = Quantity::zero();
-        for (candidate, share) in input.allocations()? {
-            if share.is_negative() {
-                return Err("negative mana share".into());
-            }
-            sum.add(&share);
-            if share > Quantity::zero() {
-                units.push((offered(candidate)?, share));
-            }
-        }
-        if sum != amount {
-            return Err("mana split does not cover its amount".into());
-        }
-        units
-    } else {
-        vec![(offered(input.one()?)?, amount)]
-    };
+    let units = mana_permanents::answered(&question, &input)?;
     credit(txn, &task, recipient, units)
 }
 
 fn mana_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
     let Stage::Ask(AskKind::Mana {
         recipient,
-        colors,
-        amount,
-        split,
+        question,
     }) = &task.stage
     else {
         return Err("missing mana stage".into());
     };
-    let reason = Reason::ManaColor {
-        source: Some(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?),
-        amount: Some(amount.clone()),
-    };
-    Ok(Some(if *split {
-        txn.mana_split(*recipient, reason, colors.clone(), amount.clone())
-    } else {
-        let candidates = colors
-            .iter()
-            .map(|&color| Candidate::Color { color })
-            .collect();
-        txn.pick(*recipient, reason, candidates, 1, 1)
-    }))
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    let decision = txn.mana_question(*recipient, Some(source), question.amount(), question);
+    decision
+        .map(Some)
+        .ok_or_else(|| "mana question asks nothing".into())
 }
 
 fn resolving_mana_recipient(txn: &RulesTxn) -> Result<PlayerId, String> {
@@ -251,28 +163,18 @@ fn resolving_mana_recipient(txn: &RulesTxn) -> Result<PlayerId, String> {
 fn validate_mana(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), String> {
     let Stage::Ask(AskKind::Mana {
         recipient,
-        colors,
-        amount,
-        split,
+        question: asked,
     }) = &task.stage
     else {
         return Err("missing mana stage".into());
     };
     let (player, production) = added(node)?;
-    let now = printed(txn, *recipient, production)?;
-    let asked = if *split {
-        ColorsChosen::Each
-    } else {
-        ColorsChosen::One
-    };
     if txn.control_players(task, player)? != [*recipient]
-        || now.colors != *colors
-        || now.colors_chosen != asked
-        || *amount <= Quantity::zero()
+        || matches!(asked, ManaQuestion::Nothing { .. })
         // CR 608.2h, 800.4a: the amount was read before the question. Only
         // a player leaving since then can change what it counted.
         || (txn.live_players().len() == txn.state.rules.players.len()
-            && read_amount(txn, task, now.amount)?.as_ref() != Some(amount))
+            && question(txn, task, production)? != *asked)
     {
         return Err("invalid kernel mana question".into());
     }

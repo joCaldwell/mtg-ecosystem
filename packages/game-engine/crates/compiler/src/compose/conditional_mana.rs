@@ -125,26 +125,21 @@ pub(super) fn lower(
         if player(&format!("{path}/who"))? != Some(PlayerExpr::you(Context::Activated)) {
             return Err(reject());
         }
-        ManaReplacementCondition::LandPlayedThisTurn
+        kir::Cond::lands_played()
     } else if linked_exile::read_exists(condition) {
         // CR 607.2a: "if a card is exiled with this land".
-        ManaReplacementCondition::Controlled {
-            condition: kir::Cond::Exists {
-                set: kir::SetExpr::LinkedExile {
-                    filter: kir::Pred::default(),
-                },
+        kir::Cond::Exists {
+            set: kir::SetExpr::LinkedExile {
+                filter: kir::Pred::default(),
             },
         }
     } else {
-        let condition =
-            activation_restrictions::condition(path, condition, player).map_err(|_| reject())?;
-        ManaReplacementCondition::Controlled { condition }
+        activation_restrictions::condition(path, condition, player).map_err(|_| reject())?
     };
-    ability.production = ManaProduction::Instead {
+    ability.production.instead = Some(Box::new(ManaInstead {
         condition,
-        original: Box::new(ability.production),
-        replacement: Box::new(replacement),
-    };
+        production: replacement,
+    }));
     Ok(Some(ability))
 }
 

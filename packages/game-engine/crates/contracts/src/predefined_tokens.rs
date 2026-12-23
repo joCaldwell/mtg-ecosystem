@@ -414,7 +414,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Treasure,
             TokenRecipe::of(Artifact, &["Treasure"]).with(mana(
                 [CostTerm::TapSource, sacrifice()],
-                ManaProduction::AnyColor,
+                ManaProduction::any_color(),
                 None,
             )),
             &["{T}, Sacrifice this token: Add one mana of any color."],
@@ -438,7 +438,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Gold,
             TokenRecipe::of(Artifact, &["Gold"]).with(mana(
                 [sacrifice()],
-                ManaProduction::AnyColor,
+                ManaProduction::any_color(),
                 None,
             )),
             &["Sacrifice this token: Add one mana of any color."],
@@ -668,11 +668,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 colors: vec![Color::R, Color::G],
                 ..TokenRecipe::of(Artifact, &["Heartwood"]).with(mana(
                     [CostTerm::TapSource],
-                    ManaProduction::Choose {
-                        colors: vec![Color::R, Color::G],
-                        amount: Box::new(kir::Amount::fixed(1)),
-                        source_chosen: false,
-                    },
+                    ManaProduction::one_of([Color::R, Color::G], kir::Amount::fixed(1)),
                     None,
                 ))
             },
@@ -829,9 +825,7 @@ fn mana(
 fn powerstone_mana() -> PrintedAbilities {
     mana(
         [CostTerm::TapSource],
-        ManaProduction::Fixed {
-            symbols: vec![Color::C],
-        },
+        ManaProduction::fixed([Color::C]),
         Some(ManaUnitRule::new(
             vec![
                 ManaSpendPermit::Spell {

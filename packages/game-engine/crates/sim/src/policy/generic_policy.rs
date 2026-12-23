@@ -1560,57 +1560,9 @@ impl Strategy<'_> {
                                 super::mana_policy::granted_mana(self.catalog, o).map(|(_, a)| a),
                             )
                             .map(|a| {
-                                match super::mana_policy::active_production(
-                                    v,
-                                    o.controller,
-                                    Some(o),
-                                    &a.production,
-                                )
-                                .as_ref()
-                                {
-                                    mtg_contracts::ManaProduction::Fixed { symbols } => {
-                                        symbols.len()
-                                    }
-                                    mtg_contracts::ManaProduction::ChooseDevotion {} => {
-                                        [Color::W, Color::U, Color::B, Color::R, Color::G]
-                                            .into_iter()
-                                            .filter_map(|color| {
-                                                super::mana_policy::devotion(v, v.viewer, color)
-                                                    .to_u32()
-                                            })
-                                            .max()
-                                            .unwrap_or_default()
-                                            as usize
-                                    }
-                                    mtg_contracts::ManaProduction::Combination {
-                                        count, ..
-                                    } => super::mana_policy::repeated_amount(
-                                        count,
-                                        Some(o),
-                                        |_, _| v.objects.len(),
-                                    )
-                                    .to_u32()
+                                super::mana_policy::most_made(v, o, &a.production)
+                                    .to_usize()
                                     .unwrap_or_default()
-                                        as usize,
-                                    mtg_contracts::ManaProduction::Repeated { symbols, count } => {
-                                        let quantity = super::mana_policy::repeated_amount(
-                                            count,
-                                            Some(o),
-                                            |_, _| v.objects.len(),
-                                        );
-                                        symbols.len().saturating_mul(
-                                            quantity.to_u32().unwrap_or_default() as usize,
-                                        )
-                                    }
-                                    mtg_contracts::ManaProduction::Bundles { options } => {
-                                        options.iter().map(Vec::len).max().unwrap_or_default()
-                                    }
-                                    mtg_contracts::ManaProduction::Choose { amount, .. } => amount
-                                        .as_fixed()
-                                        .and_then(|n| n.to_u32())
-                                        .map_or(0, |n| n as usize),
-                                    _ => 1,
-                                }
                             })
                             .max()
                             .unwrap_or(usize::from(

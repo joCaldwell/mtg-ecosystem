@@ -24,6 +24,7 @@ pub use build_identity::{BuildIdentity, build_id, build_identity, install_build_
 mod engine;
 pub mod formats;
 pub mod mana_advice;
+mod mana_made;
 mod profile_data;
 pub mod query;
 #[cfg(feature = "testkit")]

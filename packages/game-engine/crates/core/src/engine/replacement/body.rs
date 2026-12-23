@@ -193,6 +193,29 @@ pub(in crate::engine) fn of_mana_ability(
     Ok(entry(player, source, Some(facts), Some(values), kind))
 }
 
+/// CR 605.4a, 608.2c: what the triggered mana ability `trigger` of `source`
+/// does after adding its mana.
+pub(in crate::engine) fn of_mana_trigger(
+    trigger: &triggers::PendingTrigger,
+    source: ObjectId,
+    then: SpellProgram,
+) -> Result<StackInstance, String> {
+    let kind = StackKind::Body {
+        program: Box::new(then),
+        binding: trigger.binding.clone(),
+        by: BodyCause::ManaTrigger {
+            source_handles: trigger.source_handles.clone(),
+        },
+    };
+    Ok(entry(
+        trigger.controller,
+        source,
+        trigger.source_facts.clone(),
+        trigger.source_key,
+        kind,
+    ))
+}
+
 /// One event a prevention's body reads: the simultaneous hits one effect
 /// applied to, or those from one source or to one recipient.
 struct Prevented<'a> {

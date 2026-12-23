@@ -609,8 +609,14 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
         )
         .chain((d.cast_restriction.iter()).map(|r| r.condition.as_ref()))
-        .flatten();
-    if conditions.into_iter().any(reads_unsampled_history) {
+        .flatten()
+        .chain((d.mana_abilities.iter()).flat_map(|a| a.production.conditions()));
+    let counted = (d.mana_abilities.iter()).flat_map(|a| a.production.outputs());
+    if conditions.into_iter().any(reads_unsampled_history)
+        || counted.into_iter().any(
+            |output| matches!(&output.amount, Amount::History { query } if !query.event.sampled()),
+        )
+    {
         tiers = tiers.meet(Tiers {
             search: false,
             ..Tiers::ALL

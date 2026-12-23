@@ -271,6 +271,13 @@ fn lower_add_mana(
     if !cx.event.supplies_object(kir::EventObjectRole::ManaProducer) {
         return lower_resolving_mana(cx, s, e);
     }
+    let bound = |colors| {
+        ManaProduction::of([ManaOutput {
+            colors,
+            amount: Amount::fixed(1),
+            split: ManaSplit::One,
+        }])
+    };
     let mut bound_production = None;
     let player = {
         match &*e.mana {
@@ -293,14 +300,14 @@ fn lower_add_mana(
                         "verb:add-mana:unproved-production-types",
                     ));
                 }
-                bound_production = Some(ManaProduction::EventProducedType {});
+                bound_production = Some(bound(ManaColors::Produced {}));
             }
             // CR 106.12a, 607.2d: "of that color" is the chosen color only
             // when the event names it.
             ast::ManaProduction::TriggerEventColor(mana)
                 if cx.event.source_chosen_mana() && fixed_count(&mana.amount) == Some(1) =>
             {
-                bound_production = Some(ManaProduction::SourceChosenColor);
+                bound_production = Some(bound(ManaColors::SourceChosen {}));
             }
             ast::ManaProduction::TriggerEventColor(_) => {
                 // The parent settles a bundle, not a color choice.

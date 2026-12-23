@@ -225,9 +225,17 @@ pub struct ManaProductionFacts {
     pub units: ManaUnits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activation: Option<ManaActivationEvidence>,
-    /// The permanent’s frozen appearance when its own tap cost committed.
+    /// The permanent whose activated ability made it, as it was when its own
+    /// tap was paid, or else before its costs were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub producer_at_tap: Option<Box<ObjectBefore>>,
+    pub producer: Option<Box<ObjectBefore>>,
+}
+
+impl ManaProductionFacts {
+    /// CR 106.12: whether its source was tapped for this mana.
+    pub fn tapped(&self) -> bool {
+        (self.activation.as_ref()).is_some_and(|evidence| evidence.tap.is_some())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -93,16 +93,9 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
 /// [`borrowed_activated_supported`] for a mana ability (CR 605.1a). A spend
 /// effect's trigger is indexed by a printed face, so it stays with its card.
 pub fn borrowed_mana_supported(a: &crate::ManaAbility) -> bool {
-    let replacement = match &a.production {
-        crate::ManaProduction::Instead {
-            condition: crate::ManaReplacementCondition::Controlled { condition },
-            ..
-        } => Some(condition),
-        _ => None,
-    };
     !a.production.reads_source_chosen()
-        && !replacement
-            .into_iter()
+        && !a.production.reads_source_type()
+        && !(a.production.conditions())
             .chain(&a.condition)
             .any(reads_linked)
         && !a.steps().any(super::super::uses_links)
@@ -407,6 +400,7 @@ pub fn granted_mana_supported(
                     r.valid_production() && !r.reads_creature_type_choice() && r.on_spend.is_none()
                 })
                 && !a.production.reads_source_chosen()
+                && !a.production.reads_source_type()
                 && super::super::mana_production_supported(&a.production)
     }
 }

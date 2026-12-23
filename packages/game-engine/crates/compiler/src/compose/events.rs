@@ -482,6 +482,7 @@ pub(super) fn pattern(
                 object: subject(card, &t.what)?,
                 activator: None,
                 produced: None,
+                any_ability: false,
                 untapped: false,
                 payment: Some(mtg_contracts::kir::TapPayment {
                     keyword: mtg_contracts::ActivationKeyword::Crew,
@@ -538,6 +539,35 @@ pub(super) fn pattern(
                 object,
                 activator: Some(activator),
                 produced,
+                any_ability: false,
+                payment: None,
+                untapped: false,
+            },
+            None,
+        ));
+    }
+    // CR 605.1b: "Whenever a land's ability causes you to add one or more
+    // mana of the chosen color".
+    if let T::AddsManaFromAbility(added) = trigger {
+        let fail = |field| trigger_field("adds-mana-from-ability", field);
+        if let Some(field) =
+            trigger.first_unread_field(&["who", "abilitySource", "color", "quantity"])
+        {
+            return Err(fail(field));
+        }
+        if added.color.which != ast::ObjectFilterChosenColorWhich::Chosen
+            || added.quantity.op != ast::ComparisonOp::Ge
+            || !matches!(&*added.quantity.value, ast::Amount::Fixed(n) if n.value == 1)
+        {
+            return Err(fail("quantity"));
+        }
+        let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
+        return Ok((
+            EventPattern::BecomesTapped {
+                object: lower_event_filter(source)?,
+                activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
+                produced: Some(kir::ProducedType::SourceChosen {}),
+                any_ability: true,
                 payment: None,
                 untapped: false,
             },
@@ -1145,6 +1175,7 @@ pub(super) fn pattern(
                     object: Pred::source(),
                     activator: None,
                     produced: None,
+                    any_ability: false,
                     payment: None,
                     untapped,
                 }),
@@ -1158,6 +1189,7 @@ pub(super) fn pattern(
                     object: subject(card, &change.what)?,
                     activator: None,
                     produced: None,
+                    any_ability: false,
                     payment: None,
                     untapped,
                 }))

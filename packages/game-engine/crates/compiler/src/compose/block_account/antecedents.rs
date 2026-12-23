@@ -203,6 +203,7 @@ pub(super) fn trigger_object_mentions(
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
+        T::AddsManaFromAbility(_) => &[("abilitySource", Role::ManaProducer)],
         T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
             &[("recipient", Role::AbilitySource)]
         }

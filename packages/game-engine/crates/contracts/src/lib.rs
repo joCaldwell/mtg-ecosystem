@@ -26,6 +26,7 @@ pub mod fixed_color_protection;
 mod instruction;
 mod keywords;
 pub mod kir;
+mod mana_production;
 pub mod mana_spend;
 mod mana_units;
 mod play_window;
@@ -42,9 +43,8 @@ mod typed_land_search;
 
 pub use abilities::{
     ActivatedAbility, ActivationCostChange, ActivationKeyword, ActivationRestriction,
-    CounterCostAmount, CounterMana, Limit, MAX_MANA_BUNDLES, ManaAbility, ManaLandController,
-    ManaProduction, ManaReplacementCondition, RemoveCounterCost, TriggerCondition,
-    TriggeredAbility, TurnWindow,
+    CounterCostAmount, Limit, ManaAbility, RemoveCounterCost, TriggerCondition, TriggeredAbility,
+    TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 pub use activation_cost::{
@@ -88,6 +88,9 @@ pub(crate) use instruction::is_grant_step;
 pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilities, step_grants};
 pub use keywords::KeywordAbility;
 pub use kir::StaticEffect;
+pub use mana_production::{
+    MAX_MANA_BUNDLES, ManaColors, ManaInstead, ManaOutput, ManaProduction, ManaSplit,
+};
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule};
 pub use mana_units::{ManaKind, ManaUnit, ManaUnits, ManaUntil, SourceMark, SourceMarks};
 pub use play_window::{CastRestriction, PlayWindow, WindowStep};

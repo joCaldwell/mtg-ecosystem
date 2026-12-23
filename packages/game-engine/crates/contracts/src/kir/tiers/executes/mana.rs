@@ -48,14 +48,14 @@ pub(super) fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
     }
     // CR 603.7a, 106.6a: the printed creator adds one unit, and each
     // additional unit from a multiplier carries the same spend effect.
-    let one_unit = |p: &ManaProduction| match p {
-        ManaProduction::Fixed { symbols } => symbols.len() == 1,
-        ManaProduction::AnyColor
-        | ManaProduction::SourceChosenColor
-        | ManaProduction::CommanderColor
-        | ManaProduction::LandsCouldProduce { .. } => true,
-        ManaProduction::Choose { amount, .. } => amount.as_fixed() == Some(&Quantity::from(1)),
-        _ => false,
+    let one_unit = |p: &ManaProduction| {
+        p.instead.is_none()
+            && p.options.iter().all(|option| {
+                matches!(option.as_slice(), [output]
+                    if output.amount.as_fixed() == Some(&Quantity::from(1))
+                        && (output.split != ManaSplit::Each
+                            || output.colors.listed().is_some_and(|symbols| symbols.len() == 1)))
+            })
     };
     if d.mana_abilities
         .iter()

@@ -3,6 +3,8 @@
 use super::*;
 use crate::payments::ManaUse;
 use crate::query::production::{BoardReads, moves_no_counter};
+use mana_permanents::ManaReader;
+use mtg_contracts::MAX_MANA_BUNDLES;
 use mtg_contracts::kir::Lasting;
 
 pub(in crate::engine) struct ChosenFunding<'a> {
@@ -393,7 +395,7 @@ fn check_battlefield_interference<'a>(
     battlefield: Vec<(&'a Object, &'a Definition, Vec<&'a ManaAbility>)>,
 ) -> Result<Option<BoardProduction<'a>>, String> {
     use crate::query::production::{Holder, holds_mana_back, static_interference};
-    use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
+    use mtg_contracts::kir::StaticEffect;
 
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
@@ -423,14 +425,10 @@ fn check_battlefield_interference<'a>(
         // Costs can remove a color or change a replacement's count.
         // Only combine independent offers when those reads stay valid.
         reads_battlefield |= abilities.iter().any(|ability| {
-            matches!(
-                ability.production,
-                ManaProduction::EachColorAmong { .. }
-                    | ManaProduction::Instead {
-                        condition: ManaReplacementCondition::Controlled { .. },
-                        ..
-                    }
-            )
+            let production = &ability.production;
+            production.reads_colors()
+                || (production.conditions())
+                    .any(|condition| *condition != mtg_contracts::kir::Cond::lands_played())
         });
         changes_counted_facts |= abilities
             .iter()
@@ -551,48 +549,23 @@ fn chosen_funding_options(
             continue;
         }
 
-        let bundles = match txn
-            .active_mana_production(player, Some(source), &ability.production)?
-            .as_ref()
-        {
-            ManaProduction::Fixed { symbols } => vec![symbols.clone()],
-            ManaProduction::Bundles { options } => options.clone(),
-            ManaProduction::Combination { colors, count } => match count.as_fixed().and_then(|n| {
-                ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
-            }) {
-                Some(bundles) => bundles,
-                None => return Ok(None),
-            },
-            ManaProduction::Choose {
-                colors,
-                amount,
-                source_chosen: false,
-            } => {
-                let Some(amount) = amount.as_fixed() else {
-                    return Ok(None);
-                };
-                options.extend(colors.iter().map(|&color| FundingOption {
-                    units: vec![(color, amount.clone())],
-                    sacrifices_source,
-                    taps_source,
-                }));
-                continue;
-            }
-            ManaProduction::AnyColor => [Color::W, Color::U, Color::B, Color::R, Color::G]
-                .into_iter()
-                .map(|color| vec![color])
-                .collect(),
-            _ => return Ok(None),
+        let reader = ManaReader::of(player, Some(source));
+        let active = txn.active_mana_production(reader, &ability.production)?;
+        let printed =
+            active.options.iter().flatten().all(|output| {
+                output.amount.as_fixed().is_some() && output.colors.listed().is_some()
+            });
+        let ways = match printed {
+            true => txn.mana_made(reader, active)?.ways(MAX_MANA_BUNDLES),
+            false => None,
         };
-        options.extend(bundles.into_iter().map(|symbols| {
-            FundingOption {
-                units: symbols
-                    .into_iter()
-                    .map(|color| (color, one.clone()))
-                    .collect(),
-                sacrifices_source,
-                taps_source,
-            }
+        let Some(ways) = ways else {
+            return Ok(None);
+        };
+        options.extend(ways.into_iter().map(|units| FundingOption {
+            units,
+            sacrifices_source,
+            taps_source,
         }));
     }
     // CR 605.3a: a permanent can tap for one ability, then sacrifice

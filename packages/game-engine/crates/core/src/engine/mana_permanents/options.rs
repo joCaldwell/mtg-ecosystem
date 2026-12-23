@@ -3,7 +3,10 @@
 use super::*;
 use crate::engine::effects::display::mana_key;
 use crate::engine::payments::ManaUse;
-use crate::engine::triggers::{mana_origin, witness::tap_damage};
+use crate::engine::triggers::{
+    mana_origin,
+    witness::{TapEffects, tap_effects},
+};
 use mtg_contracts::kir::PlayerCounterKind;
 use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption, ManaSteps};
@@ -61,7 +64,8 @@ impl RulesTxn {
         mana_option(self, player, source, identity, use_on)
     }
 
-    /// The mana each choice adds, in the order the color pick lists it.
+    /// The mana each choice adds, in the order its question lists them; none
+    /// when they are too many or too large to list.
     #[inline]
     fn mana_outputs(
         &self,
@@ -134,7 +138,8 @@ fn mana_option(
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
             let outputs = vec![vec![color]];
-            let hurt = damage_effect(txn, player, tap_damage(txn, player, source, &outputs)?)?;
+            let tap = tap_effects(txn, player, source, &outputs)?;
+            let hurt = damage_effect(txn, player, tap.hits)?;
             return Ok(ManaOption {
                 outputs,
                 restricted: false,
@@ -143,7 +148,7 @@ fn mana_option(
                 cost: None,
                 hybrid: vec![],
                 effects: hurt.into_iter().collect(),
-                reversible: true,
+                reversible: !tap.keeps,
                 taps: true,
                 left: None,
                 then: ManaSteps::None,
@@ -201,7 +206,7 @@ fn mana_option(
         effects.push(ManaEffect::Other);
     }
     let mut hits = vec![];
-    let (then, steps) = step_effects(&ability);
+    let (then, steps) = step_effects(ability.instructions());
     for step in steps {
         match step {
             ManaEffect::Damage { amount } => hits.push((source, amount)),
@@ -209,9 +214,11 @@ fn mana_option(
         }
     }
     let outputs = txn.mana_outputs(player, source, &ability)?;
-    if costs.0.contains(&CostTerm::TapSource) {
-        hits.extend(tap_damage(txn, player, source, &outputs)?);
-    }
+    let tap = match costs.taps_source() {
+        true => tap_effects(txn, player, source, &outputs)?,
+        false => TapEffects::default(),
+    };
+    hits.extend(tap.hits);
     effects.extend(damage_effect(txn, player, hits)?);
     effects.dedup();
     let eligible = spend_eligible(txn, source, &ability, use_on)?;
@@ -228,6 +235,7 @@ fn mana_option(
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: cost_reverses(&ability)
             && ability.then.is_none()
+            && !tap.keeps
             && chosen != Some(ChosenCostAction::Sacrifice)
             && !(sacrificed && !txn.current(source)?.merged.is_empty()),
         taps: ability.taps_source(),
@@ -249,69 +257,13 @@ fn mana_outputs(
     source: ObjectId,
     ability: &ManaAbility,
 ) -> Result<Vec<Vec<Color>>, String> {
-    let repeat = |symbols: &[Color], amount: &Quantity| -> Option<Vec<Color>> {
-        let n = amount.to_usize()?;
-        (symbols.len() * n <= MAX_OUTPUT_MANA).then(|| symbols.repeat(n))
-    };
-    let outputs = match txn
-        .active_mana_production(player, Some(source), &ability.production)?
-        .as_ref()
-    {
-        ManaProduction::Fixed { symbols } => vec![symbols.clone()],
-        production @ ManaProduction::Repeated { symbols, count } => {
-            if production.counter_removal_colors().is_some() {
-                return Ok(vec![]);
-            }
-            let amount = txn.immediate_mana_count(player, Some(source), count)?;
-            let Some(output) = repeat(symbols, &amount) else {
-                return Ok(vec![]);
-            };
-            vec![output]
-        }
-        ManaProduction::Bundles { options } => options.clone(),
-        // CR 106.1a: each split of an immediate count is one output.
-        production @ ManaProduction::Combination { colors, count } => {
-            if production.counter_removal_colors().is_some() {
-                return Ok(vec![]);
-            }
-            let amount = match count.as_fixed() {
-                Some(amount) => amount.clone(),
-                None => txn.immediate_mana_count(player, Some(source), count)?,
-            };
-            match ManaProduction::combinations(colors, &amount, MAX_OUTPUTS) {
-                Some(outputs) if amount <= Quantity::from(MAX_OUTPUT_MANA as i64) => outputs,
-                _ => return Ok(vec![]),
-            }
-        }
-        ManaProduction::ChooseDevotion {} => return Ok(vec![]),
-        production => {
-            let amount = match production {
-                ManaProduction::Choose { .. } if production.counter_removal_colors().is_some() => {
-                    return Ok(vec![]);
-                }
-                ManaProduction::Choose { amount, .. } => match amount.as_fixed() {
-                    Some(amount) => amount.clone(),
-                    None => txn.immediate_mana_count(player, Some(source), amount)?,
-                },
-                _ => Quantity::from(1),
-            };
-            let mut outputs = vec![];
-            for color in txn.mana_colors(player, production, Some(source))? {
-                let Some(output) = repeat(&[color], &amount) else {
-                    return Ok(vec![]);
-                };
-                outputs.push(output);
-            }
-            outputs
-        }
-    };
-    Ok(
-        if outputs.len() > MAX_OUTPUTS || outputs.iter().any(|o| o.len() > MAX_OUTPUT_MANA) {
-            vec![]
-        } else {
-            outputs
-        },
-    )
+    // The count of counters to remove is announced with the activation.
+    if ability.production.paid_output().is_some() {
+        return Ok(vec![]);
+    }
+    let reader = ManaReader::of(player, Some(source));
+    let made = txn.mana_made(reader, &ability.production)?;
+    Ok((made.outputs(MAX_OUTPUTS, MAX_OUTPUT_MANA)).unwrap_or_default())
 }
 
 /// By color, the key the pool will show for the mana `rule` binds as `source`

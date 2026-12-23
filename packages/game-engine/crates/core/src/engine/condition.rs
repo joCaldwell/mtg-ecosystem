@@ -221,6 +221,35 @@ impl RulesTxn {
         validate_condition_evidence(self, ctx, cond, evidence)
     }
 
+    /// An amount `ctx` reads now; none for one that has no value there.
+    pub(super) fn condition_amount(
+        &self,
+        ctx: &CondCtx<'_>,
+        amount: &Amount,
+    ) -> Result<Option<Quantity>, String> {
+        self.walk(ctx, Mode::Live(None)).current_amount(amount)
+    }
+
+    /// The permanents or graveyard cards of a set `ctx` counts.
+    pub(super) fn condition_members(
+        &self,
+        ctx: &CondCtx<'_>,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
+        let walk = self.walk(ctx, Mode::Live(None));
+        match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => walk.board(filter),
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of },
+                filter,
+            } => Ok((walk.graveyard(of, filter)?.into_iter().map(|o| o.id)).collect()),
+            _ => Err("this set has no members a condition reads".into()),
+        }
+    }
+
     #[inline]
     fn walk<'t, 'c, 'r>(&'t self, ctx: &'c CondCtx<'c>, mode: Mode<'r>) -> Walk<'t, 'c, 'r> {
         walk(self, ctx, mode)
@@ -1630,6 +1659,14 @@ impl Walk<'_, '_, '_> {
                 let mut above = txn.state.rules.players[player.0 as usize].life.clone();
                 above.subtract(&txn.prepared.config.initial_life(player));
                 above.max(Quantity::zero())
+            }
+            // CR 305.3: only the active player can play a land.
+            Measure::LandsPlayed {} => {
+                let rules = &txn.state.rules;
+                match rules.active == Some(player) {
+                    true => count(rules.turn.lands_played as usize)?,
+                    false => Quantity::zero(),
+                }
             }
             // CR 400.7: this incarnation's own battlefield entry.
             Measure::SourceEnteredThisTurn {} => {

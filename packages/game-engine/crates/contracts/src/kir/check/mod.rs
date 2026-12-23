@@ -43,7 +43,7 @@ use filter::{Controllers, candidate_move, candidate_move_check, without_attachme
 pub use filter::{cost_characteristic_predicate, excludes_source};
 pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 pub(crate) use mana::{
-    check_printed_mana, immediate_trigger_mana_output, mana_production_supported,
+    check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
 };
 pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
 use queries::scan_env;

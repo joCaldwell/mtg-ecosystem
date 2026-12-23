@@ -1,59 +1,6 @@
 use super::*;
 
 impl RulesTxn {
-    #[inline]
-    pub(super) fn mana_count(
-        &self,
-        player: PlayerId,
-        zone: &mtg_contracts::kir::ZoneExpr,
-        filter: &mtg_contracts::kir::Pred,
-    ) -> usize {
-        mana_count(self, player, zone, filter)
-    }
-
-    /// CR 608.2h: the immediate route has a controller and a live source
-    /// binding, but no resolving stack entry.
-    #[inline]
-    pub(in crate::engine) fn immediate_mana_count(
-        &self,
-        player: PlayerId,
-        source: Option<ObjectId>,
-        operand: &Amount,
-    ) -> Result<Quantity, String> {
-        immediate_mana_count(self, player, source, operand)
-    }
-
-    /// CR 106.4, 608.2h: resolve a fixed or chosen production, reading a
-    /// repeated count once in the binding context supplied by the caller.
-    #[inline]
-    pub(in crate::engine) fn mana_production_units(
-        &self,
-        player: PlayerId,
-        source: Option<ObjectId>,
-        production: &ManaProduction,
-        color: Option<Color>,
-        read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
-    ) -> Result<Vec<(Color, Quantity)>, String> {
-        mana_production_units(self, player, source, production, color, read_count)
-    }
-
-    #[inline]
-    pub(super) fn combination_split(
-        &self,
-        a: &ManaActivation,
-    ) -> Result<Option<(Vec<Color>, Quantity)>, String> {
-        combination_split(self, a)
-    }
-
-    #[inline]
-    pub(super) fn resolve_mana_ability(
-        &mut self,
-        a: ManaActivation,
-        choice: Option<&Candidate<Rules>>,
-    ) -> Result<(), String> {
-        resolve_mana_ability(self, a, choice)
-    }
-
     /// CR 106.4, 106.6: credit `units` and retain the exact producer in the
     /// committed occurrences.
     #[inline]
@@ -135,79 +82,6 @@ impl RulesTxn {
     }
 }
 
-fn mana_count(
-    txn: &RulesTxn,
-    player: PlayerId,
-    zone: &mtg_contracts::kir::ZoneExpr,
-    filter: &mtg_contracts::kir::Pred,
-) -> usize {
-    mana_objects(txn, player, zone, filter).count()
-}
-
-/// The objects of `zone` an immediate mana amount reads.
-fn mana_objects<'a>(
-    txn: &'a RulesTxn,
-    player: PlayerId,
-    zone: &'a mtg_contracts::kir::ZoneExpr,
-    filter: &'a mtg_contracts::kir::Pred,
-) -> impl Iterator<Item = ObjectId> + 'a {
-    txn.state
-        .rules
-        .objects
-        .values()
-        .filter(move |object| {
-            crate::query::matches_zone_pred(&txn.object_facts(object), player, zone, filter)
-                .is_yes()
-        })
-        .map(|object| object.id)
-}
-
-enum ManaCountSource<'a> {
-    Live(Option<ObjectId>),
-    Settled(&'a ManaActivationReceipt),
-}
-
-/// CR 106.1a, 608.2h: a combination's listed colors and its count, read
-/// once the costs are paid; none for any other production.
-fn combination_split(
-    txn: &RulesTxn,
-    a: &ManaActivation,
-) -> Result<Option<(Vec<Color>, Quantity)>, String> {
-    let active = txn.active_mana_production(a.player, Some(a.source), &a.ability.production)?;
-    let ManaProduction::Combination { colors, count } = active.as_ref() else {
-        return Ok(None);
-    };
-    let count = match count.as_fixed() {
-        Some(count) => count.clone(),
-        None => {
-            let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
-            let source = ManaCountSource::Settled(receipt);
-            read_immediate_mana_count(txn, a.player, source, count)?
-        }
-    };
-    Ok(Some((colors.clone(), count)))
-}
-
-/// Sum the actual units for each offered output. Empty production is zero,
-/// and a colour-dependent count has no single amount to advertise.
-pub(super) fn common_amount<T>(
-    candidates: &[T],
-    units: impl Fn(&T) -> Result<Vec<(Color, Quantity)>, String>,
-) -> Result<Option<Quantity>, String> {
-    let mut common = None;
-    for candidate in candidates {
-        let mut total = Quantity::zero();
-        for (_, n) in units(candidate)? {
-            total.add(&n);
-        }
-        if common.as_ref().is_some_and(|n| *n != total) {
-            return Ok(None);
-        }
-        common = Some(total);
-    }
-    Ok(common)
-}
-
 /// CR 614.15: preview the same tap replacement as AddMana without
 /// committing a replacement or attributing separate triggers to this tap.
 pub(in crate::engine) fn tap_mana_amount(
@@ -236,195 +110,6 @@ pub(super) fn activated_amount(
     } else {
         Ok(Some(n))
     }
-}
-
-fn immediate_mana_count(
-    txn: &RulesTxn,
-    player: PlayerId,
-    source: Option<ObjectId>,
-    operand: &Amount,
-) -> Result<Quantity, String> {
-    read_immediate_mana_count(txn, player, ManaCountSource::Live(source), operand)
-}
-
-fn read_immediate_mana_count(
-    txn: &RulesTxn,
-    player: PlayerId,
-    source: ManaCountSource<'_>,
-    operand: &Amount,
-) -> Result<Quantity, String> {
-    match operand {
-        Amount::Count {
-            set: SetExpr::Matching { zone, filter },
-        } => {
-            let count = txn.mana_count(player, zone, filter);
-            Ok(Quantity::from(
-                i64::try_from(count).map_err(|_| "mana count exceeds object limit")?,
-            ))
-        }
-        // CR 107.1b, 208.1, 608.2h: the greatest current stat, zero when
-        // nothing matches or it is negative. "Other" leaves the source out.
-        greatest @ Amount::Greatest { .. }
-            if let Some((SetExpr::Matching { zone, filter }, stat)) = greatest.greatest_stat() =>
-        {
-            let source = match source {
-                ManaCountSource::Settled(receipt) => Some(receipt.source.object),
-                ManaCountSource::Live(source) => source,
-            };
-            let other = mtg_contracts::kir::Atom::IsNot {
-                object: Ref::Source,
-            };
-            let mut rest = filter.clone();
-            rest.0.retain(|atom| *atom != other);
-            let excluded = if rest.0.len() < filter.0.len() {
-                Some(source.ok_or("\"other\" mana requires its source")?)
-            } else {
-                None
-            };
-            let objects = mana_objects(txn, player, zone, &rest)
-                .filter(|object| Some(*object) != excluded)
-                .collect();
-            let greatest =
-                txn.extreme_stat(objects, stat, mtg_contracts::kir::Extremum::Greatest)?;
-            Ok(greatest.max(Quantity::zero()))
-        }
-        Amount::CountersOn {
-            object: Ref::Source,
-            counter: Some(counter),
-        } => {
-            match source {
-                // CR 400.7, 608.2h: the receipt froze the source before its
-                // costs, which change no counters: last known information.
-                ManaCountSource::Settled(receipt) => {
-                    Ok(receipt.source.counter_balance(Some(counter)))
-                }
-                ManaCountSource::Live(source) => {
-                    let source = source.ok_or("source-counter mana requires its source")?;
-                    Ok(txn.current(source)?.counter_count(counter))
-                }
-            }
-        }
-        Amount::Var {
-            of:
-                Ref::CostResult {
-                    role: mtg_contracts::kir::StepRole::Amount,
-                },
-        } => match source {
-            ManaCountSource::Settled(receipt) => receipt.counter_removal.as_ref(),
-            ManaCountSource::Live(_) => None,
-        }
-        .map(|removal| removal.count.clone())
-        .ok_or("missing settled mana counter removal".into()),
-        Amount::Times { factor, of } => {
-            let mut count = read_immediate_mana_count(txn, player, source, of)?;
-            count.multiply(factor);
-            Ok(count)
-        }
-        // CR 903.4f: read only as an activation's locked life cost.
-        Amount::CommanderIdentityColors { .. } => {
-            Err("commander identity colors outside an activation's life cost".into())
-        }
-        _ => Err("unaudited mana amount".into()),
-    }
-}
-
-fn mana_production_units(
-    txn: &RulesTxn,
-    player: PlayerId,
-    source: Option<ObjectId>,
-    production: &ManaProduction,
-    color: Option<Color>,
-    read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
-) -> Result<Vec<(Color, Quantity)>, String> {
-    Ok(
-        match txn
-            .active_mana_production(player, source, production)?
-            .as_ref()
-        {
-            ManaProduction::Fixed { symbols } => symbols
-                .iter()
-                .map(|color| (*color, Quantity::from(1)))
-                .collect(),
-            ManaProduction::Repeated { symbols, count } => {
-                let count = read_count(count)?;
-                let mut units: Vec<(Color, Quantity)> = vec![];
-                if count > Quantity::zero() {
-                    for &color in symbols {
-                        if let Some((_, amount)) = units.iter_mut().find(|(kind, _)| *kind == color)
-                        {
-                            amount.add(&count);
-                        } else {
-                            units.push((color, count.clone()));
-                        }
-                    }
-                }
-                units
-            }
-            ManaProduction::ChooseDevotion {} => {
-                let color = color.ok_or("devotion mana requires a chosen color")?;
-                let amount = txn.devotion(player, &[color])?;
-                if amount == Quantity::zero() {
-                    vec![]
-                } else {
-                    vec![(color, amount)]
-                }
-            }
-            // CR 106.1a: N mana of the one chosen color.
-            ManaProduction::Choose { amount, .. } => {
-                let amount = match amount.as_fixed() {
-                    Some(amount) => amount.clone(),
-                    None => read_count(amount)?,
-                };
-                match color {
-                    Some(color) if amount > Quantity::zero() => vec![(color, amount)],
-                    _ => vec![],
-                }
-            }
-            ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
-            ManaProduction::EventProducedType {} => {
-                return Err("unbound event mana production".into());
-            }
-            // CR 106.1a: only a combination that counts zero needs no split.
-            ManaProduction::Combination { count, .. } => match count.as_fixed() {
-                None if read_count(count)? == Quantity::zero() => vec![],
-                _ => return Err("unsplit mana combination".into()),
-            },
-            _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
-        },
-    )
-}
-
-/// CR 605.3b, 608.2h: no priority passes between offering a colour and
-/// resolving it. Both use live counts and the same paid source evidence.
-pub(super) fn activation_units(
-    txn: &RulesTxn,
-    a: &ManaActivation,
-    choice: Option<&Candidate<Rules>>,
-) -> Result<Vec<(Color, Quantity)>, String> {
-    let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
-    let (production, color) = match choice {
-        None => (&a.ability.production, None),
-        Some(Candidate::Color { color }) => (&a.ability.production, Some(*color)),
-        Some(Candidate::ManaBundle { symbols }) => (
-            &ManaProduction::Fixed {
-                symbols: symbols.clone(),
-            },
-            None,
-        ),
-        _ => return Err("invalid mana production choice".into()),
-    };
-    txn.mana_production_units(a.player, Some(a.source), production, color, |count| {
-        read_immediate_mana_count(txn, a.player, ManaCountSource::Settled(receipt), count)
-    })
-}
-
-fn resolve_mana_ability(
-    txn: &mut RulesTxn,
-    a: ManaActivation,
-    choice: Option<&Candidate<Rules>>,
-) -> Result<(), String> {
-    let units = activation_units(txn, &a, choice)?;
-    txn.produce_mana_units(a, units)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1068,22 +753,17 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
             txn.rules_mut().pending = None;
         }
     }
-    // CR 106.7: a departure can remove the last land that defined a
-    // "could produce" type. The paid ability then adds no mana.
+    // CR 106.7: a departure can remove a land that defined a "could
+    // produce" type. The paid ability then has less to choose from, or adds
+    // no mana.
     if let Frame::ManaAbility { activation } = &txn.state.rules.frame
         && activation.stage == ManaStage::Color
         && txn.is_live(activation.player)
-        && txn
-            .mana_colors(
-                activation.player,
-                &activation.ability.production,
-                Some(activation.source),
-            )?
-            .is_empty()
+        && let ManaQuestion::Nothing { units } = txn.activation_question(activation)?
     {
         let a = ManaActivation::clone(activation);
         txn.rules_mut().pending = None;
-        return txn.resolve_mana_ability(a, None);
+        return txn.produce_mana_units(a, units);
     }
     if let Frame::ManaTrigger { mana } = &txn.state.rules.frame
         && txn.mana_child_departed(mana)?

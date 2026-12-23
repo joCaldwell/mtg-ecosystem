@@ -56,11 +56,11 @@ fn quote_mana_counter_removal(
     if activation.stage != ManaStage::CounterCount || activation.player != viewer {
         return Ok(None);
     }
-    let colors = activation
-        .ability
-        .production
-        .counter_removal_colors()
+    let production = &activation.ability.production;
+    let paid = production
+        .paid_output()
         .ok_or("missing paid counter mana symbol")?;
+    let colors = paid.colors.listed().unwrap_or_default();
     let parent = txn.saved_frame(activation.resume)?;
     if matches!(parent, Frame::Priority) {
         return Ok(None);
@@ -94,23 +94,31 @@ fn quote_mana_counter_removal(
             units.subtract(&one);
         }
     }
+    // What it adds beside the counters covers its part of the demand.
+    for output in production.outputs().filter(|output| !output.reads_cost()) {
+        let amount = output.amount.as_fixed().cloned().unwrap_or_default();
+        for color in output.colors.listed().unwrap_or_default() {
+            available.entry(*color).or_default().add(&amount);
+        }
+    }
     let mut uncovered = BTreeMap::<Color, Quantity>::new();
     for required in cost.colored {
         let units = available.entry(required).or_default();
         if *units > Quantity::zero() {
             units.subtract(&one);
-        } else if colors.colors().contains(&required) {
+        } else if colors.contains(&required) {
             uncovered.entry(required).or_default().add(&one);
         }
     }
     // CR 106.1a: "any combination" funds every uncovered color; "any one
     // color" funds only the largest single-color shortfall.
-    let mut needed = match colors {
-        CounterMana::EachOf(_) => uncovered.values().fold(Quantity::zero(), |mut sum, n| {
+    let mut needed = if paid.split == ManaSplit::One {
+        uncovered.into_values().max().unwrap_or_default()
+    } else {
+        uncovered.values().fold(Quantity::zero(), |mut sum, n| {
             sum.add(n);
             sum
-        }),
-        CounterMana::OneOf(_) => uncovered.into_values().max().unwrap_or_default(),
+        })
     };
     let mut generic = cost.generic.clone();
     generic.add(&own.generic);
@@ -929,33 +937,15 @@ fn permanent_mana_request(
             Some(a.source),
             a.stage == ManaStage::Payment,
         ),
-        // CR 106.1a, 605.3b: the controller splits a combination's count
-        // among its colors as the ability resolves.
-        ManaStage::Color if let Some((colors, total)) = txn.combination_split(a)? => {
-            let reason = Reason::ManaColor {
-                source: Some(a.source),
-                amount: resolve::activated_amount(txn, a, total.clone())?,
-            };
-            Ok(txn.mana_split(a.player, reason, colors, total))
-        }
+        // CR 605.3b: the seat chooses its mana as the ability resolves.
         ManaStage::Color => {
-            let candidates = mana_color_choices(txn, a)?;
-            let amount = match resolve::common_amount(&candidates, |choice| {
-                resolve::activation_units(txn, a, Some(choice))
-            })? {
+            let question = txn.activation_question(a)?;
+            let amount = match question.amount() {
                 Some(n) => resolve::activated_amount(txn, a, n)?,
                 None => None,
             };
-            Ok(txn.pick(
-                a.player,
-                Reason::ManaColor {
-                    source: Some(a.source),
-                    amount,
-                },
-                candidates,
-                1,
-                1,
-            ))
+            (txn.mana_question(a.player, Some(a.source), amount, &question))
+                .ok_or_else(|| "this mana ability asks nothing".to_string())
         }
     }?;
     Ok(Some(decision))
@@ -1089,20 +1079,9 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             let spending = std::mem::take(&mut a.spending);
             pay_mana_ability(txn, a, spending, selected)?;
         }
-        Answer::Pick { .. } if a.stage == ManaStage::Color => {
-            txn.resolve_mana_ability(a, Some(input.one()?))?
-        }
-        Answer::Distribute { .. } if a.stage == ManaStage::Color => {
-            let units = input
-                .allocations()?
-                .into_iter()
-                .filter(|(_, amount)| *amount > Quantity::zero())
-                .map(|(candidate, amount)| match candidate {
-                    Candidate::Color { color } => Ok((*color, amount)),
-                    _ => Err("invalid mana combination split".to_string()),
-                })
-                .collect::<Result<_, _>>()?;
-            txn.produce_mana_units(a, units)?
+        _ if a.stage == ManaStage::Color => {
+            let units = made::answered(&txn.activation_question(&a)?, &input)?;
+            txn.produce_mana_units(a, units)?;
         }
         _ => return Err("nested mana frame/input invariant".into()),
     }
@@ -1262,6 +1241,7 @@ fn settle_mana_ability(
         credits: vec![],
         pending_triggers: vec![],
         child_uses: BTreeSet::new(),
+        child_steps: false,
         own_tap: None,
         own_tap_facts: None,
         spent: selection.spending,
@@ -1414,95 +1394,18 @@ fn settle_mana_ability(
         rules_txn.rules_mut().mana_ability_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));
-    if let Some((colors, total)) = rules_txn.combination_split(&a)? {
-        // CR 106.1a, 605.3b: no mana splits nothing; the split named with
-        // the activation needs no pick.
-        let preset = a.preset.as_deref().filter(|preset| {
-            Quantity::from(preset.len() as i64) == total
-                && preset.iter().all(|color| colors.contains(color))
-        });
-        let units = match preset {
-            _ if total == Quantity::zero() => Some(vec![]),
-            Some(preset) => Some(preset.iter().map(|c| (*c, Quantity::from(1))).collect()),
-            None => None,
-        };
-        if let Some(units) = units {
-            return rules_txn.produce_mana_units(a, units);
-        }
-        a.stage = ManaStage::Color;
-        rules_txn.rules_mut().frame = Frame::ManaAbility {
-            activation: Box::new(a),
-        };
-        return Ok(());
+    let question = rules_txn.activation_question(&a)?;
+    // The mana named with the activation needs no pick.
+    let units = match question {
+        ManaQuestion::Nothing { units } => Some(units),
+        question => (a.preset.as_deref()).and_then(|preset| question.named(preset)),
+    };
+    if let Some(units) = units {
+        return rules_txn.produce_mana_units(a, units);
     }
-    match rules_txn
-        .active_mana_production(a.player, Some(a.source), &a.ability.production)?
-        .as_ref()
-    {
-        ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
-            rules_txn.resolve_mana_ability(a, None)
-        }
-        // CR 106.1a: no paid counters add no mana, so no color is chosen.
-        ManaProduction::Choose { .. }
-            if a.ability.production.counter_removal_colors().is_some()
-                && a.counter_count == Some(Quantity::zero()) =>
-        {
-            rules_txn.resolve_mana_ability(a, None)
-        }
-        // CR 106.7: no type of mana is defined, so the ability adds none.
-        _ if rules_txn
-            .mana_colors(a.player, &a.ability.production, Some(a.source))?
-            .is_empty() =>
-        {
-            rules_txn.resolve_mana_ability(a, None)
-        }
-        _ => {
-            // A single legal production, or the one chosen up front, needs
-            // no pick.
-            let choices = mana_color_choices(rules_txn, &a)?;
-            let chosen = match (choices.as_slice(), a.preset.as_deref()) {
-                ([only], _) => Some(only),
-                (_, Some(preset)) => choices.iter().find(|choice| match choice {
-                    Candidate::Color { color } => {
-                        !preset.is_empty() && preset.iter().all(|c| c == color)
-                    }
-                    Candidate::ManaBundle { symbols } => symbols == preset,
-                    _ => false,
-                }),
-                _ => None,
-            };
-            if let Some(choice) = chosen.cloned() {
-                return rules_txn.resolve_mana_ability(a, Some(&choice));
-            }
-            a.stage = ManaStage::Color;
-            rules_txn.rules_mut().frame = Frame::ManaAbility {
-                activation: Box::new(a),
-            };
-            Ok(())
-        }
-    }
-}
-
-/// CR 106.1a, 605.3b: the productions the Color stage offers, in order.
-fn mana_color_choices(txn: &RulesTxn, a: &ManaActivation) -> Result<Vec<Candidate<Rules>>, String> {
-    Ok(
-        match txn
-            .active_mana_production(a.player, Some(a.source), &a.ability.production)?
-            .as_ref()
-        {
-            ManaProduction::Bundles { options } => options
-                .iter()
-                .cloned()
-                .map(|symbols| Candidate::ManaBundle { symbols })
-                .collect(),
-            ManaProduction::Combination { .. } => {
-                return Err("a mana combination is split, not picked".into());
-            }
-            production => txn
-                .mana_colors(a.player, production, Some(a.source))?
-                .into_iter()
-                .map(|color| Candidate::Color { color })
-                .collect(),
-        },
-    )
+    a.stage = ManaStage::Color;
+    rules_txn.rules_mut().frame = Frame::ManaAbility {
+        activation: Box::new(a),
+    };
+    Ok(())
 }

@@ -6,10 +6,12 @@ mod activate;
 mod cancel;
 mod children;
 mod chosen_sacrifice;
+mod made;
 mod options;
 mod steps;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
+pub(in crate::engine) use made::{ManaReader, answered};
 pub(in crate::engine) use options::{bound_spend_rule, damage_effect};
 pub(in crate::engine) use resolve::units_made;
 pub(in crate::engine) use steps::{life_gained, steps_place_counters};
@@ -17,8 +19,9 @@ pub(crate) use steps::{step_effects, steps_move_source};
 mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
+use crate::mana_made::ManaQuestion;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
-use mtg_contracts::CounterMana;
+use mtg_contracts::ManaSplit;
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 pub(super) use resolve::tap_mana_amount;
 
@@ -278,6 +281,10 @@ testkit_fields! {
         pub pending_triggers: Vec<TriggerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         pub child_uses: BTreeSet<triggers::TriggerUse>,
+        /// CR 605.4a, 734.1: a triggered mana ability of this production did
+        /// more than add mana, which nothing takes back.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub child_steps: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub own_tap: Option<EventId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -409,6 +416,7 @@ impl ManaActivationReceipt {
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
         !cost_reverses(ability)
             || ability.then.is_some()
+            || self.child_steps
             || self.replaced
             // CR 731.3a: its cards were put in an order.
             || self.sacrificed && !self.source.merged.is_empty()
@@ -691,9 +699,16 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         return ability.costs.chosen_counter_removal().is_none()
             && receipt.counter_removal.is_none();
     };
-    let Some(colors) = ability.production.counter_removal_colors() else {
+    let Some(output) = ability.production.paid_output() else {
         return false;
     };
+    let colors = output.colors.listed().unwrap_or_default();
+    // What the ability adds beside the counters (CR 605.3b).
+    let beside: Vec<Color> = (ability.production.outputs())
+        .filter(|output| !output.reads_cost())
+        .flat_map(|output| output.colors.listed().unwrap_or_default())
+        .copied()
+        .collect();
     let tap = match (
         ability.taps_source(),
         &receipt.own_tap,
@@ -719,7 +734,7 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
     let valid = match &paid.event {
         None => {
             paid.count == Quantity::zero()
-                && receipt.credits.is_empty()
+                && (receipt.credits.is_empty() || !beside.is_empty())
                 && receipt.cost_events.len() == fixed_events
         }
         Some(event) => {
@@ -737,22 +752,18 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
                 balance.subtract(&paid.count);
             }
             // A split or one-color count waits uncredited for its choice.
-            receipt.credits.first().map_or(
-                matches!(
-                    ability.production,
-                    ManaProduction::Combination { .. } | ManaProduction::Choose { .. }
-                ),
-                |credit| {
-                    let mut buckets = credit.units.iter().map(|unit| unit.kind.color);
-                    let first = buckets.clone().next();
-                    !credit.units.is_empty()
-                        && buckets.all(|color| {
-                            colors.colors().contains(&color)
-                                && (matches!(colors, CounterMana::EachOf(_))
+            (receipt.credits.first()).map_or(output.split != ManaSplit::Each, |credit| {
+                let mut added = credit.units.iter().map(|unit| unit.kind.color);
+                let first = added.clone().next();
+                !credit.units.is_empty()
+                    && added.all(|color| {
+                        beside.contains(&color)
+                            || colors.contains(&color)
+                                && (output.split != ManaSplit::One
+                                    || !beside.is_empty()
                                     || Some(color) == first)
-                        })
-                },
-            )
+                    })
+            })
         }
     };
     valid && tap.is_none_or(|(_, facts)| facts.counter_balance(Some(&cost.kind)) == balance)

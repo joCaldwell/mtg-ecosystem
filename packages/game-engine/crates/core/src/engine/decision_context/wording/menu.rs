@@ -761,11 +761,12 @@ fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
             _ => None,
         },
         Verb::AddMana {
-            player,
-            production: mtg_contracts::ManaProduction::Fixed { symbols },
-            ..
+            player, production, ..
         } => {
-            let mana = symbols.iter().map(|color| format!("{{{color:?}}}"));
+            let mana = production
+                .symbols()?
+                .iter()
+                .map(|color| format!("{{{color:?}}}"));
             does(player, "Add", "adds", mana.collect())
         }
         _ => None,

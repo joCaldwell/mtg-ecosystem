@@ -1,5 +1,6 @@
 //! Finite public-information planner for the v16 mana pool. No native state,
 //! hidden hands, library order, receipts or query recovery data are consulted.
+use crate::mana_made::{ManaMade, ManaQuestion};
 use crate::query::{
     self,
     production::{TextLoss, text_loss},
@@ -9,8 +10,8 @@ use mtg_contracts::mana_spend::{Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     ActivatedAbility, CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout,
-    FunctioningZone, ManaAbility, ManaCost, ManaLandController, ManaProduction,
-    ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
+    FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaOutput, ManaProduction, ManaSplit,
+    ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
     CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ManaText, ObjectHandle, PermittedView,
@@ -106,7 +107,7 @@ struct Source<'a> {
     stable_after_counters: bool,
     tap_other: Option<mtg_contracts::ChosenObjectCost>,
     amount: Quantity,
-    production: ManaProduction,
+    makes: Makes,
     choose_bundle: bool,
     colors: Vec<Color>,
     /// How many colors the whole object can make: the less flexible source
@@ -125,6 +126,22 @@ struct Source<'a> {
     /// mana ([`ManaOption::converts`](mtg_view::ManaOption::converts)).
     converts: Option<u32>,
 }
+/// How a planned source's mana is counted.
+#[derive(Clone, Debug)]
+enum Makes {
+    /// Its amount of each symbol.
+    Fixed { symbols: Vec<Color> },
+    /// As many of each symbol as this counts when it is used.
+    Counted { symbols: Vec<Color>, count: Amount },
+    /// Its amount of one of its colors.
+    Color,
+    /// One color, as many as the viewer's devotion to it.
+    Devotion,
+    /// Its amount of one type that lands could produce, read as it is used
+    /// (CR 106.7).
+    Lands { production: ManaProduction },
+}
+
 /// What one planned activation does to the unrestricted pool.
 struct Flow {
     /// The activation's own mana cost and the mana planned for it.
@@ -225,10 +242,17 @@ fn add_mana(pool: &mut BTreeMap<Color, Quantity>, made: &BTreeMap<Color, Quantit
     }
 }
 
+/// How much mana pays `cost`.
+fn mana_value(cost: &ManaCost) -> Quantity {
+    let mut value = cost.generic.clone();
+    value.add(&Quantity::from(cost.colored.len() as i64));
+    value
+}
+
 /// The mana one activation makes per unit of its amount.
 fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [Color] {
-    match &source.production {
-        ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => symbols,
+    match &source.makes {
+        Makes::Fixed { symbols } | Makes::Counted { symbols, .. } => symbols,
         _ => color.as_slice(),
     }
 }
@@ -239,12 +263,16 @@ impl Source<'_> {
         self.sacrifices || self.removes_counters || self.harm
     }
 
+    fn makes_several(&self) -> bool {
+        matches!(&self.makes, Makes::Fixed { symbols } if symbols.len() > 1)
+    }
+
     /// It makes one unrestricted mana, and only the color of that can change.
     fn switchable(&self) -> bool {
-        (match &self.production {
-            ManaProduction::Fixed { symbols } => symbols.len() == 1,
-            ManaProduction::Repeated { .. } | ManaProduction::ChooseDevotion {} => false,
-            _ => self.amount == 1.into(),
+        (match &self.makes {
+            Makes::Fixed { symbols } => symbols.len() == 1,
+            Makes::Counted { .. } | Makes::Devotion => false,
+            Makes::Color | Makes::Lands { .. } => self.amount == 1.into(),
         }) && self.energy.is_zero()
             && self.cost.is_none()
             && self.tap_other.is_none()
@@ -311,7 +339,7 @@ impl Planner<'_> {
     }
 
     fn amount(&self, source: &Source<'_>, color: Option<Color>) -> Quantity {
-        if matches!(source.production, ManaProduction::ChooseDevotion {}) {
+        if matches!(source.makes, Makes::Devotion) {
             return color.map_or_else(Quantity::zero, |color| {
                 devotion_of(
                     self.view
@@ -322,11 +350,11 @@ impl Planner<'_> {
                             (!self.departed.contains(&index)).then_some(object)
                         }),
                     self.view.viewer,
-                    color,
+                    &[color],
                 )
             });
         }
-        let ManaProduction::Repeated { count, .. } = &source.production else {
+        let Makes::Counted { count, .. } = &source.makes else {
             return source.amount.clone();
         };
         repeated_amount(
@@ -371,7 +399,7 @@ impl Planner<'_> {
     ) -> Option<Color> {
         let available = |color| {
             self.departed.is_empty()
-                || !matches!(source.production, ManaProduction::ChooseDevotion {})
+                || !matches!(source.makes, Makes::Devotion)
                 || self.amount(source, Some(color)) > Quantity::zero()
         };
         preferred
@@ -380,9 +408,9 @@ impl Planner<'_> {
     }
 
     fn has_output(&self, source: &Source<'_>, deficit: Option<Color>) -> bool {
-        match source.production {
-            ManaProduction::Repeated { .. } => self.amount(source, None) > Quantity::zero(),
-            ManaProduction::ChooseDevotion {} if !self.departed.is_empty() => self
+        match source.makes {
+            Makes::Counted { .. } => self.amount(source, None) > Quantity::zero(),
+            Makes::Devotion if !self.departed.is_empty() => self
                 .choose_color(source, &source.colors, deficit)
                 .is_some_and(|color| deficit.is_none_or(|needed| color == needed)),
             _ => true,
@@ -411,14 +439,26 @@ impl Planner<'_> {
         pool
     }
 
-    fn can_fund(&self, cost: &ManaCost, nested: bool) -> bool {
+    /// The mana that can pay a cost now.
+    fn open_mana(&self, nested: bool) -> BTreeMap<Color, Quantity> {
         let mut pool = self.free_mana();
         if !nested {
-            for (color, amount) in &self.scoped_mana {
-                pool.entry(*color).or_default().add(amount);
-            }
+            add_mana(&mut pool, &self.scoped_mana);
         }
-        spend(cost, &pool).is_some()
+        pool
+    }
+
+    fn can_fund(&self, cost: &ManaCost, nested: bool) -> bool {
+        spend(cost, &self.open_mana(nested)).is_some()
+    }
+
+    /// How much more mana `cost` needs, whatever its colors.
+    fn short_of(&self, cost: &ManaCost, nested: bool) -> Quantity {
+        let mut short = mana_value(cost);
+        for amount in self.open_mana(nested).values() {
+            short.subtract(amount);
+        }
+        short.max(1.into())
     }
 
     /// Plans the whole of `cost`. A first try sets coloured mana aside
@@ -650,7 +690,7 @@ impl Planner<'_> {
                 for (index, source) in self.sources.iter().enumerate() {
                     if self.open(source) && !skipped[index] {
                         work.charge(source.colors.len())?;
-                        if let ManaProduction::Fixed { symbols } = &source.production {
+                        if let Makes::Fixed { symbols } = &source.makes {
                             work.charge(symbols.len())?;
                         }
                     }
@@ -713,6 +753,7 @@ impl Planner<'_> {
                     && deficit.is_none_or(|color| source.colors.contains(&color))
                     && self.has_output(source, deficit)
             };
+            let short = self.short_of(cost, nested);
             let sources = || self.sources.iter().enumerate();
             let chosen = sources()
                 .filter(|(index, source)| usable(*index, source, deficit))
@@ -722,6 +763,18 @@ impl Planner<'_> {
                     let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
                     let symbols = output_symbols(source, &color);
                     let output = self.amount(source, color);
+                    // What it pays of the whole cost, beside its own. The
+                    // simulator's policies don't look at it.
+                    let mut pays = Quantity::zero();
+                    if self.careful {
+                        pays.add(&output);
+                        pays.multiply(&Quantity::from(symbols.len() as i64));
+                        if let Some(own) = &source.cost {
+                            pays.subtract(&mana_value(own));
+                        }
+                        pays = pays.min(short.clone());
+                    }
+                    let pays = std::cmp::Reverse(pays);
                     for symbol in symbols {
                         if let Some(missing) = needed.get_mut(symbol) {
                             let amount = missing.clone().min(output.clone());
@@ -746,10 +799,13 @@ impl Planner<'_> {
                             (source.creature.filter(|_| self.by_class))
                                 .map(|creature| creature == CreaturePayer::Other),
                         ),
-                        std::cmp::Reverse(useful),
+                        (
+                            std::cmp::Reverse(useful),
+                            deficit.is_none().then(|| pays.clone()),
+                        ),
                         source.tap_other.is_some(),
                         source.flex,
-                        source.land != self.careful,
+                        (source.land != self.careful, pays),
                         *index,
                     )
                 })
@@ -805,26 +861,24 @@ impl Planner<'_> {
                 self.departed.insert(source.object_index);
             }
             self.counters_removed |= source.removes_counters;
-            let colors = if matches!(source.production, ManaProduction::LandsCouldProduce { .. })
-                && (source.taps || self.tapped.iter().any(|tapped| *tapped))
+            let colors = if let Makes::Lands { production } = &source.makes
+                && (source.taps
+                    || !self.departed.is_empty()
+                    || self.tapped.iter().any(|tapped| *tapped))
             {
                 let mut view = self.view.clone();
                 for (index, object) in view.objects.iter_mut().enumerate() {
                     object.tapped |=
                         self.tapped[index] || (index == source.object_index && source.taps);
+                    object.phased_out |= self.departed.contains(&index);
                 }
-                production_colors(
-                    self.catalog,
-                    &view,
-                    &source.production,
-                    view.viewer,
-                    Some(&view.objects[source.object_index]),
-                )
+                let source = &view.objects[source.object_index];
+                view_made(self.catalog, &view, view.viewer, source, production, None).colors()
             } else {
                 source.colors.clone()
             };
-            let color = match source.production {
-                ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => None,
+            let color = match source.makes {
+                Makes::Fixed { .. } | Makes::Counted { .. } => None,
                 _ => self.choose_color(source, &colors, deficit),
             };
             let symbols = output_symbols(source, &color);
@@ -854,7 +908,7 @@ impl Planner<'_> {
                 paid: source.cost.clone().zip(paid),
                 made: if source.scoped { BTreeMap::new() } else { made },
                 colors,
-                movable: matches!(source.production, ManaProduction::Fixed { .. })
+                movable: matches!(source.makes, Makes::Fixed { .. })
                     && !source.sacrifices
                     && !source.removes_counters
                     && tap_other.is_none(),
@@ -904,7 +958,7 @@ impl Planner<'_> {
                 let (picked, flow) = (self.chosen[at.0], &self.flows[at.1]);
                 let old = &self.sources[picked];
                 // What lands could produce is read as a source is picked.
-                let read = matches!(source.production, ManaProduction::LandsCouldProduce { .. });
+                let read = matches!(source.makes, Makes::Lands { .. });
                 let colors = if read { &flow.colors } else { &source.colors };
                 let from = *flow.made.keys().next()?;
                 if from == missing
@@ -934,7 +988,7 @@ impl Planner<'_> {
     fn switch(&mut self, found: &Switches, mut color: Color) {
         while let Some(&((chosen, row), index, to)) = found.get(&color) {
             let source = &self.sources[index];
-            let fixed = matches!(source.production, ManaProduction::Fixed { .. });
+            let fixed = matches!(source.makes, Makes::Fixed { .. });
             let (flow, row) = (&mut self.flows[row], &mut self.plan[row]);
             flow.made = BTreeMap::from([(to, 1.into())]);
             flow.movable = fixed && !source.sacrifices;
@@ -1242,130 +1296,266 @@ fn view_condition(
             Tri::No => Some(false),
             Tri::Unknown => None,
         },
+        // CR 305.3: only the active player can have played one.
+        condition if *condition == Cond::lands_played() => {
+            Some(view.active == Some(you) && view.turn.lands_played > 0)
+        }
         _ => None,
     }
-}
-
-/// The colors one ability of a permanent `controller` controls produces.
-pub fn devotion(view: &PermittedView, player: PlayerId, color: Color) -> Quantity {
-    devotion_of(view.objects.iter(), player, color)
 }
 
 fn devotion_of<'a>(
     objects: impl Iterator<Item = &'a VisibleObject>,
     player: PlayerId,
-    color: Color,
+    colors: &[Color],
 ) -> Quantity {
     let symbols: usize = objects
         .filter(|object| {
             object.zone == Zone::Battlefield && !object.phased_out && object.controller == player
         })
         .filter_map(|object| object.characteristics.as_ref())
-        .map(|c| c.devotion_symbols(&[color]))
+        .map(|c| c.devotion_symbols(colors))
         .sum();
     Quantity::from(i64::try_from(symbols).expect("bounded visible devotion"))
 }
 
-fn production_colors(
+/// The colors and amounts of `production` as `controller`'s `source` would add
+/// them now, read from the public board. An ability's costs don't matter, and
+/// what the view doesn't tell adds nothing. `table`: what lands are known to
+/// produce, read when absent.
+fn view_made(
     catalog: &Catalog,
     view: &PermittedView,
-    mana: &ManaProduction,
     controller: PlayerId,
-    source: Option<&VisibleObject>,
-) -> Vec<Color> {
-    match active_production(view, controller, source, mana).as_ref() {
-        ManaProduction::Fixed { symbols } => symbols.clone(),
-        ManaProduction::SourceChosenColor => vec![],
-        ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => vec![],
-        // Counted board sources may become productive as earlier sources
-        // tap. The planner checks their live projected count before use.
-        ManaProduction::Repeated { symbols, count } => {
-            if repeated_amount(count, source, |_, _| 1) > Quantity::zero() {
-                symbols.clone()
-            } else {
-                vec![]
+    source: &VisibleObject,
+    production: &ManaProduction,
+    table: Option<&LandTypes>,
+) -> ManaMade {
+    let production = active_production(view, controller, Some(source), production)
+        .bind_color(chosen_color(source));
+    let members = |zone: &ZoneExpr, filter: &Pred| {
+        (view.objects.iter().enumerate())
+            .filter(|(_, object)| {
+                let facts = query::in_view(view, object);
+                query::matches_zone_pred(&facts, controller, zone, filter).is_yes()
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+    };
+    let colors = |colors: &ManaColors| -> Result<Vec<Color>, std::convert::Infallible> {
+        let types: BTreeSet<Color> = match colors {
+            ManaColors::Listed { colors } => return Ok(colors.clone()),
+            ManaColors::Commander {} => {
+                let commanders = view.commanders.iter().map(|c| &c.history);
+                query::commander_colors(commanders, controller).unwrap_or_default()
             }
-        }
-        ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
-        ManaProduction::Combination { colors, count } => {
-            if count.as_fixed().is_some()
-                || repeated_amount(count, source, |_, _| 1) > Quantity::zero()
-            {
-                colors.clone()
-            } else {
-                vec![]
+            ManaColors::CouldProduce {
+                lands: SetExpr::Matching { zone, filter },
+                colors_only,
+            } => {
+                let read;
+                let table = match table {
+                    Some(table) => table,
+                    None => {
+                        read = could_produce_table(catalog, view);
+                        &read
+                    }
+                };
+                (members(zone, filter).iter())
+                    .filter_map(|index| table.get(index))
+                    .flatten()
+                    .copied()
+                    .filter(|color| !(*colors_only && *color == Color::C))
+                    .collect()
             }
-        }
-        ManaProduction::AnyColor => vec![Color::W, Color::U, Color::B, Color::R, Color::G],
-        ManaProduction::ChooseDevotion {} => [Color::W, Color::U, Color::B, Color::R, Color::G]
+            ManaColors::Among {
+                set: SetExpr::Matching { zone, filter },
+            } => (members(zone, filter).iter())
+                .filter_map(|index| view.objects[*index].characteristics.as_ref())
+                .flat_map(|read| read.colors.iter().copied())
+                .filter(|color| *color != Color::C)
+                .collect(),
+            _ => BTreeSet::new(),
+        };
+        Ok(types.into_iter().collect())
+    };
+    let amount = |amount: &Amount| {
+        Ok(match amount {
+            Amount::Devotion { colors, .. } => devotion_of(view.objects.iter(), controller, colors),
+            // CR 106.7: what its cost removes is at least one.
+            Amount::Var { .. } => 1.into(),
+            amount => repeated_amount(amount, Some(source), |zone, filter| {
+                members(zone, filter).len()
+            }),
+        })
+    };
+    ManaMade::read(&production, colors, amount).unwrap_or_else(|never| match never {})
+}
+
+/// The most mana the viewer's `source` could add: a count is as large as
+/// the board.
+pub fn most_made(
+    view: &PermittedView,
+    source: &VisibleObject,
+    production: &ManaProduction,
+) -> Quantity {
+    let production = active_production(view, source.controller, Some(source), production)
+        .bind_color(Some(Color::C));
+    let made = ManaMade::read::<std::convert::Infallible>(
+        &production,
+        |colors| {
+            Ok(match colors {
+                ManaColors::Listed { colors } => colors.clone(),
+                _ => vec![Color::C],
+            })
+        },
+        |amount| {
+            Ok(match amount {
+                Amount::Devotion { colors, .. } => {
+                    devotion_of(view.objects.iter(), source.controller, colors)
+                }
+                amount => repeated_amount(amount, Some(source), |_, _| view.objects.len()),
+            })
+        },
+    );
+    made.unwrap_or_else(|never| match never {}).most()
+}
+
+/// One way to use an ability's production, as the planner counts it.
+struct PlannedOutput {
+    makes: Makes,
+    amount: Quantity,
+    colors: Vec<Color>,
+    /// The seat is asked for the whole list.
+    bundle: bool,
+}
+
+/// The ways to use `source`'s production; none when an amount that the
+/// planner doesn't recount is read as the mana is added.
+fn planned_outputs(
+    catalog: &Catalog,
+    view: &PermittedView,
+    source: &VisibleObject,
+    production: &ManaProduction,
+) -> Vec<PlannedOutput> {
+    let production = active_production(view, source.controller, Some(source), production)
+        .bind_color(chosen_color(source));
+    let made = || view_made(catalog, view, view.viewer, source, &production, None);
+    let one = |makes, amount, colors: Vec<Color>| {
+        let row = PlannedOutput {
+            makes,
+            amount,
+            colors,
+            bundle: false,
+        };
+        (!row.colors.is_empty())
+            .then_some(row)
             .into_iter()
-            .filter(|color| devotion(view, controller, *color) > Quantity::zero())
-            .collect(),
-        ManaProduction::CommanderColor => {
-            query::commander_colors(view.commanders.iter().map(|c| &c.history), controller)
+            .collect()
+    };
+    if by_devotion(&production) {
+        return one(Makes::Devotion, 1.into(), made().colors());
+    }
+    if let [outputs] = production.options.as_slice()
+        && let [output] = outputs.as_slice()
+    {
+        match (&output.colors, output.split, output.amount.as_fixed()) {
+            (ManaColors::CouldProduce { .. }, ManaSplit::One, Some(amount)) => {
+                let makes = Makes::Lands {
+                    production: production.clone(),
+                };
+                return one(makes, amount.clone(), made().colors());
+            }
+            // A counted board may become productive as earlier sources tap.
+            // The planner checks its live count before use.
+            (ManaColors::Listed { colors }, ManaSplit::Each, None) => {
+                let some = repeated_amount(&output.amount, Some(source), |_, _| 1);
+                if some <= Quantity::zero() {
+                    return vec![];
+                }
+                let makes = Makes::Counted {
+                    symbols: colors.clone(),
+                    count: output.amount.clone(),
+                };
+                return one(makes, 1.into(), colors.clone());
+            }
+            _ => {}
+        }
+    }
+    if (production.options.iter().flatten()).any(|output| output.amount.as_fixed().is_none()) {
+        return vec![];
+    }
+    let made = made();
+    let list = |symbols: Vec<Color>, bundle| PlannedOutput {
+        colors: symbols.clone(),
+        makes: Makes::Fixed { symbols },
+        amount: 1.into(),
+        bundle,
+    };
+    match made.question() {
+        Ok(ManaQuestion::Color { choices }) => {
+            let mut rows: Vec<PlannedOutput> = vec![];
+            for (color, amount) in choices {
+                match rows.iter_mut().find(|row| row.amount == amount) {
+                    Some(row) => row.colors.push(color),
+                    None => rows.extend::<Vec<_>>(one(Makes::Color, amount, vec![color])),
+                }
+            }
+            rows
+        }
+        Ok(question) => {
+            let bundle = !matches!(question, ManaQuestion::Nothing { .. });
+            (made.outputs(mtg_contracts::MAX_MANA_BUNDLES, MAX_PLANNED_MANA))
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|symbols| !symbols.is_empty())
+                .map(|symbols| list(symbols, bundle))
                 .collect()
         }
-        ManaProduction::EachColorAmong { .. } => vec![],
-        // Unbound, a choice that includes the entry color knows only its
-        // printed colors.
-        ManaProduction::Choose { colors, .. } => colors.clone(),
-        ManaProduction::LandsCouldProduce {
-            controller: lands,
-            colors_only,
-        } => lands_could_produce(
-            &could_produce_table(catalog, view),
-            controller,
-            *lands,
-            *colors_only,
-        ),
+        Err(_) => vec![],
     }
+}
+
+/// The most mana that one listed output of a planned source holds.
+const MAX_PLANNED_MANA: usize = 256;
+
+/// Whether each option is one color, as many as the devotion to it.
+fn by_devotion(production: &ManaProduction) -> bool {
+    !production.options.is_empty()
+        && production
+            .options
+            .iter()
+            .all(|outputs| match outputs.as_slice() {
+                [
+                    ManaOutput {
+                        colors: ManaColors::Listed { colors },
+                        amount: Amount::Devotion { player, colors: to },
+                        split: ManaSplit::Each,
+                    },
+                ] => player.is_you() && colors.len() == 1 && colors == to,
+                _ => false,
+            })
 }
 
 /// CR 614.15, 605.3b, 106.7: choose the branch from the controller's
 /// public board or current land-play count. Admitted tests ignore taps.
-pub fn active_production<'a>(
+fn active_production<'a>(
     view: &PermittedView,
     controller: PlayerId,
     source: Option<&VisibleObject>,
-    production: &'a ManaProduction,
-) -> std::borrow::Cow<'a, ManaProduction> {
-    use std::borrow::Cow;
-    if let ManaProduction::EachColorAmong { set } = production {
-        return Cow::Owned(
-            query::mana_among(
-                view.objects.iter().map(|o| query::in_view(view, o)),
-                controller,
-                set,
-            )
-            .unwrap_or_else(|| ManaProduction::Fixed { symbols: vec![] }),
-        );
+    mut production: &'a ManaProduction,
+) -> &'a ManaProduction {
+    while let Some(instead) = &production.instead
+        && view_condition(view, controller, source, &instead.condition, false) == Some(true)
+    {
+        production = &instead.production;
     }
-    let ManaProduction::Instead {
-        condition,
-        original,
-        replacement,
-    } = production
-    else {
-        return Cow::Borrowed(production);
-    };
-    let replace = match condition {
-        ManaReplacementCondition::Controlled { condition } => {
-            view_condition(view, controller, source, condition, false) == Some(true)
-        }
-        ManaReplacementCondition::LandPlayedThisTurn => {
-            view.active == Some(controller) && view.turn.lands_played > 0
-        }
-    };
-    Cow::Borrowed(if replace { replacement } else { original })
+    production
 }
 
-fn names_land(player: PlayerId, lands: ManaLandController, land_controller: PlayerId) -> bool {
-    match lands {
-        ManaLandController::You => land_controller == player,
-        ManaLandController::Opponents => land_controller != player,
-    }
+/// CR 607.2d: the color its controller chose as `object` entered.
+fn chosen_color(object: &VisibleObject) -> Option<Color> {
+    (object.entry_selection.as_ref()).and_then(|choice| choice.color())
 }
 
 #[derive(Default)]
@@ -1673,15 +1863,15 @@ fn definition_faces(roots: &[Definition]) -> impl Iterator<Item = &Definition> {
         .flat_map(|root| std::iter::once(root).chain(root.back_face.as_deref()))
 }
 
+/// The types each land could produce, by object index.
+type LandTypes = BTreeMap<usize, BTreeSet<Color>>;
+
 /// CR 106.7 over the public battlefield, with the engine's semantics: each
 /// land's types seed from its intrinsic and defined productions, relative to
 /// its own controller; "could produce" lands then add the types of the lands
 /// they name until nothing changes (a least fixed point, independent of
-/// object order). Keyed by object index.
-fn could_produce_table(
-    catalog: &Catalog,
-    view: &PermittedView,
-) -> BTreeMap<usize, (PlayerId, BTreeSet<Color>)> {
+/// object order).
+fn could_produce_table(catalog: &Catalog, view: &PermittedView) -> LandTypes {
     let mut table = BTreeMap::new();
     let mut reads = vec![];
     let loss = possible_ability_loss(catalog, view);
@@ -1709,63 +1899,23 @@ fn could_produce_table(
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(catalog, o).map(|(_, a)| a);
         for ability in printed_mana(o, Some(&rows), &loss).iter().chain(granted) {
-            if let Some(colors) = ability.production.counter_removal_colors() {
-                // CR 106.7: the hypothetical type ignores the chosen cost.
-                types.extend(colors.colors());
-                continue;
-            }
-            match &ability.production {
-                ManaProduction::LandsCouldProduce {
-                    controller,
-                    colors_only,
-                } => reads.push((index, *controller, *colors_only)),
-                ManaProduction::Repeated { symbols, count } => {
-                    let value = repeated_amount(count, Some(o), |zone, filter| {
-                        view.objects
-                            .iter()
-                            .filter(|object| {
-                                query::matches_zone_pred(
-                                    &query::in_view(view, object),
-                                    o.controller,
-                                    zone,
-                                    filter,
-                                )
-                                .is_yes()
-                            })
-                            .count()
-                    });
-                    if value > Quantity::zero() {
-                        types.extend(symbols);
-                    }
-                }
-                production => {
-                    let production = production
-                        .bind_color(o.entry_selection.as_ref().and_then(|choice| choice.color()));
-                    types.extend(production_colors(
-                        catalog,
-                        view,
-                        &production,
-                        o.controller,
-                        Some(o),
-                    ))
-                }
+            let production = &ability.production;
+            if production.reads_lands() {
+                reads.push((index, production));
+            } else {
+                types.extend(view_made(catalog, view, o.controller, o, production, None).colors());
             }
         }
-        table.insert(index, (o.controller, types));
+        table.insert(index, types);
     }
     loop {
         let mut changed = false;
-        for &(index, lands, colors_only) in &reads {
-            let owner = table[&index].0;
-            let mut found: BTreeSet<Color> = table
-                .values()
-                .filter(|(controller, _)| names_land(owner, lands, *controller))
-                .flat_map(|(_, types)| types.iter().copied())
-                .collect();
-            if colors_only {
-                found.remove(&Color::C);
-            }
-            let types = &mut table.get_mut(&index).expect("table land").1;
+        for &(index, production) in &reads {
+            let land = &view.objects[index];
+            let table_now = Some(&table);
+            let found =
+                view_made(catalog, view, land.controller, land, production, table_now).colors();
+            let types = table.get_mut(&index).expect("table land");
             let before = types.len();
             types.extend(found);
             changed |= types.len() != before;
@@ -1774,23 +1924,6 @@ fn could_produce_table(
             return table;
         }
     }
-}
-
-fn lands_could_produce(
-    table: &BTreeMap<usize, (PlayerId, BTreeSet<Color>)>,
-    player: PlayerId,
-    lands: ManaLandController,
-    colors_only: bool,
-) -> Vec<Color> {
-    let mut colors: BTreeSet<Color> = table
-        .values()
-        .filter(|(controller, _)| names_land(player, lands, *controller))
-        .flat_map(|(_, types)| types.iter().copied())
-        .collect();
-    if colors_only {
-        colors.remove(&Color::C);
-    }
-    colors.into_iter().collect()
 }
 
 /// The mana of `pool` that any payment may spend, and the rest, by color.
@@ -1926,15 +2059,9 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
     }) && ability.hybrid_mana.is_empty()
         && ability.then.is_none()
         && ability.spend_restriction.is_none()
-        && matches!(
-            ability.production,
-            ManaProduction::Fixed { .. }
-                | ManaProduction::AnyColor
-                | ManaProduction::Choose {
-                    source_chosen: false,
-                    ..
-                }
-        )
+        && ability.production.instead.is_none()
+        && (ability.production.options.iter().flatten())
+            .all(|output| output.colors.listed().is_some() && output.amount.as_fixed().is_some())
 }
 
 /// Whether an ability yields the same mana after another object departs:
@@ -1947,25 +2074,32 @@ fn departure_stable(
     counters: bool,
     uncounted: &impl Fn(Option<&Pred>) -> bool,
 ) -> bool {
-    let stable = |count: &Amount| stable_count(count, counters, uncounted);
     ability.condition.is_none()
-        && match &ability.production {
-            ManaProduction::Repeated { count, .. } => stable(count),
-            ManaProduction::Combination { count, .. } => {
-                count.as_fixed().is_some() || stable(count)
-            }
-            ManaProduction::LandsCouldProduce { .. }
-            | ManaProduction::EachColorAmong { .. }
-            | ManaProduction::EventProducedType {}
-            | ManaProduction::Instead { .. } => false,
-            ManaProduction::ChooseDevotion {} => !uncounted(None),
-            ManaProduction::Fixed { .. }
-            | ManaProduction::Bundles { .. }
-            | ManaProduction::AnyColor
-            | ManaProduction::SourceChosenColor
-            | ManaProduction::CommanderColor => true,
-            ManaProduction::Choose { amount, .. } => amount.as_fixed().is_some() || stable(amount),
+        && ability.production.instead.is_none()
+        && ability.production.options.iter().flatten().all(|output| {
+            stable_colors(&output.colors, uncounted)
+                && (output.amount.as_fixed().is_some()
+                    || stable_count(&output.amount, counters, uncounted))
+        })
+}
+
+fn stable_colors(colors: &ManaColors, uncounted: &impl Fn(Option<&Pred>) -> bool) -> bool {
+    match colors {
+        ManaColors::Listed { .. } | ManaColors::Commander {} | ManaColors::SourceChosen {} => true,
+        // CR 106.7: an opponent's lands stay, and could produce the same as
+        // long as no land that they may read departs.
+        ManaColors::CouldProduce {
+            lands: SetExpr::Matching { filter, .. },
+            ..
+        } => filter.0.iter().any(
+            |atom| matches!(atom, Atom::ControlledBy { player } if player.is_opponents_of_you()),
+        ) && !uncounted(Some(&Pred(vec![Atom::Type {
+            kind: CardKind::Land,
+        }]))),
+        ManaColors::CouldProduce { .. } | ManaColors::Among { .. } | ManaColors::Produced {} => {
+            false
         }
+    }
 }
 
 /// A planner that recounts a battlefield set without the departed objects
@@ -1989,6 +2123,7 @@ fn stable_count(
             ..
         } => true,
         Amount::Times { of, .. } => stable_count(of, counters, uncounted),
+        Amount::Devotion { .. } => !uncounted(None),
         _ => false,
     }
 }
@@ -2098,7 +2233,7 @@ fn plan_quote(
             {
                 continue;
             }
-            let (then, _) = crate::engine::step_effects(ability);
+            let (then, _) = crate::engine::step_effects(ability.instructions());
             if then == mtg_view::ManaSteps::Unknown {
                 continue;
             }
@@ -2108,46 +2243,13 @@ fn plan_quote(
             // guessing its destination or recalculating active abilities.
             let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
                 && departure_stable(ability, false, &|_| false);
-            let productions = match active_production(
-                view,
-                o.controller,
-                Some(o),
-                &ability.production,
-            )
-            .as_ref()
-            {
-                ManaProduction::Bundles { options } => options
-                    .iter()
-                    .cloned()
-                    .map(|symbols| (ManaProduction::Fixed { symbols }, true))
-                    .collect(),
-                // CR 106.1a: a fixed count offers each split as a
-                // bundle; a count read as it resolves offers none.
-                ManaProduction::Combination { colors, count } => count
-                    .as_fixed()
-                    .and_then(|n| {
-                        ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
-                    })
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|symbols| (ManaProduction::Fixed { symbols }, true))
-                    .collect(),
-                production => vec![(
-                    production
-                        .bind_color(o.entry_selection.as_ref().and_then(|choice| choice.color())),
-                    false,
-                )],
-            };
-            for (production, choose_bundle) in productions {
-                let colors = production_colors(catalog, view, &production, view.viewer, Some(o));
-                // A one-color count read as it resolves offers no amount.
-                let amount = match &production {
-                    ManaProduction::Choose { amount, .. } => amount.as_fixed().cloned(),
-                    _ => Some(1.into()),
-                };
-                let Some(amount) = amount.filter(|_| !colors.is_empty()) else {
-                    continue;
-                };
+            for output in planned_outputs(catalog, view, o, &ability.production) {
+                let PlannedOutput {
+                    makes,
+                    amount,
+                    colors,
+                    bundle: choose_bundle,
+                } = output;
                 // CR 107.4e, 602.2b: each announcement fixes one cost; the
                 // object is still used at most once.
                 for (cost, hybrid) in
@@ -2171,7 +2273,7 @@ fn plan_quote(
                         removes_counters: false,
                         stable_after_counters: false,
                         tap_other: ability.costs.chosen().cloned(),
-                        production: production.clone(),
+                        makes: makes.clone(),
                         choose_bundle,
                         flex: colors.len(),
                         colors: colors.clone(),
@@ -2211,7 +2313,7 @@ fn plan_quote(
                     removes_counters: false,
                     stable_after_counters: true,
                     tap_other: None,
-                    production: ManaProduction::Fixed {
+                    makes: Makes::Fixed {
                         symbols: vec![color],
                     },
                     choose_bundle: false,

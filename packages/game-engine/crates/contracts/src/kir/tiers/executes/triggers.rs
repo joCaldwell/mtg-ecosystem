@@ -345,16 +345,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
     let conditions = d
         .mana_abilities
         .iter()
-        .flat_map(|ability| {
-            let replacement = match &ability.production {
-                crate::ManaProduction::Instead {
-                    condition: crate::ManaReplacementCondition::Controlled { condition },
-                    ..
-                } => Some(condition),
-                _ => None,
-            };
-            replacement.into_iter().chain(&ability.condition)
-        })
+        .flat_map(|ability| (ability.production.conditions()).chain(&ability.condition))
         .chain(
             d.activated
                 .iter()

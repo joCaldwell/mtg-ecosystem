@@ -8,11 +8,12 @@ use crate::query::production::{
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
-use mtg_contracts::CostTerm;
+use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
     Amount, Atom, EventPattern, PlayerAction, PlayerRestriction, ProducedType, Ref, SetExpr,
     StaticRule, ZoneExpr,
 };
+use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
@@ -399,7 +400,7 @@ fn source_ceiling_groups(
         .filter(|_| tappable)
     {
         let mut output = Bound::any_of(&[color], 1);
-        output.add(triggered_bound(txn, player, id, output, whole)?)?;
+        output.add(triggered_bound(txn, player, id, output, true, whole)?)?;
         tap.free.include(output, None);
     }
     let mut stays = vec![];
@@ -421,16 +422,16 @@ fn source_ceiling_groups(
         // more mana, and any may end what holds the rest back.
         if ability.then.is_some()
             && (!whole.holding.is_empty()
-                || mana_permanents::step_effects(&ability).0 == ManaSteps::Unknown)
+                || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown)
         {
             return None;
         }
-        let mut output = production_bound(txn, player, id, &ability.production, whole)?;
-        let mut extra = Bound::default();
+        let mut output = production_bound(txn, player, id, &ability.production, &[], whole)?;
         let mut uses = 1;
+        let extra = triggered_bound(txn, player, id, output, taps_source, whole)?;
+        output.add(extra)?;
         if taps_source {
-            extra = triggered_bound(txn, player, id, output, whole)?;
-            output.add(extra)?;
+            // Its tap is used once.
         } else if !ability.costs.has_source_object_cost(Sacrifice) {
             uses = uses_staying(txn, id, slot, &ability, whole.places_counters)?;
             output = output.times(uses)?;
@@ -633,13 +634,14 @@ pub(in crate::engine) fn uses_staying(
 }
 
 /// CR 605.1b, 106.12a: the most every mana trigger together could add to one
-/// tap of `source` that makes `output`. A trigger is left out only when no
+/// activation of `source` that makes `output`, a tap of it if `taps`. A trigger is left out only when no
 /// payment could make it match.
 fn triggered_bound(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     output: Bound,
+    taps: bool,
     board: &BoardProduction,
 ) -> Option<Bound> {
     let mut sum = Bound::default();
@@ -657,6 +659,7 @@ fn triggered_bound(
             object: filter,
             activator: Some(activator),
             produced,
+            any_ability,
             ..
         }) = ability.condition.event()
         else {
@@ -674,6 +677,7 @@ fn triggered_bound(
         };
         // Every other recipient is the player who taps their own source.
         if !named
+            || !(taps || *any_ability)
             || !player_in(activator, Some(player), view)
             || recipient.is_you() && holder.controller != player
         {
@@ -696,15 +700,18 @@ fn triggered_bound(
         if !matches {
             continue;
         }
-        sum.add(match production.bind_color(chosen) {
-            ManaProduction::EventProducedType {} => {
-                let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
-                    .filter(|&color| output.makes(color))
-                    .collect();
-                Bound::any_of(&types, 1)
-            }
-            production => production_bound(txn, player, source, &production, board)?,
-        })?;
+        let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
+            .filter(|&color| output.makes(color))
+            .collect();
+        let production = production.bind_color(chosen);
+        sum.add(production_bound(
+            txn,
+            player,
+            source,
+            &production,
+            &types,
+            board,
+        )?)?;
     }
     Some(sum)
 }
@@ -713,85 +720,85 @@ fn triggered_bound(
 const UNSETTLED: usize = u32::MAX as usize;
 
 /// The most one activation of `production` could add during the payment. What
-/// may rise is as much, or any color, as it could be.
+/// may rise is as much, or any color, as it could be. `produced` are the types
+/// the production it answers could add.
 fn production_bound(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     production: &ManaProduction,
+    produced: &[Color],
+    board: &BoardProduction,
+) -> Option<Bound> {
+    let mut bound = Bound::default();
+    for option in production.branches().flat_map(|branch| &branch.options) {
+        let mut sum = Bound::default();
+        for output in option {
+            sum.add(output_bound(txn, player, source, output, produced, board)?)?;
+        }
+        bound.join(sum);
+    }
+    Some(bound)
+}
+
+fn output_bound(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    output: &ManaOutput,
+    produced: &[Color],
     board: &BoardProduction,
 ) -> Option<Bound> {
     let reads = board.reads;
-    let count = |amount: &Amount| match amount.as_fixed() {
-        Some(n) => n.to_usize(),
-        None if lowers_only(amount, reads) => txn
-            .immediate_mana_count(player, Some(source), amount)
+    let count = match output.amount.as_fixed() {
+        Some(n) => n.to_usize()?,
+        None if lowers_only(&output.amount, reads) => txn
+            .mana_amount(ManaReader::of(player, Some(source)), &output.amount)
             .ok()?
-            .to_usize(),
-        None => Some(UNSETTLED),
+            .to_usize()?,
+        None => UNSETTLED,
     };
-    // An unlisted choice may be any colour.
-    let any = |colors: &[Color]| {
-        if colors.is_empty() {
-            WUBRG.to_vec()
-        } else {
-            colors.to_vec()
+    let now = || {
+        let one = ManaOutput {
+            amount: Amount::fixed(1),
+            ..output.clone()
+        };
+        txn.mana_colors(player, &ManaProduction::of([one]), Some(source))
+            .ok()
+    };
+    let colors = match &output.colors {
+        ManaColors::Listed { colors } => colors.clone(),
+        ManaColors::SourceChosen {} => WUBRG.to_vec(),
+        ManaColors::Produced {} => produced.to_vec(),
+        ManaColors::CouldProduce { .. } if board.lands_read_pt => {
+            WUBRG.into_iter().chain([Color::C]).collect()
         }
-    };
-    Some(match production {
-        ManaProduction::Fixed { symbols } => Bound::fixed(symbols, 1)?,
-        ManaProduction::Bundles { options } => {
-            let mut bound = Bound::default();
-            for option in options {
-                bound.join(Bound::fixed(option, 1)?);
+        // A placed counter or a size could add a member, so a set that isn't
+        // read the same either way counts as every colour.
+        ManaColors::Among { set } => {
+            let steady = match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => tap_stable(filter, true) || !reads.counters_move,
+                // CR 701.21a: a sacrificed card can join a graveyard.
+                _ => false,
+            };
+            if !steady || set_reads_pt(set) {
+                WUBRG.to_vec()
+            } else {
+                now()?
             }
-            bound
         }
-        ManaProduction::Repeated { symbols, count: n } => Bound::fixed(symbols, count(n)?)?,
-        ManaProduction::Combination { colors, count: n } => Bound::any_of(&any(colors), count(n)?),
-        ManaProduction::Choose { colors, amount, .. } => {
-            Bound::any_of(&any(colors), count(amount)?)
-        }
-        ManaProduction::AnyColor | ManaProduction::SourceChosenColor => Bound::any_of(&WUBRG, 1),
-        ManaProduction::LandsCouldProduce { .. } if board.lands_read_pt => Bound::any_of(
-            &[Color::W, Color::U, Color::B, Color::R, Color::G, Color::C],
-            1,
-        ),
         // CR 903.4f, 106.7: no colours, no mana.
-        ManaProduction::CommanderColor | ManaProduction::LandsCouldProduce { .. } => {
-            Bound::any_of(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
+        ManaColors::Commander {} | ManaColors::CouldProduce { .. } => now()?,
+    };
+    match output.split {
+        ManaSplit::Each => Bound::fixed(&colors, count),
+        ManaSplit::One | ManaSplit::Combination | ManaSplit::Different => {
+            Some(Bound::any_of(&colors, count))
         }
-        // One mana of each colour in the set (CAP-272 resolves it from the
-        // full state). A placed counter or a size could add a member, so a
-        // set that isn't read the same either way counts as every colour.
-        ManaProduction::EachColorAmong { set } => {
-            let steady =
-                matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true));
-            if reads.counters_move && !steady || set_reads_pt(set) {
-                return Bound::fixed(&WUBRG, 1);
-            }
-            Bound::fixed(&txn.mana_colors(player, production, Some(source)).ok()?, 1)?
-        }
-        // CR 700.5: one colour, as many as the devotion to it.
-        ManaProduction::ChooseDevotion {} => {
-            let mut bound = Bound::default();
-            for color in WUBRG {
-                let n = txn.devotion(player, &[color]).ok()?.to_usize()?;
-                bound.join(Bound::any_of(&[color], n));
-            }
-            bound
-        }
-        ManaProduction::Instead {
-            original,
-            replacement,
-            ..
-        } => {
-            let mut bound = production_bound(txn, player, source, original, board)?;
-            bound.join(production_bound(txn, player, source, replacement, board)?);
-            bound
-        }
-        ManaProduction::EventProducedType {} => return None,
-    })
+    }
 }
 
 /// A count that tapping or sacrificing can only lower.
@@ -810,6 +817,9 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
             ..
         } => !board.counters_move,
         Amount::Times { of, .. } => lowers_only(of, board),
+        Amount::Sum { terms } => terms.iter().all(|term| lowers_only(term, board)),
+        // CR 700.5: no payment adds a permanent with a mana cost.
+        Amount::Devotion { .. } => true,
         _ => false,
     }
 }

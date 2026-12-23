@@ -136,6 +136,10 @@ pub(super) fn capture_source(txn: &RulesTxn) -> Result<CapturedSource, String> {
                     by: BodyCause::ManaAbility { .. },
                     ..
                 } => DecisionSourceKind::ManaAbility,
+                StackKind::Body {
+                    by: BodyCause::ManaTrigger { .. },
+                    ..
+                } => DecisionSourceKind::Triggered,
                 StackKind::Body { .. } => DecisionSourceKind::Effect,
                 _ => DecisionSourceKind::Activated,
             },

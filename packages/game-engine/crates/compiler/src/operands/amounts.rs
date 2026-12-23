@@ -240,10 +240,19 @@ pub(crate) fn lower_x_binding(
     if binding.as_of.is_some() {
         return Err(operand("bindings", "as_of"));
     }
-    match &*binding.value {
-        ast::Amount::Count(count) => lower_count(count, context).map(Some),
+    lower_number(&binding.value, context, vars).map(Some)
+}
+
+/// A number the game supplies as a step is performed ([`lower_x_binding`]).
+pub(crate) fn lower_number(
+    amount: &ast::Amount,
+    context: Context,
+    vars: &crate::compose::vars::VarIds,
+) -> Result<kir::Amount, Failure> {
+    match amount {
+        ast::Amount::Count(count) => lower_count(count, context),
         amount @ ast::Amount::CounterCount(_) => {
-            source_counter_amount(amount, &PlayerExpr::you(context)).map(Some)
+            source_counter_amount(amount, &PlayerExpr::you(context))
         }
         ast::Amount::AttributeExtremum(extremum) => {
             lower_greatest(extremum, context, vars.bind().id(), "bindings", |filter| {
@@ -254,28 +263,26 @@ pub(crate) fn lower_x_binding(
                     _ => lower_filter(filter, context),
                 }
             })
-            .map(Some)
         }
-        ast::Amount::Devotion(devotion) => lower_devotion(devotion, context).map(Some),
+        ast::Amount::Devotion(devotion) => lower_devotion(devotion, context),
         // CR 102.3: "the number of opponents you have".
         ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {
-            Ok(Some(Amount::CountPlayers {
+            Ok(Amount::CountPlayers {
                 players: PlayerExpr::opponents(context),
-            }))
+            })
         }
-        ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
+        ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars),
         // CR 208.3, 202.3: the source's own power, toughness or mana value
         // as the reading step is performed; or CR 607.2a: the exiled card's.
         amount @ ast::Amount::Attribute(_) => source_stat(amount)
             .or_else(|| crate::compose::linked_exile::measured(amount))
-            .map(Some)
             .ok_or_else(|| operand("bindings", "attribute")),
         amount @ (ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
         | ast::Amount::ManaSpent(_)
         | ast::Amount::PlayerActionCount(_)
         | ast::Amount::AttackedPlayerCount(_)
-        | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings").map(Some),
+        | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings"),
         other => Err(operand("bindings", variant(other))),
     }
 }
