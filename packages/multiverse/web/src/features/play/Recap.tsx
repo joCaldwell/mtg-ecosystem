@@ -136,7 +136,7 @@ function finish(rounds: GameRound[]) {
 }
 
 export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: boolean; beforeLoad?: () => Promise<void>;
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; beforeLoad?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
@@ -145,13 +145,17 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<string | null>(null);
-  const data = recap.data;
-  const pending = data && !["completed", "interrupted"].includes(data.game.state);
+  const saved = recap.data;
+  const pending = saved && !["completed", "interrupted"].includes(saved.game.state);
   useEffect(() => {
     if (!pending || recap.error) return;
     const timer = setTimeout(recap.reload, 2500);
     return () => clearTimeout(timer);
-  }, [pending, data, recap.error, recap.reload]);
+  }, [pending, saved, recap.error, recap.reload]);
+  // The seat sees the result before the host saves it. Preview it only
+  // in this recap while the saved game still controls rematch eligibility.
+  const data = saved && pending && finalBoard && !saved.item.outcome
+    ? { ...saved, item: { ...saved.item, outcome: finalBoard } } : saved;
   if (!data) return <Dialog title="Game recap" onClose={onClose}>{recap.error ?
     <ErrorPanel title="Couldn't open this recap" onRetry={recap.reload}>{recap.error}</ErrorPanel> : <Loading />}</Dialog>;
   const { game, item, rounds } = data;

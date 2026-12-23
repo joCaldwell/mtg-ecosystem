@@ -73,6 +73,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[];
   /** A decision of the viewer's waits for the beats: its controls hold. */
   readonly hurried: boolean;
+  readonly resultReady: boolean;
   /** The objects whose beats are still to play or playing. */
   readonly pending: ReadonlySet<string>;
   /** Cards on their way to where the view has them, such as a graveyard. */
@@ -299,7 +300,14 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     return () => run.stop();
   }, [playing]);
   const skip = () => toNow(true);
-  useSkipBeats(!!playing, skip);
+  // Catch-up empties the queue as the last damage starts to show.
+  // Keep the board visible until those effects finish or the player skips.
+  const [resultReady, setResultReady] = useState(false);
+  useLayoutEffect(() => {
+    if (!finished || pending) { setResultReady(false); return; }
+    return fx.current!.whenIdle(() => setResultReady(true));
+  }, [finished, pending]);
+  useSkipBeats(!!playing || (finished && !resultReady), skip);
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
   const owed = useMemo(() => owedBy(now.queue, !!shown?.landed), [now.queue, shown?.landed]);
@@ -315,7 +323,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const playingView = at > 0 ? trail[shown?.landed ? at : at - 1]?.observation : undefined;
   return {
     skipRollThrough: speed === 'instant' ? Infinity : skipRollThrough.current,
-    playingView, owed, skip, onRollLand: id => fx.current!.tell(id), pending: pendingIds, landing,
+    resultReady, playingView, owed, skip, onRollLand: id => fx.current!.tell(id), pending: pendingIds, landing,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),
     hurried: !!playing && deadline.current !== null,
@@ -354,6 +362,12 @@ class Effects {
   private arrived = new Map<string, HTMLElement>();
   constructor(flight: Effects['flight']) { this.flight = flight; }
   private animations = new Set<Animation>();
+  private idle: (() => void) | null = null;
+  whenIdle(done: () => void) {
+    if (!this.animations.size) return done();
+    this.idle = done;
+    return () => { this.idle = null; };
+  }
   private life = new Set<Animation>();
   clearLife() { for (const animation of this.life) animation.finish(); }
   private hidden = new Map<string, { animations: Animation[]; elements: HTMLElement[] }>();
@@ -471,7 +485,11 @@ class Effects {
   /** An animation a skip finishes. */
   private track(animation: Animation, then?: () => void) {
     this.animations.add(animation);
-    const end = () => { this.animations.delete(animation); then?.(); };
+    const end = () => {
+      this.animations.delete(animation);
+      then?.();
+      if (!this.animations.size) this.idle?.();
+    };
     animation.onfinish = end;
     animation.oncancel = end;
     return animation;
