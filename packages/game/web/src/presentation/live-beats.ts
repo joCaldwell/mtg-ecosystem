@@ -262,6 +262,12 @@ export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean):
   return p.arrive + p.dot * p.dots + p.tag + p.fly + p.land;
 }
 
+/** Longest catch-up before the next decision, shared by stack and combat. */
+export const maxCatchUp = (speed: BeatSpeed) => 3000 * (speed === 'slow' ? 1.75 : 1);
+
+/** Nominal time for one unseen spell at Normal, before sharing the cap. */
+export const firstSpellMs = 1500;
+
 /** How long the queued beats may still play once a decision of the viewer's
  * is waiting, its controls held meanwhile. Objects the viewer had a decision
  * on (`seen`) were seen arriving: 250ms. Any other, passed by the host or the
@@ -273,7 +279,7 @@ export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean):
 export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed, reduced: boolean): number {
   const unseen = new Set(queue.flatMap((beat) => beat.top !== null && !seen.has(beat.top) ? [beat.top] : []));
   if (!unseen.size) return 250;
-  const cap = Math.min(3000, 1500 + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1);
+  const cap = Math.min(maxCatchUp(speed), (firstSpellMs + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1));
   return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed, reduced), 0));
 }
 
