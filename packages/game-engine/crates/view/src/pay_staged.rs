@@ -608,7 +608,11 @@ impl<'a> Staging<'a> {
         let asks = made.counted.values().any(|made| !made.asked.is_empty());
         let mut staging = Self {
             decision,
-            wanted: (asks.then(|| wanted_colors(cost, sources))).unwrap_or_default(),
+            wanted: if asks {
+                wanted_colors(cost, sources)
+            } else {
+                BTreeSet::new()
+            },
             cost,
             owed,
             any_symbol: any_mana.is_some(),
