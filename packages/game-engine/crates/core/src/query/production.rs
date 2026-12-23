@@ -8,9 +8,9 @@ use mtg_contracts::kir::{
     SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
-    ActivationCost, CardKind, CostTerm, CounterPlacementSubject, Definition, KeywordAbility,
-    ManaAbility, ManaProduction, ManaReplacementCondition, ObjectCost, StaticEffect,
-    TriggeredAbility, reads_colors_spent,
+    ActivationCost, CardKind, CostTerm, CounterPlacementSubject, Definition, FunctioningZone,
+    KeywordAbility, ManaAbility, ManaProduction, ManaReplacementCondition, ObjectCost,
+    StaticEffect, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::ManaText;
 
@@ -441,6 +441,28 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
         },
         _ => false,
     }
+}
+
+/// CR 113.6b, 611.3a: whether this card could let its owner make more mana
+/// from the graveyard than from the battlefield, by haste or any other change
+/// but to size, protection or other keywords.
+pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
+    let raises = |change: &Change| match change {
+        Change::AddKeywords { keywords } => keywords.contains(&KeywordAbility::Haste),
+        Change::PowerToughness { .. }
+        | Change::SwitchPowerToughness
+        | Change::SetPowerToughness { .. }
+        | Change::RemoveKeywords { .. }
+        | Change::ForbidKeywords { .. }
+        | Change::ColorProtection { .. }
+        | Change::QualityProtection { .. } => false,
+        _ => true,
+    };
+    definition.static_abilities.iter().any(|ability| {
+        ability.functioning_zone == FunctioningZone::Graveyard
+            && matches!(&ability.effect, StaticEffect::Continuous(Lasting { changes, .. })
+                if changes.iter().any(raises))
+    })
 }
 
 /// CR 601.2g–h, 611.3a: these tests keep their answers as sources tap.
