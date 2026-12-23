@@ -133,7 +133,7 @@ test("account denial fences a late successful grant and exposes no game session"
   const r = rig();
   try {
     r.reads[0]!.reject(new r.ApiError(404)); await flush();
-    r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
     assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false);
     assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), true);
     assert.equal(r.timers.size, 0);
@@ -143,10 +143,11 @@ test("account denial fences a late successful grant and exposes no game session"
 test("durable outcomes disable only commands; transport failure does not invent an outcome", async () => {
   const r = rig();
   try {
-    r.reads[0]!.resolve(r.status("active")); r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
     const active = elements(r.render());
     assert.equal(active.find(node => node.type === "TableAppearance")?.props.deckId, 7);
     const originalFile = active.find(node => node.type === "GameSession")!.props.bootstrapFile;
+    r.reads[0]!.resolve(r.status("active")); await flush();
     r.nextPoll(); r.reads[1]!.reject(new Error("network")); await flush();
     assert.doesNotMatch(text(r.render()), /Game complete|You won|draw/);
     r.nextPoll(); r.reads[2]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
@@ -178,7 +179,7 @@ test("switching the rules off opens the playtest only once the game has ended; a
   const read = async (state: string, bots: unknown = null, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, pause } }); await flush(); };
   const keep = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
   try {
-    r.grants[0]!.resolve({ bootstrap_file: "{}" }); await read("active", []);
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await read("active", []);
     assert.equal(find("GameSession")!.props.back.rulesOff, undefined);
     // Stopped by a rules error, a playtest's game alone also offers its last board.
     for (const [bots, pause] of [[[], "rule_fault"], [null, "human_timeout"]] as const) { r.nextPoll(); await read("paused", bots, pause); assert.equal(keep(), undefined); }
@@ -198,7 +199,7 @@ test("keeping the board ends the game once the playtest has it: one already over
   const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
-    r.grants[0]!.resolve({ bootstrap_file: "{}" }); const { game } = r.status("active");
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); const { game } = r.status("active");
     r.reads[0]!.resolve({ game: { ...game, bots: null } }); await flush();
     let round = 4;
     find("GameSession")!.props.back.keepBoard.ask(() => round);

@@ -173,9 +173,9 @@ function TableEditor({ field, name, inherited, section, setSection, picker, card
       </div>
       {section !== "dice" && typeof look[section] !== "string" && <small>{artCredit(look[section], false)}</small>}
       {inherited && <div className={styles.row}>
-        {value[section] === undefined ? <small>Using the default {sections[section].toLowerCase()}</small> : <>
+        {value[section] === undefined ? <small>Using the {sections[section].toLowerCase()} from All decks</small> : <>
           <small>Custom {sections[section].toLowerCase()} for {name}</small>
-          <Button size="sm" icon={<Icon name="undo" />} onClick={inherit}>Use default</Button>
+          <Button size="sm" icon={<Icon name="undo" />} onClick={inherit}>Use All decks setting</Button>
         </>}
       </div>}
     </section>
