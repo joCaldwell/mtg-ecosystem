@@ -605,7 +605,7 @@ fn dispatch_combat_and_counters(
             let on = if is_set(&e.what) {
                 pilot_board_set(cx, &e.what, None)?
             } else {
-                printed_set(cx, &e.what, TargetRequirement::Permanent)?
+                referent::acted_on(cx, &e.what)?
             };
             Ok(cx.act(Verb::DesignateObjects {
                 on,

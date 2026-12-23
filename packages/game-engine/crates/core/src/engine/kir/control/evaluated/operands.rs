@@ -1653,6 +1653,23 @@ fn evaluated_amount(
             };
             amount
         }
+        // CR 608.2h, 701.20a: the cards an earlier step showed, read where
+        // they still are.
+        Amount::Total {
+            set:
+                SetExpr::Revealed {
+                    var,
+                    filter,
+                    except,
+                },
+            stat,
+        } => {
+            let mut total = Quantity::zero();
+            for card in txn.revealed_objects(task, *var, filter, *except)? {
+                total.add(&stat_of(txn, &txn.object_before(card)?, *stat));
+            }
+            total
+        }
         // CR 202.3, 208.1, 608.2h: the total or greatest value, or the
         // distinct ones, among an earlier step's objects.
         amount if let Some((id, reached, filter)) = measured_past(amount) => {

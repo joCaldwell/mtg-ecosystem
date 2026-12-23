@@ -200,6 +200,13 @@ impl VerbDesc for Counters {
                             object: Ref::Target { slot },
                         },
                     ) if walk.creature_target(*slot)? => {}
+                    (ObjectDesignation::Goaded, SetExpr::Targets { slots }) => {
+                        for slot in slots {
+                            if !walk.creature_target(*slot)? {
+                                return unaudited("goaded set of noncreatures");
+                            }
+                        }
+                    }
                     (
                         ObjectDesignation::Goaded,
                         SetExpr::Matching {

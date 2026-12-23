@@ -196,6 +196,11 @@ impl StepProducer {
         self.left_battlefield
     }
 
+    /// CR 400.2: whether everyone knew each object before the step moved it.
+    pub(super) fn known_before(&self) -> bool {
+        self.known_before
+    }
+
     /// CR 400.7j: whether its objects are cards in a public zone.
     pub(super) fn left_cards(&self) -> bool {
         (self.supply.as_ref()).is_some_and(|supply| supply.home == Home::Public)

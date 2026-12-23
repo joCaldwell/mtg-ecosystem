@@ -77,7 +77,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    #[inline]
     pub(in crate::engine::kir::control) fn result_cards(
         &self,
         task: &Task,
@@ -90,7 +89,6 @@ impl RulesTxn {
 
     /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
     /// permanent as it last was, a card as it is, or as it was seen.
-    #[inline]
     #[inline]
     pub(super) fn result_facts(
         &self,
@@ -311,13 +309,18 @@ fn result_members(
             Atom::ControlledBy { .. } | Atom::Token | Atom::NotToken
         )
     });
+    let to_hand = matches!(destination, Some(ZoneExpr::Hand { .. }));
     let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
-        || matches!(verb, Verb::Move { .. }) && names_controller;
+        || matches!(verb, Verb::Move { .. }) && names_controller && !to_hand;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,
         Some(ZoneExpr::Graveyard { of }) => match txn.measured_player(task, of)? {
             Resolved::Present(owner) => Some(Zone::Graveyard { owner }),
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        },
+        Some(ZoneExpr::Hand { of }) => match txn.measured_player(task, of)? {
+            Resolved::Present(owner) => Some(Zone::Hand { owner }),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         // CR 614.6: a member a replacement put elsewhere instead is
@@ -363,6 +366,15 @@ fn result_members(
         if any_graveyard && !matches!(reached, Some(Zone::Graveyard { .. }))
             || destination.is_some() && reached != destination
         {
+            continue;
+        }
+        // CR 111.7: a token is still in the hand it was put into until
+        // state-based actions are next checked.
+        if to_hand {
+            let object = successor.ok_or("missing result card successor")?;
+            if printed.0.is_empty() || !txn.state.rules.tokens.contains_key(&object.card) {
+                matching.push((object, None));
+            }
             continue;
         }
         let known = |facts: &ObjectBefore| measured.then(|| facts.clone());

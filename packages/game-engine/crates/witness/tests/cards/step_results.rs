@@ -12,6 +12,9 @@ const FELIDAR_RETREAT: &str = record!("16629f59-bae8-4c19-bf50-443eb0ed6856");
 const FRACTAL_HARNESS: &str = record!("09342fd7-3dad-431e-8b87-de8a9287e757");
 const PHYREXIAN_REBIRTH: &str = record!("6ef3c75d-6af2-4ea0-b98d-96c5d7d3af58");
 const ENTRAPMENT_MANEUVER: &str = record!("2244bef9-1e4e-44ed-9b27-810f04f9e611");
+const SNEAK_ATTACK: &str = record!("e7aee670-e6ac-4b3a-b3d1-7b7013db8f3d");
+const COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
+const YOKED_OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const NINJAS_BLADES: &str = record!("cdaffb13-c2a4-4bc5-a9d6-c1a0d1686a81");
 
 /// CR 111.1, 122.6, 608.2c, 614.1: "it" counters every Fractal created by Doubling Season;
@@ -133,6 +136,65 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "any; 0B Shipbreaker Kraken; 0B Island*8; 1B Grizzly Bears*2; 0H Murder; 0B Swamp*3; libs Island*6",
             "act 0; pay 1..=8; to_choice; t 9,10; settle_stack; to_main 1; chk tap 9=y; chk tap 10=y; recover; to_main 0; to_main 1; chk tap 9=y; chk tap 10=y; to_main 0; play 11 t=0 pay=12..=14; settle_stack; to_main 1",
             "tap 9=n; tap 10=n",
+        ),
+        (
+            "a creature put in from the hand gains haste and is sacrificed at the end step",
+            &[SNEAK_ATTACK],
+            "0B Sneak Attack; 0B Mountain; 0H Grizzly Bears; libs Island*5",
+            "act 0; pay 1; choice; pickc 2; settle; chk zone 2=B; chk has_kw 2=Haste; recover; to End; settle",
+            "zone 2=G0",
+        ),
+        (
+            "nothing put in: nothing gains haste or is sacrificed",
+            &[SNEAK_ATTACK],
+            "0B Sneak Attack; 0B Mountain; 0H Grizzly Bears; libs Island*5",
+            "act 0; pay 1; choice; pick -; settle; recover; to End; settle",
+            "zone 0=B; zone 2=H0",
+        ),
+        (
+            // CR 400.7: the creature that came back is another object.
+            "a creature that left and returned is not sacrificed",
+            &[SNEAK_ATTACK],
+            "0B Sneak Attack; 0B Mountain; 0H Grizzly Bears; 0H Unsummon; 0B Island; 0B Forest*2; libs Island*5",
+            "act 0; pay 1; choice; pickc 2; settle; play 3 t=2 pay=4 check; play 2 pay=5,6 check; to End; settle",
+            "zone 2=B",
+        ),
+        (
+            "the power of the card a cost exiled",
+            &[
+                record!("1392cfbc-ea8a-4eb3-8680-ddd12a3bbb6d"),
+                COURSER,
+                YOKED_OX,
+            ],
+            "any; 0H Corpse Lunge; 0G Centaur Courser; 0B Swamp*3; 1B Yoked Ox; libs Island*4",
+            "cast 0; t 5; pay 2,3,4; pickc 1; settle",
+            "zone 1=E; dmg 5=3",
+        ),
+        (
+            "a revealed card's toughness and power before it reaches the hand",
+            &[record!("0c1e2bb8-0629-466c-b435-c4c71cdc755d"), YOKED_OX],
+            "any; step=BeginCombat; 0B Sapling of Colfenor; 0L Yoked Ox; libs Island*4",
+            "atk 0->1; settle",
+            "zone 1=H0; life 0=44",
+        ),
+        (
+            "the total power of the creatures every player sacrificed",
+            &[
+                record!("3e1a6337-bb29-450f-bf29-ff71b357a983"),
+                COURSER,
+                YOKED_OX,
+            ],
+            "any; 0H Reign of the Pit; 0B Swamp*6; 0B Centaur Courser; 1B Grizzly Bears; 2B Yoked Ox; libs Island*4",
+            "play 0 pay=1..=6 check",
+            "zone 7=G0; zone 8=G1; zone 9=G2; pt T0=5/5",
+        ),
+        (
+            // CR 400.3: a permanent owned by another player goes to their hand.
+            "only the cards returned to your own hand are counted",
+            &[record!("2cce7250-f8f9-4c0a-87b1-ba3c5b8ed6b3"), YOKED_OX],
+            "any; 0H Paradoxical Outcome; 0B Island*4; 0B Grizzly Bears*2; 1>0B Yoked Ox; libs Plains*5",
+            "cast 0; t 5,6,7; pay 1,2,3,4; settle",
+            "zone 5=H0; zone 7=H1; hand 0=4; hand 1=1",
         ),
     ]);
 }

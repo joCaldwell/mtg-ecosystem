@@ -308,6 +308,12 @@ impl Walk<'_, '_> {
                     },
                 ..
             } => self.measured_set(set),
+            // CR 608.2h, 701.20a: the total over cards an earlier step showed
+            // where they are.
+            Amount::Total {
+                set: set @ SetExpr::Revealed { .. },
+                ..
+            } => self.set(set),
             Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }

@@ -127,8 +127,16 @@ pub(super) fn lower(
                 _ => Err(step("return-to-hand", "optional")),
             };
         }
+        // CR 400.3: from the battlefield, the hand is its owner's too.
+        if optional.is_none()
+            && let Some(what) = referent::pronoun(cx, what)?
+        {
+            return Ok(cx.act(Verb::Move {
+                what,
+                to: Destination::OwnerHand,
+            }));
+        }
         let slot = match what {
-            // CR 400.3: from the battlefield, the hand is its owner's too.
             ast::ObjectRef::Target(target)
                 if target
                     .filter

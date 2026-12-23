@@ -32,7 +32,7 @@ impl Walk<'_, '_> {
             Amount::Count { set } if self.audit_control_set(set).is_ok() => Ok(()),
             Amount::Count { set } => self.audit_counted_set(set),
             Amount::Total {
-                set: SetExpr::Past { .. },
+                set: SetExpr::Past { .. } | SetExpr::Revealed { .. },
                 ..
             }
             | Amount::Distinct {

@@ -235,7 +235,9 @@ impl Walk<'_, '_> {
         let to = producer.and_then(|producer| producer.reaches().cloned());
         let left = producer.is_some_and(StepProducer::left_battlefield);
         // How many there were needs no characteristic.
+        let to_hand = matches!(reached, Some(ZoneExpr::Hand { .. }));
         if !self.scan
+            && !to_hand
             && (reached.is_some() || !filter.is_empty())
             && !producer.is_some_and(StepProducer::shows_objects)
         {
@@ -265,6 +267,17 @@ impl Walk<'_, '_> {
             // after a step that reaches exile, as an acting read asks. A
             // member a replacement put elsewhere is not one (CR 614.6).
             Some(ZoneExpr::Exile) if self.scan || to == Some(ZoneExpr::Exile) => {}
+            // CR 400.2: everyone saw which objects were returned to a hand,
+            // so how many went to yours is known.
+            Some(ZoneExpr::Hand { of })
+                if self.scan
+                    || of.is_you()
+                        && verb == Some(EvaluatedVerb::Move)
+                        && producer.is_some_and(StepProducer::known_before)
+                        && filter.0.iter().all(|atom| *atom == Atom::NotToken) =>
+            {
+                self.player(of)?;
+            }
             Some(_) => return unaudited("result destination"),
         }
         // CR 111.1, 608.2h: a destroyed, sacrificed or exiled
@@ -287,7 +300,7 @@ impl Walk<'_, '_> {
                 {
                     self.player(player)?;
                 }
-                Atom::Token | Atom::NotToken if permanents => {}
+                Atom::Token | Atom::NotToken if permanents || to_hand => {}
                 atom => printed.push(atom.clone()),
             }
         }

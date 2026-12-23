@@ -311,6 +311,9 @@ pub(super) fn pilot_amount_relative(
                 Property::ManaValue => kir::Stat::ManaValue,
                 _ => return Err(operand("amount", "unsupported object measure")),
             };
+            if let Some(shown) = shown_card(cx, &attribute.of)? {
+                return Ok(Amount::Total { set: shown, stat });
+            }
             let object = measured_object(cx, &attribute.of)?;
             Ok(Amount::StatOf { object, stat })
         }
@@ -377,6 +380,42 @@ fn fraction(
         divisor,
         round_up,
     })
+}
+
+/// CR 608.2h, 701.20a: the one card an earlier step showed where it still
+/// is ("reveal the top card of your library. You gain life equal to that
+/// card's toughness"), as the set that is empty when there was none. An
+/// instruction between them that can move a card is refused.
+fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    let Some((shown, _)) = crate::references::inspection(of) else {
+        return Ok(None);
+    };
+    let shows = |Instruction::Kernel { node, .. }: &Instruction| {
+        matches!(node.unnamed(),
+            kir::Node::Inspect { var, .. } | kir::Node::Choose { var, .. } if *var == shown)
+    };
+    let stays = |verb: &kir::Verb| {
+        matches!(
+            verb,
+            kir::Verb::GainLife { .. }
+                | kir::Verb::LoseLife { .. }
+                | kir::Verb::Damage { .. }
+                | kir::Verb::Continuous { .. }
+                | kir::Verb::PutCounters { .. }
+        )
+    };
+    let since = (cx.program.instructions.iter().rposition(shows)).map_or(0, |at| at + 1);
+    let moves = cx.program.instructions[since..]
+        .iter()
+        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| !stays(verb)));
+    match moves {
+        true => Err(operand("amount", "shown_card:moved")),
+        false => Ok(Some(SetExpr::Revealed {
+            var: shown,
+            filter: kir::Pred::default(),
+            except: None,
+        })),
+    }
 }
 
 /// The set "among [objects]" reads: those a filter would count, or those of

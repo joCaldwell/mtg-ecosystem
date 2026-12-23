@@ -363,19 +363,27 @@ impl ResultFamily {
     }
 }
 
+/// The zone a printed "this way" says its objects reached.
+#[derive(Clone, Copy)]
+pub(crate) enum Arrival<'a> {
+    Graveyard(&'a ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+    YourHand,
+    Exile,
+}
+
 /// What a printed "this way" names: the action, the filter without it, the
-/// graveyard the objects must have reached, and the player who acted.
+/// zone the objects must have reached, and the player who acted.
 pub(crate) struct ThisWay<'a> {
     pub(crate) family: ResultFamily,
     filter: ast::ObjectFilter,
-    reached: Option<&'a ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+    reached: Option<Arrival<'a>>,
     pub(crate) who: Option<&'a ast::PlayerRef>,
 }
 
 /// The "this way" `filter` prints. A different relation is handled by its
 /// own operand lowerer.
 pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::{Any, Your};
     use ast::ObjectRelationEventResultEvent as Event;
     let (family, reached, who) = match filter.relation.as_deref() {
         Some(ast::ObjectRelation::EventResult(relation)) => {
@@ -402,23 +410,26 @@ pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>
             {
                 return Err(operand("result", "qualified_event_result"));
             }
-            let reached = (relation.event == Event::Die).then_some(&Any);
+            let reached = (relation.event == Event::Die).then_some(Arrival::Graveyard(&Any));
             (family, reached, relation.who.as_deref())
         }
         Some(ast::ObjectRelation::ZoneChange(change)) if change.scope.is_some() => {
-            let ast::ZoneRef {
-                zone: ast::Zone::Graveyard,
-                owner: Some(owner),
-                depth: None,
-                position: None,
-            } = &*change.to
-            else {
-                return Err(operand("result", "destination"));
+            let to = &*change.to;
+            let (family, reached) = match (to.zone, to.owner.as_deref()) {
+                _ if to.depth.is_some() || to.position.is_some() => {
+                    return Err(operand("result", "destination"));
+                }
+                (ast::Zone::Graveyard, Some(owner)) => {
+                    (ResultFamily::ToGraveyard, Arrival::Graveyard(owner))
+                }
+                (ast::Zone::Hand, Some(Your)) => (ResultFamily::Return, Arrival::YourHand),
+                (ast::Zone::Exile, None) => (ResultFamily::Exile, Arrival::Exile),
+                _ => return Err(operand("result", "destination")),
             };
             if change.period.is_some() || change.who.is_some() || change.from.is_some() {
                 return Err(operand("result", "qualified_zone_change"));
             }
-            (ResultFamily::ToGraveyard, Some(&**owner), None)
+            (family, Some(reached), None)
         }
         _ => return Ok(None),
     };
@@ -473,14 +484,20 @@ impl ThisWay<'_> {
         let reached = match self.reached {
             None => None,
             // CR 400.3, 701.17a: "a graveyard" is any player's.
-            Some(Owner::Any) => Some(kir::ZoneExpr::Graveyards),
-            Some(Owner::Your) => Some(kir::ZoneExpr::Graveyard { of: you.clone() }),
+            Some(Arrival::Graveyard(Owner::Any)) => Some(kir::ZoneExpr::Graveyards),
+            Some(Arrival::YourHand) => Some(kir::ZoneExpr::Hand { of: you.clone() }),
+            Some(Arrival::Exile) => Some(kir::ZoneExpr::Exile),
+            Some(Arrival::Graveyard(Owner::Your)) => {
+                Some(kir::ZoneExpr::Graveyard { of: you.clone() })
+            }
             // CR 400.3, 701.17a: milled cards go to their owner's graveyard,
             // the milling player's; "their" names that player when an
             // announced target player milled in the step just before.
-            Some(Owner::Their | Owner::ThatPlayer) if milled => Some(kir::ZoneExpr::Graveyard {
-                of: acting.expect("a mill's player").clone(),
-            }),
+            Some(Arrival::Graveyard(Owner::Their | Owner::ThatPlayer)) if milled => {
+                Some(kir::ZoneExpr::Graveyard {
+                    of: acting.expect("a mill's player").clone(),
+                })
+            }
             Some(_) => return Err(operand("result", "unbound_destination_owner")),
         };
         // CR 608.2h: a permanent that left the battlefield is read as it last
@@ -502,6 +519,12 @@ impl ThisWay<'_> {
         filter
             .0
             .extend(by.map(|player| Atom::ControlledBy { player }));
+        // CR 111.1: a token put into a hand is not a card.
+        if matches!(self.reached, Some(Arrival::YourHand))
+            && self.filter.cls == Some(ast::ObjectFilterCls::Card)
+        {
+            filter.0.push(Atom::NotToken);
+        }
         Ok(SetExpr::Past {
             of,
             reached,
@@ -585,7 +608,7 @@ pub(super) fn last_controlled_count(
     let (index, id) = link(cx, way.family)?;
     let destination = match way.reached {
         None => None,
-        Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any)
+        Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
             if ResultFamily::Destroy.produces(produced(cx, index)) =>
         {
             Some(kir::ZoneExpr::Graveyards)
