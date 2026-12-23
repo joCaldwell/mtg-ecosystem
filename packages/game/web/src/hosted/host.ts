@@ -16,6 +16,7 @@ export interface StartingLaunch {
   readonly id: number;
   readonly seats: SeatChoice[];
   readonly server?: string | undefined;
+  readonly title?: string | undefined;
   readonly requestId: string;
   readonly promise: Promise<GameLaunchResult>;
 }
@@ -30,6 +31,7 @@ export interface GameBrowserHost {
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
+  onRename?: () => void;
   /** The final table's result, or null when opened from game details. */
   onRecap?: (finalBoard: GameRecord["outcome"], replay?: ReplayLink) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
@@ -39,7 +41,7 @@ export interface GameBrowserHost {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then the three bots'. */
     gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
-    launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
+    launchGame(seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
     branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
@@ -58,7 +60,7 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
-  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string): boolean;
+  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
   navigateGame(id: string, opening?: GameOpening, game?: GameRecord, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */

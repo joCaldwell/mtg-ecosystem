@@ -14,7 +14,7 @@ function load() {
       cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, role: card.is_commander ? "commander" as const : "card" as const, quantity: card.quantity })) }]));
   return loaded;
 }
-export function precons(display: ApplicationPorts["commanderDisplay"]): PreconSummary[] {
+export function precons(display: ApplicationPorts["commanderDisplay"], playable?: ReadonlySet<string>): PreconSummary[] {
   const decks = [...load().values()].map(({ summary, cards }) => ({
     summary, ids: cards.filter(card => card.role === "commander").map(card => card.oracle_id),
   }));
@@ -24,6 +24,7 @@ export function precons(display: ApplicationPorts["commanderDisplay"]): PreconSu
     const colors = commanders.map(card => card?.colors).join("");
     return {
       ...summary,
+      commanders_playable: playable ? ids.every(id => playable.has(id)) : null,
       color_identity: commanders.every(Boolean) ? [..."WUBRG"].filter(c => colors.includes(c)).join("") : null,
       commander_art: commanders.flatMap(card => card?.art ? [card.art] : []),
     };

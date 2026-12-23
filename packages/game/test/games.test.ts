@@ -99,13 +99,17 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   const f = fixture();
   try {
     const revision = f.revision();
-    const [a, b] = await Promise.all([f.coordinator.launch(OWNER, f.seats(revision), key), f.coordinator.launch(OWNER, f.seats(revision), key)]);
+    const launch = () => f.coordinator.launch(OWNER, f.seats(revision), key, undefined, " Friday ");
+    const [a, b] = await Promise.all([launch(), launch()]);
+    assert.equal((await f.coordinator.get(OWNER, a.game!.id)).title, "Friday");
+    await f.coordinator.renameGame(OWNER, a.game!.id, "Saturday");
     assert.equal(a.game!.id, b.game!.id); assert.equal(f.matches.size, 1);
     await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision + 1), key), { status: 409 });
     await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision), key + "other"), { status: 409 });
     // Original receipt remains valid after a mutable deck revision changes.
     add(f.db, f.id, "id-seedborn");
-    assert.equal((await f.coordinator.launch(OWNER, f.seats(revision), key)).game!.id, a.game!.id);
+    assert.equal((await launch()).game!.id, a.game!.id);
+    assert.equal((await f.coordinator.list(OWNER))[0]?.title, "Saturday");
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 

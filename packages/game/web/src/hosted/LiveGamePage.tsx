@@ -84,7 +84,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
   }, [launch]);
   const retry = () => {
     const nextRequestId = error?.keepRequestId ? launch.requestId : crypto.randomUUID();
-    if (!host.beginLaunch?.(launch.seats, nextRequestId, launch.server)) onBack();
+    if (!host.beginLaunch?.(launch.seats, nextRequestId, launch.server, launch.title)) onBack();
   };
   return <div className={styles.page}>
     <h1 className={styles.hidden}>Game</h1>
@@ -339,6 +339,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         ...(host.onRecap && !denied && !practice ? { recap } : {}), playtest, report,
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const back = { ...finalBack,
+    ...(game && !practice && endable && !denied && host.onRename ? { rename: host.onRename } : {}),
     ...(host.onRecap && !denied && !practice ? { record: host.recordRounds, saveReplay: host.saveReplay } : {}),
     ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard };
   const showShell = (!current?.file && !inactive && !denied && !current?.error && !(initialReplay !== undefined && game)) || loadingReplay;
