@@ -7,7 +7,7 @@ import {
   COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
   type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
-import type { Observation } from '@multiverse/game-server-sdk';
+import type { View } from '../../presentation/live-printings.ts';
 import { passParts } from '../../presentation/your-move.ts';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
@@ -76,7 +76,7 @@ const TURN: readonly TurnStep[] = ['untap', 'upkeep', 'draw', 'precombat_main', 
 /** The phases of this turn still to come. An added phase can bring back one
  * that was over, such as a second beginning phase (CR 500.8). */
 export type PhasesToCome = ReadonlySet<Phase>;
-type Phase = Observation['view']['turn']['schedule']['to_come'][number]['phase'];
+type Phase = View['turn']['schedule']['to_come'][number]['phase'];
 const phaseOf = (s: StopStep): Phase => s === 'upkeep' || s === 'draw' ? 'beginning' : s === 'precombat_main' || s === 'postcombat_main' ? s
   : s === 'end' ? 'ending' : 'combat';
 const LABELS: Record<StopStep, string> = {
