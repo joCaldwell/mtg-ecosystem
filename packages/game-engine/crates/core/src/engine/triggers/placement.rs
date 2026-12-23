@@ -200,8 +200,9 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     // CR 603.3b: an order among copies of one ability whose labels (source,
     // read facts) its controller cannot tell apart is no choice; they go in
     // id order. A rule trigger's label omits the player it reads. A delayed
-    // or reflexive trigger's omits facts of its creation, so its order is
-    // always asked.
+    // or reflexive trigger's omits facts of its creation, and an emblem's
+    // can omit what a trigger it creates takes, so their order is always
+    // asked.
     let group: Vec<_> = (txn.state.rules.pending_triggers.iter())
         .filter(|t| t.id.0 < placement.before && t.controller == player)
         .collect();
@@ -215,7 +216,6 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
             | EffectiveTriggerAbility::FaceDown { .. }
             | EffectiveTriggerAbility::Intrinsic { .. }
             | EffectiveTriggerAbility::Granted { .. }
-            | EffectiveTriggerAbility::Emblem { .. }
             | EffectiveTriggerAbility::Rule { .. }
     ) && rest.iter().all(|t| {
         t.ability == first.ability
