@@ -124,7 +124,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
         let payable = if let Some(minimum) = cost.minimum_power {
             contribution::validate_receipt(txn, entry, minimum, chosen)?
         } else {
-            u32::try_from(chosen.len()) == Ok(cost.locked_count()?)
+            (cost.takes_all() || u32::try_from(chosen.len()) == Ok(cost.locked_count()?))
                 && chosen
                     .windows(2)
                     .all(|w| w[0].before.object.card < w[1].before.object.card)

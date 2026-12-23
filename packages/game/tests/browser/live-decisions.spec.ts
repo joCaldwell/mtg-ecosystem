@@ -448,6 +448,13 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
   expect(proof.commands).toEqual([]);
 });
+test('a stack with a tapped card leaves the board nothing to scroll', async ({ page }) => {
+  await host(page, 'board');
+  await expect(page.getByRole('button', { name: /, tapped$/ })).toBeVisible();
+  const room = () => page.getByRole('region', { name: 'Live table', exact: true }).evaluate((table) => [...table.querySelectorAll('*')]
+    .filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.scrollHeight - e.clientHeight).filter((n) => n > 0));
+  await expect.poll(room).toEqual([]);
+});
 test('mana of any color pays all but {C}: the payment keeps the printed symbols and says so', async ({ page }) => {
   await host(page, 'produce', { anyColor: true });
   await expect(page.getByRole('group', { name: /^1 generic, white, colorless, Any color can pay all but colorless/ })).toBeVisible();

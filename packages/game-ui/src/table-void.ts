@@ -39,7 +39,7 @@ const ENDS: Record<TableVoidEnds, EndShape> = {
   },
 };
 
-const OPEN_MS = 300, CLOSE_MS = 220, GRACE_MS = 60, FADE_MS = 140, FRAME_MS = 1000 / 32, PULSE_S = 3.8;
+const OPEN_MS = 300, CLOSE_MS = 100, GRACE_MS = 60, FADE_MS = 140, FRAME_MS = 1000 / 32, PULSE_S = 3.8;
 const DEEP = '#ff7f28', TINT = '#ffcf83', HOT = '#fff4db';
 const PAD_Y = 44;
 

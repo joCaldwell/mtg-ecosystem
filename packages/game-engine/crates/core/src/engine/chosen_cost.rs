@@ -265,7 +265,8 @@ pub(super) fn counter_term_choices<A>(
 
 /// A cost that takes chosen objects, with the objects when nobody is asked
 /// for them as it is paid: those picked while the spell was announced (CR
-/// 601.2b), or none yet for a random cost, drawn after the others are paid.
+/// 601.2b), or none yet for a random cost, drawn after the others are paid,
+/// and for one that takes all (`take_all`).
 type ChoosingTerm = (CostTerm, Option<Vec<ObjectId>>);
 
 fn choosing_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
@@ -273,14 +274,10 @@ fn choosing_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>
     Ok(terms.map(|(term, _)| term).collect())
 }
 
-fn random_cost(term: &CostTerm) -> Option<&ChosenObjectCost> {
-    term.chosen_object().filter(|cost| cost.random)
-}
-
 fn choosing(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>, String> {
     let settled = |term: CostTerm| {
-        let none = random_cost(&term).map(|_| vec![]);
-        (term, none)
+        let unasked = (term.chosen_object()).is_some_and(|cost| cost.random || cost.takes_all());
+        (term, unasked.then(Vec::new))
     };
     if let StackKind::Activated { .. } = entry.kind {
         // The counter term pays no life, so its life map never runs.
@@ -336,10 +333,27 @@ pub(super) fn settled_binding(
 ) -> Result<PaymentBinding, String> {
     let mut selected = vec![];
     add_settled(&mut selected, &choosing(txn, entry)?);
+    take_all(txn, entry, &mut selected)?;
     Ok(PaymentBinding {
         selected,
         counter: None,
     })
+}
+
+/// CR 601.2h: give each cost that takes all of something what the other
+/// groups leave, once all of them are known.
+pub(super) fn take_all(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    selected: &mut [Vec<ObjectId>],
+) -> Result<(), String> {
+    let terms = txn.choosing_terms(entry)?;
+    for (index, term) in terms.iter().enumerate().take(selected.len()) {
+        if term.chosen_object().is_some_and(|cost| cost.takes_all()) {
+            selected[index] = left_for(txn, entry, &terms, selected, index)?;
+        }
+    }
+    Ok(())
 }
 
 /// Every object picked while the spell was announced, and what it does.
@@ -691,8 +705,13 @@ pub(super) fn picks_payable(
         let payable = match term.chosen_object() {
             // CR 601.2h: a random cost is drawn from what the others leave.
             Some(cost) if cost.random && picked.is_empty() => {
-                let pool = random_pool(txn, entry, terms, selected, index)?;
+                let pool = left_for(txn, entry, terms, selected, index)?;
                 pool.len() >= cost.locked_count()? as usize
+            }
+            // CR 601.2h: it is filled once every other group is picked.
+            Some(cost) if cost.takes_all() => {
+                *picked == left_for(txn, entry, terms, selected, index)?
+                    || picked.is_empty() && terms.len() < txn.choosing_terms(entry)?.len()
             }
             Some(cost) => {
                 txn.chosen_cost_payable(player, source, cost, reserved, picked)?
@@ -712,19 +731,26 @@ pub(super) fn picks_payable(
     Ok(true)
 }
 
-/// CR 601.2h, 701.9b: what the random cost at `index` is drawn from: every
-/// object that can pay it and pays no other cost. Ascending.
-pub(super) fn random_pool(
+/// CR 601.2h, 701.9b: what a random cost at `index` is drawn from, and what
+/// one that takes all takes: every object that can pay it and that no other
+/// cost gives up. Ascending.
+pub(super) fn left_for(
     txn: &RulesTxn,
     entry: &StackInstance,
     terms: &[CostTerm],
     selected: &[Vec<ObjectId>],
     index: usize,
 ) -> Result<Vec<ObjectId>, String> {
-    let cost = (terms.get(index).and_then(random_cost)).ok_or("missing random cost")?;
+    let cost =
+        (terms.get(index).and_then(CostTerm::chosen_object)).ok_or("missing unasked cost")?;
     let (player, source) = (entry.controller, entry.source_id()?);
     let mut pool = txn.eligible_cost_objects(player, source, cost, false, true)?;
-    pool.retain(|id| !selected.iter().any(|picked| picked.contains(id)));
+    for (other, (term, picked)) in terms.iter().zip(selected).enumerate() {
+        let gone = |other: &ChosenObjectCost| rivals(other, cost);
+        if other != index && term.chosen_object().is_some_and(gone) {
+            pool.retain(|id| !picked.contains(id));
+        }
+    }
     pool.sort_unstable();
     Ok(pool)
 }
@@ -748,6 +774,9 @@ fn chosen_cost_payable(
             total.add(&contribution::power(txn, object, label)?);
         }
         return Ok(total >= Quantity::from(i64::from(minimum)));
+    }
+    if cost.takes_all() {
+        return Ok(selected.len() == eligible.len());
     }
     Ok(u32::try_from(selected.len()) == Ok(cost.locked_count()?))
 }

@@ -256,6 +256,7 @@ impl BoundCostTerm {
 /// The rest of the batch is a permutation of the nonmana terms. This value
 /// is derived from the invocation, the locked mana allocation and the exact
 /// chosen subjects each time it is used.
+#[derive(Clone)]
 pub(in crate::engine) struct BoundPayment {
     player: PlayerId,
     cause: BatchCause,
@@ -323,6 +324,30 @@ impl BoundPayment {
         self
     }
 
+    /// CR 601.2h: this payment in `order`, where each cost that takes all of
+    /// something takes what the costs before it leave.
+    pub(super) fn bound_in(&self, txn: &RulesTxn, order: &[u8]) -> Result<Self, String> {
+        let mut bound = self.clone();
+        for (position, &index) in order.iter().enumerate() {
+            let term = &self.terms[index as usize].term;
+            if !(term.chosen_object()).is_some_and(|cost| cost.takes_all()) {
+                continue;
+            }
+            let mut fork = txn.fork();
+            // What stops an earlier cost here stops it again at settlement.
+            if bound.settle(&mut fork, &order[..position]).is_err() {
+                break;
+            }
+            let (terms, selected): (Vec<_>, Vec<_>) = (bound.terms.iter())
+                .map(|bound| (bound.term.clone(), bound.selected.clone()))
+                .unzip();
+            let entry = fork.top()?;
+            bound.terms[index as usize].selected =
+                chosen_cost::left_for(&fork, entry, &terms, &selected, index as usize)?;
+        }
+        Ok(bound)
+    }
+
     pub(in crate::engine) fn settle(
         &self,
         txn: &mut RulesTxn,
@@ -338,6 +363,12 @@ impl BoundPayment {
         }
         for &index in order {
             let term = &self.terms[index as usize];
+            // CR 118.3: "all" of nothing is paid without an event.
+            if term.selected.is_empty()
+                && (term.term.chosen_object()).is_some_and(|cost| cost.takes_all())
+            {
+                continue;
+            }
             children.push(term.group(txn)?);
             proof.push(Some(term.clone()));
         }
@@ -389,7 +420,8 @@ impl BoundPayment {
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;
             fork.replacement_answers = None;
-            match self.settle(&mut fork, &order) {
+            let bound = self.bound_in(&fork, &order);
+            match bound.and_then(|bound| bound.settle(&mut fork, &order)) {
                 Ok(occurrences) => {
                     let mut history = std::mem::replace(
                         &mut fork.rules_mut().history,

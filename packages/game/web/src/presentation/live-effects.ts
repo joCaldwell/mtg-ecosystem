@@ -20,6 +20,8 @@ export interface EffectNames {
   player(player: number): string;
   /** A visible object's name, or null when it is gone or unseen. */
   object(handle: string): string | null;
+  /** What core's words call a two-faced token, whichever side is up; null for anything else. */
+  twoFaced?(handle: string): string | null;
   /** A visible object's zone (`battlefield`, `exile`, …), or null when unseen. */
   zone(handle: string): string | null;
   /** Whether a visible object's identity is hidden from the viewer (face down, CR 708; or no published card). */
@@ -77,12 +79,13 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
   // An effect on its own source alone reads "→ itself", not its name twice; the host
   // words a copy of a Room "Unidentified card" where the table can name it.
-  const own = effect.origin.source?.current ?? null;
-  const itself = !delayed && !!own && effect.cards?.length === 1 && effect.cards[0] === own
-    && (effect.affects === names.object(own) || effect.affects === 'Unidentified card');
+  const own = effect.origin.source?.current ?? null, only = effect.cards?.length === 1 ? effect.cards[0]! : null;
+  // A turned token reads by the side that is up, as its card does (CR 111.10i).
+  const affected = only && effect.affects && effect.affects === names.twoFaced?.(only) ? names.object(only) : effect.affects ?? null;
+  const itself = !delayed && !!own && only === own && (affected === names.object(own) || affected === 'Unidentified card');
   const affects = grouped
     ? (effect.player_rule!.every ? 'everyone' : null)
-    : itself ? 'itself' : effect.affects ?? null;
+    : itself ? 'itself' : affected;
   const unmet = effect.unmet ? {
     unmet: effect.unmet,
     unmetOn: Object.fromEntries((effect.unmet_on ?? []).map(({ object, text: line }) => [card(object), line])),
