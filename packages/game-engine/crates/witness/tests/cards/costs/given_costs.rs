@@ -103,7 +103,7 @@ fn a_resolved_effect_changes_the_next_spells() {
             "the next spell costs less, and a reversed cast keeps the discount",
             &[KAZA, BREATH],
             "any; 0H Breath of Darigaaz*2; 0B Kaza, Roil Chaser; 0B Mountain*4",
-            "act 2; settle_stack; cast 0; leaves; add_cost -; chk cost=0+R; cancel; cast 0; add_cost -; chk cost=0+R; pay 3; settle; cast 1; add_cost -; chk cost=1+R; pay 4,5; settle",
+            "act 2; settle_stack; cast 0; req; leaves; add_cost -; chk cost=0+R; cancel; cast 0; add_cost -; chk cost=0+R; pay 3; settle; cast 1; add_cost -; chk cost=1+R; pay 4,5; settle",
             "life 1=38",
         ),
         (

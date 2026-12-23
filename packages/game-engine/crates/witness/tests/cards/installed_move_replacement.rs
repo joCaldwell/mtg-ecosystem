@@ -139,7 +139,7 @@ fn move_filters_and_private_library_top_permissions() {
             "CR 305.1, 401.5: reveal only your top and play both lands and spells from there",
             &[FUTURE_SIGHT],
             "any; 0B Future Sight; 0L Forest; 0L Grizzly Bears; 0L Island; 0B Forest*2; 1L Mountain",
-            "chk known 1=0/0:1; chk can_land 1=y; chk can_land 3=n; land 1; req; chk known 1=0/0:1; chk can_cast 2=Cast Grizzly Bears from the top of your library=1+G; cast 2; req; chk known 1=0/; leaves; pay 4..=5; settle",
+            "chk known 1=0/0:1; chk can_land 1=y; chk can_land 3=n; land 1; req; chk known 1=0/0:1; chk can_cast 2=Cast Grizzly Bears from the top of your library=1+G; cast 2; req; chk known 1=0/; pay 4..=5; settle",
             "zone 1=B; zone 2=B; can_land 3=n; lib_order 0=3; known 0=0/0:1; known 1=0/0:1",
         ),
         (
@@ -159,7 +159,7 @@ fn move_filters_and_private_library_top_permissions() {
                 record!("2ac4aca3-d5d6-4027-9f09-8b5f20e2438b"),
             ],
             "any; 1B Wizened Snitches; 0B Future Sight; 0L Grizzly Bears; 0L Island; 1L Mountain; 0B Forest*2",
-            "cast 2; mana 5; req; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
+            "cast 2; mana 5; req; leaves; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
             "zone 2=B; lib_order 0=3; known 0=0/0:1,1:1,2:1,3:1; known 1=0/0:1,1:1,2:1,3:1",
         ),
         (
