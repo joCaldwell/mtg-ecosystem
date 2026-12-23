@@ -1,5 +1,5 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
-import { api, type GameRound } from "../../api/client.ts";
+import { api, type GameHistoryItem, type GameRound } from "../../api/client.ts";
 import { Recap } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
@@ -37,7 +37,7 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
-  const [board, setBoard] = useState<boolean | null>(null);
+  const [board, setBoard] = useState<GameHistoryItem["outcome"]>();
   const flush = useMemo(() => {
     const pending: GameRound[] = [];
     let writing = Promise.resolve();
@@ -62,7 +62,7 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   const recapHost = useMemo(() => ({ ...host, onRecap: setBoard, recordRounds: flush }), [host, flush]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
-    {board !== null && <Recap gameId={gameId} onClose={() => setBoard(null)} finalBoard={board} beforeLoad={flush} />}
+    {board !== undefined && <Recap gameId={gameId} onClose={() => setBoard(undefined)} finalBoard={board} beforeLoad={flush} />}
   </>;
 }
 
