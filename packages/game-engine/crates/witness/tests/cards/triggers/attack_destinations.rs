@@ -308,7 +308,9 @@ fn an_attacked_planeswalker_blocks() {
         let mut g = setup(&[JACE, COATING, ENSOUL, BEHEMOTH], &board);
         exec(&mut g, "use 2 t=1 check; play 3 t=1 pay=4,5 check");
         let jace = Candidate::Object { object: g.obj(1) };
-        let player = Candidate::Player { player: PlayerId(1) };
+        let player = Candidate::Player {
+            player: PlayerId(1),
+        };
         if bears {
             let attacks = [(g.obj(0), player), (g.obj(7), jace)];
             declare(&mut g, &attacks);

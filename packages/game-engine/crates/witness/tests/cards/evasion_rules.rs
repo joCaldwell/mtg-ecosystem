@@ -167,7 +167,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
             "a trampler that can't trample over its one blocker isn't asked",
             &[],
             "any; unstarted; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; libs Island*8",
-            "atk 0->1; blk 1->0; req; chk reason=0:Priority",
+            "atk 0->1; blk 1->0; pass 4; req; chk reason=0:Priority",
             "life 1=40; zone 0=G0; zone 1=G1",
         ),
     ]);
