@@ -95,7 +95,7 @@ export function changeWords(change: ScheduleChange, n?: number, each = ''): stri
 }
 /** Why a player is out of the game, by the reason core gives (CR 104.3): a log
  * line of its own, or after the player's name once `lower`. */
-export function lossWords(view: View, { player, life, counters, lost }: View['players'][number]): readonly [string, { readonly oracle_id: string; readonly lead: string }?] {
+export function lossWords(view: View, { player, life, counters, lost, lost_to_oracle_id: source }: View['players'][number]): readonly [string, { readonly oracle_id: string; readonly lead: string }?] {
   switch (lost) {
     case 'commander_damage': {
       // Each commander's damage counts apart (CR 903.10a), so the most any one dealt is the one to name.
@@ -106,7 +106,7 @@ export function lossWords(view: View, { player, life, counters, lost }: View['pl
     case 'life': return [`Lost at ${life} life`];
     case 'poison': return [`Lost to ${plural(amount(counters?.poison), 'poison counter')}`];
     case 'failed_draw': return ['Lost by drawing from an empty library'];
-    case 'effect': return ['Lost to an effect'];
+    case 'effect': return source ? ['Lost to an effect', { oracle_id: source, lead: ' from ' }] : ['Lost to an effect'];
     case 'conceded': return ['Conceded'];
     default: return ['Left the game'];
   }

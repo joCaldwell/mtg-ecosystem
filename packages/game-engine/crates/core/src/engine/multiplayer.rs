@@ -14,6 +14,9 @@ pub struct PlayerLastKnown {
     /// CR 104.3: why the player lost; none for a seat no one played.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lost: Option<PlayerLossReason>,
+    /// CR 104.3e: the card whose effect it was, where one names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lost_to_oracle_id: Option<String>,
 }
 impl PlayerLastKnown {
     /// CR 800.4i: `row`'s last known information, for a seat with no cards.
@@ -26,6 +29,7 @@ impl PlayerLastKnown {
             graveyard: vec![],
             devotion: vec![],
             lost: None,
+            lost_to_oracle_id: None,
         }
     }
 }
@@ -404,8 +408,9 @@ impl RulesTxn {
     fn apply_simultaneous_losses(
         &mut self,
         losses: &[(PlayerId, PlayerLossReason)],
+        source: Option<&str>,
     ) -> Result<(), String> {
-        apply_simultaneous_losses(self, losses)
+        apply_simultaneous_losses(self, losses, source)
     }
 }
 
@@ -475,6 +480,7 @@ fn capture_player_departure(
         graveyard,
         devotion: devotion.into_iter().collect(),
         lost: Some(lost),
+        lost_to_oracle_id: None,
     })
 }
 fn begin_departure(
@@ -865,12 +871,20 @@ fn finish_committed_player_losses(
     if losses.is_empty() {
         return Ok(false);
     }
-    txn.apply_simultaneous_losses(&losses)?;
+    // CR 104.3e: named before anyone leaves, while its source is still known.
+    let source = match batch.cause {
+        BatchCause::Instruction { stack_id, .. } => {
+            publish::visibility::stack_card(txn, txn.entry(stack_id)?)?
+        }
+        _ => None,
+    };
+    txn.apply_simultaneous_losses(&losses, source.as_deref())?;
     txn.finish_if_ended()
 }
 fn apply_simultaneous_losses(
     txn: &mut RulesTxn,
     losses: &[(PlayerId, PlayerLossReason)],
+    source: Option<&str>,
 ) -> Result<(), String> {
     txn.rules_mut().simultaneous_losses = true;
     txn.rules_mut().losing_players = losses.iter().map(|(player, _)| *player).collect();
@@ -878,8 +892,14 @@ fn apply_simultaneous_losses(
     // Frozen doomed membership prevents temporary control by another loser.
     let last_known = losses
         .iter()
-        .map(|&(player, lost)| txn.capture_player_departure(player, lost))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|&(player, lost)| {
+            Ok(PlayerLastKnown {
+                lost_to_oracle_id: (source.filter(|_| lost == PlayerLossReason::Effect))
+                    .map(str::to_owned),
+                ..txn.capture_player_departure(player, lost)?
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     for (&(player, _), last) in losses.iter().zip(last_known) {
         txn.begin_departure(player, last)?;
     }

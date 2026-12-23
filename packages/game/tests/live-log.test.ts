@@ -728,6 +728,7 @@ test('a player leaving reads after the life it cost, with the permanents removed
   const dealt = (oracle_id: string, n: string) => ({ designation: oracle_id, oracle_id, next_tax: '0', history: { owner: 0, casts: {}, combat_damage: { 1: n } } });
   const out = (biggest: string) => lines(read(view(), view({ players: [seat(0), seat(1, { status: 'left', lost: 'commander_damage' })], commanders: [dealt('alpha', '9'), dealt(biggest, '28')] as unknown as View['commanders'] })));
   assert.deepEqual([out('bravo'), out('unprinted')], [['Seat 2: Lost to 28 commander damage from [Bravo]'], ['Seat 2: Lost to 28 commander damage']]);
+  assert.deepEqual(lines(read(view(), view({ players: [seat(0), seat(1, { status: 'left', lost: 'effect', lost_to_oracle_id: 'bravo' })] }))), ['Seat 2: Lost to an effect from [Bravo]']);
 });
 test('a player leaving reveals their face-down cards by name, once (CR 708.9)', () => {
   const earlier = { owner: 2, oracle_id: 'elf' }, shown = { owner: 1, oracle_id: 'bear' }, gone = [seat(0), seat(1, { status: 'left' }), seat(2, { status: 'left' })];
