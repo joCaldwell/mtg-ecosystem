@@ -102,6 +102,22 @@ fn least_declared(
     open.least(total)
 }
 
+/// CR 601.2b, 601.2f: the most that objects picked for the extras `entry` may
+/// also announce, besides `option`, could take off its generic mana.
+fn extras_reduction(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    option: Option<&cast::OptionRef>,
+) -> Option<Quantity> {
+    let mut most = Quantity::zero();
+    for (key, extra) in txn.offered_optional_costs(entry).ok()? {
+        if extra.announced_extra() && option != Some(&key) {
+            most.add(&optional_costs::most_reduction(txn, entry, &extra).ok()?);
+        }
+    }
+    Some(most)
+}
+
 /// The greatest number up to the search's end that isn't provably `short`,
 /// where a greater one costs no less; none when `least` already is short or
 /// nothing ends the search.
@@ -135,7 +151,8 @@ pub(in crate::engine) fn most_payments(
     entry: &StackInstance,
     option: &cast::OptionRef,
 ) -> Option<u32> {
-    if txn.offers_alternative(entry).ok()? {
+    if txn.offers_alternative(entry).ok()? || !extras_reduction(txn, entry, Some(option))?.is_zero()
+    {
         return None;
     }
     let purse = Purse::announced(txn, entry)?;
@@ -346,9 +363,9 @@ fn options_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     })
 }
 
-/// Each option whose total, with nothing else announced, provably can't be
-/// paid: every alternative, and the extras when no alternative could stand in
-/// for the mana cost beside them.
+/// Each option whose total, with nothing else announced but what lowers it,
+/// provably can't be paid: every alternative, and the extras when no
+/// alternative could stand in for the mana cost beside them.
 fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option<Vec<u32>> {
     let alternatives = txn.offers_alternative(entry).ok()?;
     let mut short = vec![];
@@ -363,8 +380,9 @@ fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option
             Some(aura) => Some(Purse::announced(&aura, aura.top().ok()?)?),
             None => None,
         };
-        let least = least_declared(txn, entry, |own| *own = declared);
-        if let Some(least) = least
+        let (total, open) = txn.quote_declared(entry, |own| *own = declared).ok()?;
+        let open = open.and(&extras_reduction(txn, entry, Some(&key))?);
+        if let Some(least) = open.least(total)
             && aura.as_ref().unwrap_or(purse).short(&least)?
         {
             short.push(i);
@@ -415,15 +433,21 @@ fn cast_short(
     // CR 601.2c, 601.2f: targets are announced before the total, so a
     // reduction that counts them can still drop this bound. A face-down spell
     // has no targets (CR 708.4).
-    let mut open = match cast.face_down {
+    let targets = match cast.face_down {
         true => costs::OpenCut::None,
         false => (txn.open_target_cut(source, player, cast.cast_from)).ok()?,
     };
     let def = txn.proposal_definition(source, cast.face_down).ok()?;
-    // CR 601.2b, 601.2f: so can one that counts what a cost option takes.
-    if (def.keyed_cast_options()).any(|(_, option)| option.less.is_some()) {
-        open = open.max(costs::OpenCut::Generic);
-    }
+    // CR 601.2a-b, 601.2f: so can one that reads what a cost option takes,
+    // picked and measured once the card has left its zone.
+    let announced = match (def.keyed_cast_options()).any(|(_, option)| option.less.is_some()) {
+        true => {
+            let mut fork = txn.fork();
+            fork.begin_spell_announcement(cast.clone(), None).ok()?;
+            Some(fork)
+        }
+        false => None,
+    };
     let permission = cast.play_permission.as_ref();
     let purse = |object: &Object| {
         let (face, card) = ((cast.face, cast.face_down), cast.original_object);
@@ -450,6 +474,17 @@ fn cast_short(
             true => aura.as_ref()?.as_ref()?,
             false => &plain,
         };
+        let mut open = targets.clone();
+        if let Some(txn) = &announced {
+            let needs = way.needs.as_ref();
+            let row = needs.cloned().map(ChosenOption::once);
+            let entry = txn.top().ok()?;
+            let quoted = txn.quote_declared(entry, |declared| {
+                declared.options = Some(row.into_iter().collect());
+            });
+            let picks = quoted.ok()?.1.and(&extras_reduction(txn, entry, needs)?);
+            open = open.max(picks);
+        }
         for outcome in proposals::symbol_ways(txn, &way).ok()? {
             let declared = Declaration::announcing([], None, &outcome.payments);
             if !life_short(txn, player, &outcome.life)?

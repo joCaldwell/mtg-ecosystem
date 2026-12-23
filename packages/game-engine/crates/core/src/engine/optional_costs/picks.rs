@@ -29,11 +29,7 @@ impl PickSlot<'_> {
     }
 
     fn most(&self) -> usize {
-        match &self.cost.count {
-            CostQuantity::UpTo(most) => *most as usize,
-            _ if self.cost.picked_count() => usize::MAX,
-            _ => self.least(),
-        }
+        most_count(self.cost)
     }
 
     pub(in crate::engine) fn same(&self, other: &Self) -> bool {
@@ -43,6 +39,15 @@ impl PickSlot<'_> {
     fn valid(&self, picked: &EarlyPick) -> bool {
         (self.least()..=self.most()).contains(&picked.objects.len())
             && picked.objects.windows(2).all(|pair| pair[0] < pair[1])
+    }
+}
+
+/// The most objects that answer `cost`.
+fn most_count(cost: &ChosenObjectCost) -> usize {
+    match &cost.count {
+        CostQuantity::UpTo(most) => *most as usize,
+        _ if cost.picked_count() => usize::MAX,
+        _ => cost.least_count(),
     }
 }
 
@@ -148,6 +153,29 @@ pub(in crate::engine) fn object_reduction(
             power.max(Quantity::zero())
         }
     })
+}
+
+/// CR 601.2f, 702.119a, 702.180a: the most that objects still to pick for
+/// `option` could take off the generic mana of `entry`. They are picked, and
+/// what they take off is set, before any mana ability of the payment.
+pub(in crate::engine) fn most_reduction(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    option: &CastOption,
+) -> Result<Quantity, String> {
+    let Some(cost) = option.chosen_object().filter(|_| option.less.is_some()) else {
+        return Ok(Quantity::zero());
+    };
+    let objects = SpellPayer::of(txn, entry)?.eligible(txn, cost)?;
+    let mut each = (objects.into_iter())
+        .map(|object| object_reduction(txn, option, object))
+        .collect::<Result<Vec<_>, _>>()?;
+    each.sort_unstable_by(|a, b| b.cmp(a));
+    let mut most = Quantity::zero();
+    for less in each.iter().take(most_count(cost)) {
+        most.add(less);
+    }
+    Ok(most)
 }
 
 /// CR 601.2h, 800.4a: whether each object picked for `slot` can still pay.

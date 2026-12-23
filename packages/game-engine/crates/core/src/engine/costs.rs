@@ -174,10 +174,12 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
 
 /// CR 601.2b-c, 601.2f: what a reduction that waits on a later choice can
 /// still take off a quoted total.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum OpenCut {
     #[default]
     None,
+    /// At most this much generic mana.
+    UpTo(Quantity),
     /// Generic mana alone (CR 118.7a).
     Generic,
     /// Colored mana too.
@@ -193,10 +195,26 @@ impl OpenCut {
         }
     }
 
+    /// This and a further choice that takes off at most `less` generic mana.
+    pub fn and(self, less: &Quantity) -> Self {
+        match self {
+            Self::None if !less.is_zero() => Self::UpTo(less.clone()),
+            Self::UpTo(mut most) => {
+                most.add(less);
+                Self::UpTo(most)
+            }
+            _ => self,
+        }
+    }
+
     /// A total no later choice can go below; none when no such total is known.
-    pub fn least(self, mut total: ManaCost) -> Option<ManaCost> {
+    pub fn least(&self, mut total: ManaCost) -> Option<ManaCost> {
         match self {
             Self::None => {}
+            Self::UpTo(less) => {
+                total.generic.subtract(less);
+                total.generic = std::mem::take(&mut total.generic).max(Quantity::zero());
+            }
             Self::Generic => total.generic = Quantity::zero(),
             Self::Any => return None,
         }
