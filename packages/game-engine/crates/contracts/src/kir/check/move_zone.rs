@@ -164,6 +164,15 @@ impl Walk<'_, '_> {
     /// down. Several would arrive in an order read from their hidden faces
     /// (CR 708.5), so only one may.
     pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
+        if matches!(
+            search.to,
+            Destination::Battlefield {
+                face: EntryFace::Transformed,
+                ..
+            }
+        ) {
+            return unaudited("transformed search entry");
+        }
         let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
         self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
     }
@@ -182,9 +191,6 @@ impl Walk<'_, '_> {
                 attacking,
                 face,
             } => {
-                if *face == EntryFace::Transformed {
-                    return unaudited("transformed entry");
-                }
                 // CR 708.2a: only a successor move supplies a listing.
                 // Manifest's audited member, or a card chosen from a hand,
                 // uses the default (CR 701.40a).
@@ -589,7 +595,7 @@ impl Walk<'_, '_> {
             (
                 SetExpr::Captured {},
                 Destination::Battlefield {
-                    face: EntryFace::Front,
+                    face: EntryFace::Front | EntryFace::Transformed,
                     controller,
                     tapped: false,
                     counters,
@@ -747,7 +753,7 @@ impl Walk<'_, '_> {
                 || matches!(
                     controller,
                     PlayerExpr::OwnerOf {
-                        object: Ref::Target { .. }
+                        object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }
                     }
                 ) =>
             {

@@ -8,7 +8,7 @@ use tokens::TokenTemplate;
 
 /// How an entry asks for its face (`mtg_contracts::kir::EntryFace`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum EnteringFace {
+pub(crate) enum EnteringFace {
     #[default]
     Front,
     /// CR 712.11a: with its back face up.
@@ -57,6 +57,22 @@ fn stays_up(card: &Definition, face: CardFace) -> bool {
     })
 }
 
+/// CR 712.11, 712.11a-b: `object`, a card outside the battlefield and the
+/// stack, read with the face it enters with; none when it stays where it is.
+pub(super) fn entrant(
+    txn: &RulesTxn,
+    object: ObjectId,
+    entering: EnteringFace,
+) -> Result<Option<ObjectId>, String> {
+    let card = txn.physical_definition(object.card)?;
+    let face = match entering {
+        EnteringFace::Transformed if !card.transforms() => return Ok(None),
+        EnteringFace::Transformed => CardFace::Back,
+        _ => CardFace::Front,
+    };
+    Ok(stays_up(card, face).then_some(ObjectId { face, ..object }))
+}
+
 /// CR 701.27: `object`'s turn count once it has turned over; none when it
 /// can't.
 pub(super) fn turned(txn: &RulesTxn, object: &Object) -> Result<Option<u32>, String> {
@@ -78,14 +94,14 @@ pub(super) fn turns_admitted(txn: &RulesTxn, object: &Object) -> Result<bool, St
     Ok(object.transforms == 0
         || object.zone == Zone::Battlefield
             && object.exiled_face_down.is_none()
-            && arrived_admitted(txn, object.id)?
+            && arrived_admitted(txn, object.id, true)?
             && card.transforms()
             && stays_up(card, object.face()))
 }
 
-/// Whether some game action gives `id`, a spell or permanent, the face it
-/// arrived with: the one rule snapshot validation reads for live rows and
-/// for a waiting ability's source. What else a row must show (its zone,
+/// Whether some game action gives `id`, a spell or (`permanent`) an object
+/// of the battlefield, the face it arrived with: the one rule snapshot
+/// validation reads for live rows and for a waiting ability's source. What else a row must show (its zone,
 /// face-down exile, a permanent's kind) stays with them.
 /// - Every card and token can enter front face up.
 /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
@@ -94,9 +110,15 @@ pub(super) fn turns_admitted(txn: &RulesTxn, object: &Object) -> Result<bool, St
 /// - CR 702.102a: a split card with fuse cast fused (stack only).
 /// - CR 702.146b, 712.8a: a transforming card cast transformed (its
 ///   disturb cost) is a spell, then a permanent, with its back face up.
+/// - CR 712.11a: an effect can put a double-faced card onto the battlefield
+///   transformed.
 /// - CR 707.8a: a token copy of a double-faced permanent with its back
 ///   face up enters with its back face up.
-pub(super) fn arrived_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
+pub(super) fn arrived_admitted(
+    txn: &RulesTxn,
+    id: ObjectId,
+    permanent: bool,
+) -> Result<bool, String> {
     if id.face == CardFace::Front {
         return Ok(true);
     }
@@ -108,6 +130,7 @@ pub(super) fn arrived_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, Str
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
     ) || root.transformed_cast().is_some()
+        || (permanent && root.transforms() && stays_up(root, CardFace::Back))
         || token_admitted(txn, id))
 }
 

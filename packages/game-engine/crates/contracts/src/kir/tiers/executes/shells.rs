@@ -147,12 +147,13 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         FaceLayout::ModalDoubleFaced => {
             back.characteristics.front_face_mana_value.is_none() && !adventure_subtype(back)
         }
-        // CR 712.2, 712.6d, 701.27e, 202.3b: both faces of an admitted
-        // transforming card are permanents; the back face has no mana cost
-        // and takes its mana value from the front face's mana cost.
+        // CR 712.2, 712.6d, 202.3b: the back face of an admitted transforming
+        // card is a permanent; it has no mana cost and takes its mana value
+        // from the front face's mana cost. The front may be a sorcery, whose
+        // card enters with its back face up (CR 712.11).
         FaceLayout::Transforming => {
             let c = &back.characteristics;
-            permanent(d)
+            (permanent(d) || d.characteristics.kind == CardKind::Sorcery)
                 && permanent(back)
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
@@ -443,13 +444,16 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
     }
 }
 
-/// CR 715.1a–3: chapters are independent of other permanent abilities.
+/// CR 715.1a–3: chapters are independent of other permanent abilities. A
+/// double-faced card may have a Saga on either face.
 pub(super) fn check_saga_shell(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
     if c.has_subtype("Saga")
         && (!c.is_saga()
-            || d.layout != FaceLayout::Single
-            || d.back_face.is_some()
+            || !matches!(
+                d.layout,
+                FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            )
             || !d.triggered.iter().any(|a| a.chapter.is_some()))
     {
         return cell("shell", "saga");

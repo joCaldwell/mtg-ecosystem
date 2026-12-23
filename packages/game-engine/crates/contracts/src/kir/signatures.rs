@@ -1405,7 +1405,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             what: SetExpr::One { object },
             to:
                 Destination::Battlefield {
-                    face: EntryFace::Front,
+                    face: EntryFace::Front | EntryFace::Transformed,
                     controller: PlayerExpr::OwnerOf { object: owner },
                     counters,
                     ..

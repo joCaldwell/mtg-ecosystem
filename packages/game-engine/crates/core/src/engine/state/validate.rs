@@ -94,7 +94,7 @@ pub(in crate::engine) fn validate_object_row(
         return Err("invalid battlefield entry turn".into());
     }
     if !object.id.face.is_front() {
-        if !faces::arrived_admitted(txn, object.id)? {
+        if !faces::arrived_admitted(txn, object.id, object.zone == Zone::Battlefield)? {
             return Err("snapshot has an impossible back face for its zone".into());
         }
         let card = txn.copiable_definition(object.id)?;
@@ -395,7 +395,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         } else if definition.transforms() {
             // CR 113.7a, 400.7: the source is the incarnation that existed
             // when the ability was created, with the face it entered with.
-            !faces::arrived_admitted(txn, entry.source_id()?)?
+            !faces::arrived_admitted(txn, entry.source_id()?, true)?
                 || txn
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)

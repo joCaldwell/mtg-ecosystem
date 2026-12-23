@@ -858,6 +858,7 @@ fn settle_found_cards(
             RulesTxn::entry_cards(destination, found),
             &answers.hosts,
             None,
+            faces::EnteringFace::Front,
         )?
     } else {
         found.iter().map(|o| (*o, None)).collect()
@@ -888,7 +889,7 @@ fn settle_found_cards(
             cause,
             Some(player),
             &entering,
-            (tapped, attacking),
+            (tapped, attacking, faces::EnteringFace::Front),
             &[],
             None,
             &answers.paid,
@@ -1024,7 +1025,12 @@ fn settle_group(
             .iter()
             .find(|(answered, _)| answered == owner)
             .map_or(&none, |(_, answers)| answers);
-        entering.extend(txn.search_entrants(cards, &answers.hosts, None)?);
+        entering.extend(txn.search_entrants(
+            cards,
+            &answers.hosts,
+            None,
+            faces::EnteringFace::Front,
+        )?);
         found.extend_from_slice(cards);
         paid.extend_from_slice(&answers.paid);
         revealed.extend_from_slice(&answers.revealed);
@@ -1045,7 +1051,7 @@ fn settle_group(
         cause,
         None,
         &entering,
-        (tapped, None),
+        (tapped, None, faces::EnteringFace::Front),
         &[],
         None,
         &paid,
@@ -1077,6 +1083,7 @@ fn search_entry_question(
         &answers.paid,
         &answers.revealed,
         None,
+        faces::EnteringFace::Front,
     )
 }
 #[allow(clippy::too_many_arguments)]

@@ -13,7 +13,7 @@ use copiable_identity::ValuesKey;
 pub use export::{board_ready, export_board};
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
-use mtg_contracts::kir::{CopyException, CounterKind, StaticEffect};
+use mtg_contracts::kir::{CopyException, CounterKind, Destination, EntryFace, StaticEffect, Verb};
 pub use types::*;
 
 pub const BOARD_PROFILE: &str = "commander-board";
@@ -326,9 +326,28 @@ impl BoardPermanentKind {
     }
 }
 
-/// CR 702.146a, 712.9: `card` can become a permanent with its back face up.
+/// CR 702.146a, 712.9, 712.11a: `card` can become a permanent with its back
+/// face up: it is modal, cast transformed, or its own text returns it
+/// transformed.
 fn enters_back_up(card: &Definition) -> bool {
-    card.layout == FaceLayout::ModalDoubleFaced || card.transformed_cast().is_some()
+    card.layout == FaceLayout::ModalDoubleFaced
+        || card.transformed_cast().is_some()
+        || inspect::lasting_faces(card, card, false)
+            .into_iter()
+            .any(|face| {
+                inspect::face_does(face, &|verb| {
+                    matches!(
+                        verb,
+                        Verb::Move {
+                            to: Destination::Battlefield {
+                                face: EntryFace::Transformed,
+                                ..
+                            },
+                            ..
+                        }
+                    )
+                })
+            })
 }
 
 /// CR 707.5: the static ability by which `card` enters as a copy for good,

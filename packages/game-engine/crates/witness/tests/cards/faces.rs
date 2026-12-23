@@ -4,6 +4,12 @@ use mtg_witness::{check, exec, record, setup};
 
 const ODDITY: &str = record!("90379825-1894-4b79-bf72-445175e97ffb");
 const ABBEY: &str = record!("04eeb9ad-5c59-411b-8809-db8349838588");
+const HAND: &str = record!("ffd3c928-af42-4d69-8d22-a4c72f93b1c7");
+const CATHAR: &str = record!("bf28a2ed-cad7-48a7-9dec-06e43af73e9c");
+const AWAKE: &str = record!("99d42ae8-8cee-449b-812b-98a81a593077");
+const JILL: &str = record!("c6655e05-9e31-4a74-a97d-1eeb473fe900");
+const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 /// CR 506.4, 712.3, 712.15: a modal card's attacker that turns into an
 /// artifact leaves combat; it is the same tapped permanent.
@@ -49,4 +55,75 @@ fn a_land_turns_into_a_creature_and_untaps() {
     );
     exec(&mut g, "atk 0->1; blk -; to Main2");
     check(&g, "life 1=31; life 0=49");
+}
+
+/// CR 712.11a, 715.3a: a creature returns as its back face, a Saga that
+/// enters with a lore counter; the last chapter returns it front face up.
+#[test]
+fn a_creature_returns_as_a_saga_and_the_saga_as_the_creature() {
+    let mut g = setup(
+        &[JILL],
+        "any; 0B Jill, Shiva's Dominant; 0B Island*5; 1B Island; libs Island*9",
+    );
+    exec(&mut g, "act 0; pay 1,2,3,4,5; choice; t 0; settle_stack");
+    check(
+        &g,
+        "inc 0=2; ctr 0:lore=1; subtypes 0=Saga,Elemental; pt 0=4/5; tap 0=n",
+    );
+    exec(
+        &mut g,
+        "to_choice; t 0; settle_stack; to_main 0; choice; t -; settle_stack",
+    );
+    check(
+        &g,
+        "tap 6=y; ctr 0:lore=0; subtypes 0=Human,Noble,Warrior; pt 0=2/2",
+    );
+}
+
+/// CR 712.11a: a card without a back face stays where it is.
+#[test]
+fn a_copy_told_to_return_transformed_stays_in_the_graveyard() {
+    let mut g = setup(
+        &[HAND, CLONE, MURDER],
+        "any; 0B Harvest Hand; 0H Clone; 0H Murder*2; 0B Island*4; 0B Swamp*6",
+    );
+    exec(
+        &mut g,
+        "cast 1; pay 4,5,6,7; choice; pickc 0; settle_stack; cast 2; t 1; pay 8,9,10; settle_stack",
+    );
+    check(&g, "zone 1=G0");
+    exec(&mut g, "cast 3; t 0; pay 11,12,13; settle_stack");
+    check(&g, "zone 0=B; subtypes 0=Equipment");
+}
+
+/// CR 712.11: a sorcery's card enters as its creature face, and is the
+/// sorcery again in its owner's hand.
+#[test]
+fn a_sorcery_card_enters_as_a_creature() {
+    let mut g = setup(
+        &[AWAKE],
+        "any; empty; 0G Startled Awake; 0B Island*9; libs Island*20",
+    );
+    exec(&mut g, "act 0; pay 1,2,3,4,5; settle_stack");
+    check(&g, "kind 0=Creature; pt 0=1/1; has_kw 0=skulk");
+    exec(&mut g, "to_main 1; to_main 0; atk 0->1; blk -; to Main2");
+    check(&g, "life 1=39; zone 0=H0; can_cast 0=y; can_cast_back 0=n");
+}
+
+/// CR 603.7c, 800.4a: a delayed return finds the card it saw die, or
+/// nothing once that card's owner has left the game.
+#[test]
+fn a_delayed_return_turns_its_card_unless_the_owner_left() {
+    let mut g = setup(
+        &[CATHAR, MURDER],
+        "any; 0B Loyal Cathar; 1>0B Loyal Cathar; 0H Murder*2; 0B Swamp*6",
+    );
+    exec(
+        &mut g,
+        "cast 2; t 0; pay 4,5,6; settle_stack; cast 3; t 1; pay 7,8,9; settle_stack; chk zone 1=G1; concede 1; to End; settle_stack",
+    );
+    check(
+        &g,
+        "zone 0=B; ctrl 0=0; subtypes 0=Zombie,Soldier; zone 1=gone",
+    );
 }

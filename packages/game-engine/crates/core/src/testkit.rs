@@ -904,7 +904,7 @@ impl GameTestkit for Game {
                 .iter()
                 .map(|(aura, host)| (*aura, host.map(AttachmentHost::Object)))
                 .collect::<Vec<_>>(),
-            (false, None),
+            (false, None, crate::engine::faces::EnteringFace::Front),
             &[],
             None,
             &[],

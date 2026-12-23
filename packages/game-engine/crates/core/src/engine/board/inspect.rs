@@ -405,7 +405,7 @@ impl Shown<'_> {
     }
 }
 
-fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
+pub(super) fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
     let programs = face.face_programs().into_iter();
     programs
         .flat_map(|program| &program.instructions)

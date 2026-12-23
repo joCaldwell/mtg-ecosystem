@@ -36,7 +36,7 @@ pub use batch_settlement::{BatchCompletion, PendingBatch};
 pub mod declaration_cost;
 pub mod face_down;
 pub mod face_down_exile;
-mod faces;
+pub(crate) mod faces;
 pub use casting::ExilePermission;
 pub use face_down_exile::FaceDownExile;
 mod chosen_cost;
