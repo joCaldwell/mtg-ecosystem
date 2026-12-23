@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { liveSelection, type PlayMenuItem, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayTipAt } from './play-context.ts';
 import { QUIET_FROM, useDragControl } from './play-drag.tsx';
@@ -126,8 +126,8 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     const win = root.current?.ownerDocument.defaultView;
     if (!win) return;
     let at: { x: number; y: number } | null = null;
-    const near = (e: globalThis.PointerEvent, from: { x: number; y: number } | null, px: number) => !!from && e.pointerType !== 'touch' && Math.hypot(e.clientX - from.x, e.clientY - from.y) < px;
-    const heard = (e: globalThis.PointerEvent) => {
+    const near = (e: PointerEvent, from: { x: number; y: number } | null, px: number) => !!from && e.pointerType !== 'touch' && Math.hypot(e.clientX - from.x, e.clientY - from.y) < px;
+    const heard = (e: PointerEvent) => {
       if (!near(e, still.current, QUIET_FROM)) still.current = null;
       // The browser says what a still pointer is over anew, at the place it last moved to.
       if (e.type !== 'pointermove') { if (near(e, at, 1)) still.current ??= at; return; }
@@ -209,7 +209,7 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
   }, []);
   // One card looks active at a time: when the pointer moves to another card
   // or zone, focus leaves the card it rested on.
-  const pointerOver = useCallback((e: PointerEvent<HTMLDivElement>) => {
+  const pointerOver = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || still.current) return;
     const active = e.currentTarget.ownerDocument.activeElement;
     const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
