@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
-use crate::query::production::{BoardReads, moves_no_counter};
+use crate::query::production::{BoardReads, OwnChange, moves_no_counter};
 use mtg_contracts::kir::Lasting;
 
 pub(in crate::engine) struct ChosenFunding<'a> {
@@ -307,7 +307,7 @@ pub(super) fn board_interference(
     board.counters_move |= counters_move;
     if may_end
         .into_iter()
-        .any(|change| ending_interferes(change, board))
+        .any(|change| ending_interferes(change, proof, board))
     {
         return Ok(None);
     }
@@ -390,18 +390,21 @@ fn scan_resolved_effects<'a>(
 fn check_battlefield_interference<'a>(
     txn: &'a RulesTxn,
     proof: bool,
-    board: BoardReads,
+    mut board: BoardReads,
     lands_read_pt: bool,
     places_counters: bool,
     battlefield: Vec<(&'a Object, &'a Definition, Vec<&'a ManaAbility>)>,
 ) -> Result<Option<BoardProduction<'a>>, String> {
-    use crate::query::production::{Holder, holds_mana_back, static_interference};
+    use crate::query::production::{
+        Holder, follows_creatures, holds_mana_back, own_change, static_interference,
+    };
     use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
 
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
     let mut triggers = vec![];
     let mut holding = vec![];
+    let mut follows = false;
     for (object, definition, abilities) in battlefield {
         let held = triggers.len();
         triggers.extend(
@@ -409,19 +412,28 @@ fn check_battlefield_interference<'a>(
                 .filter(|ability| ability.immediate_mana_output().is_some())
                 .map(|ability| (object, ability)),
         );
-        if proof && triggers.len() > held
-            || txn
-                .static_abilities_in(object, FunctioningZone::Battlefield)?
-                .any(|effect| {
-                    if !proof && holds_mana_back(effect) {
-                        holding.push(object);
-                    }
-                    // Every source may be a producer in the unbounded ceiling.
-                    static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
-                        .unwrap_or(true)
-                })
-        {
+        if proof && triggers.len() > held {
             return Ok(None);
+        }
+        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+            if !proof && holds_mana_back(effect) {
+                holding.push(object);
+            }
+            follows |= !proof && follows_creatures(effect);
+            // Every source may be a producer in the unbounded ceiling.
+            if static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
+                .unwrap_or(true)
+            {
+                let own = (own_change(effect, board.counters_move)).filter(|_| !proof);
+                match own {
+                    Some(OwnChange::Settled) => {}
+                    Some(own) if makes_no_mana(txn, object, &abilities)? => {
+                        board.creatures_stop |= own == OwnChange::StopsCreature
+                            && txn.characteristics(object.id)?.has_type(CardKind::Creature);
+                    }
+                    _ => return Ok(None),
+                }
+            }
         }
         // Costs can remove a color or change a replacement's count.
         // Only combine independent offers when those reads stay valid.
@@ -443,6 +455,9 @@ fn check_battlefield_interference<'a>(
                 .iter()
                 .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
     }
+    if board.creatures_stop && follows {
+        return Ok(None);
+    }
     Ok(
         (!(proof && reads_battlefield && changes_counted_facts)).then_some(BoardProduction {
             reads: board,
@@ -454,17 +469,36 @@ fn check_battlefield_interference<'a>(
     )
 }
 
+/// CR 305.6, 605.1a: whether this permanent, with these printed or borrowed
+/// mana abilities, makes no mana whether it is a creature or not.
+fn makes_no_mana(
+    txn: &RulesTxn,
+    object: &Object,
+    abilities: &[&ManaAbility],
+) -> Result<bool, String> {
+    Ok(abilities.is_empty()
+        && txn.granted_mana_abilities(object.id)?.is_empty()
+        && !txn.characteristics(object.id)?.has_type(CardKind::Land))
+}
+
 /// CR 611.2b: whether production can change when this change to a
-/// permanent starts or ends during a payment, as `static_interference`
-/// judges a printed one.
-fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) -> bool {
+/// permanent ends during a payment, as `static_interference` judges a
+/// printed one. Losing haste can only lower a ceiling, so only a `proof`
+/// minds.
+fn ending_interferes(
+    change: &crate::engine::ResolvedChange,
+    proof: bool,
+    board: BoardReads,
+) -> bool {
     use crate::engine::ResolvedChange;
     match change {
         ResolvedChange::PowerToughness { .. }
         | ResolvedChange::SetPowerToughness { .. }
         | ResolvedChange::SwitchPowerToughness => board.reads_pt,
-        ResolvedChange::AddKeywords { keywords }
-        | ResolvedChange::RemoveKeywords { keywords }
+        ResolvedChange::AddKeywords { keywords } => {
+            proof && board.haste_matters && keywords.contains(&KeywordAbility::Haste)
+        }
+        ResolvedChange::RemoveKeywords { keywords }
         | ResolvedChange::ForbidKeywords { keywords } => {
             board.haste_matters && keywords.contains(&KeywordAbility::Haste)
         }
