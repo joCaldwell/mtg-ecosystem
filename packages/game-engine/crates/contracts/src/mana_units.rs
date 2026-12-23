@@ -117,6 +117,115 @@ impl TryFrom<Vec<SourceMark>> for SourceMarks {
     }
 }
 
+/// CR 106.1b, 106.3: a question about a unit of mana: is it of one of these
+/// types, and did a source of this kind make it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaTest {
+    /// Empty for any type.
+    #[serde(default, skip_serializing_if = "ManaTypes::is_empty")]
+    pub colors: ManaTypes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SourceMark>,
+}
+
+impl ManaTest {
+    pub const ANY: Self = Self {
+        colors: ManaTypes(0),
+        from: None,
+    };
+
+    pub fn color(color: Color) -> Self {
+        Self {
+            colors: ManaTypes::from_iter([color]),
+            ..Self::ANY
+        }
+    }
+
+    /// CR 105.1: mana of any of the five colors.
+    pub fn colored() -> Self {
+        Self {
+            colors: ManaTypes::from_iter(COLORS),
+            ..Self::ANY
+        }
+    }
+
+    pub fn from(mark: SourceMark) -> Self {
+        Self {
+            from: Some(mark),
+            ..Self::ANY
+        }
+    }
+
+    pub fn is_any(&self) -> bool {
+        *self == Self::ANY
+    }
+
+    pub fn admits(&self, kind: &ManaKind) -> bool {
+        (self.colors.is_empty() || self.colors.contains(kind.color))
+            && self.from.is_none_or(|mark| kind.from.contains(mark))
+    }
+}
+
+impl schemars::JsonSchema for ManaTest {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ManaTest".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        #[derive(JsonSchema)]
+        #[allow(dead_code)]
+        struct ManaTest {
+            colors: Option<Vec<Color>>,
+            from: Option<SourceMark>,
+        }
+        ManaTest::json_schema(generator)
+    }
+}
+
+const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
+
+/// A set of types of mana (CR 106.1b), written as a list in their order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(into = "Vec<Color>", try_from = "Vec<Color>")]
+pub struct ManaTypes(u8);
+
+impl ManaTypes {
+    pub fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn contains(self, color: Color) -> bool {
+        self.0 & (1 << color as u8) != 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Color> {
+        (COLORS.into_iter().chain([Color::C])).filter(move |color| self.contains(*color))
+    }
+}
+
+impl FromIterator<Color> for ManaTypes {
+    fn from_iter<T: IntoIterator<Item = Color>>(colors: T) -> Self {
+        Self((colors.into_iter()).fold(0, |set, color| set | 1 << color as u8))
+    }
+}
+
+impl From<ManaTypes> for Vec<Color> {
+    fn from(set: ManaTypes) -> Self {
+        set.iter().collect()
+    }
+}
+
+impl TryFrom<Vec<Color>> for ManaTypes {
+    type Error = &'static str;
+    fn try_from(colors: Vec<Color>) -> Result<Self, Self::Error> {
+        if colors.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err("types of mana must be distinct and in order");
+        }
+        Ok(colors.into_iter().collect())
+    }
+}
+
 /// CR 500.5, 500.5a, 514.2: when unspent mana is lost, soonest first.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,

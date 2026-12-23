@@ -1,6 +1,7 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::ManaTest;
 use std::borrow::Cow;
 
 mod amounts;
@@ -225,6 +226,16 @@ pub enum StaticRule {
     MaximumHandSize {
         player: PlayerExpr,
         change: HandSizeChange,
+    },
+    /// CR 106.4, 500.5: unspent mana of these players that passes the test
+    /// isn't lost as steps and phases end or, with a color, becomes that
+    /// type instead whenever they would lose it.
+    UnspentMana {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "ManaTest::is_any")]
+        mana: ManaTest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        becomes: Option<Color>,
     },
     AdditionalLandPlays {
         player: PlayerExpr,
@@ -542,6 +553,7 @@ impl StaticRule {
             Self::RestrictStackActions
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
+            | Self::UnspentMana { .. }
             | Self::LookPermission { .. }
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
@@ -901,6 +913,7 @@ fn validate_rule(
         | StaticRule::RestrictStackActions
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
+        | StaticRule::UnspentMana { .. }
         | StaticRule::AdditionalLandPlays { .. }
         | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }

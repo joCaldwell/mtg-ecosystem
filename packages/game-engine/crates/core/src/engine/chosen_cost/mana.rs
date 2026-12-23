@@ -108,7 +108,7 @@ fn search_chosen_funding(
     let Some(can_spend) = eligible.len().checked_sub(cost.least_count()) else {
         return Ok(FundingVerdict::Shortfall);
     };
-    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, &use_on).available());
+    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, &use_on)?.available());
     if initial.paid() {
         return Ok(FundingVerdict::Funded);
     }

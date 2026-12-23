@@ -9,7 +9,8 @@ use super::{
 use crate::engine::step_effects;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
-    offer_reads_pt, on_cast, static_interference, tap_stable, triggers_on_mana_tap,
+    offer_reads_pt, on_cast, spent_mana_matters, static_interference, tap_stable,
+    triggers_on_mana_tap,
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
@@ -21,7 +22,6 @@ use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
     CounterPlacementSubject, FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaSplit,
     ObjectCost, Quantity, QuantityModification, TriggerCondition, TriggeredAbility,
-    reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
@@ -1920,7 +1920,7 @@ impl<'a> ManaTaps<'a> {
         let copies = |effect: &StaticEffect| matches!(effect, StaticEffect::EnterAsCopy { .. });
         if definition_faces(std::slice::from_ref(card))
             .any(|face| face.static_abilities.iter().any(|row| copies(&row.effect)))
-            || reads_colors_spent(card)
+            || spent_mana_matters(card)
         {
             return Some(true);
         }
@@ -1953,7 +1953,7 @@ impl<'a> ManaTaps<'a> {
             }
         }
         work.charge(casts.len())?;
-        Some(casts.into_iter().any(reads_colors_spent))
+        Some(casts.into_iter().any(spent_mana_matters))
     }
 
     /// Each offered source and whether an option sacrifices it.

@@ -48,6 +48,8 @@ pub(in crate::engine) struct CardIndexData {
     pub(in crate::engine) has_ascend: bool,
     /// CR 702.145: some such card prints daybound or nightbound.
     pub(in crate::engine) has_day_night: bool,
+    /// [`RulesTxn::source_marks_asked`].
+    source_marks: std::sync::OnceLock<BTreeMap<String, SourceMarks>>,
 }
 
 impl RulesTxn {
@@ -70,6 +72,15 @@ impl RulesTxn {
         cards: &Arc<BTreeMap<CardId, Card>>,
     ) -> CardIndex {
         card_index(prepared, cards)
+    }
+
+    /// CR 106.3: the source marks asked about by any card `player` may look at:
+    /// face up in a public zone, in their hand, or theirs and face down.
+    pub(in crate::engine) fn source_marks_asked(
+        &self,
+        player: PlayerId,
+    ) -> Result<SourceMarks, String> {
+        source_marks_asked(self, player)
     }
 
     #[inline]
@@ -267,8 +278,42 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             state_triggers,
             has_ascend,
             has_day_night,
+            source_marks: Default::default(),
         }),
     }
+}
+fn source_marks_asked(txn: &RulesTxn, player: PlayerId) -> Result<SourceMarks, String> {
+    let texts = txn.card_index.data.source_marks.get_or_init(|| {
+        (txn.prepared.cards_with_text().into_iter())
+            .filter_map(|id| {
+                let text = txn.prepared.catalog.definition_by_oracle_id(id)?;
+                let marks = mtg_contracts::spent_mana_read(text).1;
+                (!marks.is_empty()).then(|| (id.to_owned(), marks))
+            })
+            .collect()
+    });
+    let mut asked = SourceMarks::NONE;
+    if texts.is_empty() {
+        return Ok(asked);
+    }
+    for object in txn.state.rules.objects.values() {
+        let seen = match object.zone {
+            Zone::Library { .. } => false,
+            Zone::Hand { owner } => owner == player,
+            Zone::Exile => (object.exiled_face_down.as_ref()).is_none_or(|e| e.may_look(player)),
+            _ => object.face_down.is_none() || object.controller == player,
+        };
+        if !seen {
+            continue;
+        }
+        let text = if object.present_on_battlefield() && object.face_down.is_none() {
+            txn.copiable_definition(object.id)?
+        } else {
+            txn.physical_definition(object.id.card)?
+        };
+        asked = asked.union(texts.get(&text.oracle_id).copied().unwrap_or_default());
+    }
+    Ok(asked)
 }
 fn card_owner(txn: &RulesTxn, card: CardId) -> Option<PlayerId> {
     if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)

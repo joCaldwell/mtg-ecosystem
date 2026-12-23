@@ -103,25 +103,10 @@ impl Player {
         }
     }
 
-    /// CR 106.4, 500.5, 514.2: the mana the next `ClearMana` empties as
-    /// `ending` ends.
-    pub(in crate::engine) fn emptying_mana(&self, ending: TurnStep) -> ManaUnits {
-        self.mana.only(|kind| empties(kind, ending))
-    }
-
     pub(in crate::engine) fn lose_life(&mut self, amount: &Quantity) -> (Quantity, Quantity) {
         let previous = self.life.clone();
         self.life.subtract(amount);
         (previous, self.life.clone())
-    }
-}
-/// CR 500.5, 500.5a, 514.2: whether unspent mana of `kind` is lost as
-/// `ending` ends.
-pub(in crate::engine) fn empties(kind: &ManaKind, ending: TurnStep) -> bool {
-    match kind.until {
-        ManaUntil::Step => true,
-        ManaUntil::Combat => ending == TurnStep::EndCombat || ending.phase() != Phase::Combat,
-        ManaUntil::Turn => ending == TurnStep::Cleanup,
     }
 }
 

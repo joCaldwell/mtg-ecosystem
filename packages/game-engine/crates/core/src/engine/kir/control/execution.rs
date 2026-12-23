@@ -1780,6 +1780,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let (player, count) = (player.clone(), *count);
             txn.nested_add_turns(task, &player, count)?;
         }
+        Node::Do(Verb::LoseMana { player }) => {
+            let player = player.clone();
+            txn.nested_lose_mana(task, &player, block)?;
+        }
         Node::Do(Verb::Skip {
             player,
             what,

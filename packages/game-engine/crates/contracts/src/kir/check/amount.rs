@@ -380,6 +380,15 @@ impl Walk<'_, '_> {
             {
                 Self::audited_filter(zone, filter)
             }
+            // CR 208.1: "the total power of attacking creatures".
+            Amount::Total {
+                set:
+                    SetExpr::Matching {
+                        zone: zone @ ZoneExpr::Battlefield,
+                        filter,
+                    },
+                stat: Stat::Power,
+            } => Self::audited_filter(zone, filter),
             Amount::Devotion { player, colors }
                 if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
             {

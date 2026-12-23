@@ -264,6 +264,27 @@ pub(crate) fn lower_number(
                 }
             })
         }
+        // CR 208.1: "the total power of attacking creatures".
+        ast::Amount::AttributeSum(sum)
+            if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
+                && let ast::ObjectRef::Each(each) = &*sum.among =>
+        {
+            match lower_count_with(&each.filter, context, None, |filter| {
+                lower_filter(filter, context)
+            })? {
+                Amount::Count {
+                    set:
+                        set @ SetExpr::Matching {
+                            zone: kir::ZoneExpr::Battlefield,
+                            ..
+                        },
+                } => Ok(Amount::Total {
+                    set,
+                    stat: kir::Stat::Power,
+                }),
+                _ => Err(operand("bindings", "attribute_sum:zone")),
+            }
+        }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, context),
         // CR 102.3: "the number of opponents you have".
         ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {

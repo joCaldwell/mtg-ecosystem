@@ -1,5 +1,6 @@
 //! Resolving condition and game-history auditing for KIR nodes.
 use super::*;
+use crate::StackTargetClass;
 
 impl Walk<'_, '_> {
     /// CR 608.2h: when scanning, the references a history query reads
@@ -123,8 +124,30 @@ impl Walk<'_, '_> {
             {
                 scope("history prefix requires a cast event")
             }
+            // CR 608.2h: an announced spell, on the stack or gone from it.
+            HistoryWindow::CommittedCast if let Some(object) = query.named_cast() => {
+                let Ref::Target { slot } = object else {
+                    return scope("a named cast is an announced spell's");
+                };
+                match self.domain(slot)? {
+                    TargetDomain::Stack { classes, .. }
+                        if *classes == [StackTargetClass::Spell] =>
+                    {
+                        Ok(())
+                    }
+                    _ => scope("a named cast is an announced spell's"),
+                }
+            }
+            // CR 400.7d, 601.2h: the cast of a trigger's event, or the one
+            // that became its source.
             HistoryWindow::CommittedCast
                 if self.env.context != Context::Spell
+                    && !(query.cast_number()
+                        && self.env.context == Context::Triggered
+                        && self.env.event.is_some_and(|event| {
+                            *event == EventPattern::self_enters()
+                                || matches!(event, EventPattern::Cast { .. })
+                        }))
                     && !(query.paid_options().is_some()
                         && self.env.event.is_some_and(EventPattern::reads_own_payment)) =>
             {
@@ -149,33 +172,6 @@ impl Walk<'_, '_> {
 
     fn condition_operands(&mut self, condition: &Cond) -> Result<(), KirError> {
         match condition {
-            // CR 400.7d: the mana-symbol comparison reads the cast that
-            // became this exact source, even in the trigger's resolving body.
-            Cond::Compare { .. }
-                if !self.scan
-                    && self.env.context == Context::Triggered
-                    && self
-                        .env
-                        .event
-                        .is_some_and(|event| *event == EventPattern::self_enters())
-                    && HistoryQuery::compared(condition)
-                        .is_some_and(|(query, cmp, value)| query.entry_mana_test(cmp, value)) =>
-            {
-                Ok(())
-            }
-            // CR 601.2h, 608.2h: the payment of a cast trigger's event spell,
-            // read at resolution even after that spell left the stack.
-            Cond::Compare { .. }
-                if !self.scan
-                    && self.env.context == Context::Triggered
-                    && self.env.event.is_some_and(|event| {
-                        matches!(event, EventPattern::Cast { .. }) && !event.casts_source()
-                    })
-                    && HistoryQuery::compared(condition)
-                        .is_some_and(|(query, _, _)| query.event_mana_test()) =>
-            {
-                Ok(())
-            }
             Cond::Compare { left, right, .. } => {
                 self.amount(left)?;
                 self.amount(right)

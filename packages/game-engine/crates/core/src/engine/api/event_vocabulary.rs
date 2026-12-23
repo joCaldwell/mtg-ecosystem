@@ -244,8 +244,12 @@ pub enum ProposedEvent {
     Untap {
         object: ObjectId,
     },
+    /// CR 106.4: as the step ends (CR 500.5) or, with `all`, because an
+    /// effect says so.
     ClearMana {
         player: PlayerId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
     },
     LandPlayed {
         player: PlayerId,

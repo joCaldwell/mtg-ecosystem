@@ -133,6 +133,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let checked_count =
         |count| u32::try_from(count).map_err(|_| "zone count resource limit".to_string());
     let sources = index.map(|index| index.static_sources.as_slice());
+    let unspent = emptying::Unspent::of(txn, player, false)?;
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
         citys_blessing: txn.state.rules.citys_blessing.contains(&player),
@@ -159,7 +160,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         life: p.life.clone(),
         mana: (p.mana.iter())
             .map(|unit| VisibleMana {
-                emptying: state::empties(&unit.kind, txn.state.rules.turn.step),
+                emptying: unspent.loses(&unit.kind),
                 ..effects::display::format_mana(unit, viewer, player)
             })
             .collect(),

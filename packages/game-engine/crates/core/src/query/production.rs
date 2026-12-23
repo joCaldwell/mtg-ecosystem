@@ -9,7 +9,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
-    ManaColors, ManaProduction, ObjectCost, StaticEffect, TriggeredAbility, reads_colors_spent,
+    ManaColors, ManaProduction, ObjectCost, StaticEffect, TriggeredAbility, spent_mana_read,
 };
 use mtg_view::ManaText;
 
@@ -239,6 +239,7 @@ pub(crate) fn static_interference(
             | StaticRule::RestrictStackActions
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
+            | StaticRule::UnspentMana { .. }
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::Skip { .. }
             | StaticRule::AdditionalTriggers { .. }
@@ -565,6 +566,13 @@ pub(crate) fn may_change_itself(effect: &StaticEffect) -> bool {
         if hold.scope == Scope::Source && hold.condition.is_some())
 }
 
+/// CR 601.2h: whether a rule in `value` asks which mana was spent, and not
+/// only how much.
+pub(crate) fn spent_mana_matters(value: &impl serde::Serialize) -> bool {
+    let (colors, marks) = spent_mana_read(value);
+    colors || !marks.is_empty()
+}
+
 /// CR 111.3, 605.3b, 611.3a: what a permanent's copiable text may change
 /// about the mana a payment makes. Read from the text alone, for any board
 /// and any use of the permanent. `merged`: the text of several cards.
@@ -579,7 +587,7 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
     if definition.mana_abilities.iter().any(mana_reads_pt)
         || (definition.triggered.iter())
             .any(|ability| triggers_on_mana_tap(ability, |_| Some(())) != Some(false))
-        || (own_casts.chain(statics().filter_map(given_to_spells))).any(reads_colors_spent)
+        || (own_casts.chain(statics().filter_map(given_to_spells))).any(spent_mana_matters)
         || statics().any(|effect| {
             damage_moves_counters(effect)
                 || matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })

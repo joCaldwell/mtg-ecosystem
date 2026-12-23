@@ -1018,12 +1018,7 @@ fn mana_output(
         None => ManaUntil::Step,
         Some(Kept::EndOfTurn) => ManaUntil::Turn,
         // "Until end of combat, you don't lose this mana as steps end."
-        Some(Kept::EndOfCombat) => {
-            return Err(unsupported(
-                "mana",
-                "verb:add-mana:kept-until-end-of-combat",
-            ));
-        }
+        Some(Kept::EndOfCombat) => ManaUntil::Combat,
     };
     let production = production()?;
     let rule = lower_spend_rule(

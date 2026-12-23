@@ -877,22 +877,17 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
-        ProposedEvent::ClearMana { player } => {
+        ProposedEvent::ClearMana { player, all } => {
             if !_txn.is_live(*player) {
                 return Err("invalid mana clearing player".into());
             }
-            let ending = _txn.state.rules.turn.step;
-            // CR 106.4, 500.5, 514.2: mana that lasts longer stays.
-            let lost = _txn.state.rules.players[player.0 as usize].emptying_mana(ending);
-            if !lost.is_empty() {
-                let pool = &mut _txn.rules_mut().players[player.0 as usize].mana;
-                *pool = pool.without(&lost).ok_or("missing emptied mana")?;
-            }
+            let emptying::Emptied { lost, became } = emptying::empty(_txn, *player, *all)?;
             last_known::forget_unnamed(_txn.rules_mut());
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
                     lost,
+                    became,
                     ..Default::default()
                 }),
                 ..Default::default()

@@ -204,6 +204,9 @@ pub struct ManaChange {
     /// CR 106.4: what a pool lost.
     #[serde(skip_serializing_if = "ManaUnits::is_empty")]
     pub lost: ManaUnits,
+    /// CR 614.1a: what mana that would have been lost became instead.
+    #[serde(skip_serializing_if = "ManaUnits::is_empty")]
+    pub became: ManaUnits,
 }
 
 /// CR 106.12a: the activated ability and its own paid tap, when it had one.

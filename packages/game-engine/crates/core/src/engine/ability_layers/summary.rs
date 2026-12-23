@@ -273,6 +273,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
             StaticRule::SpellAbility(_) => s.spell_ability = true,
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
             StaticRule::Skip { .. } => s.skips = true,
+            StaticRule::UnspentMana { .. } => s.unspent_mana = true,
             StaticRule::CantTurnOver { .. } => s.holds_faces = true,
             StaticRule::ActivationCost { .. } => s.activation_costs = true,
             StaticRule::PlayPermission { .. } => s.play_permissions = true,

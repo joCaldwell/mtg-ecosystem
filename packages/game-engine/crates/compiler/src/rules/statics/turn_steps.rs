@@ -150,3 +150,31 @@ pub(super) fn extra_turn_skip(
         None,
     ))
 }
+
+/// CR 106.4, 614.1a: "If you would lose unspent mana, that mana becomes
+/// colorless instead."
+pub(super) fn mana_kept_as(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventLoseUnspentMana,
+) -> Result<StaticAbility, Failure> {
+    let ast::ReplacementInstructionReplace::KeepMana(kept) = &*replacement.replace else {
+        return Err(gap("replacement:lose-unspent-mana:replace"));
+    };
+    if replacement.optional.is_some()
+        || replacement.condition.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+    {
+        return Err(gap("replacement:lose-unspent-mana:qualifier"));
+    }
+    let becomes = serde_json::from_value(kept.r#as.symbol.as_str().into())
+        .map_err(|_| gap("replacement:lose-unspent-mana:symbol"))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UnspentMana {
+            player: player(&event.who)?,
+            mana: ManaTest::ANY,
+            becomes: Some(becomes),
+        },
+        None,
+    ))
+}

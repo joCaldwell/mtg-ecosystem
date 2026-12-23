@@ -216,6 +216,11 @@ fn lower_conditional(
             },
         )]);
     }
+    if let S::EntersWithCounters(counters) = &*x.effect
+        && matches!(&*x.condition, ast::Condition::ManaSpentToCast(_))
+    {
+        return Ok(vec![enters_with_counters(counters, Some(&x.condition))?]);
+    }
     // A condition on the source itself is read as a guard
     // ([`source_counters`]).
     if let ast::Condition::IsFilter(is) = x.condition.as_ref()
@@ -438,6 +443,7 @@ pub(crate) fn lower_static(
             }
             ast::ReplacementEvent::Discard(event) => discard_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::BeginTime(event) => extra_turn_skip(&x.replacement, event)?,
+            ast::ReplacementEvent::LoseUnspentMana(event) => mana_kept_as(&x.replacement, event)?,
             _ => {
                 let mut by = site;
                 let replacement = stated_replacement(&x.replacement, &mut by)?;
@@ -550,7 +556,7 @@ pub(crate) fn lower_static(
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
-        S::EntersWithCounters(x) => enters_with_counters(x)?,
+        S::EntersWithCounters(x) => enters_with_counters(x, None)?,
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),

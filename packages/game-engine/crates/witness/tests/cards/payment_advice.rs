@@ -345,6 +345,13 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 601.2h: a card that asks which mana was spent is paid for too.
+            &[record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407")][..],
+            "any; 0H Henge Walker; 0B Island*2; 0B Swamp",
+            "cast 0",
+            "",
+        ),
+        (
             &[record!("e49b902f-a556-4dab-8928-93caf0a3f609")][..],
             "any; 0H Spiked Corridor; 0H Grizzly Bears; 0B Mountain*4; 0B Forest*2",
             "cast 0; pay 2..=5; settle_stack; chk tok 0=3; cast 1",

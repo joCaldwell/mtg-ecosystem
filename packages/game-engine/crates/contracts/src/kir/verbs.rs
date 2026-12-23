@@ -146,6 +146,10 @@ pub enum Verb {
         player: PlayerExpr,
         count: u32,
     },
+    /// CR 106.4: each of these players loses all unspent mana.
+    LoseMana {
+        player: PlayerExpr,
+    },
     /// CR 614.10: each of these players skips `what` as it would next begin
     /// for them. One that begins first uses nothing up (CR 614.10a).
     Skip {
@@ -805,6 +809,7 @@ impl Verb {
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
+            | Self::LoseMana { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
             | Self::SetDayNight { .. }

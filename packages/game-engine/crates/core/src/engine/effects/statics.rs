@@ -365,7 +365,7 @@ impl RulesTxn {
     /// The live rules of `statics`, keeping their order. Only a rule
     /// `wanted` admits has its condition read.
     #[inline]
-    pub(super) fn live_static_rules<'a>(
+    pub(in crate::engine) fn live_static_rules<'a>(
         &self,
         statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
         wanted: fn(&StaticRule) -> bool,

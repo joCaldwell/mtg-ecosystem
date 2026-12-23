@@ -1124,7 +1124,7 @@ fn access(
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)
         }
-        ProposedEvent::ClearMana { player } => {
+        ProposedEvent::ClearMana { player, .. } => {
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)
         }

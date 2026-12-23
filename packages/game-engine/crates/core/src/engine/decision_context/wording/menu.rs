@@ -299,6 +299,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             (false, 1) => "Give an extra turn".into(),
             (false, _) => "Give extra turns".into(),
         },
+        Verb::LoseMana { player } if player.is_you() => "Lose all unspent mana".into(),
+        Verb::LoseMana { .. } => "Make them lose all unspent mana".into(),
         Verb::Skip { player, what, .. } => {
             let part = match what {
                 TurnPart::Turn | TurnPart::ExtraTurn => "turn",

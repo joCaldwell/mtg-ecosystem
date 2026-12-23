@@ -278,6 +278,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant104(_)
                 | E::AddPhases(_)
                 | E::AddTurns(_)
+                | E::LoseUnspentMana(_)
                 | E::SkipTime(_)
                 | E::Variant4(_)
                 | E::Vote(_)

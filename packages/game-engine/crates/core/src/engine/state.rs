@@ -285,6 +285,7 @@ pub(in crate::engine) struct StaticSummary {
     pub spell_ability: bool,
     pub additional_land_plays: bool,
     pub skips: bool,
+    pub unspent_mana: bool,
     pub holds_faces: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,

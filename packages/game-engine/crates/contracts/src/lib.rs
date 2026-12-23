@@ -92,11 +92,13 @@ pub use mana_production::{
     MAX_MANA_BUNDLES, ManaColors, ManaInstead, ManaOutput, ManaProduction, ManaSplit,
 };
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule};
-pub use mana_units::{ManaKind, ManaUnit, ManaUnits, ManaUntil, SourceMark, SourceMarks};
+pub use mana_units::{
+    ManaKind, ManaTest, ManaTypes, ManaUnit, ManaUnits, ManaUntil, SourceMark, SourceMarks,
+};
 pub use play_window::{CastRestriction, PlayWindow, WindowStep};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
-pub use remembered::{RememberedFact, reads_colors_spent};
+pub use remembered::{RememberedFact, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
     ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,

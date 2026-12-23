@@ -1688,6 +1688,7 @@ fn read_history(
     let mut defenders = BTreeSet::new();
     let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
+    let mut spent = ManaUnits::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
@@ -1752,12 +1753,23 @@ fn read_history(
                         .filter(|color| *color != Color::C),
                 );
             }
+            HistoryAggregate::SameColor {} => {
+                let HistoryFact::Cast { cast } = &record.fact else {
+                    return Err("spent colours read a non-cast occurrence".into());
+                };
+                spent.add_all(&cast.spent);
+            }
         }
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
         HistoryAggregate::DistinctParticipants {} => Quantity::from_u64(participants.len() as u64),
         HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
+        HistoryAggregate::SameColor {} => ([Color::W, Color::U, Color::B, Color::R, Color::G]
+            .into_iter())
+        .map(|color| spent.sum(|kind| kind.color == color))
+        .max()
+        .unwrap_or_default(),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
@@ -1799,6 +1811,8 @@ fn history_matches(
                 own_turn,
                 paid_cost,
                 exclude_invocation,
+                // The window reads that cast's record alone.
+                of: _,
             } = filter;
             from.is_none_or(|zone| zone_matches(zone, Some(cast.from), actor))
                 && phase.is_none_or(|phase| phase_matches(phase, cast.step.phase()))
@@ -1993,11 +2007,8 @@ impl HistoryRecord {
                 HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
-            (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
-                Ok(cast.spent.sum(|kind| kind.color == color))
-            }
-            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => {
-                Ok(cast.spent.total())
+            (HistoryField::ManaSpent { test }, HistoryFact::Cast { cast }) => {
+                Ok(cast.spent.sum(|kind| test.admits(kind)))
             }
             _ => Err("history occurrence has no selected numeric field".into()),
         }

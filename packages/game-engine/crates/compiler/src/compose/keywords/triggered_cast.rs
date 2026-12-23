@@ -260,6 +260,55 @@ pub(super) fn lower_cast_trigger(
                 not_from: None,
             }
         }
+        // CR 702.191a: "Whenever you cast a spell, if this permanent is a
+        // creature and the amount of mana spent to cast that spell is greater
+        // than this creature's power or this creature's toughness, put a
+        // +1/+1 counter on this creature."
+        "increment" if creature => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::put_counters(
+                    this,
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
+                block,
+            ));
+            let within = |stat| kir::Cond::Compare {
+                left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
+                cmp: kir::Cmp::AtMost,
+                right: Amount::SignedStatOf {
+                    object: Ref::Source,
+                    stat,
+                },
+            };
+            let intervening = kir::Cond::All {
+                conditions: vec![
+                    kir::Cond::Satisfies {
+                        object: Ref::Source,
+                        filter: Pred(vec![Atom::Type {
+                            kind: CardKind::Creature,
+                        }]),
+                    },
+                    kir::Cond::Not {
+                        condition: Box::new(kir::Cond::All {
+                            conditions: vec![
+                                within(kir::Stat::Power),
+                                within(kir::Stat::Toughness),
+                            ],
+                        }),
+                    },
+                ],
+            };
+            let cast = EventPattern::Cast {
+                caster: PlayerExpr::you(Context::Triggered),
+                spell: Pred::default(),
+                targets_source: false,
+                target: Pred::default(),
+                from: None,
+                not_from: None,
+            };
+            return Some(trigger_on_if(cast, Some(intervening), program));
+        }
         _ => return None,
     };
     Some(trigger_on(pattern, program))

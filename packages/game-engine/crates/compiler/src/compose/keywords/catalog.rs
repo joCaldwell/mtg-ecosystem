@@ -208,6 +208,7 @@ const NAMED: &[&str] = &[
     "changeling",
     "landwalk",
     "prowess",
+    "increment",
     "extort",
     "storm",
     "gravestorm",
@@ -470,6 +471,7 @@ pub(in crate::compose) fn lower(
 /// whether the keyword prints a fixed N.
 pub(super) const TRIGGERED: &[(&str, bool)] = &[
     ("prowess", false),
+    ("increment", false),
     ("extort", false),
     ("storm", false),
     ("gravestorm", false),

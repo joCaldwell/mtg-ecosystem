@@ -496,19 +496,26 @@ impl Site<'_> {
         {
             return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
         }
-        if self.context == Context::Triggered
-            && matches!(condition, C::ManaSpentToCast(_))
-            && let ast::Ability::Triggered(ability) = self.typed
-            && let refs = self.resolution.block_refs(self.index)?
-            && let Some(check) = crate::compose::turn_facts::entry_mana(
-                Some(&ability.trigger),
-                refs,
-                path,
-                condition,
-            )
-            .or_else(|| crate::compose::turn_facts::event_mana(refs, path, condition))
-        {
-            return Ok(Some(check.query.compare(check.cmp, check.value)));
+        let refs = self.resolution.block_refs(self.index)?;
+        let cast = |at: &str, what: &ast::ObjectRef| match self.typed {
+            ast::Ability::Triggered(ability) if self.context == Context::Triggered => {
+                turn_facts::trigger_reads_cast(Some(&ability.trigger), refs, at).then_some(None)
+            }
+            _ if self.context != Context::Spell => None,
+            _ if matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+                || crate::references::names_source(what) =>
+            {
+                Some(None)
+            }
+            _ => {
+                let slot = self.resolution.target_slot_at(self.index, at).ok()??;
+                Some(Some(Ref::Target { slot }))
+            }
+        };
+        if let Some(read) = turn_facts::mana_spent(condition, path, &cast) {
+            return read
+                .map(Some)
+                .map_err(|why| unsupported("compose.control", format!("condition:{why}")));
         }
         Ok(Some(match condition {
             // CR 608.2c, 701.20a, 701.20e: "if it's a [card filter]" of the

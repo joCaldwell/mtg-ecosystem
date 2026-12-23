@@ -118,6 +118,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
+        | E::LoseUnspentMana(_)
         | E::SkipTime(_)
         | E::Variant4(_)
         | E::Variant53(_)
@@ -173,7 +174,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::LoseUnspentMana(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
         | E::Fateseal(_)
@@ -797,6 +797,12 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
+        // CR 106.4: "that player loses all unspent mana".
+        E::LoseUnspentMana(lost) => {
+            reads_only(s, &["who"])?;
+            let player = pilot_player(cx, &lost.who)?;
+            Ok(cx.act(Verb::LoseMana { player }))
+        }
         E::SkipTime(skip) => skip::lower(cx, skip),
         E::Variant4(e) => {
             reads_only(s, &[])?;

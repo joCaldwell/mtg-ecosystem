@@ -130,8 +130,7 @@ fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
         if cost_amount(a) && !graveyard_other(set))
             || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
             || matches!(a, Amount::History { query }
-                if **query == HistoryQuery::colors_spent()
-                    || **query == HistoryQuery::mana_spent(None)
+                if query.cast_number() && query.named_cast().is_none()
                     || cost_amount(a))
     };
     match amount {
@@ -342,7 +341,7 @@ pub(super) fn validate_entry(
             let scope = match affects {
                 Scope::Source => condition.as_ref().is_none_or(|c| {
                     fixed
-                        && c.entry_cast_test().is_some_and(|(query, _)| {
+                        && c.entry_cast_test().is_some_and(|(query, ..)| {
                             query
                                 .paid_options()
                                 .is_none_or(|paid| definition.declares_paid(paid))
@@ -352,7 +351,12 @@ pub(super) fn validate_entry(
                     filter,
                     member: None,
                     zone: ZoneExpr::Battlefield,
-                } => fixed && condition.is_none() && entry_tap_filter(filter),
+                } => {
+                    // CR 400.7d, 614.12: what the entrant's own cast recorded.
+                    let of_cast = matches!(amount, Amount::History { query }
+                        if query.cast_number() && query.named_cast().is_none());
+                    (fixed || of_cast) && condition.is_none() && entry_tap_filter(filter)
+                }
                 _ => false,
             };
             if on_battlefield

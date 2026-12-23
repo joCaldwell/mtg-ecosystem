@@ -1471,6 +1471,17 @@ impl Walk<'_, '_, '_> {
             }
             Amount::History { query } => self.current_history(query)?,
             Amount::Fixed { value } => value.clone(),
+            // CR 208.1, 603.4, 608.2h: the trigger's own source.
+            Amount::SignedStatOf {
+                object: Ref::Source,
+                ..
+            } if let CondCtx::Trigger(read) = self.ctx => {
+                let source = trigger_source_facts(txn, read);
+                return Ok(source_bound(
+                    source.as_ref().map(|facts| &facts.characteristics),
+                    amount,
+                ));
+            }
             Amount::Count { set } => quantity(self.current_count(set)?)?,
             // CR 119.1: a player's life total.
             Amount::LifeOf { player } => self.life_of(player)?,

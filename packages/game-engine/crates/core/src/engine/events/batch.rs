@@ -649,7 +649,7 @@ fn facts(
                 players.insert(*player);
             }
             ProposedEvent::SetDayNight { .. } => {}
-            ProposedEvent::ClearMana { player } => {
+            ProposedEvent::ClearMana { player, .. } => {
                 players.insert(*player);
             }
             ProposedEvent::PayManaSelected { player, .. } => {

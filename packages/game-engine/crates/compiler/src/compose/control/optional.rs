@@ -95,6 +95,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             V::RetargetStackObject { .. }
             | V::AddPhases { .. }
             | V::AddTurns { .. }
+            | V::LoseMana { .. }
             | V::Skip { .. }
             | V::ClearStatus { .. }
             | V::SetDesignation { .. }

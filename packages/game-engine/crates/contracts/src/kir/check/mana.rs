@@ -236,6 +236,7 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::CreateEmblem { .. }
         | Verb::AddPhases { .. }
         | Verb::AddTurns { .. }
+        | Verb::LoseMana { .. }
         | Verb::Skip { .. }
         | Verb::EndTurn {}
         | Verb::SetDayNight { .. }

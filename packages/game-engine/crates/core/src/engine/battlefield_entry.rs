@@ -605,7 +605,8 @@ fn apply_entry_replacements(
         }
         entrant.tapped |= tapped;
     }
-    let rules = replacement::entry_rules(txn, entrant, token, definition)?;
+    let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
+    let rules = replacement::entry_rules(txn, entrant, token, definition, cast)?;
     entrant.tapped |= rules.tapped;
     entrant.designations.prepared |= rules.prepared;
     // CR 306.5b: intrinsic loyalty is independent of printed abilities.
@@ -791,10 +792,10 @@ fn own_entry_statics(
                     )
                 };
                 if let Some(condition) = condition {
-                    let (query, positive) = condition
+                    let (query, cmp, value, positive) = condition
                         .entry_cast_test()
                         .ok_or("invalid entry counter condition")?;
-                    if (history(query)? > Quantity::zero()) != positive {
+                    if condition::compare(&history(query)?, cmp, value) != positive {
                         continue;
                     }
                 }
@@ -1142,7 +1143,7 @@ pub(super) fn entry_offer(
     Some((
         choice,
         forced
-            || replacement::entry_rules(txn, &draft, None, definition)
+            || replacement::entry_rules(txn, &draft, None, definition, None)
                 .ok()?
                 .tapped,
     ))

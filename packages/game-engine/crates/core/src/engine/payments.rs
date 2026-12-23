@@ -144,7 +144,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_payment_pool(&self, player: PlayerId, use_on: &ManaUse) -> ManaPool {
+    pub(super) fn mana_payment_pool(
+        &self,
+        player: PlayerId,
+        use_on: &ManaUse,
+    ) -> Result<ManaPool, String> {
         mana_payment_pool(self, player, use_on)
     }
 
@@ -413,10 +417,21 @@ fn payable_mana(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> ManaUnits
     (txn.state.rules.players[player.0 as usize].mana)
         .only(|kind| kind.rule.as_ref().is_none_or(|rule| use_on.permits(rule)))
 }
-/// CR 106.3, 601.2h: which marks of a mana's source can matter to a payment.
-/// The payer is not asked about any other.
-fn asked_marks(_txn: &RulesTxn, _player: PlayerId, _use_on: &ManaUse) -> SourceMarks {
-    SourceMarks::NONE
+/// CR 106.3, 601.2h: which marks of a mana's source can matter to a payment
+/// with `mana`. The payer is not asked about any other.
+fn asked_marks(txn: &RulesTxn, player: PlayerId, mana: &ManaUnits) -> Result<SourceMarks, String> {
+    let differ = mana.iter().any(|unit| {
+        (mana.iter()).any(|other| {
+            unit.kind.from != other.kind.from
+                && payment_group(&unit.kind, SourceMarks::NONE)
+                    == payment_group(&other.kind, SourceMarks::NONE)
+        })
+    });
+    if differ {
+        txn.source_marks_asked(player)
+    } else {
+        Ok(SourceMarks::NONE)
+    }
 }
 /// What a payment can tell apart of `kind`. How long mana lasts is left out:
 /// the mana lost soonest is always spent first.
@@ -428,17 +443,26 @@ pub(super) fn payment_group(kind: &ManaKind, asked: SourceMarks) -> ManaKind {
     }
 }
 /// The mana that may be spent on `use_on`, by what the payment can tell apart.
-fn payment_groups(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> (SourceMarks, ManaUnits) {
-    let asked = asked_marks(txn, player, use_on);
-    let groups = (payable_mana(txn, player, use_on).iter())
+fn payment_groups(
+    txn: &RulesTxn,
+    player: PlayerId,
+    use_on: &ManaUse,
+) -> Result<(SourceMarks, ManaUnits), String> {
+    let mana = payable_mana(txn, player, use_on);
+    let asked = asked_marks(txn, player, &mana)?;
+    let groups = (mana.iter())
         .map(|unit| (payment_group(&unit.kind, asked), unit.amount.clone()))
         .collect();
-    (asked, groups)
+    Ok((asked, groups))
 }
-fn mana_payment_pool(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> ManaPool {
-    (payment_groups(txn, player, use_on).1.iter())
+fn mana_payment_pool(
+    txn: &RulesTxn,
+    player: PlayerId,
+    use_on: &ManaUse,
+) -> Result<ManaPool, String> {
+    Ok((payment_groups(txn, player, use_on)?.1.iter())
         .map(|unit| effects::display::format_mana(unit, player, player))
-        .collect()
+        .collect())
 }
 fn selected_mana(
     txn: &RulesTxn,
@@ -447,7 +471,7 @@ fn selected_mana(
     pay: &PayAnswer,
 ) -> Result<ManaUnits, String> {
     let picked = pay.spending().ok_or("expected mana allocation")?;
-    let (asked, groups) = payment_groups(txn, player, use_on);
+    let (asked, groups) = payment_groups(txn, player, use_on)?;
     let mut spending = ManaUnits::new();
     for (at, pick) in picked.iter().enumerate() {
         if !pick.amount.is_positive() || picked[..at].iter().any(|p| p.group == pick.group) {

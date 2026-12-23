@@ -206,6 +206,7 @@ impl Checker<'_> {
                 // own history audit (CR 702.33d: this spell's).
                 if !matches!(self.site, CondSite::Resolution { .. })
                     && let Some((query, value)) = committed_cast(left, *cmp, right)
+                    && !query.cast_number()
                 {
                     return self.committed_cast(query, value, negated);
                 }
@@ -578,6 +579,13 @@ impl Checker<'_> {
                         "devotion",
                     )
                 }
+                // CR 208.1, 608.2h: the source's own power or toughness, as it
+                // is or last was. A source without one has nothing to compare:
+                // both the comparison and its negation are then unmet.
+                Amount::SignedStatOf {
+                    object: Ref::Source,
+                    stat: Stat::Power | Stat::Toughness,
+                } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
                 Amount::History { query } => self.history(query),
                 _ => Err(unread("amount")),
             },
@@ -844,6 +852,17 @@ impl Checker<'_> {
             return Ok(());
         }
         match self.site {
+            // CR 400.7d, 601.2h, 603.4, 608.2h: a trigger on a cast, or on its
+            // source entering, reads what that spell's cast recorded.
+            CondSite::Trigger { pattern } if query.cast_number() => {
+                require(
+                    query.named_cast().is_none()
+                        && (*pattern == EventPattern::self_enters()
+                            || matches!(pattern, EventPattern::Cast { .. })),
+                    "committed_cast",
+                )?;
+                query.check_at(super::HistoryReader::Trigger)
+            }
             // CR 611.3a: the controller's own history, read continuously.
             CondSite::Static => require(query.static_read(), "history"),
             // CR 903.8: casts from the command zone, or a turn window.
@@ -939,8 +958,7 @@ impl Checker<'_> {
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
-                    && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || query.entry_mana_test(Cmp::AtLeast, value));
+                    && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand)));
         let own_paid = paid
             && (pattern.reads_own_payment() || matches!(pattern, EventPattern::StepBegins { .. }));
         let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
@@ -965,9 +983,10 @@ impl Cond {
         }
     }
 
-    /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
-    /// test. The ordinary entry site has no completing spell binding.
-    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
+    /// CR 400.7d, 614.12: only an entry placement reads this cast test. The
+    /// ordinary entry site has no completing spell binding. The placement
+    /// happens if the comparison comes out as the last value says.
+    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
         let (test, positive) = match self {
             Cond::Not { condition } => (condition.as_ref(), false),
             _ => (self, true),
@@ -975,6 +994,12 @@ impl Cond {
         let Cond::Compare { left, cmp, right } = test else {
             return None;
         };
+        if let (Amount::History { query }, Amount::Fixed { value }) = (left, right)
+            && query.cast_number()
+            && query.named_cast().is_none()
+        {
+            return Some((query, *cmp, value, positive));
+        }
         let (query, value) = committed_cast(left, *cmp, right)?;
         ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             || (positive
@@ -982,7 +1007,7 @@ impl Cond {
                     .paid_options()
                     .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()))))
             && *value == Quantity::from(1))
-        .then_some((query, positive))
+        .then_some((query, *cmp, value, positive))
     }
 }
 

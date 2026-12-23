@@ -938,6 +938,25 @@ impl Walker<'_> {
             })
     }
 
+    /// Whether the object at `path` is the spell of "mana spent to cast it",
+    /// or of "its mana value" compared with that.
+    fn mana_spent_on(&self, path: &str) -> bool {
+        use ast::AbilityNode::{Amount, Condition};
+        let spent = |at: &str| {
+            self.tree.nodes(at).any(|node| {
+                matches!(
+                    node,
+                    Condition(ast::Condition::ManaSpentToCast(_))
+                        | Amount(ast::Amount::ManaSpent(_))
+                )
+            })
+        };
+        path.strip_suffix("/what").is_some_and(spent)
+            || (path.strip_suffix("/comparison/value/of"))
+                .is_some_and(|compared| spent(&format!("{compared}/value")))
+            || (path.strip_suffix("/a/of")).is_some_and(|less| spent(&format!("{less}/b")))
+    }
+
     /// Stage 2: whether the mention agrees with the anaphor's noun.
     fn agrees(
         &self,
@@ -956,7 +975,10 @@ impl Walker<'_> {
             }
         ) && self.paths.object(at).is_none()
         {
-            return anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
+            // CR 601.2h: only a spell has mana spent to cast it.
+            let cast_with_mana = anaphor.it && self.mana_spent_on(anaphor.path);
+            return cast_with_mana
+                || anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
         }
         let card = anaphor.cls == Some(ast::ObjectFilterCls::Card);
         let types = anaphor.types;
@@ -1133,6 +1155,13 @@ impl Walker<'_> {
                     Some(ast::ObjectRef::Each(each))
                         if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
                 );
+        }
+        // CR 614.12: "for each mana spent to cast it" asks about each
+        // permanent as it enters.
+        if at == "/effect/what" && path == "/effect/multiplier/what" {
+            return self.kind == "static"
+                && self.mana_spent_on(path)
+                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)));
         }
         // CR 608.2f, 707.2: "its controller" and the permanent a token
         // copies ("a copy of that creature") name the member of this loop.
