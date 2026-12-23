@@ -1,7 +1,7 @@
 //! CR 109.2, 205: an object filter in words. Every condition is said, or the
 //! filter has no words and the caller keeps its plain noun.
 use super::*;
-use mtg_contracts::kir::{Amount, AttackPlayerTest, Cmp, PlayerExpr, Ref};
+use mtg_contracts::kir::{Amount, AttackPlayerTest, Cmp, PlayerExpr, Ref, subtype_plural};
 
 /// A filter's noun with all its qualifiers ("nontoken creature you control"),
 /// and whether it excludes its own source (CR 109.4: "another").
@@ -249,8 +249,10 @@ fn whose(player: &PlayerExpr, verb: &str) -> Option<String> {
 }
 
 fn compared(what: &str, cmp: Cmp, value: &Amount) -> Option<String> {
-    let Amount::Fixed { value } = value else {
-        return None;
+    let value = match value {
+        Amount::Fixed { value } => value.to_string(),
+        value if value.is_announced_x() => "X".into(),
+        _ => return None,
     };
     Some(match cmp {
         Cmp::AtLeast => format!("with {what} {value} or greater"),
@@ -467,13 +469,21 @@ impl Parts {
             None if !self.subtypes.is_empty() => {
                 let subtypes = self.subtypes.join(" ");
                 let (one, many) = core(&self.kinds);
-                // "a Goblin", but never a guessed subtype plural ("Elf permanents").
-                let one = if self.kinds.is_empty() && !self.token && !card {
-                    subtypes.clone()
+                let one = format!("{subtypes} {one}");
+                let many = format!("{subtypes} {many}");
+                if self.kinds.is_empty() && !self.token && !card {
+                    // "2 Goblins", or "2 Phoenix permanents" when the plural
+                    // is not certain.
+                    let (last, first) = self.subtypes.split_last()?;
+                    let many = subtype_plural(last).map_or(many, |last| {
+                        (first.iter().cloned().chain([last]))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    });
+                    vec![(subtypes, many)]
                 } else {
-                    format!("{subtypes} {one}")
-                };
-                vec![(one, format!("{subtypes} {many}"))]
+                    vec![(one, many)]
+                }
             }
             None => vec![core(&self.kinds)],
         };
