@@ -116,10 +116,11 @@ export class CommandLifecycle {
   /** An accepted decision binds to the host's next advance, which commits a
    * new view (game-server worker.rs submit): a read past the revision it
    * expected that no longer offers its decision means the rules consumed it.
+   * That holds too after a status check failed, as while the host was away.
    * Settles without publishing, so the read's own update carries it. */
   settle(position: ReadPosition): CommandSnapshot | null {
     const record = this.#record, command = record?.envelope.command;
-    if (!record || !this.#accepted || !this.#active() || this.#state.phase !== 'unresolved' || this.#state.failure
+    if (!record || !this.#accepted || !this.#active() || this.#state.phase !== 'unresolved'
       || position.revision === record.envelope.expected_revision || command?.kind !== 'decision' || position.token === command.token) return null;
     this.#record = null; this.#accepted = false;
     this.#state = immutable({ ...this.#state, phase: 'ready', commandId: null, disposition: 'consumed', failure: null });
@@ -178,11 +179,11 @@ export class CommandLifecycle {
   async reconcile(manual = false): Promise<void> {
     if (!this.#active() || this.#busy || !this.#record || this.#state.failure === 'binding'
       || (this.#state.phase === 'blocked' && !manual) || (!manual && this.#attempts >= 4)) return;
-    const step = this.#busy = ++this.#steps; this.#attempts++;
+    const step = this.#busy = ++this.#steps, record = this.#record; this.#attempts++;
     try {
-      const record = this.#record;
       const execution = await this.#effects.transport.execution(record.envelope.command_id, this.#signal);
-      if (!this.#active()) return;
+      // A read may have settled it meanwhile.
+      if (!this.#active() || this.#record !== record) return;
       if (execution && execution.command_id !== record.envelope.command_id) throw new Error('command identity');
       if (!execution) {
         this.#update({ phase: 'sending' });
@@ -199,7 +200,7 @@ export class CommandLifecycle {
           case 'rejected': this.#update({ rejection: execution.status.reason }); this.#resolve(execution.status.reason === 'cancelled' ? 'cancelled' : 'rejected'); break;
         }
       }
-    } catch (error) { this.#fail(error); }
+    } catch (error) { if (this.#record === record) this.#fail(error); }
     finally { if (this.#busy === step) this.#busy = 0; }
   }
   /** Requests cancellation of a SERVER-QUEUED command. It never cancels a local

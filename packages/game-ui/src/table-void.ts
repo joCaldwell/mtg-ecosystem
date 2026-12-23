@@ -364,12 +364,14 @@ export class TableVoidEngine {
     const px = (k: 'paddingLeft' | 'paddingRight' | 'paddingTop' | 'paddingBottom') => parseFloat(css[k]) || 0;
     const w = box.width - px('paddingLeft') - px('paddingRight'), h = box.height - px('paddingTop') - px('paddingBottom');
     if (w <= 0 || h <= 0) return;
-    const g = geometry(box.left + px('paddingLeft') - at.left, box.top + px('paddingTop') - at.top, w, h, at.width, parseFloat(css.borderTopLeftRadius) || 0);
+    const s = this.root.style, g = geometry(box.left + px('paddingLeft') - at.left, box.top + px('paddingTop') - at.top, w, h, at.width, parseFloat(css.borderTopLeftRadius) || 0);
     const dpr = Math.min(2, this.root.ownerDocument.defaultView?.devicePixelRatio ?? 1);
+    // From the slot's foot, where it stands: as it closes up after a tall bar,
+    // the void and the leaving bar's copy stay in place.
+    s.bottom = `${at.height - g.top - g.h}px`;
     if (g.key === this.geo?.key && dpr === this.dpr) return;
     this.geo = g; this.dpr = dpr;
-    const s = this.root.style;
-    s.left = `${g.left}px`; s.top = `${g.top}px`; s.width = `${g.w}px`; s.height = `${g.h}px`;
+    s.left = `${g.left}px`; s.width = `${g.w}px`; s.height = `${g.h}px`;
     s.transformOrigin = `${g.cx}px 50%`;
     VOID_LAYERS.forEach((layer, i) => {
       const canvas = this.canvases[i];

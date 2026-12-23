@@ -77,8 +77,8 @@ export function TableActionFind({ label, value, count, start, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space; `keysIdle` dims them
- * while another button takes the key. `busy`: its
+ * names the key that performs it, such as Space; `keysIdle` keeps only
+ * their room while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width.
  * `card`: one it names that the table no longer shows, previewed at the button.
  * `lights`: one it names that the table shows, lit while the button is pointed at or has keyboard focus. */

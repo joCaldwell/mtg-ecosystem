@@ -1135,7 +1135,8 @@ test('alike triggers order as one pile until it is split', async ({ page }) => {
   await expect(cards.first()).toHaveAccessibleName(/^Warden ×3/);
   await page.getByRole('button', { name: 'Split Warden ×3' }).click();
   await expect(cards).toHaveCount(4);
-  await page.getByRole('button', { name: 'Stack', exact: true }).click();
+  // Space is Stack's key on a card too, where the focus starts.
+  await cards.first().press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [0, 3, 2, 1] }]);
 });
 
