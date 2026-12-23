@@ -1059,11 +1059,9 @@ test("a remembered choice is picked from the engine's own answers, one card at a
 test("a permanent whose text can leave an effect running loads once the player says none is, for this turn only", () => {
   const view = table([object("thief", "creature")], { battlefield: ["thief"] }), f = view.session.frame;
   const row = fixRow(view, NO_CHOICES, { at: { card: "thief" }, code: "remembers_effect" }), no = row.fixes[0]!.choose!(NO_CHOICES);
-  const sent = (choices = no) => boardStart(view.session, {}, choices).battlefield[0]!.no_effect_running ?? false;
+  const sent = (choices = no, turn = f.turn) => boardStart({ ...view.session, frame: { ...f, turn } }, {}, choices).battlefield[0]!.no_effect_running ?? false;
   assert.deepEqual([row.fixes.map((x) => x.label), fixAll(view, [row]).rows], [["No", "Leave it out of this game"], 0], "only the player knows");
-  assert.deepEqual([NO_CHOICES, no, settled(view, no)[0]!.undo(no), recalled(f, toRemember(f, no, undefined), {})].map((x) => sent(x)), [false, true, false, false], "it can be undone and isn't saved");
-  f.turn += 1;
-  assert.deepEqual([sent(), settled(view, no)], [false, []]);
+  assert.deepEqual([sent(NO_CHOICES), sent(), sent(no, f.turn + 1), sent(settled(view, no)[0]!.undo(no)), sent(recalled(f, toRemember(f, no, undefined), {}))], [false, true, false, false, false], "it can be undone and isn't saved");
 });
 
 test("the cards a permanent exiled are ticked from the engine's list, sent only while they fit, and come back with the board", () => {

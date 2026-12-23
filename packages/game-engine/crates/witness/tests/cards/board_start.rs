@@ -1348,11 +1348,16 @@ fn a_permanent_with_no_effect_running_plays_on() {
     assert_eq!(refused(&cards, &board), [(card("0"), RemembersEffect)]);
     board.battlefield[0].no_effect_running = true;
     let mut g = loaded_as_sent(&cards, &board);
-    let script = "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack";
-    run(&mut g, &cards, script);
+    run(
+        &mut g,
+        &cards,
+        "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack",
+    );
     let (out, thief) = (exported(&g), oracle_id(&cards, "Master Thief"));
-    let taken = dropped(card("1"), Some(thief), DropKind::LastingEffect);
-    assert_eq!(out.dropped, [taken]);
+    assert_eq!(
+        out.dropped,
+        [dropped(card("1"), Some(thief), DropKind::LastingEffect)]
+    );
     run(
         &mut loaded_as_sent(&cards, &out.board),
         &cards,
