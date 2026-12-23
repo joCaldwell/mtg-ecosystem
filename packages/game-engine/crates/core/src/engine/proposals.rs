@@ -749,52 +749,43 @@ fn face_up_route<'t>(
     Ok((play_permission, definition))
 }
 
-/// CR 702.37a-d, 708.4: a card with morph may be cast face down from any
-/// permitted zone, as the face-down 2/2 creature spell.
+/// CR 702.37a-d, 702.168b, 708.4: a card with morph or disguise may be cast
+/// face down, as the 2/2 creature spell, from any zone it may be cast from for
+/// its mana cost.
 fn face_down_route<'t>(
     txn: &'t RulesTxn,
     player: PlayerId,
     object: &Object,
 ) -> Result<(Option<PlayPermissionId>, &'t Definition), RuleError> {
     let card = object.id.card;
-    let printed = txn.card_definition(card)?;
-    if printed.face_down.is_none()
-        || txn.state.rules.tokens.contains_key(&card)
-        || txn.state.rules.cards[&card].owner != player
-        || !(object.zone == (Zone::Hand { owner: player })
-            || object.zone == (Zone::Library { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && txn.state.rules.commanders.history(card).is_some()))
+    let refused = || RuleError::illegal("invalid or unsupported face-down cast");
+    if txn.card_definition(card)?.face_down.is_none() || txn.state.rules.tokens.contains_key(&card)
     {
-        return Err(RuleError::illegal("invalid or unsupported face-down cast"));
+        return Err(refused());
     }
-    // CR 708.5, 903.10a: commander combat damage is tracked publicly by
-    // physical card, so a commander cast face down from a hidden zone would be
-    // identified by its tally. From the command zone it is already
-    // public which card left.
-    if object.zone != (Zone::Command { owner: player })
-        && txn.state.rules.commanders.history(card).is_some()
-    {
-        return Err(RuleError::illegal(
-            "unsupported face-down cast of a commander from a hidden zone",
-        ));
-    }
-    let play_permission = if matches!(object.zone, Zone::Library { .. }) {
-        let proposal = Object {
+    let unaided = object.zone == (Zone::Hand { owner: player })
+        || (object.zone == (Zone::Command { owner: player })
+            && txn.state.rules.commanders.history(card).is_some());
+    let permission = if unaided {
+        casting::casts_face_down(txn, object, None).then_some(None)
+    } else {
+        let spell = Object {
             face_down: FaceDown::cast(txn, card, true)?,
             ..object.clone()
         };
-        Some(
-            txn.play_permissions(player, &proposal, CardFace::Front, false)?
-                .into_iter()
-                .filter_map(|(id, limit)| limit.is_none().then_some(id))
-                .min_by_key(|id| txn.permission_cost(id).is_some())
-                .ok_or_else(|| RuleError::illegal("missing face-down play permission"))?,
-        )
-    } else {
-        None
+        // CR 601.2b: the action names no permission, so it takes the one that
+        // costs least: no use, nothing added, the widest mana spending.
+        txn.play_permissions(player, &spell, CardFace::Front, false)?
+            .into_iter()
+            .filter(|(id, _)| casting::casts_face_down(txn, object, Some(id)))
+            .min_by_key(|(id, limit)| {
+                let spend = std::cmp::Reverse(txn.permission_spend(Some(id)));
+                (limit.is_some(), txn.permission_cost(id).is_some(), spend)
+            })
+            .map(|(id, _)| Some(id))
     };
-    Ok((play_permission, txn.proposal_definition(object.id, true)?))
+    let definition = txn.proposal_definition(object.id, true)?;
+    Ok((permission.ok_or_else(refused)?, definition))
 }
 
 fn granted_cast_choices(
