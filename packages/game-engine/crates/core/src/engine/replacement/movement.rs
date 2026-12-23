@@ -646,10 +646,11 @@ impl<'a> Mover<'a> {
     }
 
     /// CR 603.10a: whether the permanent fit `filter` as it last existed.
-    /// CR 731.3e reaches a permanent's cards only through "a card".
+    /// CR 731.3e reaches a permanent's cards only through "a card". A paid
+    /// move met it as the effect applied; its players may have left since.
     fn last_existed(&self, filter: &Pred, holder: effects::Holder<'_>) -> Result<bool, String> {
         let before = match &self.facts {
-            MoveSubjectFacts::Before { before, .. } => before,
+            MoveSubjectFacts::Before { .. } => return Ok(true),
             MoveSubjectFacts::Live { .. } => match self.before.get() {
                 Some(before) => before,
                 None => {
