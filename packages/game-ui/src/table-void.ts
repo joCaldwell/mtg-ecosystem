@@ -248,10 +248,13 @@ function drawCore(c: CanvasRenderingContext2D, g: Geo, pts: Float32Array, edge: 
 }
 
 /** The open/close scale, sampled so the width leads the height (void.html). */
-const MOTION: Keyframe[] = Array.from({ length: 9 }, (_, i) => {
+const OPENING = Array.from({ length: 9 }, (_, i) => {
   const u = i / 8, t = u * u * (3 - 2 * u);
-  return { transform: `scale(${Math.max(.002, t ** .77)}, ${Math.max(.002, t ** 1.25)})`, opacity: Math.min(1, t * 4) };
+  return { x: Math.max(.002, t ** .77), y: Math.max(.002, t ** 1.25), opacity: Math.min(1, t * 4) };
 });
+const MOTION: Keyframe[] = OPENING.map(({ x, y, opacity }) => ({ transform: `scale(${x}, ${y})`, opacity }));
+/** The bar's words, cut to the rim meanwhile. */
+const WORDS: Keyframe[] = OPENING.map(({ x, y }) => ({ clipPath: `inset(${50 - 50 * y}% ${50 - 50 * x}%)` }));
 
 /** The backdrop's lifecycle: bars attach while they show. */
 export class TableVoidEngine {
@@ -298,8 +301,8 @@ export class TableVoidEngine {
     this.drop();
     const entry = { element: target, steady };
     this.targets.push(entry);
-    // Content shows once the rim is full; a bar replacing another in an open
-    // void swaps in at once (set before anything reads its style).
+    // A bar replacing another in an open void swaps in at once (set before
+    // anything reads its style); otherwise its words come with the rim.
     if ((this.open && !this.motion) || this.still) target.dataset.voidShown = '';
     this.resize.observe(target);
     const host = this.root.offsetParent;
@@ -310,6 +313,7 @@ export class TableVoidEngine {
     // its pulse even if the rim is already open and the size hasn't changed.
     if (!this.open || this.still) this.show(true);
     else this.sync();
+    this.reveal(target);
     return () => {
       // A parent's cleanup can dispose the engine before its bar detaches.
       if (this.dead) return;
@@ -326,6 +330,15 @@ export class TableVoidEngine {
         fade.onfinish = () => { if (this.targets.length) return; this.drop(); this.show(false, steady); };
       }, GRACE_MS);
     };
+  }
+
+  /** The bar's words show inside the rim as it opens, never a ring without them. */
+  private reveal(target: HTMLElement) {
+    const motion = this.motion;
+    if (!motion || !this.open || target.dataset.voidShown !== undefined) return;
+    target.dataset.voidShown = 'fade';
+    const words = target.querySelector(':scope > [data-flow]')?.animate(WORDS, { duration: OPEN_MS });
+    if (words) words.currentTime = motion.currentTime;
   }
 
   /** A still copy of the leaving bar, over its place, fading out. */
@@ -447,10 +460,8 @@ export class TableVoidEngine {
     const motion = root.animate(MOTION, { duration: OPEN_MS, fill: 'both' });
     motion.playbackRate = rate;
     if (!open) motion.currentTime = OPEN_MS;
-    // Driven by the rim's real end: the content fades in once it is full.
     motion.onfinish = () => {
       if (motion.playbackRate < 0) delete root.dataset.open;
-      else for (const { element } of this.targets) element.dataset.voidShown = 'fade';
       motion.cancel();
       if (this.motion === motion) this.motion = null;
       this.sync();

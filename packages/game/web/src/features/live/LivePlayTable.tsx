@@ -4,7 +4,7 @@ import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label }
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
-import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, pileTablePicks, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { CombatForecast } from '../../presentation/combat-forecast.ts';
@@ -31,6 +31,7 @@ import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
+import { useLivePiles } from './use-live-piles.ts';
 import { useLiveStage } from './use-live-stage.tsx';
 import { useLiveTableView } from './use-live-table-view.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -396,6 +397,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const drafting = (pairing?.role === 'attack' || pairing?.role === 'block') && !!request && request.token === asked?.token && picked(state.picks);
   const forecastRows = drafting && declaration.checked?.answer === 'pick' && picked(declaration.checked.picks) ? declaration.result?.forecast : forecast;
 
+  const piles = useLivePiles({ view, asked, pick, on: current && !payment.running && !payment.sources && !openingAction, fate: explanation?.fate, state, draftStep });
+
   const form = useLiveForm({
     asked, labels, explanation, current, identity, pick, pairing, attacking, binding,
     checkDraft, cardAt, opponentCards, chipNames, payment, respond,
@@ -403,10 +406,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       const next = declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, seat) : null;
       if (next) draftStep({ picks: next, armed: null });
     },
-    onSplitPick: (ids) => {
-      const next = asked && pick ? pileTablePicks(asked, state.picks, ids, offered).at(-1) : null;
-      if (next) draftStep({ picks: next.picks, focus: null, armed: null });
-    },
+    piles,
   });
 
   // A pick whose every candidate sits on one other seat's board shows that board;
@@ -452,7 +452,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const adapter = useLiveAdapter({
     own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-    move, browse, setBrowse, autopilot, payment, stage, form, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
+    move, browse, setBrowse, autopilot, payment, stage, form, piles, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
   const { band, deciding } = useLiveDecisionBand({

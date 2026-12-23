@@ -28,7 +28,7 @@ import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
 import { observeLog, type LiveLog } from '../presentation/live-log.ts';
 import { isType } from '../presentation/log-lines.ts';
-import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
+import { dismissReveal, observeReveals, revealPace, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
@@ -343,12 +343,15 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     [playback.trail.at(-1), snapshot.trail, playback.until, playback.onStackIdle, playback.brief, frame, observation, stackAt, speed, account]);
   const { casts, clear: clearCasts } = useCasts(snapshot.trail, coinScope, playback, stackAt, speed, textCards);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
+  // A question about more than priority may need the cards its own step revealed.
+  const asked = !frame && request?.player === view?.viewer && request?.reason.reason !== 'priority' ? snapshot.trail.at(-1)?.cursor ?? null : null;
+  const pace = shownReveal && revealPace(revealFeed!, asked);
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
     const { id, player, looked, from, cards, source } = shownReveal;
-    return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+    return { id, player, looked, pace, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
-    [shownReveal, prints, images]);
+    [shownReveal, pace, prints, images]);
   const departed = useCallback((handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name), [prints, images]);
   // Rolls and reveals come with the step that made them.
   useEffect(() => {

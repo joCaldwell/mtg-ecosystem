@@ -98,8 +98,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.
    Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
-   by clicking it again; a pile's menu picks all it still can, or a count, as one
-   step; Clear only when max ≥ 3. Esc undoes in the order things were done, another
+   by clicking it again; a stack of alike permanents carries the
+   number chosen from it, and one click takes what an exact count still needs, else
+   one; Clear only when max ≥ 3. Esc undoes in the order things were done, another
    seat's board opened since the last pick included; Space never declines while a
    creature waits for its partner, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.

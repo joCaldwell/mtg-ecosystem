@@ -1018,22 +1018,26 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a pile gives a pick several cards from its menu, all it still takes or a count, and one Esc takes the lot back', async ({ page }) => {
+test('one click on a stack takes the number asked, the number on it takes some back, and only the bar sends them', async ({ page }) => {
   const proof = await host(page, 'sacrifice');
   const done = page.getByRole('button', { name: 'Sacrifice', exact: true });
-  const fromPile = async (item: string) => {
-    await page.getByRole('button', { name: /^Choosable: Sacrifice/ }).last().click({ button: 'right' });
-    await page.getByRole('menuitem', { name: item, exact: true }).click();
-  };
-  await fromPile('Sacrifice 5');
+  const stack = page.getByRole('button', { name: /^(Choosable|Chosen): Sacrifice, 6 × / }), number = page.getByRole('spinbutton', { name: /^Sacrifice: / });
+  await expect(number).toHaveText('Choose 5');
+  await stack.click();
   await expect(done).toBeEnabled();
-  await page.keyboard.press('Escape');
+  await number.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(number).toHaveAttribute('aria-valuetext', '4 chosen, 1 more needed');
   await expect(done).toBeDisabled();
-  await fromPile('Choose how many…');
-  await page.getByRole('spinbutton').fill('2');
+  await page.keyboard.press('Escape');
+  await expect(done).toBeEnabled();
+  await number.click();
+  await page.getByRole('dialog').getByRole('spinbutton').fill('3');
   await page.keyboard.press('Enter');
-  await fromPile('Sacrifice 3');
-  await done.click();
+  await expect(number).toHaveText('3');
+  await stack.click();
+  expect(proof.commands).toEqual([]);
+  await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[5, 4, 3, 2, 1]] }]);
 });
 
