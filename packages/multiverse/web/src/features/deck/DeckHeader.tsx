@@ -186,9 +186,9 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
       </div>
       {/* Links, so Play and Playtest open in a new tab too. */}
       <div className={styles.actions} data-deck-actions><Toolbar label="Deck actions">
+        {!guest && <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>}
+        <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
         {guest ? <GuestStatus /> : <>
-          <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
-          <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
           {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
           <ToolbarSeparator />
           {/* The icon shows the sharing state and the name says it. */}

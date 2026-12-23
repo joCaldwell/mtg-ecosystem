@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, placeAll, placementSteps, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
+import { listRevision } from "../../api/guest-client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
 import { Dialog, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
@@ -602,7 +603,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   })();
   return (
     <TableAppearance deckId={s.deck_id} own={side === 0}><GameSurface ref={surface} className={styles.page} data-toast-rail="">
-      <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
+      <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={s.deck_id < 0 ? listRevision(deck) : deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}

@@ -4,6 +4,7 @@ import type { Actor } from "./actor.ts";
 import type { Database } from "./sqlite.ts";
 import { ServiceError } from "./errors.ts";
 import { deckState, type DeckState } from "./state.ts";
+import { dealtDeck } from "./playtest/service.ts";
 import { search } from "./search/index.ts";
 import { applyChanges } from "./deck/membership.ts";
 import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
@@ -52,6 +53,7 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("export"), options: z.strictObject({
     categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
   }) }),
+  z.strictObject({ kind: z.literal("table") }),
   z.strictObject({ kind: z.literal("preview"), text: paste }),
   z.strictObject({ kind: z.literal("import"), text: paste, note: z.string().max(2000).optional() }),
 ]);
@@ -117,6 +119,7 @@ export function guestDeck(db: Database, body: unknown) {
     switch (a.kind) {
       case "search": return search(db, actor, a.query, { deckId: id, filterByDeckIdentity: a.filter, tokens: a.tokens, limit: 30, anonymousLimits: true });
       case "export": return exportDeck(db, actor, id, a.options);
+      case "table": return { cards: dealtDeck(db, actor, id).cards };
       case "preview": return projectDiff(diffImport(db, actor, id, a.text));
       case "import": {
         const result = applyImport(db, actor, id, a.text, a.note);

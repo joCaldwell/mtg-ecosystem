@@ -1,4 +1,4 @@
-// A browser-only library on serve.ts. Use the same origin and storage in both tabs.
+// A browser-only library and its playtests on serve.ts. Use the same origin and storage in both tabs.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { closeBrowser, originArg, stubExternal } from "./lib/browser.mjs";
@@ -8,16 +8,17 @@ const browser = await chromium.launch();
 try {
   const context = await browser.newContext({ baseURL: origin, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
   await stubExternal(context, origin);
-  const unexpected = [];
+  const unexpected = [], guest = [];
   context.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith("/api/") && !/^\/api\/(session$|guest\/deck$|card-images\/public\/|resolve$|search$|public\/)/.test(path)) unexpected.push(path);
+    if (path.startsWith("/api/") && !/^\/api\/(session$|guest\/deck$|card-images\/public\/|resolve$|search$|public\/|token-printings$|cards\/[^/]+\/table$)/.test(path)) unexpected.push(path);
+    if (path === "/api/guest/deck") guest.push(request.postDataJSON().action.kind);
   });
   const page = await context.newPage(), other = await context.newPage();
   const button = (tab, name) => tab.getByRole("button", { name, exact: true }).first();
   await page.goto("/decks");
   await button(page, "Import deck").click();
-  await page.locator("dialog textarea").fill("1 Sol Ring\n1 Forest");
+  await page.locator("dialog textarea").fill("1 Sol Ring\n60 Forest");
   await button(page, "Preview").click();
   await button(page, "Apply the import").click();
   await button(page, "Saved in this browser").waitFor();
@@ -36,6 +37,48 @@ try {
     await tab.getByText(value, { exact: true }).first().waitFor();
     await tab.getByText("Sol Ring", { exact: true }).first().waitFor();
   }
+
+  // Moves stay in this browser, reload resumes them, and a second tab follows.
+  const turn = (tab, number) => tab.getByText(`Turn ${number}`, { exact: true }).first().waitFor();
+  const table = `${url}/playtest`;
+  await page.goto(url);
+  await page.getByRole("link", { name: "Playtest", exact: true }).click();
+  await page.getByRole("button", { name: /^Keep/ }).click();
+  await turn(page, 1);
+  const asked = guest.length;
+  await page.getByRole("button", { name: /^Next turn/ }).click();
+  await turn(page, 2);
+  await button(page, "Undo").click();
+  await turn(page, 1);
+  await page.getByRole("button", { name: /^Next turn/ }).click();
+  await turn(page, 2);
+  assert.equal(guest.length, asked);
+  await other.goto(table);
+  await turn(other, 2);
+  await other.getByRole("button", { name: /^Next turn/ }).click();
+  await turn(page, 3);
+  await page.reload();
+  await turn(page, 3);
+
+  // Only a list edit makes the table's deck stale; a new game deals the new list.
+  await other.goto(url);
+  const search = other.getByPlaceholder("Card name or query…");
+  await search.fill('!"Counterspell"');
+  await other.getByRole("option").first().waitFor();
+  await search.press("Enter");
+  await button(page, "Deck changed").click();
+  await page.getByRole("menuitem", { name: "New game with the saved deck" }).click();
+  await page.getByRole("button", { name: /^Keep/ }).click();
+  await button(page, "Deck changed").waitFor({ state: "detached" });
+
+  // Deleting the deck takes its table: a move there saves nothing.
+  await button(other, "More").click();
+  await other.getByText("Delete deck", { exact: true }).click();
+  await other.getByRole("dialog").getByRole("button", { name: "Delete deck", exact: true }).click();
+  await other.waitForURL("**/decks");
+  await button(page, "Not saved").waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Couldn't load this deck" }).waitFor();
   assert.deepEqual(unexpected, []);
 } finally {
   await closeBrowser(browser);

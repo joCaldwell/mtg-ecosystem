@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { expandView, predict } from "@mtg-ecosystem/deck-builder/playtest";
-import { useLive } from "../../api/live.tsx";
+import { closeGuestDeck, followGuestTabs } from "../../api/guest-client.ts";
+import { applyLocalChanges, useLive } from "../../api/live.tsx";
 import { api } from "../../api/client.ts";
+import { guestIO } from "./guestPlaytest.ts";
 import { PlaytestSync, type SyncIO } from "./playtestSync.ts";
 
 function browserIO(deckId: number): SyncIO {
@@ -21,11 +23,13 @@ function browserIO(deckId: number): SyncIO {
     uuid: () => crypto.randomUUID(),
     later: (run, ms) => setTimeout(run, ms),
     cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    ...(deckId < 0 ? guestIO(deckId) : {}),
   };
 }
 
 /** The deck's playtest table and its saved UI, kept in sync with the server
- * and the change stream (see `PlaytestSync`). */
+ * and the change stream, or a local deck's with this browser's storage and
+ * other tabs (see `PlaytestSync`). */
 export function usePlaytest(deckId: number) {
   const live = useLive({ resources: ["playtest"], deckId });
   const sync = useMemo(() => new PlaytestSync(deckId, browserIO(deckId)), [deckId]);
@@ -34,6 +38,11 @@ export function usePlaytest(deckId: number) {
     sync.mount();
     return () => sync.unmount();
   }, [sync]);
+  useEffect(() => {
+    if (deckId >= 0) return;
+    const stop = followGuestTabs(applyLocalChanges);
+    return () => { stop(); closeGuestDeck(deckId); };
+  }, [deckId]);
   useEffect(() => { if (live) void sync.reload(); }, [live, sync]);
   return {
     ...state,

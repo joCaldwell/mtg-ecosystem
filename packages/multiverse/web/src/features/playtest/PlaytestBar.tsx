@@ -325,7 +325,8 @@ function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
       { kind: "action", id: "shuffle", label: "Shuffle library", keys: ["Ctrl", "S"], disabled: p.disabled,
         onSelect: () => p.act({ type: "shuffle", ...p.mine }) },
       // Last, apart: a focused menu button's Space never lands on it (Z undoes it).
-      { kind: "action", id: "rules", label: "Play on with rules…", onSelect: () => p.onDrawer("rules") },
+      // A live game needs an account.
+      ...(p.view.session.deck_id < 0 ? [] : [{ kind: "action" as const, id: "rules", label: "Play on with rules…", onSelect: () => p.onDrawer("rules") }]),
       { kind: "separator", id: "rule-restart" },
       { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
     ]} />

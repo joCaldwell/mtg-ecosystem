@@ -1,5 +1,5 @@
-import type { GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
-import type { AccountApi, DeckState, DeckSummary, ImportDiff, PublicDeckState } from "./client.ts";
+import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
+import type { AccountApi, DeckState, DeckSummary, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
 import { ApiError, request } from "./transport.ts";
 import {
   createGuestDeck, deleteGuestDeck, guestLayout, listGuestDecks, readGuestDeck, saveGuestDeck,
@@ -8,6 +8,7 @@ import {
 
 type Reply = { state: DeckState; snapshot: GuestSnapshot; summary: DeckSummary };
 type Imported = Awaited<ReturnType<AccountApi["importList"]>>;
+type TableDeck = { card: TableCard; role: GuestSnapshot["cards"][number]["role"]; quantity: number }[];
 type Pending = { reason: "conflict" | "storage"; edit: GuestDeck; state: DeckState };
 
 // The editor uses numeric IDs. A negative 52-bit key keeps all local links
@@ -19,6 +20,20 @@ let opened: GuestDeck | undefined;
 const pending = new Map<number, Pending>();
 const writes = new Map<number, Promise<unknown>>();
 const changed = () => window.dispatchEvent(new Event("guest-library"));
+
+// Tells the browser's other tabs what was saved, as the change stream does for
+// an account. A channel never hears its own messages, so each tab keeps one.
+let tabs: BroadcastChannel | undefined;
+const channel = () => tabs ??= new BroadcastChannel("multiverse-guest-library");
+export function tellGuestTabs(kind: "deck" | "playtest", id: number) {
+  channel().postMessage({ kind, resources: kind === "deck" ? ["deck", "decks"] : ["playtest"], deck_id: id } satisfies Change);
+}
+export function followGuestTabs(apply: (changes: Change[]) => void) {
+  const heard = (event: MessageEvent<Change>) => apply([event.data]);
+  const listening = channel();
+  listening.addEventListener("message", heard);
+  return () => listening.removeEventListener("message", heard);
+}
 export function closeGuestDeck(id: number) {
   if (opened && key(opened) === id) opened = undefined;
 }
@@ -37,6 +52,24 @@ function serial<T>(id: number, task: () => Promise<T>) {
   return done;
 }
 const missing = () => new ApiError(404, "This deck isn’t in this browser.");
+async function find(id: number) {
+  const listed = roster.get(id);
+  const deck = listed ? await readGuestDeck(listed.id) : (await listGuestDecks()).find(d => key(d) === id);
+  if (!deck) throw missing();
+  return deck;
+}
+/** A local deck's whole ID, for what is saved beside it. */
+export const guestDeckId = async (id: number) => (await find(id)).id;
+/** The saved deck a playtest deals from, once this tab's edits are in it. */
+export function savedGuestDeck(id: number) {
+  return serial(id, async () => {
+    if (pending.has(id)) throw new ApiError(409, "Resolve this deck’s unsaved change first.");
+    return find(id);
+  });
+}
+/** Counts a local deck's list changes: like an account deck's revision it
+ * grows with each, but a rename, tag or thesis leaves it alone. */
+export const listRevision = (state: DeckState) => state.log[0]?.id ?? 0;
 async function current(id: number) {
   const result = opened && key(opened) === id ? opened : roster.get(id);
   if (!result) throw missing();
@@ -45,6 +78,8 @@ async function current(id: number) {
 function send<T>(deck: GuestSnapshot, action: GuestAction, signal?: AbortSignal) {
   return request<T>("POST", "/api/guest/deck", { deck: snapshot(deck), action }, signal);
 }
+/** The deck's main cards as the table shows them. */
+export const tableCards = async (deck: GuestDeck) => (await send<{ cards: TableDeck }>(deck, { kind: "table" })).cards;
 function blank(name: string): GuestSnapshot {
   return { name, category: "theorycrafted", tags: [], slots: [], brief: { thesis: "", constraints_md: "" }, cards: [] };
 }
@@ -86,6 +121,7 @@ async function commit(edit: GuestDeck, state: DeckState) {
   roster.set(id, saved);
   pending.delete(id);
   changed();
+  tellGuestTabs("deck", id);
   return { state: display(state, saved) };
 }
 function edit(id: number, action: GuestAction) {
@@ -163,9 +199,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     getDeck: (id, signal) => serial(id, async () => {
       const draft = pending.get(id);
       if (draft) return { state: display(draft.state, draft.edit) };
-      const listed = roster.get(id);
-      const deck = listed ? await readGuestDeck(listed.id) : (await listGuestDecks()).find(d => key(d) === id);
-      if (!deck) throw missing();
+      const deck = await find(id);
       const reply = await send<Reply>(deck, { kind: "read" }, signal);
       opened = deck;
       return { state: display(reply.state, deck) };
@@ -176,6 +210,8 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       if (pending.has(id) || writes.has(id) || !await deleteGuestDeck(await current(id))) throw new ApiError(409, "Reopen this deck before deleting it.");
       roster.delete(id);
       changed();
+      tellGuestTabs("deck", id);
+      tellGuestTabs("playtest", id);
       return { ok: true };
     },
     addCard: (id, oid, opts = {}) => edit(id, { kind: "add", oid, patch: {
