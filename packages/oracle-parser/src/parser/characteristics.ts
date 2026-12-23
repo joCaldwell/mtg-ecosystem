@@ -10,10 +10,10 @@ import { parseAmount, parseAmountAdjustment, parseFilter } from './refs.ts';
 
 type AbilityParser = (c: Cursor) => GainedAbility[] | null;
 const FAMILY_NAMES: Partial<Record<SubtypeFamily, string>> = {
-  artifact: 'Attraction|Blood|Bobblehead|Book|Clue|Contraption|Equipment|Food|Fortification|Gold|Heartwood|Incubator|Infinity|Junk|Lander|Map|Mutagen|Powerstone|Spacecraft|Stone|Treasure|Vehicle|Vibranium',
+  artifact: 'Attraction|Blood|Bobblehead|Book|Clue|Communicator|Contraption|Equipment|Food|Fortification|Gold|Heartwood|Incubator|Infinity|Junk|Lander|Map|Mutagen|Powerstone|Spacecraft|Stone|Treasure|Vehicle|Vibranium',
   enchantment: 'Aura|Background|Cartouche|Case|Class|Curse|Plan|Role|Room|Rune|Saga|Shard|Shrine',
   land: "Cave|Desert|Forest|Gate|Island|Lair|Locus|Mine|Mountain|Plains|Planet|Power-Plant|Sphere|Swamp|Tower|Town|Urza's",
-  planeswalker: 'Ajani|Aminatou|Angrath|Arlinn|Ashiok|Bahamut|Basri|Bolas|Calix|Chandra|Comet|Dack|Dakkon|Daretti|Davriel|Dellian|Dihada|Domri|Dovin|Ellywick|Elminster|Elspeth|Estrid|Freyalise|Garruk|Gideon|Grist|Guff|Huatli|Jace|Jared|Jaya|Jeska|Kaito|Karn|Kasmina|Kaya|Kiora|Koth|Liliana|Lolth|Lukka|Minsc|Mordenkainen|Nahiri|Narset|Niko|Nissa|Nixilis|Oko|Quintorius|Ral|Rowan|Saheeli|Samut|Sarkhan|Serra|Sivitri|Sorin|Szat|Tamiyo|Tasha|Teferi|Teyo|Tezzeret|Tibalt|Tyvar|Ugin|Urza|Venser|Vivien|Vraska|Vronos|Will|Windgrace|Wrenn|Xenagos|Yanggu|Yanling|Zariel',
+  planeswalker: 'Ajani|Aminatou|Angrath|Arlinn|Arzakon|Ashiok|Bahamut|Basri|Bolas|Calix|Chandra|Comet|Dack|Dakkon|Daretti|Davriel|Dellian|Dihada|Domri|Dovin|Dyfed|Ellywick|Elminster|Elspeth|Estrid|Feroz|Freyalise|Garruk|Gideon|Grist|Guff|Huatli|Jace|Jared|Jaya|Jeska|Kaito|Karn|Kasmina|Kaya|Kiora|Koth|Liliana|Lolth|Lukka|Minsc|Mordenkainen|Nahiri|Narset|Niko|Nissa|Nixilis|Oko|Quintorius|Ral|Rowan|Saheeli|Samut|Sarkhan|Serra|Sivitri|Sorin|Szat|Tamiyo|Tasha|Teferi|Teyo|Tezzeret|Tibalt|Tyvar|Ugin|Urza|Venser|Vivien|Vraska|Vronos|Will|Windgrace|Wrenn|Xenagos|Yanggu|Yanling|Zariel',
   spell: 'Adventure|Arcane|Lesson|Omen|Trap', battle: 'Siege', dungeon: 'Undercity',
 };
 const FAMILIES = new Map(Object.entries(FAMILY_NAMES).flatMap(([family, names]) =>
