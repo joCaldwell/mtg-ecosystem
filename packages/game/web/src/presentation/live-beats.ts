@@ -209,12 +209,14 @@ export function stackDots(view: Pick<View, 'live_turn_order' | 'active' | 'viewe
 export function remainingLandings(queue: readonly StackBeat[], landed: boolean): BeatLanding[] {
   const life = new Map<number, number>(), draws = new Map<number, number>();
   const results = new Map<string, BeatLanding>();
+  const departed = new Set<string>();
   for (const beat of landed ? queue.slice(1) : queue) {
     for (const item of beat.lands) {
-      // Reinsertion keeps the most recent change last, even for a repeated key.
-      if (item.kind === 'appear' || item.kind === 'left') {
-        results.delete(item.id);
-        results.set(item.id, item);
+      if (item.kind === 'appear') results.set(item.id, item);
+      if (item.kind === 'left') {
+        departed.add(item.id);
+        // An arrival still waiting to land never appeared on the board.
+        if (!results.delete(item.id)) results.set(item.id, item);
       }
       if (item.kind === 'counter') {
         const key = JSON.stringify([item.player, item.object, item.counter]);
@@ -230,7 +232,7 @@ export function remainingLandings(queue: readonly StackBeat[], landed: boolean):
     // Bound board work on a long catch-up. Seat totals always get through.
     ...[...results.values()].filter(item => item.kind === 'counter' && item.player !== null),
     ...[...results.values()].filter(item => item.kind === 'appear' || item.kind === 'left' ||
-      (item.kind === 'counter' && item.object !== null && results.get(item.object)?.kind !== 'left')).slice(-6),
+      (item.kind === 'counter' && item.object !== null && !departed.has(item.object))).slice(-6),
     ...Array.from(life, ([player, delta]) => ({ kind: 'life' as const, player, delta })),
     ...Array.from(draws, ([player, count]) => ({ kind: 'drawn' as const, player, count })),
   ];
