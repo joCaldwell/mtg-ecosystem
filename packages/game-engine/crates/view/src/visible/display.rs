@@ -398,7 +398,7 @@ impl VisibleCopyExceptions {
                     }
                     any = true;
                 }
-                E::Subtypes { add } => {
+                E::Subtypes { add, .. } => {
                     out.added_subtypes.extend(add.iter().cloned());
                     any = true;
                 }

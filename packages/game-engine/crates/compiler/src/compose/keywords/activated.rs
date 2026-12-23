@@ -608,6 +608,7 @@ pub(in crate::compose) fn graveyard_copy(
         kir::CopyException::NoManaCost {},
         kir::CopyException::Subtypes {
             add: vec!["Zombie".into()],
+            set_creature_types: false,
         },
     ];
     if let Some(size) = size {

@@ -42,11 +42,9 @@ pub(super) fn lower(
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
-/// [permanent]", "of this [permanent]", "of that creature" or "of enchanted
-/// creature": an announced battlefield permanent of any controller, or the
-/// object a reference names (the source, its host or a trigger event's
-/// object, read as it last existed once it has left, CR 608.2h), whose
-/// copiable values the engine reads as the step is performed (CR
+/// [permanent]", "of this [permanent]", "of that card" or "of enchanted
+/// creature": an object ([`copied_object`]) whose copiable values the engine
+/// reads as the step is performed (CR
 /// 707.2-707.3, 707.8a, 708.2), with the printed exceptions (CR 707.9,
 /// [`token_copy_change`]). Entering tapped or attacking is the token's
 /// entry, not a copied value (CR 707.2, 508.4, 614.1c). Copies of any other
@@ -88,7 +86,7 @@ fn copy_of(
         .collect::<Result<Vec<_>, _>>()?
         .concat();
     let count = amount(cx, count, None)?;
-    let original = copied_permanent(cx, copy_of, "token", true)?;
+    let original = copied_object(cx, copy_of, "token")?;
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
         parts: vec![kir::TokenPart {
@@ -103,38 +101,41 @@ fn copy_of(
     }))
 }
 
-/// CR 707.2, 707.8a: the permanent a copy reads: an announced battlefield
-/// permanent of any controller, or the ability's own source; with
-/// `references`, also the source's host, a trigger event's object or a
-/// bound member (the checker proves it one permanent). Any other referent
-/// rejects as `verb`'s `copy_of:original`.
-pub(super) fn copied_permanent(
+/// CR 707.2, 707.8a: the object a copy reads: an announced permanent or
+/// graveyard card, the one object an earlier step or the cost acted on
+/// (CR 608.2c), the ability's own source or its host, a trigger event's
+/// object, or a bound member (the checker proves it one permanent or card).
+/// A mention still names the object an earlier step moved, whose copiable
+/// values are known (CR 608.2h). Any other referent rejects as `verb`'s
+/// `copy_of:original`.
+pub(super) fn copied_object(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     verb: &str,
-    references: bool,
 ) -> Result<kir::Ref, Failure> {
-    if matches!(what, ast::ObjectRef::Target(_)) {
-        let slot = printed_target(cx, what, TargetRequirement::Permanent)?;
-        if !cx.program.targets[slot as usize]
-            .domain
-            .is_battlefield_permanent()
-        {
-            return Err(operand(verb, "copy_of:original"));
+    if let ast::ObjectRef::Target(_) = what {
+        let (printed, ..) = crate::operands::target_occurrence(what)?;
+        let zone = crate::operands::target_zone(printed).map(|zone| zone.zone);
+        let slot = if zone == Some(ast::Zone::Graveyard) {
+            super::targets::graveyard_target(cx, what, false)?
+        } else {
+            printed_target(cx, what, TargetRequirement::Permanent)?
+        };
+        return Ok(kir::Ref::Target { slot });
+    }
+    if let Some(earlier) = super::named::measured(cx, what)? {
+        return Ok(earlier);
+    }
+    match super::referent::mentioned(cx, what)? {
+        kir::Ref::Source if cx.context == Context::Spell => {
+            Err(operand("object", "pronoun:spell_source"))
         }
-        Ok(kir::Ref::Target { slot })
-    } else {
-        match super::referent::permanent(cx, what)? {
-            kir::Ref::Source => Ok(kir::Ref::Source),
-            original @ (kir::Ref::AttachedTo
-            | kir::Ref::EventObject { .. }
-            | kir::Ref::BoundVar { .. })
-                if references =>
-            {
-                Ok(original)
-            }
-            _ => Err(operand(verb, "copy_of:original")),
-        }
+        original @ (kir::Ref::Source
+        | kir::Ref::Target { .. }
+        | kir::Ref::AttachedTo
+        | kir::Ref::EventObject { .. }
+        | kir::Ref::BoundVar { .. }) => Ok(original),
+        _ => Err(operand(verb, "copy_of:original")),
     }
 }
 

@@ -301,17 +301,17 @@ impl Walk<'_, '_> {
         Ok(Tiers::EXECUTES)
     }
 
-    /// CR 111.1, 707.2, 608.2b: the original is a battlefield permanent the
-    /// step reads as it is performed: an announced battlefield-permanent
-    /// target, the object an enclosing battlefield choice named, or an
-    /// object a reference of an activated or triggered ability that
-    /// functions on the battlefield (CR 113.6) names there: its source, the
-    /// permanent it is attached to (CR 301.5, 303.4), or its event's
-    /// battlefield object (CR 603.2). A referenced original is read as it
-    /// last existed once it has left (CR 400.7, 608.2h), including a source
-    /// that left as its leaves-the-battlefield trigger looked back (CR
-    /// 603.10a). Which capability it needs is [`copy_original`]'s answer.
-    fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
+    /// CR 111.1, 707.2, 608.2b: the original is a permanent or a card the
+    /// step reads as it is performed: an announced permanent or graveyard
+    /// card, the object an enclosing battlefield choice named, the one object
+    /// an earlier step or the paid cost acted on (CR 608.2c), or an object a
+    /// reference of an activated or triggered ability that functions on the
+    /// battlefield (CR 113.6) names: its source, the permanent it is attached
+    /// to (CR 301.5, 303.4), or its event's object (CR 603.2). An original
+    /// that left the battlefield is read as it last existed there (CR 400.7,
+    /// 608.2h, 603.10a). Which capability it needs is [`copy_original`]'s
+    /// answer.
+    pub(super) fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
             Ref::BoundVar { id } => self
                 .permanent_choices
@@ -342,17 +342,34 @@ impl Walk<'_, '_> {
             Ref::EventObject { role }
                 if self.env.context == Context::Triggered
                     && self.env.source_zone == FunctioningZone::Battlefield
-                    && self
-                        .env
-                        .event
-                        .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
+                    && self.env.event.is_some_and(|event| {
+                        event.supplies_battlefield_object(*role)
+                            || matches!(
+                                role,
+                                EventObjectRole::Died
+                                    | EventObjectRole::Sacrificed
+                                    | EventObjectRole::LeftBattlefield
+                            ) && event.supplies_object(*role)
+                    }) =>
             {
+                copy_original(OriginalDomain::Reference)
+            }
+            Ref::Past {
+                of: Past::Cost,
+                role: StepRole::Objects,
+                ..
+            } => copy_original(OriginalDomain::Reference),
+            Ref::Past {
+                of: Past::Kept { id },
+                role: StepRole::Objects,
+                side,
+            } if (self.producer(*id)).is_some_and(|step| step.copied(*side)) => {
                 copy_original(OriginalDomain::Reference)
             }
             _ => None,
         };
         proof.map_or_else(
-            || unaudited("token copy of an object not proved a permanent"),
+            || unaudited("copy of an object not proved a permanent or a card"),
             Ok,
         )
     }
@@ -365,8 +382,8 @@ pub(crate) enum OriginalDomain<'a> {
     Target(&'a TargetSpec),
     /// The set an enclosing object choice binds from.
     Chosen(&'a SetExpr),
-    /// An object a reference of a battlefield ability names there: its
-    /// source, host or event object (CR 113.7a, 608.2h).
+    /// An object a reference names: an ability's source, host or event object
+    /// (CR 113.7a, 608.2h), or that of an earlier step or the cost.
     Reference,
 }
 
@@ -376,7 +393,7 @@ pub(crate) enum CopyOriginal {
     /// A token its creator controls (populate, "target token you control"),
     /// whose definition is its whole set of copiable values.
     Token,
-    /// Any battlefield permanent: double-faced, face down or a nontoken
+    /// Any other permanent or card: double-faced, face down or a nontoken
     /// (CR 707.8a, 708.2), or a referenced object as it last existed.
     Permanent,
 }
@@ -403,6 +420,16 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
                 CopyOriginal::Permanent
             },
         ),
+        // CR 707.2: a card in a graveyard, or the one an earlier step moved
+        // from there; the engine makes no token of an instant or sorcery
+        // card (CR 111.5).
+        OriginalDomain::Target(TargetSpec {
+            domain:
+                TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard
+                | TargetDomain::GraveyardCard { .. },
+            ..
+        }) => Some(CopyOriginal::Permanent),
         OriginalDomain::Chosen(SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
             filter,
@@ -457,7 +484,7 @@ pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet
                 }
                 return;
             }
-            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. } => {
+            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. } | Ref::Past { .. } => {
                 Some(OriginalDomain::Reference)
             }
             _ => None,

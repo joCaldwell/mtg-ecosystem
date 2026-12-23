@@ -444,15 +444,11 @@ impl Walk<'_, '_> {
             } => Ok(()),
             Change::Controller { player } => self.player(player),
             Change::Copy { of, exceptions } => {
-                // CR 608.2b, 707.2: both executors read the original as an
-                // announced target or the source, and nothing else.
-                if !matches!(of, Ref::Target { .. } | Ref::Source) {
-                    return unaudited("copied permanent reference");
-                }
-                self.expect(of, &[RefKind::Object], "copied permanent")?;
+                self.expect(of, &[RefKind::Object, RefKind::Pool], "copied permanent")?;
                 if self.scan {
                     return Ok(());
                 }
+                self.copied_original(of)?;
                 for exception in exceptions {
                     match exception {
                         // CR 707.9a, 602.1: "this ability" names a printed
@@ -972,12 +968,7 @@ impl Walk<'_, '_> {
             self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
         }
         // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
-        if let [Change::Copy { of, .. }] = changes {
-            if *of == Ref::Source && *what != SetExpr::source() {
-                return unaudited(
-                    "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
-                );
-            }
+        if let [Change::Copy { .. }] = changes {
             return self.audit_continuous_objects(what);
         }
         let ability_source = matches!(self.env.context, Context::Activated | Context::Triggered)

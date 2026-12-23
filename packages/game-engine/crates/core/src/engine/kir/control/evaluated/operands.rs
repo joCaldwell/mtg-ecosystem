@@ -88,6 +88,21 @@ impl RulesTxn {
         evaluated_entry_attack(self, task, attack)
     }
 
+    /// CR 707.2, 608.2h: the object a copy made by the resolving `frame` reads
+    /// for the original `of`, if any: the one the words name while it is there,
+    /// or as it last was on the battlefield. A card has the same copiable values
+    /// wherever an effect put it. An illegal or unchosen target is not copied
+    /// (CR 608.2b).
+    #[inline]
+    pub(in crate::engine) fn copied_original(
+        &self,
+        frame: &Resolving,
+        task: Option<&Task>,
+        of: &Ref,
+    ) -> Result<Option<ObjectId>, String> {
+        copied_original(self, frame, task, of)
+    }
+
     /// The object a reference names: the exact incarnation, never a new one
     /// (CR 400.7). An illegal or unchosen target names nothing (CR 608.2b).
     #[inline]
@@ -794,6 +809,45 @@ fn measured_member(
     }
 }
 
+fn copied_original(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    of: &Ref,
+) -> Result<Option<ObjectId>, String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let object = match of {
+        // CR 113.7a, 608.2h: an activation that exiled its source still
+        // copies the card as it last existed in its graveyard.
+        Ref::Source => return Ok(Some(txn.source_facts(entry)?.object)),
+        Ref::AttachedTo => txn.source_host(entry)?,
+        Ref::EventObject { role } => {
+            (entry.kind.event_binding()?).captured_object_at_match(*role)?
+        }
+        Ref::Target { slot } => (frame.legal_targets.get(*slot as usize) == Some(&true))
+            .then(|| txn.bound_object_target(entry, *slot as usize).copied())
+            .flatten(),
+        Ref::Past {
+            role: StepRole::Objects,
+            ..
+        } => measured_object(txn, frame, task, of)?.map(|facts| facts.object),
+        Ref::BoundVar { id } => match task.and_then(|task| task.bindings.get(id)) {
+            Some(Binding::Objects(ids)) if ids.len() <= 1 => ids.first().copied(),
+            _ => return Err("expected one bound original".into()),
+        },
+        _ => return Err("unaudited copy original".into()),
+    };
+    Ok(object.and_then(|object| {
+        let rules = &txn.state.rules;
+        if txn.current(object).is_ok() || rules.history.departed_object(object).is_some() {
+            return Some(object);
+        }
+        (rules.objects.get(&object.card))
+            .filter(|card| card.zone != Zone::Stack)
+            .map(|card| card.id)
+    }))
+}
+
 fn evaluated_object(
     txn: &RulesTxn,
     task: &Task,
@@ -1083,13 +1137,10 @@ fn nested_continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
-    // CR 608.2b, 400.7: the original as the step is performed.
     if let [Change::Copy { of, exceptions }] = changes.as_slice() {
-        let original = match txn.evaluated_object(task, of)? {
-            Resolved::Present(object) => Some(object),
-            Resolved::Absent(_) => None,
-        };
-        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let frame = txn.kernel_root()?;
+        let original = txn.copied_original(frame, Some(task), of)?;
+        let entry = txn.entry(frame.stack_id)?;
         return txn.copy_effect(&targets, original, exceptions, entry);
     }
     let mut resolved = Vec::with_capacity(changes.len());

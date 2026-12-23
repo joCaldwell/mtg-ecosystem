@@ -657,51 +657,28 @@ fn token_spec(
     task: &Task,
     token: &kir::TokenSpec,
 ) -> Result<Option<TokenCreationSpec>, String> {
-    // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
-    // performed; a target or chosen original that left, or a target that
-    // became illegal, is not copied. CR 608.2h, 400.7: an original a
-    // reference names (the source, its host, the trigger event's object) is
-    // copied as it last existed on the battlefield once it has left, even if
-    // it returned as a new object (`token_copy_view`); with no such facts
-    // nothing is copied. The checker admits a copy for its one controller
-    // only.
+    // CR 111.1, 707.2: a copy reads its original as the step is performed
+    // (`RulesTxn::copied_original`). The checker admits a copy for its one
+    // controller only.
     let spec = match token {
         mtg_contracts::kir::TokenSpec::Copy {
             original,
             exceptions,
         } => {
-            use mtg_contracts::kir::Ref;
-            let object = match original {
-                // CR 113.7a, 608.2h: an activation that exiled its source
-                // still copies the card as it last existed in its graveyard.
-                Ref::Source => Some(
-                    txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?
-                        .object,
-                ),
-                Ref::EventObject { role } => txn
-                    .entry(txn.kernel_root()?.stack_id)?
-                    .kind
-                    .event_binding()?
-                    .captured_object_at_match(*role)?,
-                _ => match txn.evaluated_object(task, original)? {
-                    Resolved::Present(object) => Some(object),
-                    Resolved::Absent(_) => None,
-                },
+            let original = txn.copied_original(txn.kernel_root()?, Some(task), original)?;
+            let Some(original) = original else {
+                return Ok(None);
             };
-            match object {
-                Some(object)
-                    if txn.is_battlefield_object(object)
-                        || matches!(
-                            original,
-                            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. }
-                        ) && txn.token_copy_view(object).is_ok() =>
-                {
-                    TokenCreationSpec::Copy {
-                        original: object,
-                        exceptions: exceptions.clone(),
-                    }
-                }
-                _ => return Ok(None),
+            // CR 111.5: no token is a copy of an instant or sorcery card.
+            let view = txn.token_copy_view(original)?;
+            let face = (view.definition.face(view.face)).ok_or("card has no selected face")?;
+            let kinds = [CardKind::Instant, CardKind::Sorcery];
+            if (kinds.iter()).any(|kind| face.characteristics.has_type(*kind)) {
+                return Ok(None);
+            }
+            TokenCreationSpec::Copy {
+                original,
+                exceptions: exceptions.clone(),
             }
         }
         // CR 608.2h: a computed power or toughness is determined once, as

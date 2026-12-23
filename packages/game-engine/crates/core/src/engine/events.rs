@@ -887,10 +887,10 @@ fn access(
 
         ProposedEvent::CreateTokens { spec, .. } => {
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
-            // CR 707.2, 608.2h: a present original's row; a departed source
+            // CR 707.2, 608.2h: a present original's row; a departed one
             // is read from its stack entry's kept facts, not a card row.
             if let TokenCreationSpec::Copy { original, .. } = spec
-                && game.is_battlefield_object(*original)
+                && game.current(*original).is_ok()
             {
                 reads.insert(FactKey::Object(original.card));
             }

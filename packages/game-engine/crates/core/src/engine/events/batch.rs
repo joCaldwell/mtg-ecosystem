@@ -378,7 +378,7 @@ fn facts(
                 // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
                 if let TokenCreationSpec::Copy { original, .. } = spec
-                    && txn.is_battlefield_object(*original)
+                    && txn.current(*original).is_ok()
                 {
                     objects.insert(*original);
                 }

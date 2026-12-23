@@ -340,7 +340,7 @@ pub(super) fn lower_become(
         {
             printed_target(cx, what, TargetRequirement::Permanent)?;
         }
-        let of = super::tokens::copied_permanent(cx, original, "become", false)?;
+        let of = super::tokens::copied_object(cx, original, "become")?;
         return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }
     let ast::BecomeSpec {

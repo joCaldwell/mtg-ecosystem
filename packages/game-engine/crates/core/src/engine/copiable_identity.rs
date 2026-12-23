@@ -317,13 +317,43 @@ impl CopiedValues {
     /// takes, what its exceptions gained and changed included.
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
         let live = txn.current(original)?;
-        if live.face_down.is_none()
-            && let Some(copy @ Self::Merged { .. }) = txn.effective_copy(live)
-        {
-            return txn.frozen_copy(CopiableView::Live(original), copy);
+        Self::seen(
+            txn,
+            CopiableView::Live(original),
+            (live.face_down, txn.effective_copy(live)),
+            txn.gained_abilities(live).to_vec(),
+        )
+    }
+
+    /// CR 608.2h: [`Self::of`], or for a permanent that has left, from the
+    /// facts it had there.
+    pub(in crate::engine) fn known(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
+        if txn.current(original).is_ok() {
+            return Self::of(txn, original);
         }
-        let values = txn.copiable_values(CopiableView::Live(original))?;
-        let gained = txn.gained_abilities(txn.current(original)?).to_vec();
+        let facts = tokens::departed_original(txn, original)?;
+        let gained = match (&facts.face_down, &facts.copy) {
+            (Some(_), _) => &[],
+            (None, Some(copy)) => copy.gained(),
+            (None, None) => own_gained(txn, original.card),
+        };
+        let status = (facts.face_down, facts.copy.as_ref());
+        Self::seen(txn, facts.view(), status, gained.to_vec())
+    }
+
+    /// The values `view` shows of an object with this status and copy effect.
+    fn seen(
+        txn: &RulesTxn,
+        view: CopiableView<'_>,
+        (face_down, copy): (Option<FaceDown>, Option<&Self>),
+        gained: Vec<AbilityKey>,
+    ) -> Result<Self, String> {
+        if face_down.is_none()
+            && let Some(copy @ Self::Merged { .. }) = copy
+        {
+            return txn.frozen_copy(view, copy);
+        }
+        let values = txn.copiable_values(view)?;
         let changes = values.changes.to_vec();
         Ok(match values.key {
             // CR 709.5b: a copy of a Room has both doors and its own marks.
@@ -333,8 +363,7 @@ impl CopiedValues {
                 changes,
             },
             None => {
-                let origin = FaceDown::values(live.face_down, txn.effective_copy(live))
-                    .ok_or("missing face-down values")?;
+                let origin = FaceDown::values(face_down, copy).ok_or("missing face-down values")?;
                 Self::FaceDown {
                     origin,
                     gained,
@@ -645,7 +674,8 @@ fn change_face(definition: &mut Definition, changes: &[CopyException]) {
 /// CR 707.9b, 707.9d: added card types join the others in canonical order
 /// (as layer 4 adds them); removed supertypes are gone; an added subtype
 /// joins only an object of its correlated card type (CR 205.3d), so it is
-/// read after the types; a set base power and toughness replace the
+/// read after the types, and set creature types replace only creature types
+/// (CR 205.1a); a set base power and toughness replace the
 /// copied ones; set colors replace the copied ones (CR 105.1); no mana
 /// cost leaves mana value 0 (CR 202.3a).
 fn change_characteristics(characteristics: &mut Characteristics, changes: &[CopyException]) {
@@ -673,7 +703,16 @@ fn change_characteristics(characteristics: &mut Characteristics, changes: &[Copy
     }
     for change in changes {
         match change {
-            CopyException::Subtypes { add } => {
+            CopyException::Subtypes {
+                add,
+                set_creature_types,
+            } => {
+                if *set_creature_types {
+                    characteristics.all_creature_types = false;
+                    characteristics.subtypes.retain(|subtype| {
+                        mtg_contracts::kir::subtype_card_type(subtype) != Some(CardKind::Creature)
+                    });
+                }
                 for subtype in add {
                     if mtg_contracts::kir::subtype_card_type(subtype)
                         .is_some_and(|kind| characteristics.has_type(kind))

@@ -268,6 +268,12 @@ pub(super) fn resolve(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Re
     convert(cx, object, false)
 }
 
+/// The object `object` names, wherever it is now, for a step that only reads
+/// what it is.
+pub(super) fn mentioned(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+    convert(cx, object, true)
+}
+
 /// The permanent `object` names when a step acts on it. A cast spell, or a
 /// card or spell target, is not a permanent (CR 110.1). An object an earlier
 /// instruction of the mode moved is a new object, which the pronoun does not

@@ -214,6 +214,18 @@ impl StepProducer {
         self.supply.as_ref().is_some_and(|supply| supply.one)
     }
 
+    /// CR 707.2: whether the one object of the step, a permanent or a card it
+    /// left in view, has copiable values.
+    pub(super) fn copied(&self, side: Option<Side>) -> bool {
+        self.measured(side)
+            && !matches!(
+                self.verb(),
+                Some(EvaluatedVerb::Counter | EvaluatedVerb::Play | EvaluatedVerb::CopyCard)
+            )
+            && (self.left_battlefield
+                || (self.supply.as_ref()).is_some_and(|supply| supply.home != Home::Hidden))
+    }
+
     /// CR 608.2h: whether a value can be read of the one object the step
     /// acted on, or, for `Became`, of what it made of it.
     pub(super) fn measured(&self, side: Option<Side>) -> bool {

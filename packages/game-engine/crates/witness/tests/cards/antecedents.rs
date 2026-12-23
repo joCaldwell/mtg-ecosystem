@@ -15,6 +15,11 @@ const YGGDRASIL: &str = record!("7617a6f7-c83b-4ee5-a681-c7e164456526");
 const NORTHAMPTON_FARM: &str = record!("e05f1a43-16ce-4e88-b0ad-2202efb25516");
 const SAFE_HAVEN: &str = record!("8f7f4061-8998-40e9-b980-c63f27e7a5cd");
 const WORMFANG_BEHEMOTH: &str = record!("77a000de-76d9-44f8-9789-875aa9f576e7");
+const SCARAB_GOD: &str = record!("c75e55f2-fd6c-4816-9d96-21eeb8369aff");
+const CLEAVER_SKAAB: &str = record!("9fa66e03-7b20-43f6-8c53-1ce18169c382");
+const FELDON: &str = record!("be094704-5232-4b10-beeb-aa9bbfae063d");
+const PERMEATING_MASS: &str = record!("5e719329-612e-4ad5-ac95-6eb5328738ab");
+const UNIVERSAL_AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 
 #[test]
 fn predators_rapport_uses_current_stats_of_the_still_legal_target() {
@@ -234,6 +239,41 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "0H Wormfang Behemoth; 0B Island*6; 0H Forest*2; 1H Unsummon; 1B Island; libs Forest*4",
             "play 0 pay=1..=5; settle; chk hand 0=0; chk exile=2; to_turn 1; cast 9; t 0; pay 10; settle",
             "hand 0=3; exile=0",
+        ),
+        (
+            // CR 205.1a, 707.9b, 707.9d: the exiled card's copy keeps its
+            // card types; its colour and creature types are replaced.
+            "the scarab god makes a changeling only a black Zombie",
+            &[SCARAB_GOD, UNIVERSAL_AUTOMATON],
+            "any; 0B The Scarab God; 0B Island*2; 0B Swamp*2; 1G Universal Automaton; libs Forest*4",
+            "act 0; t 5; pay 1,2,3,4; settle; recover",
+            "zone 5=E; tok 0:Universal Automaton=1; pt T0=4/4; col T0=B; subtypes T0=Zombie; \
+             has_type T0=artifact; has_type T0=creature",
+        ),
+        (
+            // CR 608.2h, 707.2: the paid cost's creature as it last existed.
+            "cleaver skaab copies the creature it sacrificed twice",
+            &[CLEAVER_SKAAB, UNIVERSAL_AUTOMATON],
+            "any; 0B Cleaver Skaab; 0B Island*3; 0B Universal Automaton; libs Forest*4",
+            "act 0; pay 1,2,3; pickc 4; settle; recover",
+            "zone 4=G0; tok 0:Universal Automaton=2; pt T0=1/1; has_type T1=artifact",
+        ),
+        (
+            // CR 603.7c, 707.2: a card is copied where it lies.
+            "feldon copies a card that stays in the graveyard",
+            &[FELDON],
+            "0B Feldon of the Third Path; 0B Mountain*3; 0G Grizzly Bears; libs Forest*4",
+            "act 0; t 4; pay 1,2,3; settle; chk tok 0:Grizzly Bears=1; chk has_type T0=artifact; \
+             chk has_kw T0=Haste; recover; to_turn 1",
+            "zone 4=G0; tok 0=0",
+        ),
+        (
+            // CR 608.2h, 707.2: the source died in the same damage.
+            "permeating mass is copied as it last existed",
+            &[PERMEATING_MASS],
+            "0B Permeating Mass; 1B Colossal Dreadmaw; libs Forest*4",
+            "atk 0->1; blk 1->0; settle; recover; next_turn",
+            "zone 0=G0; zone 1=B; pt 1=1/3; ctrl 1=1; no_kw 1=Trample",
         ),
     ]);
 

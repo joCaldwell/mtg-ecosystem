@@ -385,8 +385,7 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
             copy,
         })
     };
-    if txn.is_battlefield_object(original) {
-        let live = txn.current(original)?;
+    if let Ok(live) = txn.current(original) {
         return view(
             txn.copiable_values(CopiableView::Live(original))?,
             live.face_down,
@@ -395,37 +394,58 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
                 .transpose()?,
         );
     }
-    // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
-    // original's last appearance on the battlefield, never the object it
-    // became (CR 400.7).
-    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let (transforms, face_down, copy) = if entry.source_id()? == original {
-        let facts = txn.source_facts(entry)?;
-        if facts.object != original {
-            return Err("token copy source facts name another object".into());
-        }
-        (facts.transforms, facts.face_down, facts.copy)
-    } else {
-        let last = txn
-            .state
-            .rules
-            .history
-            .departed_object(original)
-            .ok_or("token copy original has no last known battlefield facts")?;
-        (last.transforms, last.face_down, last.copy.clone())
-    };
-    let values = CopiableView::Fact {
-        source: original,
-        transforms,
-        face_down,
-        copy: copy.as_ref(),
-        // CR 709.5b: a token copy of a Room has both doors.
-        lock: None,
-    };
-    let kept = (copy.as_ref())
+    let facts = departed_original(txn, original)?;
+    let values = facts.view();
+    let kept = (facts.copy.as_ref())
         .map(|copy| txn.frozen_copy(values, copy))
         .transpose()?;
-    view(txn.copiable_values(values)?, face_down, kept)
+    view(txn.copiable_values(values)?, facts.face_down, kept)
+}
+
+/// A copy's original that is no longer there, as it last was.
+pub(super) struct DepartedOriginal {
+    object: ObjectId,
+    transforms: u32,
+    pub(super) face_down: Option<FaceDown>,
+    pub(super) copy: Option<CopiedValues>,
+}
+
+impl DepartedOriginal {
+    pub(super) fn view(&self) -> CopiableView<'_> {
+        CopiableView::Fact {
+            source: self.object,
+            transforms: self.transforms,
+            face_down: self.face_down,
+            copy: self.copy.as_ref(),
+            // CR 709.5b: a copy of a Room has both doors.
+            lock: None,
+        }
+    }
+}
+
+/// CR 608.2h, 603.10a: the original's last appearance on the battlefield, or
+/// for a resolving source that has none, its kept facts; never the object it
+/// became (CR 400.7).
+pub(super) fn departed_original(
+    txn: &RulesTxn,
+    original: ObjectId,
+) -> Result<DepartedOriginal, String> {
+    let last = txn.state.rules.history.departed_object(original);
+    let (transforms, face_down, copy) = if let Some(last) = last {
+        (last.transforms, last.face_down, last.copy.clone())
+    } else {
+        let facts = txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?;
+        if facts.object != original {
+            return Err("copied original has no last known facts".into());
+        }
+        (facts.transforms, facts.face_down, facts.copy)
+    };
+    Ok(DepartedOriginal {
+        object: original,
+        transforms,
+        face_down,
+        copy,
+    })
 }
 
 /// What a token copy of an original takes (CR 707.2, 707.8a, 707.9): the
@@ -465,8 +485,8 @@ pub(super) fn creator_program_holds(
 }
 impl RulesTxn {
     /// CR 707.2, 608.2b, 608.2h, 400.7: what a token copy's original is
-    /// read as, and whether it was face down. A present battlefield
-    /// permanent is read as it is now. A departed resolving source is read
+    /// read as, and whether it was face down. A present object, a card in a
+    /// graveyard or exile included, is read as it is now. A departed resolving source is read
     /// from the facts its stack entry keeps, and any other departed original
     /// as it last existed on the battlefield: a departure, phasing out or a
     /// new incarnation leaves those facts, never a later object.
