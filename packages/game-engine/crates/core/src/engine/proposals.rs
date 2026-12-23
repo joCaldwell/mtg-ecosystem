@@ -388,9 +388,6 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     for option in proposal.needs.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
     }
-    if !casting::route_life_payable(txn, cast)? {
-        return Err("insufficient life for this cast".into());
-    }
     // CR 702.103b: priced as the spell the option makes it.
     let bestowed = proposal.makes_aura(txn.proposal_definition(source, cast.face_down)?);
     let price = |txn: &RulesTxn| {
@@ -410,6 +407,9 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     } else {
         price(txn)?
     };
+    if !casting::route_life_payable(txn, cast, total != zero_mana_cost())? {
+        return Err("insufficient life for this cast".into());
+    }
     Ok(total)
 }
 

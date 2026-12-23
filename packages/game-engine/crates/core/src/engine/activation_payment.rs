@@ -82,6 +82,18 @@ pub(super) fn payment_terms(txn: &RulesTxn) -> Option<Vec<BoundCostTerm>> {
     Some(payment.terms)
 }
 
+/// The terms of an unpaid activation but its life: mana abilities can still
+/// gain that, and the payment itself checks it (CR 601.2g-h).
+pub(super) fn check_terms_beside_life<A: LifeQuote>(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &ActivationCost<A>,
+) -> Result<(), String> {
+    (terms.0.iter())
+        .filter(|term| !matches!(term, CostTerm::PayLife { .. }))
+        .try_for_each(|term| txn.check_cost_term(player, source, term))
+}
 fn check_activation_source_terms<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,

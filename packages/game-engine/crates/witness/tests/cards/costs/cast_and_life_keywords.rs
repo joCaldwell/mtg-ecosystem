@@ -136,3 +136,44 @@ fn storm_disturb_extort_spectacle_and_dualcaster_scenarios() {
     );
     assert_eq!(g.obj(0).face, CardFace::Front);
 }
+
+/// CR 119.4, 508.1i, 601.2g-h, 602.2b: life is checked as costs are paid, and
+/// mana abilities used before that can gain what is missing.
+#[test]
+fn mana_abilities_gain_the_life_a_cost_takes() {
+    const TALISMAN: &str = record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd");
+    const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
+    const DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
+    const TRIUMPH: &str = record!("776341cb-d2ec-423f-9250-92dc8bd8d503");
+    const ANNEX: &str = record!("9a1fbe72-4a17-42be-8e23-d7d30a5e59c1");
+    run_cases(&[
+        (
+            "an activation, offered only while an untapped source can gain the life",
+            &[GREED, TALISMAN],
+            "any; life 0=1; 0B Greed; 0B Swamp; 0B Pristine Talisman*2; libs Island*8",
+            "act 0; mana 2; mana 3; mana 1; req; recover; finish; settle; chk hand 0=1; chk can_act 0=n",
+            "life 0=1; tap 1=y",
+        ),
+        (
+            "the X life of an additional cost",
+            &[DELUGE, TALISMAN],
+            "any; life 0=2; 0H Toxic Deluge; 0B Swamp*2; 0B Pristine Talisman*2; 1B Grizzly Bears; libs Island*8",
+            "cast 0; x 3; mana 1; mana 3; mana 4; pay 2; settle",
+            "life 0=1; zone 5=G1",
+        ),
+        (
+            "a choice between costs",
+            &[TRIUMPH, TALISMAN],
+            "any; life 0=2; 0H Bitter Triumph; 0B Swamp; 0B Pristine Talisman*2; 1B Grizzly Bears; 0H Island; libs Island*8",
+            "cast 0; chk offer_count=2; pick 1; t 4; mana 2; mana 3; mana 1; finish; settle",
+            "life 0=1; zone 4=G1; zone 5=H0",
+        ),
+        (
+            "an attack that also takes mana",
+            &[ANNEX, TALISMAN],
+            "any; life 0=1; 0B Grizzly Bears*2; 0B Plains; 0B Pristine Talisman*2; 2B Norn's Annex; libs Island*8",
+            "atk 0->2,1->2; hyb W,life; mana 3; mana 4; mana 2; recover; finish; to PostcombatMain",
+            "life 0=1; life 2=36",
+        ),
+    ]);
+}

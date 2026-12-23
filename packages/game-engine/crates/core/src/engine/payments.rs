@@ -391,22 +391,22 @@ fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity
     {
         return Ok(None);
     }
-    let life = &txn
-        .state
-        .rules
-        .players
-        .get(usize::from(stack.controller.0))
-        .ok_or("missing life payer")?
-        .life;
-    let mut room = life.clone();
+    let player = stack.controller;
+    let life = &txn.state.rules.players[usize::from(player.0)].life;
+    // CR 601.2b, 601.2g: X is announced before mana abilities, which can gain
+    // life if the spell asks for mana.
+    let most = if txn.quote_declared(stack, |_| {})?.0 != zero_mana_cost() {
+        chosen_cost::life_ceiling(txn, player)?
+    } else if can_pay_life(txn, player, life)? {
+        Some(life.clone())
+    } else {
+        Some(Quantity::zero())
+    };
+    let Some(mut room) = most else {
+        return Ok(None);
+    };
     room.subtract(&announcement_life_cost(txn, stack)?);
-    Ok(Some(
-        if room > Quantity::zero() && can_pay_life(txn, stack.controller, life)? {
-            room
-        } else {
-            Quantity::zero()
-        },
-    ))
+    Ok(Some(room.max(Quantity::zero())))
 }
 #[cfg(any(test, feature = "testkit"))]
 fn can_pay(txn: &RulesTxn, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {

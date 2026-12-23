@@ -71,7 +71,9 @@ impl SpellPayer {
         hand: bool,
     ) -> Result<bool, String> {
         for amount in option.fixed_terms().iter().filter_map(CostTerm::life) {
-            if !txn.can_pay_life(self.player, amount)? {
+            // CR 118.5, 601.2g: an alternative cost can leave no mana to pay.
+            let asks_mana = !option.alternative() || option.mana.is_some();
+            if !life_in_reach(txn, self.player, amount, asks_mana)? {
                 return Ok(false);
             }
         }
