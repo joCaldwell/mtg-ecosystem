@@ -41,7 +41,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "a commander mutates twice into one permanent and leaves as three cards",
             &[HERON, HEMOPHAGE],
             "any; 0H Dreamtail Heron; 0H Insatiable Hemophage; 0H Unsummon; 0B! Isamaru, Hound of Konda; 0B Island*5; 0B Swamp*3; libs Island*5",
-            "cast 0; add_cost mutate; t 3; pay 4..=7; choice; restore; inst 0; settle_order; \
+            "cast 0; add_cost mutate; t 3; pay 4..=7; choice; leaves; restore; inst 0; settle_order; \
              chk pt 3=3/4; chk kw 3=Flying; chk hand 0=3; \
              cast 1; add_cost mutate; t 3; pay 9..=11; choice; inst 1; settle_order; \
              chk pt 3=3/4; chk kw 3=Deathtouch,Flying; chk hand 0=3; chk life 0=42; chk life 1=38; chk life 2=38; chk life 3=38; \
@@ -125,7 +125,7 @@ fn alternative_cost_and_graveyard_scenarios() {
                 record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7"), // Thought Scour
             ],
             "0H Past in Flames; 0G Act of Treason; 0H Thought Scour; 0B Mountain*7; 0B Island; 1B Grizzly Bears; 0L Act of Treason*3",
-            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; chk can_cast 1=Flashback Act of Treason=2+R@Past in Flames; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; chk stack_cast 1=flashback@Past in Flames; settle",
+            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; chk can_cast 1=Flashback Act of Treason=2+R@Past in Flames; leaves; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; chk stack_cast 1=flashback@Past in Flames; settle",
             "zone 1=E; ctrl 11=0",
         ),
         (

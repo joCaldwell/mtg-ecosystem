@@ -212,7 +212,14 @@ fn replacements_that_do_something_else_instead() {
         &[MANIAC, SIGN],
         "any; empty; 0B Laboratory Maniac; 0H Sign in Blood; 0B Swamp*2; 0L Island",
     );
-    exec(&mut g, "play 1 t=p0 pay=2,3 prio; settle_stack");
+    exec(&mut g, "play 1 t=p0 pay=2,3 prio");
+    // CR 104.3a: not for a player who conceded as the spell began to resolve.
+    let mut conceded = g.fork();
+    exec(
+        &mut conceded,
+        "pass 4; concede 0; req; chk live 0=n; chk live 1=y",
+    );
+    exec(&mut g, "settle_stack");
     let winner = PlayerId(0);
     assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
     check(&g, "hand 0=1");

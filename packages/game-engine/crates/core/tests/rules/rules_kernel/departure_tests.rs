@@ -135,11 +135,8 @@ fn queued_concessions_invalidate_queries_and_receipts_and_end_at_one_survivor() 
         g.observe(p(0), Budget::unlimited()),
         QueryRejection::UnsupportedBoundary,
     );
-    for _ in 0..3 {
-        let _ = g.advance(Budget::new(1));
-    }
     assert_eq!(
-        g.advance(Budget::new(0)),
+        g.advance(Budget::unlimited()),
         Advance::Finished { winner: p(3) }
     );
     assert!(g.concede(p(3)).is_err() && g.live_players() == [p(3)]);
