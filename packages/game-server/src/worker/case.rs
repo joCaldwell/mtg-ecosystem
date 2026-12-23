@@ -206,9 +206,10 @@ impl Told {
     }
 }
 
-/// A value's JSON, bare and with spaces when it is a name.
+/// A value's JSON without its punctuation.
 fn plain(value: &impl serde::Serialize) -> String {
-    json!(value).to_string().trim_matches('"').replace('_', " ")
+    let text = json!(value).to_string().replace('_', " ");
+    text.replace(['"', '{', '}'], "").replace(',', ", ")
 }
 
 /// What `seat` was asked and what it answered, as its own view words them.
