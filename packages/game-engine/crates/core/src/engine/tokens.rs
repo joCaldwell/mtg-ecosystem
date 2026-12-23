@@ -918,6 +918,9 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
         rooms::settle_doors(txn, id, cast)?;
     }
     let entered = entry != Entry::PhasedIn;
+    if entered {
+        day_night::settle_entry(txn, id)?;
+    }
     if !txn.current(id)?.designations.prepared {
         return Ok(());
     }

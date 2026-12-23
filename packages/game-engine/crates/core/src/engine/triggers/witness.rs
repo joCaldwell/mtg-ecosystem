@@ -78,6 +78,7 @@ impl TriggerEventWitness {
             | Self::PermanentLeftGame { .. }
             | Self::ResolutionPaid { .. }
             | Self::ResolutionPerformed { .. }
+            | Self::DayNightChanged { .. }
             | Self::StepBegan { .. } => {}
         }
     }
@@ -1225,6 +1226,9 @@ fn pattern_holds(
             })
         }
         EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, players),
+        EventPattern::DayNightChanged { to } => {
+            matches!(witness, TriggerEventWitness::DayNightChanged { to: became } if became == to)
+        }
         EventPattern::DealsDamage {
             permanent_recipient,
             ..

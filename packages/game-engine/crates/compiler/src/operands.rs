@@ -146,6 +146,14 @@ pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()
 }
 
+/// CR 732.1: day or night as a printed effect or event names it.
+pub(crate) fn day_night(to: ast::TriggerDayNightChangesTo) -> kir::DayNight {
+    match to {
+        ast::TriggerDayNightChangesTo::Day => kir::DayNight::Day,
+        ast::TriggerDayNightChangesTo::Night => kir::DayNight::Night,
+    }
+}
+
 /// CR 500.1, 505.1: the kind of phase a printed "combat phase" or "main
 /// phase" names.
 pub(crate) fn phase_kind(phase: ast::ConditionCurrentPhasePhase) -> kir::PhaseKind {

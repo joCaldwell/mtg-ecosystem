@@ -119,6 +119,9 @@ pub enum StaticEffect {
     EntersDesignated {
         designation: ObjectDesignation,
     },
+    /// CR 614.1c, 732.1: as the source enters, it becomes day if the game
+    /// has no designation.
+    DayOnEntry {},
     PayLifeOrEnterTapped {
         amount: Quantity,
     },
@@ -560,6 +563,7 @@ impl StaticEffect {
             Self::ChooseOnEntry { .. }
             | Self::EnterAsCopy { .. }
             | Self::EntersDesignated { .. }
+            | Self::DayOnEntry {}
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
             | Self::GiveToEnter { .. }
@@ -598,6 +602,7 @@ impl StaticEffect {
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersDesignated { .. } => Capability::PreparationV1,
+            Self::DayOnEntry {} => Capability::DayNightV1,
             Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
                 Capability::EntryCountersV1
             }
@@ -770,6 +775,7 @@ impl crate::StaticAbility {
             | StaticEffect::EnterAsCopy { .. }
             | StaticEffect::EntersTapped { .. }
             | StaticEffect::EntersDesignated { .. }
+            | StaticEffect::DayOnEntry {}
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }

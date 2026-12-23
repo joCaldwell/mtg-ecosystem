@@ -326,11 +326,12 @@ impl BoardPermanentKind {
     }
 }
 
-/// CR 702.146a, 712.9, 712.11a: `card` can become a permanent with its back
-/// face up: it is modal, cast transformed, or its own text returns it
-/// transformed.
+/// CR 702.145b, 702.146a, 712.9, 712.11a: `card` can become a permanent with
+/// its back face up: it is modal, has daybound, is cast transformed, or its
+/// own text returns it transformed.
 fn enters_back_up(card: &Definition) -> bool {
     card.layout == FaceLayout::ModalDoubleFaced
+        || (card.keywords).contains(&mtg_contracts::KeywordAbility::Daybound)
         || card.transformed_cast().is_some()
         || inspect::lasting_faces(card, card, false)
             .into_iter()

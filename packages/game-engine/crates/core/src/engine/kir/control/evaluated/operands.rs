@@ -16,7 +16,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn complete_evaluated(
+    pub(in crate::engine) fn complete_evaluated(
         &mut self,
         task: &Task,
         result: Option<StepResult>,

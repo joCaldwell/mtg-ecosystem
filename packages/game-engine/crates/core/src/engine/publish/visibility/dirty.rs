@@ -178,6 +178,7 @@ pub(super) fn compute_board_clean(
             && rules.turn.number == old.rules.turn.number
             && rules.active == old.rules.active
             && rules.monarch == old.rules.monarch
+            && rules.day_night == old.rules.day_night
             && rules
                 .players
                 .iter()

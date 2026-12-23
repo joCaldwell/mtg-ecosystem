@@ -33,6 +33,7 @@ pub use phasing::{PhaseReturn, PhasingSchedule};
 mod batch_settlement;
 pub mod destruction;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
+mod day_night;
 pub mod declaration_cost;
 pub mod face_down;
 pub mod face_down_exile;

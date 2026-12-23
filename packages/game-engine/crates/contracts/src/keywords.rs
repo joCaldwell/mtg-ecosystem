@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize, de};
 pub enum KeywordAbility {
     // CR 702.131b: static ascend on a permanent.
     Ascend,
+    // CR 702.145: day and night turn these permanents over.
+    Daybound,
+    Nightbound,
     Flash,
     Hexproof,
     Shroud,
@@ -66,6 +69,8 @@ impl<'de> Deserialize<'de> for KeywordAbility {
         // alternative externally-tagged unit-map spelling as an IR vocabulary.
         match String::deserialize(d)?.as_str() {
             "ascend" => Ok(Self::Ascend),
+            "daybound" => Ok(Self::Daybound),
+            "nightbound" => Ok(Self::Nightbound),
             "flash" => Ok(Self::Flash),
             "defender" => Ok(Self::Defender),
             "flying" => Ok(Self::Flying),
@@ -106,6 +111,8 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             other => Err(de::Error::unknown_variant(
                 other,
                 &[
+                    "daybound",
+                    "nightbound",
                     "flash",
                     "defender",
                     "flying",

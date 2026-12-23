@@ -34,6 +34,7 @@ pub(in super::super) fn keeps_objects(node: &Node) -> bool {
                 | kir::Verb::AddMana { .. }
                 | kir::Verb::GrantPlay { .. }
                 | kir::Verb::SetDesignation { .. }
+                | kir::Verb::SetDayNight { .. }
         ),
         Node::Seq(nodes) => nodes.iter().all(keeps_objects),
         Node::If {
@@ -97,6 +98,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::Skip { .. }
             | V::ClearStatus { .. }
             | V::SetDesignation { .. }
+            | V::SetDayNight { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }
             | V::SetLife { .. }

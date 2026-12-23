@@ -175,6 +175,9 @@ impl Export<'_> {
             effects,
             pending_effects,
             monarch,
+            day_night,
+            // The next turn that begins sets it before anything reads it.
+            previous_turn_owner: _,
             // By `player`.
             citys_blessing: _,
             libraries: _,
@@ -300,6 +303,7 @@ impl Export<'_> {
             step: *step,
             lands_played: *lands_played,
             monarch: *monarch,
+            day_night: *day_night,
             battlefield,
             unexplained: vec![],
         })

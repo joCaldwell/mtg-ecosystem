@@ -158,6 +158,10 @@ pub enum Verb {
     /// the turn goes straight to its cleanup step once the instructions after
     /// this one are done.
     EndTurn {},
+    /// CR 732.1: it becomes day or night for the whole game.
+    SetDayNight {
+        to: DayNight,
+    },
     Fight {
         first: Ref,
         second: Ref,
@@ -804,6 +808,7 @@ impl Verb {
             | Self::AddTurns { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
+            | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
@@ -862,6 +867,16 @@ pub enum PlayerResult {
     Wins,
     /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
     Loses,
+}
+
+/// CR 732.1: the designation the whole game has; none until one is set.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DayNight {
+    Day,
+    Night,
 }
 
 /// A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.

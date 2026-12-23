@@ -1353,6 +1353,10 @@ pub enum TriggerEventWitness {
     ResolutionPerformed {
         movement: Option<MoveOutcome>,
     },
+    /// CR 732.1a: it became `to`, and was the other one before.
+    DayNightChanged {
+        to: kir::DayNight,
+    },
     StepBegan {
         turn: TurnState,
         owner: PlayerId,
@@ -1596,6 +1600,7 @@ impl TriggerEventWitness {
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
+            | Self::DayNightChanged { .. }
             | Self::SpellCast { .. }
             | Self::SpellCopied { .. }
             | Self::AbilityActivated { .. }

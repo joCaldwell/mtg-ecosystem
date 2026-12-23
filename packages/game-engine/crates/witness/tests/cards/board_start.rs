@@ -135,6 +135,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         step: config.initial.turn_step,
         lands_played: 0,
         monarch: None,
+        day_night: None,
         battlefield: battlefield.collect(),
         unexplained: vec![],
     }

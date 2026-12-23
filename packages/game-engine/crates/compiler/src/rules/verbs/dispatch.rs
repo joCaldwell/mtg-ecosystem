@@ -111,6 +111,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExchangeValues(_)
         | E::Variant104(_)
         | E::GetEmblem(_)
+        | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
         | E::SkipTime(_)
@@ -140,7 +141,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
-        | E::SetDayNight(_)
         | E::Unattach(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
@@ -779,6 +779,12 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
                 ast::EffectVariant4Effect::EndTurn => Ok(cx.act(Verb::EndTurn {})),
                 ast::EffectVariant4Effect::EndCombat => Err(step(name, "end_combat")),
             }
+        }
+        E::SetDayNight(e) => {
+            reads_only(s, &["to"])?;
+            Ok(cx.act(Verb::SetDayNight {
+                to: crate::operands::day_night(e.to),
+            }))
         }
         E::Variant53(e) => {
             reads_only(s, &["who"])?;

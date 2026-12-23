@@ -1422,6 +1422,11 @@ fn validate_trigger_branch(
                 && step_pattern_holds(pattern, witness, players)
                 && death_controller.is_none()
         }
+        TriggerEventWitness::DayNightChanged { to } => {
+            txn.state.rules.day_night.is_some()
+                && matches!(pattern, EventPattern::DayNightChanged { to: named } if named == to)
+                && death_controller.is_none()
+        }
         TriggerEventWitness::TokenEntered { object } => {
             txn.state
                 .rules

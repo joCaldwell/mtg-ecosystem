@@ -35,7 +35,10 @@ pub(super) fn arriving(
     chosen: Option<CardFace>,
     entering: EnteringFace,
 ) -> Result<CardFace, String> {
-    Ok(match destination {
+    // CR 708.3: a permanent that enters face down shows no daybound.
+    let down =
+        entering.down().is_some() || (previous.zone == Zone::Stack && previous.face_down.is_some());
+    let face = match destination {
         // CR 709.5: a Room permanent is its whole card, whichever half was cast.
         Zone::Battlefield if prior.physical_definition(previous.id.card)?.room.is_some() => {
             CardFace::Front
@@ -44,7 +47,12 @@ pub(super) fn arriving(
         Zone::Battlefield if entering == EnteringFace::Transformed => CardFace::Back,
         Zone::Battlefield | Zone::Stack => chosen.unwrap_or(CardFace::Front),
         _ => CardFace::Front,
-    })
+    };
+    let turned = destination == Zone::Battlefield
+        && face.is_front()
+        && !down
+        && day_night::enters_turned(prior, previous.id.card)?;
+    Ok(if turned { CardFace::Back } else { face })
 }
 
 /// CR 701.27d-e, 712.12: whether `face` of `card` can be up on a permanent.
@@ -68,6 +76,7 @@ pub(super) fn entrant(
     let face = match entering {
         EnteringFace::Transformed if !card.transforms() => return Ok(None),
         EnteringFace::Transformed => CardFace::Back,
+        EnteringFace::Front if day_night::enters_turned(txn, object.card)? => CardFace::Back,
         _ => CardFace::Front,
     };
     Ok(stays_up(card, face).then_some(ObjectId { face, ..object }))
@@ -88,8 +97,15 @@ pub(super) fn turned(txn: &RulesTxn, object: &Object) -> Result<Option<u32>, Str
     .then_some(turns))
 }
 
-/// CR 101.2, 701.27a: whether a rule keeps `object` from turning over.
+/// CR 101.2, 701.27a: whether an instruction can't turn `object` over. CR
+/// 702.145b, e: only its own daybound or nightbound turns a permanent that
+/// has it.
 pub(super) fn held(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    Ok(day_night::bound(txn, object)?.is_some() || held_by_rule(txn, object)?)
+}
+
+/// Whether a static ability says that `object` can't transform.
+pub(super) fn held_by_rule(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     use mtg_contracts::kir::StaticRule;
     let summary = txn.static_summary();
     if !summary.unresolved && !summary.holds_faces {

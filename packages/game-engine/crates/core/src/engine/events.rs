@@ -180,6 +180,8 @@ pub enum BatchCause {
     TurnProgression,
     UntapStep,
     PrecombatMainLore,
+    /// CR 502.2, 702.145c-g: the untap step's check, daybound and nightbound.
+    DayNight,
     DrawStep {
         player: PlayerId,
     },
@@ -283,6 +285,7 @@ impl BatchCause {
             | Self::TurnProgression
             | Self::UntapStep
             | Self::PrecombatMainLore
+            | Self::DayNight
             | Self::Departure { .. }
             | Self::ControlReconciliation
             | Self::Fixture => None,
@@ -304,6 +307,7 @@ impl BatchCause {
             Self::TurnProgression => &["106.4", "500.5", "800.4j"],
             Self::UntapStep => &["502.3", "502.4"],
             Self::PrecombatMainLore => &["505.4", "715.3c"],
+            Self::DayNight => &["502.2", "702.145", "732.1"],
             Self::DrawStep { .. } => &["504.1", "400.7"],
             Self::InstructionDraw { .. } => &["121.1", "121.2", "400.7", "608.2"],
             Self::ManaActivation { .. } => &["106.3", "305.6", "605.3b"],
@@ -1107,6 +1111,10 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
+        ProposedEvent::SetDayNight { .. } => {
+            let keys = BTreeSet::from([FactKey::Turn]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::ClearMana { player } => {
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)

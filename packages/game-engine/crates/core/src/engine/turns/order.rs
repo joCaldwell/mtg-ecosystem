@@ -519,6 +519,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
         lands_played: *lands_played,
         schedule,
         extra: extra.is_some(),
+        day_night: txn.state.rules.day_night,
         coming,
         skips: skips.collect(),
         without: without.collect(),

@@ -887,6 +887,10 @@ pub(in crate::engine) fn format_condition(
                 .collect();
             Some(parts?.join(" and "))
         }
+        Cond::DayNight { is } => Some(match is {
+            mtg_contracts::kir::DayNight::Day => "it\u{2019}s day".into(),
+            mtg_contracts::kir::DayNight::Night => "it\u{2019}s night".into(),
+        }),
         _ => None,
     }
 }

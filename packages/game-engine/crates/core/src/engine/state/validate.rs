@@ -372,6 +372,9 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot blessing holder is absent".into());
     }
+    if (s.rules.previous_turn_owner).is_some_and(|p| usize::from(p.0) >= s.rules.players.len()) {
+        return Err("snapshot previous turn owner is absent".into());
+    }
     if s.rules.monarch.is_some_and(|player| {
         s.rules
             .players

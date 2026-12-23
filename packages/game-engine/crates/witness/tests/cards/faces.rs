@@ -19,6 +19,13 @@ const IMMERWOLF: &str = record!("3c2445ee-84d5-47de-8b09-dbdc89ca2db7");
 const INQUISITOR: &str = record!("89a59a6d-e9d4-405c-8518-4da86dae30d1");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+const RUFFIAN: &str = record!("73a3b9a1-37a0-469a-9557-8c118a1ee78f");
+const BREAKER: &str = record!("4cbfb898-e1ca-4e34-9cb2-11ba50272984");
+const VANDAL: &str = record!("7af23925-6d32-407d-9a99-a57b2ebb63ac");
+const CELESTUS: &str = record!("c0ad2b5f-066b-424b-bddf-d3014731e599");
+const PHOENIX: &str = record!("94f14f42-ea66-4432-81cc-667ad62a4497");
+const LAWBRINGER: &str = record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b");
+const RUBINIA: &str = record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c");
 
 /// CR 506.4, 712.3, 712.15: a modal card's attacker that turns into an
 /// artifact leaves combat; it is the same tapped permanent.
@@ -218,4 +225,91 @@ fn a_human_that_turns_into_a_planeswalker_dies() {
         .start();
     exec(&mut g, "cast 1; pay 2,3; settle_stack");
     check(&g, "zone 0=G0");
+}
+
+/// CR 502.2, 702.145b-c, 732.2a: a turn without its player's spell brings
+/// night to the next one. Two werewolves and a token copy turn; a werewolf
+/// cast at night enters with its back face up.
+#[test]
+fn a_turn_without_spells_brings_night() {
+    let mut g = setup(
+        &[RUFFIAN, BREAKER, VANDAL, SKETCH],
+        "any; empty; 0B Tavern Ruffian; 1B Burly Breaker; 0B Brimstone Vandal; 0H Relm's Sketching; 0B Island*4; 1H Burly Breaker; 1B Forest*5; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "cast 3; t 0; pay 4,5,6,7; settle_stack; to_main 1; recover",
+    );
+    check(
+        &g,
+        "transforms 0=0; transforms 1=0; transforms T0=0; life 1=40",
+    );
+    exec(&mut g, "to_main 2; recover");
+    check(
+        &g,
+        "transforms 0=1; transforms 1=1; transforms T0=1; pt T0=6/5; life 0=40; life 1=39; life 3=39",
+    );
+    exec(
+        &mut g,
+        "to_main 1; cast 8; pay 9,10,11,12,13; settle_stack; recover",
+    );
+    check(&g, "transforms 8=0; pt 8=8/7; life 1=39");
+}
+
+/// CR 702.145f, 732.2b: two spells bring day, and "can't transform" holds one
+/// werewolf. It turns once the rule is gone, before the "when you do" of the
+/// same resolution goes on the stack.
+#[test]
+fn a_held_werewolf_turns_when_the_rule_leaves() {
+    let mut g = setup(
+        &[RUFFIAN, IMMERWOLF, BREAKER, LAWBRINGER],
+        "any; empty; 0B Tavern Ruffian; 0B Immerwolf; 1B Burly Breaker; 0H Ruthless Lawbringer; 0B Plains; 0B Swamp*2; 3H Grizzly Bears*2; 3B Forest*4; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "to_main 3; chk transforms 0=1; chk transforms 2=1; cast 7; pay 9,10; settle_stack; cast 8; pay 11,12; settle_stack; to_main 0",
+    );
+    check(&g, "transforms 0=1; transforms 2=2");
+    exec(
+        &mut g,
+        "play 3 pay=4,5,6 prio; to_choice; pickc 1; req; recover",
+    );
+    check(&g, "zone 1=G0; transforms 0=2");
+    exec(&mut g, "t 7; settle_stack");
+    check(&g, "zone 7=G3");
+}
+
+/// CR 502.2, 502.3, 800.4: the check still reads the turn of a player who
+/// left in it, and is over when the untap step asks its question.
+#[test]
+fn night_falls_after_a_player_leaves_and_before_the_untap_question() {
+    let mut g = setup(
+        &[BREAKER, RUBINIA],
+        "any; empty; 1B Burly Breaker; 1B Rubinia Soulsinger; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "pass; act 1; t 0; settle_stack; chk tap 1=y; concede 0; choice; chk transforms 0=1; restore; pickc 1; to_main 1; recover",
+    );
+    check(&g, "transforms 0=1; tap 1=y");
+}
+
+/// CR 732.1: an effect that sets night or day by the one it is, seen from the
+/// battlefield and from a graveyard.
+#[test]
+fn an_artifact_swaps_day_and_night() {
+    let mut g = setup(
+        &[CELESTUS, PHOENIX, RUFFIAN],
+        "any; empty; 0B The Celestus; 0G Sunstreak Phoenix; 1B Tavern Ruffian; 0B Mountain*5; 0H Forest; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "act 0; pay 3,4,5; to_choice; chk transforms 2=1; flag y; pay 6,7; to_choice; flag n; settle_stack; recover",
+    );
+    check(&g, "zone 1=B; tap 1=y; life 0=41");
+    exec(
+        &mut g,
+        "to_main 0; act 0; pay 3,4,5; to_choice; flag n; settle_stack; recover",
+    );
+    check(&g, "transforms 2=2; life 0=42");
 }

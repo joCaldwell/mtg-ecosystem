@@ -1475,6 +1475,14 @@ pub(super) fn pattern(
                 _ => return Err(trigger_field(name, "who")),
             }))
         }),
+        // CR 732.1a: "night becomes day".
+        T::DayNightChanges(change) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["to"]) {
+                return Ok(None);
+            }
+            let to = crate::operands::day_night(change.to);
+            Ok(Some(EventPattern::DayNightChanged { to }))
+        }),
         // CR 701.17a, 603.2c: "[player] mills one or more [cards]".
         T::Mills(mill) => tiers(None, Err(unbound()), &|| {
             let reject = |detail: &str| {

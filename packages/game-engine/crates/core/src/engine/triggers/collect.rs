@@ -508,6 +508,12 @@ fn collect_triggers(
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?,
+            // CR 732.1a: from neither, night didn't become day.
+            ProposedEvent::SetDayNight { to } => (before.state.rules.day_night)
+                .filter(|was| was != to)
+                .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
+                .into_iter()
+                .collect(),
             ProposedEvent::ChangeFace { object, change } => txn
                 .status_witness(
                     match change {
@@ -838,6 +844,7 @@ fn collect_triggers(
                 || matches!(
                     witness,
                     TriggerEventWitness::StepBegan { .. }
+                        | TriggerEventWitness::DayNightChanged { .. }
                         | TriggerEventWitness::CreatureAttacked { .. }
                         | TriggerEventWitness::AttackDeclared { .. }
                         | TriggerEventWitness::CardDrawn { .. }

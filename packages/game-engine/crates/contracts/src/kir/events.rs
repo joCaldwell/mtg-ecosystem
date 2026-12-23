@@ -459,6 +459,9 @@ pub enum EventPattern {
         step: BeginningStep,
         active: PlayerExpr,
     },
+    /// CR 732.1a: night becomes day, or day becomes night. The game's first
+    /// designation is neither.
+    DayNightChanged { to: DayNight },
     /// CR 120.1, 120.3, 510.2: an object deals positive damage to a player
     /// in `recipient` or a permanent in `permanent_recipient`. With neither
     /// selector it counts all recipients in a source group.
@@ -603,6 +606,7 @@ impl EventPattern {
                 second.each_pred(f);
             }
             Self::StepBegins { .. }
+            | Self::DayNightChanged { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
@@ -749,7 +753,7 @@ impl EventPattern {
             | Blocks { blocker: object }
             | BecomesBlocked { attacker: object }
             | IsDealtDamage { object, .. } => filter(object),
-            LinkedStaticApplied { .. } => false,
+            LinkedStaticApplied { .. } | DayNightChanged { .. } => false,
         }
     }
 
@@ -856,6 +860,7 @@ impl EventPattern {
             | Self::Moves { .. }
             | Self::DamagePrevented { .. }
             | Self::LeavesBattlefield { .. }
+            | Self::DayNightChanged { .. }
             | Self::Spared { .. } => false,
         }
     }
@@ -914,6 +919,7 @@ impl EventPattern {
             Self::DamagePrevented { .. } => "damage_prevented",
             Self::Spared { .. } => "spared",
             Self::StepBegins { .. } => "step_begins",
+            Self::DayNightChanged { .. } => "day_night_changed",
             Self::DealsDamage { .. } => "deals_damage",
             Self::Grouped { .. } => "grouped",
             Self::AnyOf { .. } => "any_of",
@@ -1329,6 +1335,7 @@ impl EventPattern {
             Self::DealsDamage { source, .. } => Some(source),
             Self::DamagePrevented { source, .. } => source.as_ref(),
             Self::StepBegins { .. }
+            | Self::DayNightChanged { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }

@@ -47,5 +47,9 @@
  {"variant": "Verb::AddTurns", "item": "AMB-3"},
  {"variant": "Verb::Skip", "item": "AMB-3"},
  {"variant": "Verb::EndTurn", "item": "AMB-3"},
- {"variant": "StaticRule::CantTurnOver", "item": "AMB-8"}
+ {"variant": "StaticRule::CantTurnOver", "item": "AMB-8"},
+ {"variant": "Verb::SetDayNight", "item": "AMB-8"},
+ {"variant": "Cond::DayNight", "item": "AMB-8"},
+ {"variant": "EventPattern::DayNightChanged", "item": "AMB-8"},
+ {"variant": "StaticEffect::DayOnEntry", "item": "AMB-8"}
 ]

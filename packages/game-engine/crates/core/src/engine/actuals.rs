@@ -532,6 +532,7 @@ impl Origin {
             | C::CastReversal { stack_id, .. }
             | C::SpellCompletion { stack_id, .. } => (Root::Rule, Some(*stack_id)),
             C::Setup
+            | C::DayNight
             | C::Departure { .. }
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }

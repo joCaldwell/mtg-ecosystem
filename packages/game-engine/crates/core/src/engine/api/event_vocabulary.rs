@@ -50,6 +50,10 @@ pub enum ProposedEvent {
         object: ObjectId,
         change: FaceChange,
     },
+    /// CR 732.1: it becomes day or night.
+    SetDayNight {
+        to: mtg_contracts::kir::DayNight,
+    },
     /// CR 702.140c, 731.2: the resolving `spell` merges over or under
     /// `object`.
     Mutate {

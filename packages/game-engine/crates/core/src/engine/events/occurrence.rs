@@ -928,6 +928,10 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::SetDayNight { to } => {
+            _txn.rules_mut().day_night = Some(*to);
+            EventFacts::default()
+        }
         ProposedEvent::TurnTransition { advance } => turns::transition::apply(_txn, advance)?,
         ProposedEvent::Mutate {
             object,

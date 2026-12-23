@@ -284,6 +284,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::EndTurn {} => "End the turn".into(),
+        Verb::SetDayNight { to } => match to {
+            mtg_contracts::kir::DayNight::Day => "Make it day".into(),
+            mtg_contracts::kir::DayNight::Night => "Make it night".into(),
+        },
         Verb::AddTurns { player, count } => match (player.is_you(), count) {
             (true, 1) => "Take an extra turn".into(),
             (true, _) => "Take extra turns".into(),

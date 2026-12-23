@@ -48,6 +48,8 @@ pub(in crate::engine) struct CardIndexData {
     /// one no object ever has a state trigger.
     pub(in crate::engine) state_triggers: bool,
     pub(in crate::engine) has_ascend: bool,
+    /// CR 702.145: some such card prints daybound or nightbound.
+    pub(in crate::engine) has_day_night: bool,
 }
 
 impl RulesTxn {
@@ -230,6 +232,7 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
     }
     let mut state_triggers = false;
     let mut has_ascend = false;
+    let mut has_day_night = false;
     for &row in rows.values() {
         if let Some(def) = catalog.definitions.get(row as usize) {
             if def
@@ -250,7 +253,10 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             {
                 has_ascend = true;
             }
-            if state_triggers && has_ascend {
+            // Each is printed with the other on the card's other face.
+            has_day_night |= def.keywords.contains(&KeywordAbility::Daybound)
+                || def.keywords.contains(&KeywordAbility::Nightbound);
+            if state_triggers && has_ascend && has_day_night {
                 break;
             }
         }
@@ -262,6 +268,7 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             owners: owners.into_boxed_slice(),
             state_triggers,
             has_ascend,
+            has_day_night,
         }),
     }
 }

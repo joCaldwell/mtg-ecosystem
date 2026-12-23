@@ -1361,6 +1361,14 @@ fn collect_reflexive_performed(
         return Ok(());
     }
     let key = txn.register_resolution_trigger(&frame, None)?;
+    // Day and night may have turned permanents since (CR 702.145c), so the
+    // row names the batch after its event, not the next one.
+    if let Some(row) = row_mut(&mut txn.rules_mut().resolution_triggers, key) {
+        row.first_batch = event
+            .batch
+            .checked_add(1)
+            .ok_or("batch ID resource limit")?;
+    }
     let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
