@@ -170,8 +170,14 @@ pub(super) fn try_lower_resolution_choice<'a>(
     else {
         return Ok(0);
     };
+    // The placement a choice's own step makes gets a name its readers use,
+    // which no other name of the body or the program repeats.
+    let vars = cx.vars;
+    let _names = vars.names.scope();
+    (vars.names).reserve(crate::compose::names::nodes(&cx.program.instructions));
+    let placement = vars.names.next();
     if let crate::operands::Chosen::Objects(objects) = &mut chosen {
-        objects.placed = objects.placed.filter(|_| first);
+        objects.placed = (first && places.is_some()).then_some(placement);
     }
     let objects = matches!(chosen, crate::operands::Chosen::Objects(_));
     // CR 122.6: what the choosers' own step puts on their permanents is
@@ -205,6 +211,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
             return Err(step("put-counters", "chooser"));
         }
         let Instruction::Kernel { node, .. } = lower_step(cx, next)?;
+        vars.names.reserve([&node]);
         body.push(node);
         Ok(())
     };
@@ -243,24 +250,35 @@ pub(super) fn try_lower_resolution_choice<'a>(
             return Err(step(verb, "unlowered"));
         }
     }
-    if reads_pair || (!placed && !scope.read()) || cx.result_from.is_some() {
+    if reads_pair || (!placed && !scope.read()) {
         return Err(step(verb, "unlowered"));
     }
     drop(scope);
+    let reads_placement = |node: &kir::Node| {
+        kir::past_reads(node)
+            .is_some_and(|reads| reads.contains(&kir::Past::Kept { id: placement }))
+    };
+    if body.iter().skip(1).any(reads_placement) {
+        let own = body.remove(0);
+        body.insert(0, own.keep(placement));
+    }
     let body = match <[kir::Node; 1]>::try_from(body) {
         Ok([node]) => node,
         Err(members) => kir::Node::Seq(members),
     };
+    let node = kir::Node::Choose {
+        var,
+        chooser,
+        domain,
+        body: Box::new(body),
+    };
+    // An earlier step's result is proved against the program, which does
+    // not hold this body's own steps yet.
+    if kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+        return Err(step(verb, "unlowered"));
+    }
     let source_block = cx.source_block;
-    cx.program.instructions.push(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser,
-            domain,
-            body: Box::new(body),
-        },
-        source_block,
-    });
+    (cx.program.instructions).push(Instruction::Kernel { node, source_block });
     Ok(taken)
 }
 
@@ -303,7 +321,7 @@ pub(super) fn instruction_choice(
         let Instruction::Kernel { node, .. } = lower_step(cx, option)?;
         if !matches!(&node, kir::Node::Do(verb)
                 if verb.is_evaluated() || matches!(verb, Verb::Continuous(_)))
-            || cx.result_from.is_some()
+            || kir::reads_past(&node)
         {
             return Err(reject("option"));
         }

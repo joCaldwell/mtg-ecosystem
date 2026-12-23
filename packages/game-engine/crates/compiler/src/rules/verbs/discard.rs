@@ -43,24 +43,33 @@ pub(super) fn lower(
         return Ok(cx.act(Verb::Discard {
             player,
             amount: None,
+            up_to: false,
             random: false,
             what: Some(set),
         }));
     }
     let random = *random == Some(true);
+    let mut up_to = false;
     let amount = match what.as_ref() {
         ast::CostDiscardWhat::Hand => None,
         ast::CostDiscardWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::Filter(cards)
                 if card_result::bare_card_filter(&cards.filter)
-                    && cards.up_to.is_none()
                     && cards.group_constraints.is_none()
                     && cards.random.is_none() =>
             {
-                Some(match for_each {
-                    Some(filter) => pilot_each_filter(cx, filter, &cards.count, Some(&player))?,
-                    None => pilot_amount(cx, &cards.count)?,
-                })
+                let any = counters::any_number(&cards.count) && for_each.is_none();
+                up_to = any || cards.up_to.is_some();
+                if up_to && random {
+                    return Err(step("discard", "card_selection"));
+                }
+                match for_each {
+                    _ if any => None,
+                    Some(filter) => {
+                        Some(pilot_each_filter(cx, filter, &cards.count, Some(&player))?)
+                    }
+                    None => Some(pilot_amount(cx, &cards.count)?),
+                }
             }
             ast::ObjectRef::All(cards) => {
                 let filter = &cards.filter;
@@ -86,12 +95,13 @@ pub(super) fn lower(
             _ => return Err(step("discard", "card_selection")),
         },
     };
-    if amount.is_none() && (random || for_each.is_some()) {
+    if amount.is_none() && !up_to && (random || for_each.is_some()) {
         return Err(step("discard", "whole_hand_qualified"));
     }
     Ok(cx.act(Verb::Discard {
         player,
         amount,
+        up_to,
         random,
         what: None,
     }))

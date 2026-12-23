@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSkipBeats } from '../features/live/use-stack-beats.ts';
 import type { BeatSpeed } from '../presentation/live-beats.ts';
-import { advance, live, next } from '../presentation/live-playback.ts';
+import { advance, live, next, rowOf } from '../presentation/live-playback.ts';
 import type { TrailStep } from '../session/read-state.ts';
 
 /** The bar's own controls, menus and dialogs keep their clicks. */
@@ -26,6 +26,12 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   if (now !== state) setState(now);
   const head = now.moments[0], top = seen?.observation.view.stack.at(-1), topId = top?.handle ?? top?.spell;
   if (question === 'viewer' && !head && topId) opened.current.add(topId);
+
+  // A fast round outruns the trail's window, so what still has to show is held here.
+  const held = useRef(trail), after = trail.findIndex(s => s.cursor === held.current.at(-1)?.cursor);
+  if (held.current.at(-1) !== seen) held.current = after < 0 ? trail : [...held.current, ...trail.slice(after + 1)];
+  const all = held.current;
+  useEffect(() => { if (!head) held.current = trail; });
 
   const latest = useRef(pacing);
   latest.current = pacing;
@@ -79,6 +85,8 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   }, [done, stack, until]);
 
   const shown = head ? now.path.findIndex(s => s.cursor === head.step.cursor) : -1;
-  return { step: head?.step, stack, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
+  return { step: head?.step, stack, row: rowOf(now), brief: !head && !!now.brief, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
+    // Every step since the table last caught up, and those of them it has shown.
+    all, past: head ? all.slice(0, all.findIndex(s => s.cursor === head.step.cursor) + 1) : all,
     trail: head ? [...now.path.slice(0, Math.max(0, shown)), head.step] : now.path };
 }

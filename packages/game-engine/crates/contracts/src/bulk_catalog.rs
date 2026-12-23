@@ -19,7 +19,7 @@ pub const ARCHIVE_MAX_LINE_BYTES: usize = 1024 * 1024;
 pub const ARCHIVE_MAX_RECORDS: usize = 60_000;
 pub const MANIFEST_MAX_BYTES: u64 = 64 * 1024;
 pub const CATALOG_MAX_BYTES: u64 = 128 * 1024 * 1024;
-pub const PROVENANCE_MAX_BYTES: u64 = 128 * 1024 * 1024;
+pub const PROVENANCE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const INDEX_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const REASON_MAX_BYTES: usize = 256;
 

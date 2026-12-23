@@ -7,6 +7,7 @@ import { Board, PlayPanorama, type Panorama } from './PlayPanorama.tsx';
 import type { PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PlayRollOutcome } from './PlayRollNotice.tsx';
 import type { PlayReveal } from './PlayRevealNotice.tsx';
+import { PlayCastsView, type PlayCasts } from './PlayCasts.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
@@ -81,6 +82,10 @@ export interface PlayTableProps {
   rollNotice?: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   /** Cards a player revealed, shown under their seat chip after any roll. */
   revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
+  /** What other players cast: a row over the felt, then a list beside the hand. */
+  casts?: PlayCasts | null | undefined;
+  /** The viewer puts that list away. */
+  onCastsDismiss?: (() => void) | undefined;
   /** A right-click on empty table space (not a card, pile, seat or
    * control): the host opens its table menu at the pointer. */
   onTableMenu?: ((x: number, y: number) => void) | undefined;
@@ -110,7 +115,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
@@ -238,6 +243,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             rollAnchor={rollAnchor} rollSeat={rollSeat} landedDiceId={landedDiceId} setLandedDiceId={setLandedDiceId}
             rollAnnouncement={rollAnnouncement} announceRoll={announceRoll} setRevealRoom={setRevealRoom} />
         </TableLookContext.Provider>
+        {casts && !opening && <PlayCastsView casts={casts} layout={layout} onDismiss={onCastsDismiss} />}
         {stage && <div className={styles.veil} aria-hidden="true" />}
         {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} data-from={origin ? '' : undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
           style={stageBox ?? { opacity: 0 }}>{stage.content}</div>}

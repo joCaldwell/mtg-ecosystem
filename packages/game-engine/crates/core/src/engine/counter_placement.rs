@@ -520,7 +520,7 @@ fn begin_counter_transaction(
         members,
         players,
         cause,
-        frame: Box::new(frame),
+        frame: Box::new(frame.suspended()),
         kernel: Some(kernel),
     };
     txn.validate_counter_allocations(&transaction)?;
@@ -901,7 +901,7 @@ fn validate_counter_allocations(
         return Err("invalid counter placement members".into());
     }
     let kernel = tx.resume()?;
-    if *tx.frame != *txn.kernel_root()? {
+    if *tx.frame != txn.kernel_root()?.suspended() {
         return Err("kernel counter placement outside its invocation".into());
     }
     if let Frame::Kernel { task } = txn.saved_frame(kernel)?

@@ -397,40 +397,50 @@ impl SpellProgram {
 }
 
 impl kir::Node {
-    /// CR 603.7: register a movement of the captured battlefield object.
+    /// CR 603.7: register a movement of the permanent `from` supplies.
     pub fn delayed_permanent_move(
         block: u32,
         event: kir::DelayedEvent,
+        from: kir::TakeFrom,
         to: kir::Destination,
     ) -> Self {
-        let what = kir::SetExpr::Captured {};
-        Self::delayed_act(block, event, kir::Node::Do(kir::Verb::Move { what, to }))
+        let what = kir::SetExpr::kept(0);
+        Self::delayed_act(
+            block,
+            event,
+            from,
+            vec![kir::Node::Do(kir::Verb::Move { what, to })],
+        )
     }
 
-    fn delayed_act(block: u32, event: kir::DelayedEvent, node: kir::Node) -> Self {
-        let mut body = SpellProgram::instructions(SpellTiming::Instant);
-        body.instructions.push(Instruction::Kernel {
+    /// CR 603.7: `body`, which reads what the trigger takes as entry 0.
+    fn delayed_act(
+        block: u32,
+        event: kir::DelayedEvent,
+        from: kir::TakeFrom,
+        body: Vec<kir::Node>,
+    ) -> Self {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        (program.instructions).extend(body.into_iter().map(|node| Instruction::Kernel {
             source_block: block,
             node,
-        });
+        }));
         kir::Node::Delayed {
-            capture_target: event.watched_target(),
             event,
-            capture_from: None,
-            capture_event_object: None,
-            program: Box::new(body),
+            take: vec![kir::Take { id: 0, from }],
+            program: Box::new(program),
         }
     }
 
     /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
     /// card from exile without paying its mana cost." The keyword line
-    /// `block` prints it; the captured card is the exiled one (CR 400.7).
+    /// `block` prints it; the card it takes is the exiled one (CR 400.7).
     pub fn rebound(block: u32) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::Captured {},
+                what: kir::SetExpr::kept(0),
                 action: kir::PlayAction::Cast,
                 spell: kir::Pred::default(),
                 cost: kir::PlayCost::Free,
@@ -444,9 +454,10 @@ impl kir::Node {
                 kir::PlayerExpr::you(kir::Context::Triggered),
                 None,
             ),
-            capture_from: None,
-            capture_event_object: None,
-            capture_target: None,
+            take: vec![kir::Take {
+                id: 0,
+                from: kir::TakeFrom::Became,
+            }],
             program: Box::new(body),
         }
     }
@@ -457,8 +468,12 @@ impl crate::PermanentCompletion {
     /// the next end step.
     pub fn dash(block: u32) -> Self {
         let to = kir::Destination::OwnerHand;
-        let what = kir::SetExpr::Captured {};
-        Self::until_end_step(block, true, kir::Node::Do(kir::Verb::Move { what, to }))
+        let what = kir::SetExpr::kept(0);
+        Self::until_end_step(
+            block,
+            true,
+            vec![kir::Node::Do(kir::Verb::Move { what, to })],
+        )
     }
 
     /// CR 702.152a: haste, and sacrificed at the beginning of the next end
@@ -467,41 +482,47 @@ impl crate::PermanentCompletion {
         let sacrifice = kir::Verb::Sacrifice {
             player: kir::PlayerExpr::you(Context::Triggered),
             count: None,
-            what: kir::SetExpr::Captured {},
+            up_to: false,
+            what: kir::SetExpr::kept(0),
         };
-        Self::until_end_step(block, true, kir::Node::Do(sacrifice))
+        Self::until_end_step(block, true, vec![kir::Node::Do(sacrifice)])
     }
 
     /// CR 702.185a: exiled at the beginning of the next end step, and warped
     /// from then on.
     pub fn warp(block: u32) -> Self {
         let exile = kir::Verb::Move {
-            what: kir::SetExpr::Captured {},
+            what: kir::SetExpr::kept(0),
             to: kir::Destination::exile(),
         };
         let warped = kir::Verb::DesignateObjects {
-            on: kir::SetExpr::LiveResult {
-                step: 0,
-                zone: kir::ResultZone::Exile,
+            on: kir::SetExpr::Past {
+                of: kir::Past::Kept { id: 1 },
+                reached: Some(kir::ZoneExpr::Exile),
                 filter: kir::Pred::default(),
             },
             designation: kir::ObjectDesignation::Exiled {
                 designation: crate::ExileDesignation::Warped,
             },
         };
-        let body = kir::Node::Seq(vec![kir::Node::Do(exile), kir::Node::Do(warped)]);
+        let body = vec![kir::Node::Do(exile).keep(1), kir::Node::Do(warped)];
         Self::until_end_step(block, false, body)
     }
 
     /// What `body` does to the permanent at the beginning of the next end
     /// step.
-    fn until_end_step(block: u32, grant_haste: bool, body: kir::Node) -> Self {
+    fn until_end_step(block: u32, grant_haste: bool, body: Vec<kir::Node>) -> Self {
         let end =
             kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None);
         Self {
             grant_haste,
             attacking: false,
-            delayed: Some(kir::Node::delayed_act(block, end, body)),
+            delayed: Some(kir::Node::delayed_act(
+                block,
+                end,
+                kir::TakeFrom::Became,
+                body,
+            )),
         }
     }
 
@@ -553,6 +574,7 @@ impl TriggeredAbility {
                 object: kir::Ref::Source,
             },
             count: Some(kir::Amount::fixed(1)),
+            up_to: false,
             what: kir::SetExpr::source(),
         };
         Self::if_paid(block, kir::EventPattern::self_enters(), evoke, sacrifice)
@@ -669,6 +691,7 @@ impl TriggeredAbility {
                 node: Box::new(kir::Node::Do(kir::Verb::Sacrifice {
                     player: you,
                     count: Some(kir::Amount::fixed(1)),
+                    up_to: false,
                     what: kir::SetExpr::source(),
                 })),
             },
@@ -760,6 +783,7 @@ impl TriggeredAbility {
                 kir::Verb::Sacrifice {
                     player: kir::PlayerExpr::you(Context::Triggered),
                     count: Some(kir::Amount::fixed(1)),
+                    up_to: false,
                     what: kir::SetExpr::source(),
                 },
                 block,
@@ -786,35 +810,37 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Seq(vec![
-                kir::Node::Do(kir::Verb::Play {
-                    what: kir::SetExpr::source(),
-                    action: kir::PlayAction::Play,
-                    spell: kir::Pred::default(),
-                    cost: kir::PlayCost::Free,
-                    any_number: false,
-                    graveyard_exile: false,
-                }),
-                kir::Node::Do(kir::Verb::continuous(
-                    kir::SetExpr::LiveResult {
-                        step: 0,
-                        zone: kir::ResultZone::Stack,
-                        filter: kir::Pred(vec![kir::Atom::Type {
-                            kind: CardKind::Creature,
-                        }]),
-                    },
-                    kir::Until::AsLongAs {
-                        cond: kir::Cond::Satisfies {
-                            object: kir::Ref::Recipient,
-                            filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you }]),
-                        },
-                    },
-                    vec![kir::Change::AddKeywords {
-                        keywords: vec![KeywordAbility::Haste],
-                    }],
-                )),
-            ]),
+            node: kir::Node::Do(kir::Verb::Play {
+                what: kir::SetExpr::source(),
+                action: kir::PlayAction::Play,
+                spell: kir::Pred::default(),
+                cost: kir::PlayCost::Free,
+                any_number: false,
+                graveyard_exile: false,
+            })
+            .keep(0),
         });
+        program.instructions.push(Instruction::act(
+            kir::Verb::continuous(
+                kir::SetExpr::Past {
+                    of: kir::Past::Kept { id: 0 },
+                    reached: Some(kir::ZoneExpr::Stack),
+                    filter: kir::Pred(vec![kir::Atom::Type {
+                        kind: CardKind::Creature,
+                    }]),
+                },
+                kir::Until::AsLongAs {
+                    cond: kir::Cond::Satisfies {
+                        object: kir::Ref::Recipient,
+                        filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you }]),
+                    },
+                },
+                vec![kir::Change::AddKeywords {
+                    keywords: vec![KeywordAbility::Haste],
+                }],
+            ),
+            block,
+        ));
         Self::zone_trigger(
             FunctioningZone::Exile,
             kir::EventPattern::last_time_counter(),
@@ -987,61 +1013,62 @@ impl ActivatedAbility {
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
-        let mut delayed = kir::Node::delayed_permanent_move(
+        let delayed = kir::Node::delayed_permanent_move(
             block,
             kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None),
+            kir::TakeFrom::Past {
+                of: kir::Past::Kept { id: 0 },
+            },
             kir::Destination::exile(),
         );
-        let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
-            unreachable!();
-        };
-        *capture_from = Some(0);
-        let returned = kir::Scope::one(kir::Ref::StepResult {
-            step: 0,
-            role: kir::StepRole::Objects,
-        });
+        let returned = kir::Scope::one(kir::Ref::kept(0, kir::StepRole::Objects));
         let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
             Instruction::Kernel {
                 source_block: block,
-                node: kir::Node::Seq(vec![
-                    kir::Node::Do(kir::Verb::Move {
-                        what: kir::SetExpr::source(),
-                        to: kir::Destination::Battlefield {
-                            controller: kir::PlayerExpr::you(Context::Activated),
-                            tapped: false,
-                            counters: vec![],
-                            attacking: None,
-                            face: kir::EntryFace::Front,
-                        },
-                    }),
-                    kir::Node::Do(kir::Verb::continuous(
-                        kir::SetExpr::LiveResult {
-                            step: 0,
-                            zone: kir::ResultZone::Battlefield,
-                            filter: kir::Pred::default(),
-                        },
-                        kir::Until::Indefinite,
-                        vec![kir::Change::AddKeywords {
-                            keywords: vec![KeywordAbility::Haste],
-                        }],
-                    )),
-                    kir::Node::Do(kir::Verb::InstallReplacement {
-                        replacement: kir::Replacement::each(
-                            kir::ReplacedEvent::Move {
-                                object: returned,
-                                from: Some(kir::ZoneExpr::Battlefield),
-                                to: None,
-                                cause: None,
-                            },
-                            kir::EventChange::Destination {
-                                to: kir::Destination::exile(),
-                                reveal: false,
-                            },
-                        ),
-                        until: kir::Until::Indefinite,
-                    }),
-                ]),
+                node: kir::Node::Do(kir::Verb::Move {
+                    what: kir::SetExpr::source(),
+                    to: kir::Destination::Battlefield {
+                        controller: kir::PlayerExpr::you(Context::Activated),
+                        tapped: false,
+                        counters: vec![],
+                        attacking: None,
+                        face: kir::EntryFace::Front,
+                    },
+                })
+                .keep(0),
             },
+            Instruction::act(
+                kir::Verb::continuous(
+                    kir::SetExpr::Past {
+                        of: kir::Past::Kept { id: 0 },
+                        reached: Some(kir::ZoneExpr::Battlefield),
+                        filter: kir::Pred::default(),
+                    },
+                    kir::Until::Indefinite,
+                    vec![kir::Change::AddKeywords {
+                        keywords: vec![KeywordAbility::Haste],
+                    }],
+                ),
+                block,
+            ),
+            Instruction::act(
+                kir::Verb::InstallReplacement {
+                    replacement: kir::Replacement::each(
+                        kir::ReplacedEvent::Move {
+                            object: returned,
+                            from: Some(kir::ZoneExpr::Battlefield),
+                            to: None,
+                            cause: None,
+                        },
+                        kir::EventChange::Destination {
+                            to: kir::Destination::exile(),
+                            reveal: false,
+                        },
+                    ),
+                    until: kir::Until::Indefinite,
+                },
+                block,
+            ),
             Instruction::Kernel {
                 source_block: block,
                 node: delayed,
@@ -1081,26 +1108,20 @@ impl ActivatedAbility {
             && match self.program.instructions.as_slice() {
                 [Instruction::Kernel { node, .. }] => moves_own_card(node),
                 [
-                    first @ Instruction::Kernel { node, source_block },
+                    range @ ..,
                     Instruction::Kernel {
-                        node:
-                            kir::Node::Delayed {
-                                capture_from: Some(0),
-                                ..
-                            },
+                        node: kir::Node::Delayed { take, .. },
                         ..
                     },
-                ] => {
-                    let start = match node {
-                        kir::Node::Seq(steps) => steps.first(),
-                        _ => Some(node),
-                    };
-                    start.is_some_and(moves_source)
-                        && Instruction::captures_battlefield_move(
-                            std::slice::from_ref(first),
-                            *source_block,
-                        )
-                }
+                ] => range
+                    .first()
+                    .is_some_and(|Instruction::Kernel { node, source_block }| {
+                        moves_source(node)
+                            && matches!(take.as_slice(), [take]
+                                if take.kept().map(|(_, of)| of) == node.kept())
+                            && node.kept().is_some()
+                            && Instruction::captures_battlefield_move(range, *source_block)
+                    }),
                 _ => false,
             }
     }
@@ -1135,30 +1156,41 @@ impl TriggeredAbility {
             && self.chapter.is_none()
             && self.modal.is_none()
             && self.program.targets.is_empty()
-            && matches!(self.program.instructions.as_slice(), [Instruction::Kernel { node, .. }]
-                if moves_own_card(node)
-                || matches!(node, kir::Node::IfPays {
-                    payment: kir::ResolutionCost::Mana { .. }, node, ..
-                } if moves_source(node))
-                || discard_moves_source(node))
+            && match self.program.instructions.as_slice() {
+                [Instruction::Kernel { node, .. }] => {
+                    moves_own_card(node)
+                        || matches!(node, kir::Node::IfPays {
+                            payment: kir::ResolutionCost::Mana { .. }, node, ..
+                        } if moves_source(node))
+                }
+                [
+                    Instruction::Kernel { node: discard, .. },
+                    Instruction::Kernel { node: moved, .. },
+                ] => discard_moves_source(discard, moved),
+                _ => false,
+            }
     }
 }
 
 /// CR 118.12, 608.2c: "you may discard ... If you do, [move this card]".
-fn discard_moves_source(node: &kir::Node) -> bool {
-    let kir::Node::Seq(steps) = node else {
+fn discard_moves_source(discard: &kir::Node, moved: &kir::Node) -> bool {
+    let kir::Node::If {
+        condition:
+            kir::Cond::Past {
+                of: kir::Past::Kept { id },
+                is: kir::StepDecision::Accepted,
+            },
+        then,
+        otherwise: None,
+    } = moved
+    else {
         return false;
     };
-    matches!(steps.as_slice(), [
-        kir::Node::Optional { chooser, node: discard, up_to: false },
-        kir::Node::If {
-            condition: kir::Cond::Decision { step: 0, is: kir::StepDecision::Accepted },
-            then,
-            otherwise: None,
-        },
-    ] if chooser.is_you()
-        && matches!(&**discard, kir::Node::Do(kir::Verb::Discard { player, .. }) if player.is_you())
-        && moves_source(then))
+    discard.kept() == Some(*id)
+        && matches!(discard.unnamed(), kir::Node::Optional { chooser, node, up_to: false }
+            if chooser.is_you()
+                && matches!(node.verb(), Some(kir::Verb::Discard { player, .. }) if player.is_you()))
+        && moves_source(then)
 }
 
 /// CR 400.7: the move of this ability's own card, optionally ("you may").
@@ -1169,8 +1201,8 @@ fn moves_own_card(node: &kir::Node) -> bool {
 /// Moves this ability's own card, or offers to cast it (CR 608.2g).
 fn moves_source(node: &kir::Node) -> bool {
     matches!(
-        node,
-        kir::Node::Do(
+        node.verb(),
+        Some(
             kir::Verb::Move {
                 what: kir::SetExpr::One {
                     object: kir::Ref::Source
@@ -1233,7 +1265,8 @@ impl TriggeredAbility {
             kir::Verb::Sacrifice {
                 player: kir::PlayerExpr::EachPlayer,
                 count: None,
-                what: kir::SetExpr::Captured {},
+                up_to: false,
+                what: kir::SetExpr::kept(0),
             },
             block,
         );
@@ -1243,9 +1276,12 @@ impl TriggeredAbility {
                 kir::PlayerExpr::EachPlayer,
                 None,
             ),
-            capture_event_object: Some(kir::EventObjectRole::Attacked),
-            capture_from: None,
-            capture_target: None,
+            take: vec![kir::Take {
+                id: 0,
+                from: kir::TakeFrom::Event {
+                    role: kir::EventObjectRole::Attacked,
+                },
+            }],
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
             ),

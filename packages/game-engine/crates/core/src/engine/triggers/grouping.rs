@@ -379,6 +379,44 @@ fn grouped_primitive(
                 .then(|| entry_witness(&entrant, &witness))
                 .transpose()
         }
+        // CR 603.10, 701.9a: the discarded card where it was put.
+        EventPattern::Discards {
+            player,
+            card: pred,
+            cycled: false,
+        } => {
+            let Some(Facet::ZoneAction(ZoneAction::Discard {
+                player: discarding,
+                cycled,
+            })) = member.facet(FacetKind::ZoneAction)
+            else {
+                return Ok(None);
+            };
+            let movement = member.zone_change().ok_or("missing discard movement")?;
+            if !player_in(player, Some(*discarding), players) {
+                return Ok(None);
+            }
+            let card = if pred.reads_characteristics() {
+                let facts = txn.object_before(movement.successor)?;
+                let frozen = txn.frozen_event_fact(&facts);
+                if !holds(pred, Some(&frozen), players, movement.successor, identity) {
+                    return Ok(None);
+                }
+                Some(Box::new(facts))
+            } else if identity_holds(pred, movement.successor, identity) {
+                None
+            } else {
+                return Ok(None);
+            };
+            Ok(Some(TriggerEventWitness::Discarded {
+                player: *discarding,
+                movement: movement.clone(),
+                controller_at_match: players.you,
+                cycled: *cycled,
+                card,
+                member: member.id.clone(),
+            }))
+        }
         EventPattern::DealsDamage { source: pred, .. } => {
             let Some(Facet::Damage {
                 transaction,
@@ -459,6 +497,9 @@ fn member_key(witness: &TriggerEventWitness) -> Option<MemberKey> {
             Some(MemberKey::Entrant(part.unwrap_or(change.successor)))
         }
         TriggerEventWitness::TokenEntered { object } => Some(MemberKey::Entrant(*object)),
+        TriggerEventWitness::Discarded { movement, .. } => {
+            Some(MemberKey::Entrant(movement.successor))
+        }
         TriggerEventWitness::DamageDealt {
             transaction,
             damage,

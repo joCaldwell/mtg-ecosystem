@@ -10,6 +10,7 @@
 //! or a referent KIR cannot name here, rejects at a located operand code.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
@@ -114,6 +115,23 @@ pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<Set
     )
 }
 
+/// CR 608.2c: "each of them" acts on all of them, and "each creature that had
+/// a counter put on it this way" on what that step acted on.
+pub(super) fn named_group(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    if let Some(all) = crate::operands::each_of(what) {
+        if let Some(set) = target_group(cx, all)? {
+            return Ok(Some(set));
+        }
+        if let Some(set) = pronoun(cx, all)? {
+            return Ok(Some(set));
+        }
+    }
+    card_result::given_counters(cx, what)
+}
+
 /// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
@@ -121,6 +139,9 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
     // CR 608.2c: "those creatures" of an enclosing choice.
     if let Some(chosen) = crate::operands::chosen_objects(what) {
         return Ok(chosen);
+    }
+    if let Some(set) = named_group(cx, what)? {
+        return Ok(set);
     }
     let filter = match what {
         ast::ObjectRef::All(set) => Some(&set.filter),
@@ -184,10 +205,34 @@ pub(super) fn excluded_other(
     Ok(excluded)
 }
 
+/// Whether `filter`'s "other" leaves out an object besides the source.
+pub(super) fn other_names_antecedent(filter: &ast::ObjectFilter) -> bool {
+    references::other(filter)
+        .is_some_and(|resolved| !matches!(referent(&resolved), Ok(ResolvedRef::Source(_))))
+}
+
+/// What `printed`'s "other" leaves out, taken out of the copy `plain`: the
+/// antecedent the account proved, or the source (CR 109.1, 201.5).
+pub(super) fn other_atom(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    plain: &mut ast::ObjectFilter,
+) -> Result<Option<Atom>, Failure> {
+    let object = match excluded_other(cx, printed, plain)? {
+        Some(object) => Some(object),
+        None => match plain.other.take() {
+            None => None,
+            Some(true) => Some(Ref::Source),
+            Some(false) => return Err(operand("filter", "other:false")),
+        },
+    };
+    Ok(object.map(|object| Atom::IsNot { object }))
+}
+
 /// `printed` answers referent lookups (the account is keyed by the printed
 /// node); `what` is the copy to lower, its measured properties removed.
 fn unmeasured_board_set(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     printed: &ast::ObjectRef,
     what: &ast::ObjectRef,
 ) -> Result<SetExpr, Failure> {
@@ -219,15 +264,21 @@ fn unmeasured_board_set(
 }
 
 /// CR 608.2c: the object `object` names.
-pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+pub(super) fn resolve(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     convert(cx, object, false)
+}
+
+/// The object `object` names, wherever it is now, for a step that only reads
+/// what it is.
+pub(super) fn mentioned(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+    convert(cx, object, true)
 }
 
 /// The permanent `object` names when a step acts on it. A cast spell, or a
 /// card or spell target, is not a permanent (CR 110.1). An object an earlier
 /// instruction of the mode moved is a new object, which the pronoun does not
 /// name (CR 400.7).
-pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     let resolved = convert(cx, object, true)?;
     // CR 110.1: a spell's source is the spell on the stack, not a permanent.
     if resolved == Ref::Source && cx.context == Context::Spell {
@@ -236,7 +287,7 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     // CR 400.7: an object that left the battlefield through the trigger
     // event is gone; only a move finds the object it became ([`successor`]).
     if let Ref::EventObject { role } = resolved
-        && departed(role)
+        && role.departed()
     {
         return Err(operand("object", "pronoun:departed_event"));
     }
@@ -284,7 +335,7 @@ fn moved(cx: &StepCx<'_>, named: Ref) -> bool {
 /// controller. A card an earlier instruction moved is a new object, which
 /// the pronoun does not name (CR 400.7).
 pub(super) fn own_graveyard_card(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<u32>, Failure> {
     if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
@@ -322,7 +373,10 @@ pub(super) fn inspected(object: &ast::ObjectRef) -> Option<SetExpr> {
 pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr)> {
     if !matches!(
         object,
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+        ast::ObjectRef::It(_)
+            | ast::ObjectRef::That(_)
+            | ast::ObjectRef::Them(_)
+            | ast::ObjectRef::Related(_)
     ) {
         return None;
     }
@@ -376,11 +430,11 @@ pub(super) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectF
 
 /// CR 608.2c: the preceding damage instruction of this block, which alone can
 /// supply an unqualified "this way", and the objects of `filter` it damaged,
-/// read by an instruction that runs right after it.
+/// read by the instruction now lowering, which runs right after it.
 pub(super) fn damaged_members(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
-) -> Result<Option<(kir::Node, Pred)>, Failure> {
+) -> Result<Option<Pred>, Failure> {
     let previous = cx
         .program
         .instructions
@@ -396,40 +450,30 @@ pub(super) fn damaged_members(
     let mut residual = filter.clone();
     residual.damage_history = None;
     let mut members = crate::operands::lower_declaration_filter(&residual)?;
+    let damage = cx.program.instructions.len() - 1;
+    let id = card_result::keep(cx, damage);
     members.0.insert(
         0,
         Atom::Is {
-            object: Ref::StepResult {
-                step: 0,
-                role: kir::StepRole::Objects,
-            },
+            object: Ref::kept(id, kir::StepRole::Objects),
         },
     );
-    let Instruction::Kernel { node, .. } = cx.program.instructions.pop().expect("checked damage");
-    Ok(Some((node, members)))
+    Ok(Some(members))
 }
 
-/// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
+/// CR 608.2c, 603.7c: the permanent or set a pronoun names, those of an
+/// earlier step included.
 pub(super) fn pronoun(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
     if let Some(set) = inspected(object) {
         return Ok(Some(set));
     }
+    if let Some(set) = named::live(cx, object)? {
+        return Ok(Some(set));
+    }
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
-            if captured_event_object(cx, object) || captured_target(cx, object) =>
-        {
-            Ok(Some(SetExpr::Captured {}))
-        }
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
-            if cx.captured_result.is_some_and(|producer| {
-                references::capture_instruction(object) == Some(producer as usize)
-            }) =>
-        {
-            Ok(Some(SetExpr::Captured {}))
-        }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => Ok(Some(SetExpr::One {
             object: permanent(cx, object)?,
         })),
@@ -437,23 +481,64 @@ pub(super) fn pronoun(
     }
 }
 
-/// CR 603.7c: whether the account names the creator's target this delayed
-/// ability captured.
-fn captured_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
-    references::object(object).is_some_and(|resolved| {
-        matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
-            if cx.captured_target == Some(target.slot))
-    })
+/// CR 603.7c: the object of its creator's event, or the creator's permanent
+/// target, that this created trigger's pronoun names, for an action on it.
+pub(super) fn taken(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        return None;
+    }
+    let resolved = references::object(object)?;
+    let id = match referent(&resolved).ok()? {
+        ResolvedRef::Target(target) => {
+            let (id, permanent) = taken_target(cx, target.slot)?;
+            permanent.then_some(id)?
+        }
+        ResolvedRef::EventObject(row) => {
+            let card = matches!(object, ast::ObjectRef::It(_)) || named::names_card(object);
+            taken_event(cx, row, card)?
+        }
+        _ => return None,
+    };
+    Some(SetExpr::kept(id))
 }
 
-/// Whether the account identifies this mention as the delayed capture (CR 603.7c).
-pub(super) fn captured_event_object(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
-    let mention = references::object(object).and_then(|entry| entry.event_object_role());
-    cx.captured_event_object.is_some_and(|role| {
-        mention == Some(role)
-            // CR 400.7e: the captured card the dead permanent became.
-            || role == kir::EventObjectRole::ZoneChangeSuccessor
-                && mention == Some(kir::EventObjectRole::Died)
+/// The entry of an event object this trigger's own event does not supply.
+fn taken_event(
+    cx: &StepCx<'_>,
+    row: &crate::resolution::vocabulary::ResolvedRefEventObject,
+    card: bool,
+) -> Option<u32> {
+    let role = crate::resolution::object_role(&row.role)?;
+    if cx.event.supplies_object(role) {
+        return None;
+    }
+    let role = cx.vars.takes.event(role, role.departed(), card)?;
+    Some(cx.vars.takes.take(Source::Event(role)))
+}
+
+/// The entry of the creator's target in the account's slot `slot`, and
+/// whether it is a permanent.
+fn taken_target(cx: &StepCx<'_>, slot: i64) -> Option<(u32, bool)> {
+    let selection = references::selection_of(slot)?;
+    if cx.slots.contains_key(&selection) {
+        return None;
+    }
+    let (slot, permanent) = cx.vars.takes.target(&selection)?;
+    Some((cx.vars.takes.take(Source::Target(slot)), permanent))
+}
+
+/// CR 603.7c, 608.2h: the facts of what the creator's event or target was:
+/// a permanent's as it last was, any other target's as its creator saw them.
+fn taken_facts(cx: &StepCx<'_>, of: &ResolvedRef) -> Option<Ref> {
+    let (id, permanent) = match of {
+        ResolvedRef::Target(target) => taken_target(cx, target.slot)?,
+        ResolvedRef::EventObject(row) => (taken_event(cx, row, false)?, true),
+        _ => return None,
+    };
+    Some(Ref::Past {
+        of: kir::Past::Kept { id },
+        role: kir::StepRole::Objects,
+        side: permanent.then_some(kir::Side::Was),
     })
 }
 
@@ -490,12 +575,12 @@ pub(super) fn successor(
     let Ok(ResolvedRef::EventObject(row)) = referent(&resolved) else {
         return Ok(None);
     };
-    // CR 603.7c: a delayed ability reads the successor it captured.
-    if captured_event_object(cx, object) {
+    // CR 603.7c: a delayed ability reads the successor it took.
+    if taken(cx, object).is_some() {
         return Ok(None);
     }
     let role = accounted_event_object(cx, row)?;
-    if !departed(role) {
+    if !role.departed() {
         return Ok(None);
     }
     if !matches!(
@@ -529,16 +614,6 @@ pub(super) fn successor(
     Ok(Some(successor))
 }
 
-/// CR 603.10a: the event object left the battlefield through the event.
-fn departed(role: kir::EventObjectRole) -> bool {
-    matches!(
-        role,
-        kir::EventObjectRole::Died
-            | kir::EventObjectRole::Sacrificed
-            | kir::EventObjectRole::LeftBattlefield
-    )
-}
-
 /// The source of damage a pronoun names (CR 113.7a, 608.2h). The source,
 /// a trigger's event object and an announced permanent target are read from
 /// last known information once gone: "Destroy target artifact. That
@@ -549,7 +624,7 @@ fn departed(role: kir::EventObjectRole) -> bool {
 /// [`permanent`]). A target already illegal as resolution began deals none
 /// (CR 608.2b). The host of the source has no retained last-known
 /// information, so it is not a damage source here.
-pub(super) fn damage_source(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+pub(super) fn damage_source(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match convert(cx, object, false)? {
         resolved @ Ref::Target { slot } => {
             if !cx
@@ -570,7 +645,10 @@ pub(super) fn damage_source(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<
 /// CR 608.2c, 608.2h: the player the block account resolved a player
 /// pronoun ("that player", "they", "their") to; `None` when the account has
 /// no entry for the node.
-pub(super) fn player(cx: &StepCx<'_>, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+pub(super) fn player(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+) -> Result<Option<PlayerExpr>, Failure> {
     references::player(who)
         .map(|resolved| answer(cx, &resolved))
         .transpose()
@@ -579,7 +657,7 @@ pub(super) fn player(cx: &StepCx<'_>, who: &ast::PlayerRef) -> Result<Option<Pla
 /// CR 608.2c: the player a filter's printed "that player controls" names,
 /// as the block account resolved the filter's word.
 pub(super) fn filter_controller(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<PlayerExpr, Failure> {
     let resolved = references::filter_control(filter)
@@ -589,7 +667,7 @@ pub(super) fn filter_controller(
 
 /// CR 608.2h: a public zone count names its owner through the account.
 pub(super) fn zone_owner(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<PlayerExpr>, Failure> {
     references::zone_owner(filter)
@@ -615,7 +693,7 @@ pub(super) fn each_graveyard(who: &ast::PlayerRef, what: &ast::ObjectRef) -> boo
 /// CR 608.2c: prove that the printed zone owner or permanent controller
 /// names the acting player. Read the account before copying the filter.
 pub(super) fn mover_matches(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     mover: &PlayerExpr,
     what: &ast::ObjectRef,
@@ -672,7 +750,7 @@ pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef)
 /// The account's player, spelled in KIR. Event roles must be supplied by
 /// the checked pattern. An object relation outside the trigger description
 /// reads the object's current or last known information (CR 608.2h).
-pub(super) fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
+pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
@@ -690,9 +768,10 @@ pub(super) fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr,
         RefEntry::Derived(derived) => {
             let of = &*derived.derived.of;
             match (derived.derived.relation, of) {
-                (PlayerRelation::Controller, _) => Ok(PlayerExpr::ControllerOf {
-                    object: related(cx, of)?,
-                }),
+                (PlayerRelation::Controller, _) => {
+                    let object = related(cx, of)?;
+                    Ok(controller_of(cx, object))
+                }
                 (PlayerRelation::Owner, _) => Ok(PlayerExpr::OwnerOf {
                     object: related(cx, of)?,
                 }),
@@ -701,6 +780,16 @@ pub(super) fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr,
         }
         RefEntry::Evaluated(_) => Err(operand("player", "evaluated")),
     }
+}
+
+/// CR 608.2h: `object`'s controller. CR 603.2: a spell or ability that did
+/// the targeting had the player who targeted.
+pub(super) fn controller_of(cx: &StepCx<'_>, object: Ref) -> PlayerExpr {
+    let targeting = kir::EventPlayerRole::TargetingPlayer;
+    if object == Ref::EventStackObject && cx.event.supplies(targeting) {
+        return PlayerExpr::event(targeting);
+    }
+    PlayerExpr::ControllerOf { object }
 }
 
 fn bound_ref(
@@ -715,11 +804,12 @@ fn bound_ref(
 }
 
 /// The object a related player's relation reads.
-fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
+fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
+    if let Some(taken) = taken_facts(cx, of) {
+        return Ok(taken);
+    }
     Ok(match of {
         ResolvedRef::Source(_) => Ref::Source,
-        // CR 603.7c, 608.2h: the creator's target this delayed ability captured.
-        ResolvedRef::Target(target) if cx.captured_target == Some(target.slot) => Ref::Captured,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
@@ -731,7 +821,9 @@ fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
-        ResolvedRef::StepResult(_) => return Err(operand("player", "related:step_result")),
+        ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
+        ResolvedRef::StepResult(result) => named::facts(cx, result, false)?
+            .ok_or_else(|| operand("player", "related:step_result"))?,
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         _ => return Err(operand("player", "related:referent")),
     })
@@ -746,11 +838,14 @@ fn accounted_event_object(
         .ok_or_else(|| operand("object", "event_object:unbound"))
 }
 
-fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref, Failure> {
+fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref, Failure> {
     let Some(resolved) = references::object(object) else {
         return Err(operand("object", "unresolved"));
     };
     let reference = referent(&resolved)?;
+    if !acting && let Some(taken) = taken_facts(cx, reference) {
+        return Ok(taken);
+    }
     Ok(match reference {
         // CR 201.5a: the card's name inside a quoted ability.
         ResolvedRef::Source(_) if references::grantor(object) => {
@@ -758,9 +853,6 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             Ref::Grantor
         }
         ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) if !acting && cx.captured_target == Some(target.slot) => {
-            Ref::Captured
-        }
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
@@ -777,11 +869,18 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             }
             Ref::EventObject { role }
         }
-        ResolvedRef::StepResult(_) => return Err(operand("object", "step_result")),
+        // CR 110.1: nor on a spell or ability.
+        ResolvedRef::EventStackObject(_) if !acting => Ref::EventStackObject,
+        ResolvedRef::StepResult(result) => match acting {
+            true => named::one(cx, result)?,
+            false => named::facts(cx, result, named::names_card(object))?,
+        }
+        .ok_or_else(|| operand("object", "step_result"))?,
         // CR 608.2h: the member its instruction is being performed for.
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::Controller(_)
         | ResolvedRef::EventMembers(_)
+        | ResolvedRef::EventStackObject(_)
         | ResolvedRef::EventPlayer(_)
         | ResolvedRef::LinkedResult(_)
         | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
@@ -811,6 +910,7 @@ pub(super) fn other_antecedent(
             role: accounted_event_object(cx, event)?,
         },
         ResolvedRef::StepResult(result) => super::card_result::excluded_result(cx, result)?,
+        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         _ => return Err(operand("filter", "other:referent")),
     }))
 }

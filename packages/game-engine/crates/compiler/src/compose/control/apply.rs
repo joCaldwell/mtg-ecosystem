@@ -35,7 +35,11 @@ pub(in super::super) fn bind_counted(
         return reject("missing_counted_instruction");
     };
     let source_block = *source_block;
-    let amount = match node {
+    let action = match node {
+        Node::Keep { node, .. } => &mut **node,
+        node => node,
+    };
+    let amount = match action {
         Node::Do(Verb::Draw { amount, .. }) if path.ends_with("/forEach") => amount,
         // A roll encloses its whole table, so it binds locally.
         Node::BindObjects { var: id, .. } if *id == var => return Ok(()),
@@ -70,23 +74,22 @@ pub(in super::super) fn bind_counted(
     Ok(())
 }
 
-/// CR 207.2c, 608.2c: the condition guards only the new paragraph.
-/// Keep both source blocks in the account, and label the joint sequence
-/// with its first instruction's block.
-pub(in super::super) fn join_capture(
+/// CR 207.2c, 608.2c: a paragraph that reads what the paragraph before it
+/// did is one instruction under a condition, after the one it reads.
+pub(in super::super) fn capture_scope(
     refs: &[crate::resolution::RefEntry],
-    instructions: &mut Vec<Instruction>,
+    instructions: &[Instruction],
     base: usize,
-) -> Result<usize, Failure> {
+) -> Result<(), Failure> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
-    if !refs.iter().any(|entry| matches!(entry, RefEntry::Ref(row)
-        if matches!(&*row.r#ref, ResolvedRef::LinkedResult(link) if link.role == StepResultRole::Group))) {
-        return Ok(base);
-    }
-    if base != 1
-        || instructions.len() != 2
-        || !matches!(
-            &instructions[1],
+    let captures = refs.iter().any(|entry| {
+        matches!(entry, RefEntry::Ref(row)
+            if matches!(&*row.r#ref, ResolvedRef::LinkedResult(link) if link.role == StepResultRole::Group))
+    });
+    let guarded = matches!(
+        instructions,
+        [
+            _,
             Instruction::Kernel {
                 node: Node::If {
                     otherwise: None,
@@ -94,43 +97,44 @@ pub(in super::super) fn join_capture(
                 },
                 ..
             }
-        )
-    {
+        ]
+    );
+    if captures && (base != 1 || !guarded) {
         return reject("capture_scope");
     }
-    let source_block = instructions[0].source_block();
-    let nodes = instructions
-        .drain(..)
-        .map(|Instruction::Kernel { node, .. }| node)
-        .collect();
-    instructions.push(Instruction::Kernel {
-        node: Node::Seq(nodes),
-        source_block,
-    });
-    Ok(0)
+    Ok(())
 }
 
 /// Attribute a wrapped node the kernel does not admit to this block
-/// (`compose.control:kir_<error>`); definition admission repeats the check.
+/// (`instructions[base..]`, `compose.control:kir_<error>`); definition
+/// admission repeats the check.
 pub(in super::super) fn admitted(
     peeled: &Peeled,
     instructions: &[Instruction],
+    base: usize,
     env: &kir::Env<'_>,
 ) -> Result<(), Failure> {
     if peeled.is_plain() {
         return Ok(());
     }
-    for Instruction::Kernel { node, source_block } in instructions {
-        if matches!(
-            node,
-            Node::Optional { .. }
-                | Node::UnlessPays { .. }
-                | Node::IfPays { .. }
-                | Node::If { .. }
-                | Node::Seq(_)
-                | Node::Repeat { .. }
-        ) {
-            kir::check(node, env).map_err(|e| {
+    let mut names = kir::Names::default();
+    for (index, Instruction::Kernel { node, source_block }) in instructions.iter().enumerate() {
+        let last = index + 1 == instructions.len();
+        let checked = kir::check_next(node, env, &mut names, last);
+        if index >= base
+            && (matches!(
+                node.unnamed(),
+                Node::Optional { .. }
+                    | Node::Attempt { .. }
+                    | Node::UnlessPays { .. }
+                    | Node::IfPays { .. }
+                    | Node::If { .. }
+                    | Node::Seq(_)
+                    | Node::Repeat { .. }
+            ) || node.kept().is_some()
+                || kir::reads_past(node))
+        {
+            checked.map_err(|e| {
                 unsupported(
                     "compose.control",
                     format!("kir {}", e.at_source_block(*source_block)),
@@ -156,29 +160,12 @@ fn prefix(
     crate::references::copied_sentences(sentences, out)
 }
 
-/// The block's units: each member of a top-level sequence, and each other
-/// instruction. A sentence that reads an earlier step's result joins the
-/// producer and itself into one sequence (`card_result::join_instructions`),
-/// so a wrap measured in instructions could not reach one of its members.
-fn units(instructions: &[Instruction]) -> Vec<(usize, &Node)> {
-    let mut out = vec![];
-    for (index, Instruction::Kernel { node, .. }) in instructions.iter().enumerate() {
-        match node {
-            Node::Seq(members) if !members.is_empty() => {
-                out.extend(members.iter().map(|member| (index, member)))
-            }
-            node => out.push((index, node)),
-        }
-    }
-    out
-}
-
 /// Nest the block's lowered instructions (`instructions[base..]`) under
 /// their control. `count` lowers a prefix of the core sentences and returns
-/// its instructions; each wrap's range is read, in units, from the prefixes
-/// ending at its first and after its last step. A prefix must lower to the
-/// block's own first units, or a later sentence regrouped them. Then fold
-/// each inspection around its readers ([`crate::compose::inspection`]).
+/// its instructions; each wrap's range is read from the prefixes ending at
+/// its first and after its last step. A prefix must lower to the block's own
+/// first instructions, apart from the names later sentences give them. Then
+/// fold each inspection around its readers ([`crate::compose::inspection`]).
 pub(in super::super) fn apply(
     peeled: &Peeled,
     site: &Site<'_>,
@@ -186,6 +173,7 @@ pub(in super::super) fn apply(
     base: usize,
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
 ) -> Result<(), Failure> {
+    let _names = site.vars.names.scope();
     wrap(peeled, (site, targets), instructions, base, count)?;
     crate::compose::inspection::fold(instructions, base)?;
     repeat(peeled, site, instructions, base)
@@ -229,20 +217,17 @@ fn repeat(
     let again = match &tail.condition {
         None => Cond::All { conditions: vec![] },
         Some((path, printed, unless)) => {
-            let mut used = false;
             // CR 400.7: the body runs before each read, so any member
             // that may move an object may have moved the source.
             let moved = instructions
                 .iter()
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
-            let condition = site.condition(
-                path,
-                printed,
-                Some((&members, &mut used)),
-                None,
-                (moved, !moved, *unless),
-            )?;
+            let siblings = Siblings::new(&members, site.vars);
+            let read = (moved, !moved, *unless);
+            let condition = site.condition(path, printed, Some(&siblings), None, read)?;
+            let named = siblings.named();
+            give(&mut members, named);
             if *unless {
                 Cond::Not {
                     condition: Box::new(condition),
@@ -304,191 +289,161 @@ fn insert_wrap<'w>(
     Ok(())
 }
 
-/// Whether `node` reads an earlier step, or may.
-fn reads_step(node: &Node) -> bool {
-    kir::step_reads(node).is_none_or(|reads| !reads.is_empty())
+/// Give `nodes` the names a later reader took for them.
+pub(super) fn give(nodes: &mut [Node], named: Vec<(usize, u32)>) {
+    for (index, id) in named {
+        let node = std::mem::replace(&mut nodes[index], Node::Seq(vec![]));
+        nodes[index] = node.keep(id);
+    }
 }
 
-/// Verify that each wrap covers either whole instructions or a valid slice
-/// inside one sequence without renumbering step reads.
-fn check_wrap_ranges(
-    block: &[Instruction],
-    block_units: &[(usize, &Node)],
-    first: &[usize],
-    ranges: &[(usize, usize, usize, &Wrap<'_>)],
+/// Add a wrap to its siblings `nodes`: its body is its one rendered node,
+/// or their sequence. A name its one node has becomes the wrap's, so a
+/// reader after the wrap finds what the node did, if it did it.
+fn push_wrap(
+    child: &Tree<'_>,
+    mut body: Vec<Node>,
+    nodes: &mut Vec<Node>,
+    (site, targets, moves): (&Site<'_>, &[TargetSpec], Moves),
 ) -> Result<(), Failure> {
-    for (start, end, _, wrap) in ranges {
-        let (from, to) = (block_units[*start].0, block_units[end - 1].0);
-        if first[from] == *start && first[to + 1] == *end {
-            continue;
+    let later = match child.kind {
+        Some(Kind::Condition {
+            otherwise: None, ..
+        })
+        | Some(Kind::Pays {
+            otherwise: None, ..
+        })
+        | Some(Kind::Optional { .. }) => created_after(&mut body),
+        _ => vec![],
+    };
+    let (body, name) = match (body.pop(), body.is_empty()) {
+        (Some(Node::Keep { id, node }), true) => (*node, Some(id)),
+        (Some(node), true) => (node, None),
+        (last, _) => {
+            body.extend(last);
+            (Node::Seq(body), None)
         }
-        let Instruction::Kernel {
-            node: Node::Seq(members),
-            ..
-        } = &block[from]
-        else {
-            return reject("wrap_splits_instruction");
-        };
-        if from != to {
-            return reject("wrap_splits_instruction");
-        }
-        // CR 608.2c: a wrap over several members becomes one member, which
-        // would renumber every later read of a step at or after its start.
-        // A member whose reads cannot be inspected has no such proof.
-        let may = ranges.iter().any(|(may_start, may_end, _, may)| {
-            may_start + 1 == *start && may_end == start && matches!(may.kind, Kind::Optional { .. })
+    };
+    let moved_before = moves.first <= child.start;
+    let siblings = Siblings::new(nodes, site.vars);
+    let node = site.node(
+        child.kind.expect("wrap"),
+        body,
+        &siblings,
+        (moved_before, moves.source <= child.start || moves.repeated),
+        targets,
+    )?;
+    let named = siblings.named();
+    give(nodes, named);
+    // CR 608.2c: keep the readers siblings of the action that decided them,
+    // whose results they read. Each reads the same decision, in printed order.
+    if let Node::If {
+        condition: condition @ Cond::Past { .. },
+        then,
+        otherwise: None,
+    } = &node
+        && let Node::Seq(readers) = &**then
+        && (!later.is_empty() || kir::past_reads(then).is_none_or(|reads| !reads.is_empty()))
+    {
+        nodes.extend(readers.iter().map(|reader| {
+            let guarded = Node::If {
+                condition: condition.clone(),
+                then: Box::new(reader.unnamed().clone()),
+                otherwise: None,
+            };
+            match reader.kept() {
+                Some(id) => guarded.keep(id),
+                None => guarded,
+            }
+        }));
+    } else if let Node::If {
+        condition:
+            Cond::Past {
+                of,
+                is: kir::StepDecision::Accepted,
+            },
+        then,
+        otherwise: None,
+    } = &node
+        && about_steps(then, &[*of])
+    {
+        nodes.push((**then).clone());
+    } else {
+        nodes.push(match name {
+            Some(id) => node.keep(id),
+            None => node,
         });
-        let (start, end) = (start - first[from], end - first[from]);
-        let from_start =
-            |reads: std::collections::BTreeSet<u32>| reads.range(start as u32..).next().is_some();
-        // CR 614.15: only one of the original and its alternative happens,
-        // so no later step can read either's result or decision.
-        if matches!(wrap.kind, Kind::Instead { .. })
-            && members[end..].iter().any(|member| {
-                kir::step_reads(member)
-                    .is_none_or(|reads| reads.range(start as u32..end as u32).next().is_some())
-            })
-        {
-            return reject("self_replacement_read");
-        }
-        if end - start > 1
-            && members[start..]
-                .iter()
-                .any(|member| kir::step_reads(member).is_none_or(from_start))
-        {
-            return reject("wrap_renumbers_reads");
-        }
-        // A body of several members is its own `Seq`, which starts its own
-        // numbering, so a member in it reading any step would be readdressed.
-        // An alternative's single members are each a control body instead.
-        if end - start > 1
-            // A decision over readers of its own tap or optional action
-            // distributes over them below: no new sequence or renumbering.
-            && !(matches!(wrap.kind, Kind::Condition { condition: ast::Condition::YouDo(_), unless: false, otherwise: None, .. })
-                && members[..start].last().is_some_and(|node| may || node.tap_choice().is_some()))
-            && !matches!(wrap.kind, Kind::Instead { .. })
-            && members[start..end].iter().any(reads_step)
-        {
-            return reject("wrap_renumbers_reads");
-        }
     }
+    nodes.extend(later);
     Ok(())
 }
 
-/// A wrap's node: its body is its one rendered node, or their sequence.
-fn wrap_node(
-    child: &Tree<'_>,
-    (mut body, linked): (Vec<Node>, bool),
-    nodes: &[Node],
-    uses_result: &mut bool,
-    (site, targets, moves): (&Site<'_>, &[TargetSpec], Moves),
-) -> Result<Node, Failure> {
-    let body = if body.len() == 1 && !linked {
-        body.remove(0)
-    } else {
-        Node::Seq(body)
-    };
-    let moved_before = moves.first <= child.start;
-    site.node(
-        child.kind.expect("wrap"),
-        body,
-        nodes,
-        (moved_before, moves.source <= child.start || moves.repeated),
-        uses_result,
-        targets,
-    )
+/// CR 603.7a, 603.12: whether `node` only creates a trigger, or changes
+/// objects, that `steps` made: without them it does nothing.
+fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
+    let of = |id: Option<u32>| id.is_some_and(|id| steps.contains(&kir::Past::Kept { id }));
+    match node.unnamed() {
+        Node::Delayed { take, .. } => {
+            !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
+        }
+        Node::Reflexive {
+            when: kir::ReflexiveWhen::Did { of },
+            ..
+        } => steps.contains(of),
+        Node::Do(Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed { what, .. },
+            ..
+        })) => of(what.kept_id()),
+        _ => false,
+    }
 }
 
-/// Render units `tree.start..tree.end` of one sequence's `members`,
-/// whose first unit is `offset`; a wrap's siblings are that sequence's.
-fn render_in_sequence(
+/// CR 603.7a, 608.2c: the closing instructions of a guarded body up to its
+/// last created trigger, when they are only about what its earlier steps
+/// did. They follow the guard as well as end its body: a body that was not
+/// performed leaves them nothing.
+fn created_after(body: &mut Vec<Node>) -> Vec<Node> {
+    if !(body.last()).is_some_and(|last| {
+        matches!(
+            last.unnamed(),
+            Node::Delayed { .. } | Node::Reflexive { .. }
+        )
+    }) {
+        return vec![];
+    }
+    let made: Vec<_> = (body.iter())
+        .filter_map(|node| node.kept().map(|id| kir::Past::Kept { id }))
+        .collect();
+    let about = (body.iter().rev())
+        .take_while(|node| about_steps(node, &made))
+        .count();
+    // The guard takes the name of its body's one step.
+    match body.len() - about {
+        0 => vec![],
+        kept => body.split_off(kept),
+    }
+}
+
+/// Render the block's instructions `tree.start..tree.end`.
+fn render(
     tree: &Tree<'_>,
-    members: &[Node],
-    offset: usize,
+    block: &[Instruction],
     site: (&Site<'_>, &[TargetSpec], Moves),
-) -> Result<(Vec<Node>, bool), Failure> {
-    let (mut nodes, mut uses_result) = (vec![], false);
+) -> Result<Vec<Node>, Failure> {
+    let mut nodes = vec![];
     let mut at = tree.start;
     let mut children = tree.children.iter().peekable();
     while at < tree.end {
         if let Some(child) = children.next_if(|c| c.start == at) {
-            let body = render_in_sequence(child, members, offset, site)?;
-            let node = wrap_node(child, body, &nodes, &mut uses_result, site)?;
-            // CR 608.2c: keep the readers siblings of their tap or optional
-            // action. Each reads the same recorded decision, in printed order.
-            if let Node::If {
-                condition: condition @ Cond::Decision { step, .. },
-                then,
-                otherwise: None,
-            } = &node
-                && let Node::Seq(readers) = &**then
-                && nodes
-                    .get(*step as usize)
-                    .and_then(kir::decided_step)
-                    .is_some_and(|(decided, _)| match decided {
-                        Node::Optional { .. } => readers.iter().any(reads_step),
-                        decided => decided.tap_choice().is_some(),
-                    })
-            {
-                nodes.extend(readers.iter().cloned().map(|reader| Node::If {
-                    condition: condition.clone(),
-                    then: Box::new(reader),
-                    otherwise: None,
-                }));
-            } else {
-                nodes.push(node);
-            }
+            push_wrap(child, render(child, block, site)?, &mut nodes, site)?;
             at = child.end;
         } else {
-            nodes.push(members[at - offset].clone());
+            let Instruction::Kernel { node, .. } = &block[at];
+            nodes.push(node.clone());
             at += 1;
         }
     }
-    Ok((nodes, uses_result))
-}
-
-/// Render units `tree.start..tree.end` of whole instructions. A
-/// sequence holding wraps renders them in place among its members.
-fn render_tree(
-    tree: &Tree<'_>,
-    block: &[Instruction],
-    units: &[(usize, &Node)],
-    first: &[usize],
-    site: (&Site<'_>, &[TargetSpec], Moves),
-) -> Result<(Vec<Node>, bool), Failure> {
-    let (mut nodes, mut uses_result) = (vec![], false);
-    let mut at = tree.start;
-    let mut children = tree.children.iter().peekable();
-    while at < tree.end {
-        let index = units[at].0;
-        let next = first[index + 1];
-        if let Some(child) =
-            children.next_if(|c| c.start == at && first[units[c.end - 1].0 + 1] == c.end)
-        {
-            let body = render_tree(child, block, units, first, site)?;
-            let node = wrap_node(child, body, &nodes, &mut uses_result, site)?;
-            nodes.push(node);
-            at = child.end;
-            continue;
-        }
-        let Instruction::Kernel { node, .. } = &block[index];
-        let inner: Vec<Tree<'_>> = std::iter::from_fn(|| children.next_if(|c| c.end <= next))
-            .cloned()
-            .collect();
-        if let (false, Node::Seq(seq)) = (inner.is_empty(), node) {
-            let tree = Tree {
-                start: at,
-                end: next,
-                kind: None,
-                children: inner,
-            };
-            nodes.push(Node::Seq(render_in_sequence(&tree, seq, at, site)?.0));
-        } else {
-            nodes.push(node.clone());
-        }
-        at = next;
-    }
-    Ok((nodes, uses_result))
+    Ok(nodes)
 }
 
 fn wrap(
@@ -513,8 +468,7 @@ fn wrap(
     ) {
         return reject("mixed_source_blocks");
     }
-    let block_units = units(&block);
-    let total = block_units.len();
+    let total = block.len();
     // CR 400.7, 608.2c: first boundary after a possible move. An
     // instruction before this block already affects boundary zero.
     let first_move = |could_move: fn(&Node) -> bool| {
@@ -524,9 +478,8 @@ fn wrap(
         {
             0
         } else {
-            block_units
-                .iter()
-                .position(|(_, node)| could_move(node))
+            names::nodes(&block)
+                .position(could_move)
                 .map_or(total, |i| i + 1)
         }
     };
@@ -546,13 +499,12 @@ fn wrap(
         } else if sentence == peeled.sentences.len() && step == 0 {
             total
         } else {
-            let prefix = count(&prefix(&peeled.sentences, sentence, step))?;
-            let prefix = units(&prefix);
+            let prefix = prefix(&peeled.sentences, sentence, step);
+            let prefix = crate::references::lowered_again(|| count(&prefix))?;
             if prefix.len() > total
-                || prefix
-                    .iter()
-                    .zip(&block_units)
-                    .any(|((_, a), (_, b))| a != b)
+                || names::nodes(&prefix)
+                    .zip(names::nodes(&block))
+                    .any(|(a, b)| a.unnamed() != b.unnamed())
             {
                 return reject("wrap_splits_instruction");
             }
@@ -561,12 +513,12 @@ fn wrap(
         positions.insert((sentence, step), found);
         Ok(found)
     };
-    // Unit ranges, outermost first.
+    // Ranges, outermost first.
     let mut ranges = Vec::with_capacity(peeled.wraps.len());
     for (order, wrap) in peeled.wraps.iter().enumerate() {
         let (start, end) = (
             position(wrap.sentence, wrap.start)?,
-            position(wrap.sentence, wrap.end)?,
+            position(wrap.last, wrap.end)?,
         );
         if start >= end || end > total {
             return reject("empty_wrapped_range");
@@ -576,13 +528,6 @@ fn wrap(
     ranges.sort_by_key(|(start, end, order, wrap)| {
         (*start, std::cmp::Reverse(*end), wrap.depth, *order)
     });
-    // Each instruction's first unit; a range either covers whole
-    // instructions or lies inside one sequence.
-    let mut first = vec![total; block.len() + 1];
-    for (unit, (index, _)) in block_units.iter().enumerate().rev() {
-        first[*index] = unit;
-    }
-    check_wrap_ranges(&block, &block_units, &first, &ranges)?;
     let mut root = Tree {
         start: 0,
         end: total,
@@ -590,6 +535,22 @@ fn wrap(
         children: vec![],
     };
     for (start, end, _, wrap) in &ranges {
+        // CR 614.15: only one of the original and its alternative happens,
+        // so no later instruction can read either's result.
+        let halves = names::nodes(&block[*start..*end])
+            .filter_map(Node::kept)
+            .collect::<std::collections::BTreeSet<_>>();
+        if matches!(wrap.kind, Kind::Instead { .. })
+            && names::nodes(&block[*end..]).any(|node| {
+                kir::past_reads(node).is_none_or(|reads| {
+                    reads
+                        .iter()
+                        .any(|of| of.kept_id().is_some_and(|id| halves.contains(&id)))
+                })
+            })
+        {
+            return reject("self_replacement_read");
+        }
         insert_wrap(&mut root, *start, *end, &wrap.kind)?;
     }
     // CR 400.7, 608.2c: in a repeated block a later member of one pass
@@ -598,14 +559,14 @@ fn wrap(
         first: first_move(may_move),
         // CR 121.1, 608.2h: a draw moves a library card, never the
         // battlefield source whose power or counters this condition reads.
-        source: first_move(|node| !matches!(node, Node::Do(Verb::Draw { .. })) && may_move(node)),
-        repeated: peeled.repeat.is_some() && block_units.iter().any(|(_, node)| may_move(node)),
+        source: first_move(|node| {
+            !matches!(node.unnamed(), Node::Do(Verb::Draw { .. })) && may_move(node)
+        }),
+        repeated: peeled.repeat.is_some() && names::nodes(&block).any(may_move),
     };
-    let (mut nodes, linked) =
-        render_tree(&root, &block, &block_units, &first, (site, targets, moves))?;
-    if linked {
-        nodes = vec![Node::Seq(nodes)];
-    }
+    let names = &site.vars.names;
+    names.reserve(names::nodes(instructions).chain(names::nodes(&block)));
+    let nodes = render(&root, &block, (site, targets, moves))?;
     for node in nodes {
         instructions.push(Instruction::Kernel { node, source_block });
     }

@@ -19,6 +19,13 @@ fn preparation() {
             "atk 0->1,1->1; to PostcombatMain; chk prepared 0=y; chk zone T0=E; chk can_cast T0=y; recover; cast 2; t 0; pay 3; settle",
             "zone 0=H1; zone T0=gone; exile=0; reason=0:Priority; offer_count=1",
         ),
+        (
+            "\"it\" in an attack trigger becomes prepared",
+            &[record!(witness_only "d6accaed-ff35-4324-b31b-35e6837bc079")],
+            "any; 0B Encouraging Aviator",
+            "atk 0->1; to PostcombatMain; recover",
+            "life 1=38; prepared 0=y; zone T0=E; can_cast T0=y",
+        ),
     ]);
 
     let mut g = setup(

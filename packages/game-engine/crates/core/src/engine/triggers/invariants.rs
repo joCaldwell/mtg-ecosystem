@@ -633,7 +633,9 @@ fn validate_trigger_pattern(
     let mut alternatives = pattern.alternatives();
     let first = alternatives.next().ok_or("missing trigger event")?;
     let check = |pattern: &EventPattern| {
-        if pattern.names_enchanted_player() != players.enchanted_player.is_some() {
+        if (pattern.names_enchanted_player() || pattern.names_host_controller())
+            != players.enchanted_player.is_some()
+        {
             return Err("snapshot enchanted player does not match event".into());
         }
         txn.validate_trigger_branch(
@@ -1108,7 +1110,7 @@ fn validate_trigger_branch(
             *controller_at_match == controller
                 && txn.state.rules.original_seating.contains(player)
                 && movement.from == (Zone::Hand { owner: *player })
-                && matches!(movement.destination, Zone::Graveyard { .. })
+                // CR 614.6, 701.9a: discarded wherever a replacement sent it.
                 && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, .. }
                 if player_in(expected, Some(*player), players)
                     && (!*cycle || *cycled)

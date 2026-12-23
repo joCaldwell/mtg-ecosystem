@@ -52,7 +52,8 @@ pub struct PendingTrigger {
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grantor: Option<Box<actions::GrantorFacts>>,
-    /// CR 303.4m, 603.10a: the host as observed by this event.
+    /// CR 303.4m, 603.10a: the player host, or the host's controller where the
+    /// event names that player, as observed by this event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) enchanted_player: Option<PlayerId>,
     /// CR 603.2d: which additional time this ability triggered on its
@@ -113,8 +114,10 @@ impl TriggerInstance<'_> {
         }) {
             return Err("invalid enchanted player evidence".into());
         }
-        let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
-            || self.witness.shared_counter_change().is_some()
+        let definition = if matches!(
+            self.witness,
+            TriggerEventWitness::Grouped { .. } | TriggerEventWitness::AttackDeclared { .. }
+        ) || self.witness.shared_counter_change().is_some()
         {
             Some(txn.effective_trigger(self.key, self.ability)?)
         } else {
@@ -759,6 +762,18 @@ impl EventBinding {
         pattern: Option<&EventPattern>,
         controller: PlayerView,
     ) -> bool {
+        // CR 603.2c: the attackers that matched are some of those declared.
+        // Accepted-input replay re-derives which.
+        if let (TriggerEventWitness::AttackDeclared { attackers, .. }, Some(pattern)) =
+            (witness, pattern)
+        {
+            return match self.role_amount(EventAmountRole::Occurrence) {
+                Some(count) => {
+                    (count.to_usize()).is_some_and(|count| (1..=attackers.len()).contains(&count))
+                }
+                None => !pattern.supplies_amount(EventAmountRole::Occurrence),
+            };
+        }
         let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
             return self.amounts == witness.amount_bindings();
         };
@@ -799,7 +814,11 @@ impl EventBinding {
     }
 
     /// CR 608.2h: `object` as this role last knew it.
-    fn last_facts(&self, role: EventObjectRole, object: ObjectId) -> Option<&ObjectBefore> {
+    pub(super) fn last_facts(
+        &self,
+        role: EventObjectRole,
+        object: ObjectId,
+    ) -> Option<&ObjectBefore> {
         let row = (self.objects.get(&role)).filter(|row| row.facts.object == object)?;
         Some(row.last_known.as_ref().unwrap_or(&row.facts))
     }
@@ -824,16 +843,28 @@ impl EventBinding {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Option<ObjectBefore>, String> {
-        let Some(row) = self.objects.get(&role) else {
-            return Ok(None);
-        };
-        row.single()?;
-        Ok(Some(
-            txn.current_source_facts(row.facts.object)
-                .ok()
-                .filter(|facts| facts.zone == row.facts.zone)
-                .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
-        ))
+        if let Some(row) = self.objects.get(&role) {
+            row.single()?;
+        }
+        Ok(self.measured_objects(txn, role).next())
+    }
+
+    /// CR 731.3c: every such object, a merged permanent's cards included. Of
+    /// those only the first keeps facts once it has left.
+    pub(super) fn measured_objects<'a>(
+        &'a self,
+        txn: &'a RulesTxn,
+        role: EventObjectRole,
+    ) -> impl Iterator<Item = ObjectBefore> + 'a {
+        let row = self.objects.get(&role);
+        row.into_iter().flat_map(move |row| {
+            row.objects().filter_map(move |object| {
+                txn.current_source_facts(object)
+                    .ok()
+                    .filter(|facts| facts.zone == row.facts.zone)
+                    .or_else(|| self.last_facts(role, object).cloned())
+            })
+        })
     }
 
     /// CR 108.3, 731.3c: the owner of an event object, one for all of a
@@ -856,6 +887,11 @@ impl EventBinding {
         Ok(self.captured_objects_at_match(role).first().copied())
     }
 
+    /// CR 603.2: the one object the event named in `role`.
+    pub(super) fn named_object(&self, role: EventObjectRole) -> Option<ObjectId> {
+        Some(self.objects.get(&role)?.facts.object)
+    }
+
     /// CR 731.3c: every such object, a merged permanent's cards included.
     pub(super) fn captured_objects_at_match(&self, role: EventObjectRole) -> Vec<ObjectId> {
         let Some(row) = self.objects.get(&role) else {
@@ -870,6 +906,11 @@ impl EventBinding {
         } else {
             vec![]
         }
+    }
+
+    /// Who controlled the event's object then.
+    pub(super) fn controller_at_match(&self, role: EventObjectRole) -> Option<PlayerId> {
+        self.objects.get(&role).map(|row| row.facts.controller)
     }
 
     /// CR 400.7: acting on an event object requires the same incarnation
@@ -903,6 +944,22 @@ impl EventBinding {
             .values()
             .find(|row| row.facts.object == object && !row.handles.is_empty())
             .map(|row| row.handles.as_slice())
+    }
+
+    /// CR 603.10: every seat's handle for each public object the trigger's
+    /// modifiers name ([`event_object_handle_roles`]).
+    fn capture_handles(
+        &mut self,
+        txn: &mut RulesTxn,
+        roles: BTreeSet<EventObjectRole>,
+    ) -> Result<(), String> {
+        for role in roles {
+            let row = (self.objects.get_mut(&role))
+                .filter(|row| row.facts.zone == Zone::Battlefield)
+                .ok_or("missing public event object binding")?;
+            row.handles = txn.capture_trigger_source_handles(row.facts.object)?;
+        }
+        Ok(())
     }
 
     fn handle_roles(&self) -> BTreeSet<EventObjectRole> {
@@ -1659,9 +1716,9 @@ impl TriggerEventWitness {
     /// its `ZoneChangeSuccessor`.
     fn other_successors(&self, role: EventObjectRole) -> Vec<ObjectId> {
         match self {
-            Self::ZoneChange { change, .. } if role == EventObjectRole::ZoneChangeSuccessor => {
-                change.landed().skip(1).collect()
-            }
+            Self::ZoneChange {
+                change, part: None, ..
+            } if role == EventObjectRole::ZoneChangeSuccessor => change.landed().skip(1).collect(),
             _ => vec![],
         }
     }
@@ -1701,6 +1758,18 @@ impl TriggerEventWitness {
                     .landed()
                     .next()
                     .map(|card| appearance(card, change.destination));
+            }
+            // CR 400.7e: a card put into a graveyard, or discarded into any
+            // public zone, is the object it became there.
+            (Self::ZoneChange { .. }, Role::ZoneChangeSuccessor) => {
+                return self
+                    .arrival()
+                    .filter(|moved| matches!(moved.destination, Zone::Graveyard { .. }))
+                    .map(|moved| appearance(moved.successor, moved.destination));
+            }
+            (Self::Discarded { movement, .. }, Role::ZoneChangeSuccessor) => {
+                return matches!(movement.destination, Zone::Graveyard { .. } | Zone::Exile)
+                    .then(|| appearance(movement.successor, movement.destination));
             }
             (
                 Self::Entered {
@@ -1743,6 +1812,27 @@ impl TriggerEventWitness {
                     object,
                 },
                 Role::Transformed,
+            ) => object,
+            (Self::BecameStatus { status, object }, Role::Subject)
+                if !matches!(
+                    status,
+                    kir::ObjectStatus::FaceUp | kir::ObjectStatus::Transformed
+                ) =>
+            {
+                object
+            }
+            (
+                Self::Tapped { object, .. }
+                | Self::BecameTarget { target: object, .. }
+                | Self::Blocked {
+                    blocker: object, ..
+                }
+                | Self::CounterChanged { holder: object, .. }
+                | Self::KeywordAction {
+                    participant: Some(object),
+                    ..
+                },
+                Role::Subject,
             ) => object,
             // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
             (
@@ -1890,6 +1980,14 @@ impl TriggerEventWitness {
             | (Self::LifeGained { player, .. }, Role::GainingPlayer)
             | (Self::DamagePrevented { player, .. }, Role::DamagedPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
+            (
+                Self::Discarded { player, .. }
+                | Self::Milled { player, .. }
+                | Self::Sacrificed { player, .. }
+                | Self::CoinFlip { player, .. }
+                | Self::KeywordAction { player, .. },
+                Role::ActingPlayer,
+            ) => Some(*player),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
             }
@@ -1945,16 +2043,16 @@ impl TriggerEventWitness {
             | Self::DamagePrevented { amount, .. }
             | Self::LifeGained { amount, .. } => Some(amount.clone()),
             // CR 120.9: sum the positive damage the occurrence grouped.
+            // CR 603.2c: any other group is counted.
             Self::Grouped { members, .. } => {
-                members
-                    .iter()
-                    .try_fold(Quantity::zero(), |mut total, member| {
-                        let Self::DamageDealt { damage, .. } = &member.witness else {
-                            return None;
-                        };
-                        total.add(&damage.amount);
-                        Some(total)
-                    })
+                let mut total = Quantity::zero();
+                for member in members {
+                    match &member.witness {
+                        Self::DamageDealt { damage, .. } => total.add(&damage.amount),
+                        _ => total.add(&1.into()),
+                    }
+                }
+                Some(total)
             }
             _ => None,
         }
@@ -2490,6 +2588,16 @@ fn attack_declaration_holds<'a>(
     players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
 ) -> bool {
+    attack_count(pattern, witness, players, facts).is_some()
+}
+
+/// How many attackers of a declaration that `pattern` holds for it counts.
+fn attack_count<'a>(
+    pattern: &EventPattern,
+    witness: &'a TriggerEventWitness,
+    players: PlayerView,
+    facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
+) -> Option<usize> {
     let EventPattern::AttackDeclaration {
         player,
         attackers: pred,
@@ -2500,7 +2608,7 @@ fn attack_declaration_holds<'a>(
         per_defender,
     } = pattern
     else {
-        return false;
+        return None;
     };
     let TriggerEventWitness::AttackDeclared {
         player: active,
@@ -2509,15 +2617,15 @@ fn attack_declaration_holds<'a>(
         ..
     } = witness
     else {
-        return false;
+        return None;
     };
     if per_defender != grouped || !player_in(player, Some(*active), players) {
-        return false;
+        return None;
     }
     if let Some(required) = including
         && !attackers.iter().any(|row| facts(&row.attacker, required))
     {
-        return false;
+        return None;
     }
     let matches = attackers
         .iter()
@@ -2526,11 +2634,12 @@ fn attack_declaration_holds<'a>(
                 && facts(&row.attacker, pred)
         })
         .count();
-    match cmp {
+    let holds = match cmp {
         mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
         mtg_contracts::kir::Cmp::Exactly => matches == *count as usize,
         mtg_contracts::kir::Cmp::AtMost => false,
-    }
+    };
+    holds.then_some(matches)
 }
 
 pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {

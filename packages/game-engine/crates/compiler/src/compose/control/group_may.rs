@@ -77,6 +77,7 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
         Verb::Discard {
             player,
             amount,
+            up_to: false,
             random: _,
             what: None,
         } if amount.as_ref().is_none_or(same_for_all) => player,

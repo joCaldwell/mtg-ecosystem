@@ -124,7 +124,11 @@ impl Walker<'_> {
                     // "enchanted/equipped" read the current host (CR
                     // 301.5f, 303.4m), another object once the Aura or
                     // Equipment is attached elsewhere (CR 701.3a).
-                    None if in_trigger => Named::UnprovedTriggerObject,
+                    // "The upkeep of enchanted creature's controller" is no
+                    // event of that creature.
+                    None if in_trigger && !discourse::within("/trigger/whose", path) => {
+                        Named::UnprovedTriggerObject
+                    }
                     // An explicitly attached host names that host even
                     // when the pattern supplies no event-object role.
                     None => Named::Attached,
@@ -184,6 +188,11 @@ impl Walker<'_> {
             ) if let Some((choice, role)) = object_choice::choice_read(self.paths, path) => {
                 self.refer(path.to_owned(), step_result(choice, role));
             }
+            // CR 603.2: "whenever enchanted creature blocks a creature, ...
+            // the other creature".
+            Reference::Object(ObjectRef::That(_)) if let Some(role) = self.host_opponent(path) => {
+                self.refer(path.to_owned(), event_object(role));
+            }
             Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
             | Reference::EntryObject => {
                 let (it, one, description) = match reference {
@@ -235,7 +244,7 @@ impl Walker<'_> {
                             && result.step.ends_with("/for")))
                 {
                     self.refine(result.step.clone());
-                    if let Some(choice) = step_of(path)
+                    if let Some(choice) = discourse::mode_step(path)
                         && matches!(
                             self.paths.effect(choice),
                             Some(ast::Effect::ChooseObject(_))
@@ -264,7 +273,7 @@ impl Walker<'_> {
             {
                 // CR 608.2c-d: after "choose N ... at random", the
                 // objects of its pool the pick left.
-                let step = step_of(path).ok_or_else(|| no("rest:step"))?;
+                let step = discourse::mode_step(path).ok_or_else(|| no("rest:step"))?;
                 let pick = previous_step(step).filter(|pick| {
                     matches!(self.paths.effect(pick), Some(ast::Effect::ChooseRandom(_)))
                 });
@@ -302,7 +311,7 @@ impl Walker<'_> {
                     .iter()
                     .filter_map(|(named, at)| match named {
                         Named::Target(slot)
-                            if step_of(at).is_some_and(|step| {
+                            if discourse::mode_step(at).is_some_and(|step| {
                                 matches!(
                                     self.paths.effect(step),
                                     Some(ast::Effect::DeclareTarget(_))

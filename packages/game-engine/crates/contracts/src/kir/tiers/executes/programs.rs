@@ -31,91 +31,31 @@ pub(in crate::kir::tiers) fn program(
     )
 }
 
+/// CR 603.7, 603.12: a created trigger's text belongs to the block that
+/// prints it. A reflexive trigger ends the program; what the same words make
+/// last ("If it would leave the battlefield, exile it instead") may follow it
+/// (CR 603.7a).
 fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
-    let followups: Vec<_> = p
-        .instructions
-        .iter()
-        .enumerate()
-        .filter_map(|(offset, i)| match i {
-            Instruction::Kernel { node, source_block } => node
-                .resolution_followup()
-                .map(|(followup, program)| (offset, followup, program, *source_block)),
-        })
-        .collect();
-    // CR 603.7c: "that turn" is the one the instruction just before added.
-    let names_added_turn = |offset: usize| {
-        offset
-            .checked_sub(1)
-            .is_some_and(|before| p.instructions[before].adds_own_turn())
-    };
-    if followups.iter().any(|(offset, node, ..)| {
-        matches!(node, kir::Node::Delayed { event, .. }
-            if event.turn == Some(kir::NamedTurn::That) && !names_added_turn(*offset))
-    }) {
-        return cell("program", "delayed_trigger_names_no_added_turn");
-    }
-    if let [(offset, node, body, source_block)] = followups.as_slice() {
-        // CR 400.7, 603.7c: only a plain battlefield move may have
-        // intervening continuous effects. Other captures stay adjacent.
-        if let kir::Node::Delayed {
-            capture_from: Some(producer),
-            ..
-        } = node
+    for (offset, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate() {
+        let Some((followup, body)) = node.resolution_followup() else {
+            continue;
+        };
+        // CR 603.7c: "that turn" is the one the instruction just before added.
+        if let kir::Node::Delayed { event, .. } = followup
+            && event.turn == Some(kir::NamedTurn::That)
+            && !(offset.checked_sub(1)).is_some_and(|before| p.instructions[before].adds_own_turn())
         {
-            let producer = *producer as usize;
-            let returns = matches!(body.instructions.as_slice(),
-                [Instruction::Kernel { node, .. }] if node.returns_captured_members());
-            let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
-                if !returns && Instruction::captures_battlefield_move(range, *source_block) {
-                    return true;
-                }
-                let [instruction] = range else {
-                    return false;
-                };
-                instruction.source_block() == *source_block
-                    && (if returns {
-                        instruction.battlefield_exile_set(&p.targets)
-                    } else {
-                        instruction.controller_creation().is_some()
-                    })
-            });
-            if !admitted {
-                return cell("program", "delayed_capture_requires_preceding_move");
-            }
+            return cell("program", "delayed_trigger_names_no_added_turn");
         }
-        if *offset + 1 != p.instructions.len()
-            || body
-                .instructions
-                .iter()
-                .any(|i| i.source_block() != *source_block)
+        let elsewhere = |i: &Instruction| i.source_block() != *source_block;
+        let more = |i: &Instruction| {
+            elsewhere(i) || !matches!(i.verb(), Some(kir::Verb::InstallReplacement { .. }))
+        };
+        if body.instructions.iter().any(elsewhere)
+            || matches!(followup, kir::Node::Reflexive { .. })
+                && p.instructions[offset + 1..].iter().any(more)
         {
             return cell("program", "resolution_trigger_final_instruction_and_label");
-        }
-    } else if !followups.is_empty() {
-        // CR 603.7a: several delayed triggers, each from its own printed
-        // block, end the program; none captures a move or an event object.
-        let first = p.instructions.len() - followups.len();
-        let admitted =
-            followups
-                .iter()
-                .enumerate()
-                .all(|(index, (offset, node, body, source_block))| {
-                    *offset == first + index
-                        && matches!(
-                            node,
-                            kir::Node::Delayed {
-                                capture_from: None,
-                                capture_event_object: None,
-                                ..
-                            }
-                        )
-                        && body
-                            .instructions
-                            .iter()
-                            .all(|i| i.source_block() == *source_block)
-                });
-        if !admitted {
-            return cell("program", "multiple_resolution_triggers");
         }
     }
     Ok(())
@@ -250,9 +190,11 @@ pub(super) fn validate_program(
     }
     validate_resolution_followups(p)?;
     let mut used = BTreeSet::new();
-    for Instruction::Kernel { node, source_block } in &p.instructions {
+    let mut names = kir::Names::default();
+    for (index, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate() {
+        let last = index + 1 == p.instructions.len();
         used.extend(
-            kir::check(node, &env)
+            kir::check_next(node, &env, &mut names, last)
                 .map_err(|error| error.at_source_block(*source_block))?
                 .target_slots,
         );
@@ -377,20 +319,20 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
         // them (both fighters, or a damage source and its recipient). Only
         // spells admit general joint actions; a trigger retains its existing
         // two-fighter limit (CR 701.14b).
-        let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
+        let joint = !ability || matches!(node.verb(), Some(kir::Verb::Fight { .. }));
         slots.is_empty()
-            || matches!(node, kir::Node::Do(_))
+            || node.verb().is_some()
                 && (slots.len() == 1
                     || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
     };
-    match node {
+    match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),
         // CR 118.12a: a payment can be skipped only for a single required
         // target.
         kir::Node::UnlessPays { node: acted, .. } => {
             let slots = kir::target_slots(node);
             slots.is_empty()
-                || matches!(**acted, kir::Node::Do(_))
+                || acted.verb().is_some()
                     && slots.len() == 1
                     && slots.iter().all(|&slot| kir::needs_target(node, slot))
         }

@@ -7,6 +7,8 @@
 //! - where the account was reading when it declined (a face and a block);
 //! - every decline the account finds in a block, not only the first;
 //! - no printed-line check, for faces the probe has edited.
+//!
+//! The meaning dump ([`super::meanings`]) asks for the account's answers.
 
 pub(crate) use state::*;
 
@@ -34,6 +36,8 @@ mod state {
         pub(crate) stage: Stage,
         /// Skip the printed-line check of faces the probe has edited.
         pub(crate) skip_printed_lines: bool,
+        /// The account's answers, when the meaning dump asks for them.
+        pub(crate) meanings: Option<Vec<super::super::meanings::Meaning>>,
     }
 
     thread_local! {

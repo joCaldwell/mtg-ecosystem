@@ -53,11 +53,11 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
         // a spell's additional cost or an ability's, as the account linked
         // it; the checker admits it only where the cost records exactly one
         // object.
-        ast::ObjectRef::Related(_) if crate::references::names_cost(object) => {
-            Ok(Ref::CostResult {
-                role: kir::StepRole::Objects,
-            })
-        }
+        ast::ObjectRef::Related(_) if crate::references::names_cost(object) => Ok(Ref::Past {
+            of: kir::Past::Cost,
+            role: kir::StepRole::Objects,
+            side: Some(kir::Side::Was),
+        }),
         ast::ObjectRef::Related(_)
             if crate::references::object(object).and_then(|r| r.event_object_role())
                 == Some(kir::EventObjectRole::Sacrificed) =>
@@ -74,7 +74,7 @@ pub(super) fn measured_object(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Ref, Failure> {
-    match card_result::measured_result(cx, object)? {
+    match named::measured(cx, object)? {
         Some(measured) => Ok(measured),
         None => pilot_object(cx, object),
     }
@@ -190,12 +190,7 @@ pub(super) fn pilot_filter_relative(
         let object = referent::resolve(cx, what)?;
         Ok(SetExpr::One { object })
     })?;
-    let excluded = referent::excluded_other(cx, printed, &mut filter)?;
-    let other = match filter.other.take() {
-        Some(false) => return Err(operand("filter", "other:false")),
-        Some(true) => true,
-        None => false,
-    };
+    let other = referent::other_atom(cx, printed, &mut filter)?;
     // CR 400.7: "that entered this turn" is the candidate's own entry.
     let entered = filter
         .zone_change_history
@@ -217,14 +212,7 @@ pub(super) fn pilot_filter_relative(
     if let Some(player) = controller {
         result.0.push(Atom::ControlledBy { player });
     }
-    if other {
-        result.0.push(Atom::IsNot {
-            object: Ref::Source,
-        });
-    }
-    result
-        .0
-        .extend(excluded.map(|object| Atom::IsNot { object }));
+    result.0.extend(other);
     Ok(result)
 }
 
@@ -240,6 +228,9 @@ pub(super) fn pilot_board_set(
     }
     if let Some(placed) = crate::operands::counters_put_set(set) {
         return placed;
+    }
+    if let Some(set) = referent::named_group(cx, set)? {
+        return Ok(set);
     }
     let filter = match set {
         ast::ObjectRef::All(set) => &set.filter,

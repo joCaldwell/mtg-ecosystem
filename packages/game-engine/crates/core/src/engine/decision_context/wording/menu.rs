@@ -741,6 +741,7 @@ fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
         Verb::Discard {
             player,
             amount: Some(amount),
+            up_to: false,
             random: false,
             what: None,
         } => {

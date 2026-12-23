@@ -43,9 +43,16 @@ impl VerbDesc for Destroy {
                 operands @ Evaluated::Sacrifice {
                     player,
                     count,
+                    up_to,
                     what,
                 },
-            )) => walk.audit_evaluated_sacrifice(&operands, player, count, what),
+            )) => {
+                // CR 608.2d: fewer than the count is a choice among several.
+                if up_to && !matches!(what, SetExpr::Matching { .. }) {
+                    return kind("up to a number of named permanents");
+                }
+                walk.audit_evaluated_sacrifice(&operands, player, count, what)
+            }
             Some((
                 _,
                 Evaluated::Destroy {
@@ -73,9 +80,9 @@ impl Walk<'_, '_> {
         regeneration_forbidden: bool,
     ) -> Result<Tiers, KirError> {
         match what {
-            // CR 603.7c, 701.8: the checked delayed capture supplies the
-            // original battlefield incarnation if it is still present.
-            SetExpr::Captured {} if self.capture && !regeneration_forbidden => Ok(Tiers::EXECUTES),
+            // CR 603.7c, 701.8: the permanent the trigger took, if that
+            // incarnation is still present.
+            what if self.takes(what) && !regeneration_forbidden => Ok(Tiers::EXECUTES),
             // CR 400.7, 603.7e, 701.8: a battlefield ability can destroy
             // its own source if that incarnation is still a permanent.
             SetExpr::One {
@@ -110,6 +117,8 @@ impl Walk<'_, '_> {
                 _ => unaudited("destroy target domain"),
             },
             _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
+            // CR 400.7, 608.2c: what an earlier step acted on or put there.
+            what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
             SetExpr::Targets { slots } if !regeneration_forbidden => {
                 self.battlefield_target_set(slots)?;
                 Ok(Tiers::EXECUTES)
@@ -159,7 +168,7 @@ impl Walk<'_, '_> {
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
             _ => {}
         }
-        if matches!(what, SetExpr::Captured {}) && count.is_none() {
+        if count.is_none() && self.earlier_permanents(what) {
             return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);
@@ -256,9 +265,7 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         }
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
-        | SetExpr::Captured {}
+        | SetExpr::Past { .. }
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

@@ -795,18 +795,13 @@ impl Carriers {
     /// The clauses `field` carries, less those `separate` fields (other
     /// certified segments nested in it) print themselves.
     fn add(&self, field: &str, separate: &[&str], found: &mut Counts) {
-        found.unbounded_targets += self
-            .unbounded
-            .iter()
-            .filter(|p| self.counts(field, p))
-            .count();
-        found.unbounded_choices += self
-            .unbounded_choices
-            .iter()
-            .filter(|p| self.counts(field, p))
-            .count();
+        let own = |path: &str| {
+            self.counts(field, path) && !separate.iter().any(|s| contains_path(s, path))
+        };
+        found.unbounded_targets += self.unbounded.iter().filter(|p| own(p)).count();
+        found.unbounded_choices += self.unbounded_choices.iter().filter(|p| own(p)).count();
         for (path, clause) in &self.clauses {
-            if !self.counts(field, path) || separate.iter().any(|s| contains_path(s, path)) {
+            if !own(path) {
                 continue;
             }
             match clause {

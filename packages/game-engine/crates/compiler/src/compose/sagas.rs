@@ -64,6 +64,7 @@ pub(super) fn chapters(
     control::admitted(
         &peeled,
         &program.instructions,
+        0,
         &control_env(
             Context::Triggered,
             FunctioningZone::Battlefield,

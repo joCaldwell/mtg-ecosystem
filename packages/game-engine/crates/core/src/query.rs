@@ -111,6 +111,9 @@ pub fn attacking_matches(
 #[derive(Clone, Copy)]
 pub struct PlayerView {
     pub(crate) you: PlayerId,
+    /// The player found through the source's host: the enchanted player, or
+    /// the controller of the enchanted or equipped permanent. An event names
+    /// at most one of the two.
     pub(crate) enchanted_player: Option<PlayerId>,
 }
 
@@ -132,6 +135,9 @@ pub(crate) fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, view: Playe
     match expr {
         PlayerExpr::Is {
             who: Ref::AttachedPlayer,
+        }
+        | PlayerExpr::ControllerOf {
+            object: Ref::AttachedTo,
         } => player.is_some() && player == view.enchanted_player,
         PlayerExpr::EachPlayer => true,
         expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),

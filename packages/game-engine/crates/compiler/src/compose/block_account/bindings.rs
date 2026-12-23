@@ -364,6 +364,17 @@ impl Walker<'_> {
                 .into_iter()
                 .partition(|(_, at)| at.starts_with(&inside));
             self.named = kept;
+            // CR 608.2c: the group a loop runs over is still there after it.
+            let (over, moved): (Vec<_>, Vec<_>) = match effect {
+                Some(ast::Effect::ForEach(_)) => {
+                    let each = format!("{path}/each");
+                    (moved.into_iter())
+                        .filter(|(named, _)| !matches!(named, Named::Produced { .. }))
+                        .partition(|(_, at)| *at == each)
+                }
+                _ => (vec![], moved),
+            };
+            self.named.extend(over);
             // CR 701.20a, 608.2d: cards revealed or chosen in place are the
             // instruction's objects, not an earlier object it moved.
             let moved = if produced == evidence::Produced::InPlace {

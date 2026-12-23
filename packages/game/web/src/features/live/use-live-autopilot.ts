@@ -39,6 +39,8 @@ export interface LiveAutopilotInput {
   readonly respond: (response: DecisionCompletion['response']) => boolean;
   readonly sendingPass: RefObject<boolean>;
   readonly onPassed: (token: string) => void;
+  /** The viewer took a yield, which answers the open decision. */
+  readonly onYield?: (() => void) | undefined;
 }
 
 /** Stops, rules, yields and host autopilot exchanges for the live table.
@@ -48,7 +50,7 @@ export interface LiveAutopilotInput {
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
   view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
-  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed,
+  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield,
 }: LiveAutopilotInput) {
   const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
@@ -252,6 +254,7 @@ export function useLiveAutopilot({
   // Taking a yield passes this decision now, even at a forced stop (the
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
   const takeYield = (y: PriorityYield) => {
+    onYield?.();
     const next = addYield(yields, { ...y, at: asked?.token ?? null });
     setYields(next);
     setSettled(stops);

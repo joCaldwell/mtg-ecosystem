@@ -11,6 +11,15 @@ const LAMPREY: &str = record!("f5b374d8-bf22-44f7-a18a-18c096a84640");
 const SOWER: &str = record!("e5cc1492-c9cc-48f0-8c11-02ead883675c");
 const DISPATCH: &str = record!("133c99c0-3652-410f-8100-68015a47af9f");
 const HASTE_MAGIC: &str = record!("5249dd0d-3bda-452e-ac6e-774c0ebc2e41");
+const YGGDRASIL: &str = record!("7617a6f7-c83b-4ee5-a681-c7e164456526");
+const NORTHAMPTON_FARM: &str = record!("e05f1a43-16ce-4e88-b0ad-2202efb25516");
+const SAFE_HAVEN: &str = record!("8f7f4061-8998-40e9-b980-c63f27e7a5cd");
+const WORMFANG_BEHEMOTH: &str = record!("77a000de-76d9-44f8-9789-875aa9f576e7");
+const SCARAB_GOD: &str = record!("c75e55f2-fd6c-4816-9d96-21eeb8369aff");
+const CLEAVER_SKAAB: &str = record!("9fa66e03-7b20-43f6-8c53-1ce18169c382");
+const FELDON: &str = record!("be094704-5232-4b10-beeb-aa9bbfae063d");
+const PERMEATING_MASS: &str = record!("5e719329-612e-4ad5-ac95-6eb5328738ab");
+const UNIVERSAL_AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 
 #[test]
 fn predators_rapport_uses_current_stats_of_the_still_legal_target() {
@@ -76,6 +85,74 @@ fn arcane_x_and_the_identity_of_the_blocking_creature() {
 fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
     run_cases(&[
         (
+            "\"that creature's controller\" is the tapped creature's after the Aura moved",
+            &[
+                record!("33a6d78a-a3c7-44f1-8ce9-d6632123fec1"),
+                record!("445c46d1-b571-4fe9-92cc-2873242d748f"),
+            ],
+            "any; 0H Insolence; 0B Mountain*3; 1B Grizzly Bears; 2B Grizzly Bears; 0H Aura Finesse; 0B Island; libs Island*8",
+            "play 0 t=4 pay=1,2,3; to_main 1; atk 4->3; pass 3; cast 6; t 0,5; pay 7; settle",
+            "attach 0=5; life 1=38; life 2=40",
+        ),
+        (
+            "\"its controller\" is whoever cast the spell that targeted frost titan",
+            &[record!("4c5a2443-a038-44d3-83a4-5e9a6db7b1a7")],
+            "any; 0B Frost Titan; 1H Unsummon*2; 1B Island*4; libs Island*8",
+            "to_main 1; play 1 t=0 pay=3 prio; to_choice; opt n; settle; chk zone 1=G1; chk zone 0=B; cast 2; t 0; pay 4; to_choice; opt y; pay 5,6; settle",
+            "zone 0=H0; zone 2=G1",
+        ),
+        (
+            // CR 603.4: checked on entry and again as the ability resolves.
+            "valakut counts the Mountains besides the one that entered, even once that one is gone",
+            &[
+                record!("1bc44216-4e06-4f66-89b7-5c327004604e"),
+                record!("77637eff-2963-4402-88f3-ca346f762fc8"),
+            ],
+            "any; 0H Mountain*2; 0B Valakut, the Molten Pinnacle; 0B Mountain*4; 0H Capsize; 0B Island*3; libs Island*8",
+            "land 0; chk stack=0; to_main 1; to_main 0; land 1; t p1; cast 7; add_cost -; t 1; pay 8,9,10; pass 4; req; chk zone 1=H0; to_choice; opt y; settle",
+            "life 1=37",
+        ),
+        (
+            "\"any other target\" is a player or a permanent besides the first",
+            &[record!("f1c26b25-371e-4fbf-a43d-7fd59a364d3a")],
+            "any; 0H Arc Trail; 0B Mountain*3; 1B Grizzly Bears; libs Island*8",
+            "cast 0; t p1,4; pay 1,2,3; settle",
+            "life 1=38; dmg 4=1",
+        ),
+        (
+            "willbreaker takes the creature its controller's spell targeted",
+            &[record!(witness_only "7c365041-806f-42d6-a2ff-40e20dd8e9f0")],
+            "any; 0B Willbreaker; 0H Giant Growth; 1B Grizzly Bears; 0B Forest; libs Island*8",
+            "cast 1; t 2; pay 3; chk stack=2; recover; settle; recover",
+            "ctrl 2=0; pt 2=5/5",
+        ),
+        (
+            // CR 400.7e, 708.2a: the card in the graveyard, not the 2/2.
+            "\"it's an instant card\" asks the card a face-down creature was",
+            &[record!(witness_only "214cfbc8-369e-4035-9b65-80d0e0024889")],
+            "any; 0B Cryptic Pursuit; 0H Lightning Bolt; 0B Mountain; 0H Murder; 0B Swamp*3; libs Murder*8",
+            "play 1 t=p1 pay=2; settle; chk face_down 7=y; play 3 t=7 pay=4,5,6; settle; recover",
+            "zone 7=E",
+        ),
+        (
+            // CR 603.7c: the blocker, even after the enchanted creature died.
+            "venom destroys the other creature at end of combat",
+            &[record!("ee55ca31-73f3-4e9d-8373-0a44009a25bd")],
+            "any; 0H Venom; 0B Forest*3; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Island*8",
+            "cast 0; t 4; pay 1..=3; settle; atk 4->1; blk 5->4; to_main 0",
+            "zone 4=G0; zone 5=G1",
+        ),
+        (
+            "\"otherwise, it\" is the enchanted creature while it isn't white",
+            &[
+                record!("1521f26b-9972-4e95-9e14-3ccbb078a1c8"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+            ],
+            "any; 0H Serra's Boon*2; 0B Plains*6; 1B Grizzly Bears; 1B Yoked Ox; libs Island*8",
+            "play 0 t=8 pay=2,3,4; play 1 t=9 pay=5,6,7",
+            "pt 8=0/1; pt 9=1/6",
+        ),
+        (
             "only the declared creature returns to its owner's hand when it dies this turn",
             &[record!("36b19ec0-d581-4213-bfae-1d7808a2f60d")],
             "any; 0H Together Forever; 0B Plains*3; 0B Grizzly Bears; 1B Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*2; libs Forest*4",
@@ -139,6 +216,79 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "0H Haste Magic; 0B Mountain*2; 0B Grizzly Bears; 0L Forest; libs Island*4",
             "cast 0; t 3; pay 1,2; settle; req; chk can_land 4=y",
             "zone 4=E; pt 3=5/3",
+        ),
+        (
+            // CR 607.2a, 607.3: two exiling abilities fill one list, the top
+            // of a library included, and a pick takes one creature card of it.
+            "yggdrasil returns one creature card of the three it exiled",
+            &[YGGDRASIL],
+            "0B Yggdrasil, Rebirth Engine; 0B Forest*4; 1B Forest; empty; 0L Grizzly Bears; 0L Forest; \
+             0L Storm Crow; 0L Forest*4; 1L Forest*4; 2L Forest*4; 3L Forest*4",
+            "act 0.0; settle; chk exile=3; to_turn 1; to_main 0; act 0.1; pay 1..=4; to_choice; \
+             chk offer_objs=8,6; recover; pickc 6; settle",
+            "zone 6=B; has_kw 6=Haste; zone 7=E; zone 8=E",
+        ),
+        (
+            // CR 602.2b, 113.7a: the land is gone when its ability reads the
+            // cards it exiled; "each other card" is what the pick left.
+            "northampton farm returns one creature and hands back the other",
+            &[NORTHAMPTON_FARM],
+            "0B Northampton Farm; 0B Forest*2; 0B Grizzly Bears; 0B Storm Crow; libs Forest*6",
+            "act 0.0; t 3; pay 1; settle; to_turn 1; to_main 0; act 0.0; t 4; pay 1; settle; to_turn 1; \
+             to_main 0; act 0.1; pay 1,2; to_choice; pickc 3; settle",
+            "zone 0=G0; zone 3=B; zone 4=H0; exile=0",
+        ),
+        (
+            // CR 110.2a, 608.2f: "if you do" returns both cards together,
+            // each under its owner's control.
+            "safe haven returns each creature to its owner",
+            &[SAFE_HAVEN],
+            "0B Safe Haven; 0B Plains*2; 1>0B Grizzly Bears; libs Plains*6",
+            "act 0; t 3; pay 1,2; settle; chk zone 3=E; to_turn 1; to_choice; opt y; settle",
+            "zone 0=G0; zone 3=B; ctrl 3=1; exile=0",
+        ),
+        (
+            // CR 402.1, 607.2a: a whole hand is exiled and comes back.
+            "wormfang behemoth takes its controller's hand and returns it",
+            &[WORMFANG_BEHEMOTH],
+            "0H Wormfang Behemoth; 0B Island*6; 0H Forest*2; 1H Unsummon; 1B Island; libs Forest*4",
+            "play 0 pay=1..=5; settle; chk hand 0=0; chk exile=2; to_turn 1; cast 9; t 0; pay 10; settle",
+            "hand 0=3; exile=0",
+        ),
+        (
+            // CR 205.1a, 707.9b, 707.9d: the exiled card's copy keeps its
+            // card types; its colour and creature types are replaced.
+            "the scarab god makes a changeling only a black Zombie",
+            &[SCARAB_GOD, UNIVERSAL_AUTOMATON],
+            "any; 0B The Scarab God; 0B Island*2; 0B Swamp*2; 1G Universal Automaton; libs Forest*4",
+            "act 0; t 5; pay 1,2,3,4; settle; recover",
+            "zone 5=E; tok 0:Universal Automaton=1; pt T0=4/4; col T0=B; subtypes T0=Zombie; \
+             has_type T0=artifact; has_type T0=creature",
+        ),
+        (
+            // CR 608.2h, 707.2: the paid cost's creature as it last existed.
+            "cleaver skaab copies the creature it sacrificed twice",
+            &[CLEAVER_SKAAB, UNIVERSAL_AUTOMATON],
+            "any; 0B Cleaver Skaab; 0B Island*3; 0B Universal Automaton; libs Forest*4",
+            "act 0; pay 1,2,3; pickc 4; settle; recover",
+            "zone 4=G0; tok 0:Universal Automaton=2; pt T0=1/1; has_type T1=artifact",
+        ),
+        (
+            // CR 603.7c, 707.2: a card is copied where it lies.
+            "feldon copies a card that stays in the graveyard",
+            &[FELDON],
+            "0B Feldon of the Third Path; 0B Mountain*3; 0G Grizzly Bears; libs Forest*4",
+            "act 0; t 4; pay 1,2,3; settle; chk tok 0:Grizzly Bears=1; chk has_type T0=artifact; \
+             chk has_kw T0=Haste; recover; to_turn 1",
+            "zone 4=G0; tok 0=0",
+        ),
+        (
+            // CR 608.2h, 707.2: the source died in the same damage.
+            "permeating mass is copied as it last existed",
+            &[PERMEATING_MASS],
+            "0B Permeating Mass; 1B Colossal Dreadmaw; libs Forest*4",
+            "atk 0->1; blk 1->0; settle; recover; next_turn",
+            "zone 0=G0; zone 1=B; pt 1=1/3; ctrl 1=1; no_kw 1=Trample",
         ),
     ]);
 

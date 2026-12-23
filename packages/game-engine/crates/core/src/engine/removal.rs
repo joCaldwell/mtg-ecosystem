@@ -391,6 +391,29 @@ fn permanent_spec_matches(
                 let owner = |id: ObjectId| txn.state.rules.cards.get(&id.card).map(|c| c.owner);
                 Ok(Some((owner(object) == owner(source)).into()))
             }
+            // CR 301.5, 303.4: "other than enchanted creature".
+            mtg_contracts::kir::Atom::IsNot {
+                object: mtg_contracts::kir::Ref::AttachedTo,
+            } => {
+                let host = match (binding.entry, source) {
+                    (Some(entry), _) => txn.source_host(entry)?,
+                    (None, Some(source)) => {
+                        let source = txn.current_source_facts(source)?;
+                        source.attached_to.and_then(AttachmentHost::object)
+                    }
+                    (None, None) => None,
+                };
+                Ok(Some((host != Some(object)).into()))
+            }
+            // CR 603.3d, 608.2b: the object the trigger's event named.
+            mtg_contracts::kir::Atom::IsNot {
+                object: mtg_contracts::kir::Ref::EventObject { role },
+            } => {
+                let named = (binding.event())
+                    .and_then(|event| event.named_object(*role))
+                    .ok_or_else(|| format!("excluded {role:?} outside its trigger"))?;
+                Ok(Some((named != object).into()))
+            }
             // CR 603.3d, 608.2b: the player the trigger bound, frozen with it.
             mtg_contracts::kir::Atom::ControlledBy {
                 player:

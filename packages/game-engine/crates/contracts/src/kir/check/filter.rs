@@ -504,14 +504,17 @@ impl Walk<'_, '_> {
                         .iter()
                         .any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
                 // CR 608.2c: "all other" excludes the antecedent a spell
-                // names: an announced target or the trigger event's object
-                // (core `kernel_set`) or an earlier step's recorded objects
-                // (core `pool_exclusions`).
+                // names: an announced target, the trigger event's object or
+                // the permanent the source is attached to (core `kernel_set`)
+                // or an earlier step's recorded objects (core
+                // `pool_exclusions`).
+                Atom::IsNot {
+                    object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
+                } if *zone == ZoneExpr::Battlefield => {}
                 Atom::IsNot {
                     object:
-                        Ref::Target { .. }
-                        | Ref::EventObject { .. }
-                        | Ref::StepResult {
+                        Ref::Past {
+                            of: Past::Kept { .. },
                             role: StepRole::Objects,
                             ..
                         },

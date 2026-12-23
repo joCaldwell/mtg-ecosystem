@@ -292,7 +292,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 && depth == 1
                 && depth < txn.state.rules.frames.len() =>
         {
-            txn.validate_step_results(task)?;
+            txn.validate_step_results()?;
             let instruction =
                 &txn.program_for(txn.entry(root.stack_id)?)?.instructions[root.cursor as usize];
             for outcome in outcomes {
@@ -684,7 +684,7 @@ fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<b
     let [object] = objects else {
         return Ok(false);
     };
-    if matches!(from, SetExpr::LiveResult { .. }) {
+    if matches!(from, SetExpr::Past { .. }) {
         return Ok(true);
     }
     // A stale candidate (its player left) has no answer to force.
@@ -1284,6 +1284,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             task.stage = Stage::Ask(AskKind::Optional { chooser });
             txn.install_kernel(task);
         }
+        Node::Attempt { actor, node: child } => {
+            // CR 118.12, 800.4a: a departed player can't take the action.
+            let able = txn.chooser(&task, actor)?.is_some() && txn.performable(&task, child)?;
+            return txn.decide(task, &node, able, able);
+        }
         Node::ForEach {
             over: Domain::Players { .. },
             ..
@@ -1360,7 +1365,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 won: call.map(|call| call == landed),
             };
             txn.record_coin_flip(player, flip.public())?;
-            if node.called_choice() && !task.path.is_empty() {
+            if node.called_choice() {
                 evaluated::record_number(txn, &task, flip.reading())?;
             }
             let mut child = task.child(0);
@@ -1669,10 +1674,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
-        Node::Do(Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. }) => {
+        Node::Do(verb @ (Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. })) => {
+            // CR 608.2c: "those creatures" are all it acted on, also one the
+            // designation changes nothing about.
+            let acted_on = match verb {
+                Verb::DesignateObjects { on, .. } => txn.control_objects(&task, on)?,
+                _ => vec![],
+            };
             if let Some((cause, group)) = txn.designation_batch()? {
                 txn.commit_batch(cause, group)?;
             }
+            evaluated::record_acted_on(txn, &task, acted_on)?;
             txn.kernel_results()?
                 .push(InstructionOutcome::Effect { actual: None });
             return txn.return_kernel(task.resume);
@@ -1739,12 +1751,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         // CR 608.2c, 611.2c: subsequent effects of a distributed creation
         // each read only that member's actual result, in action order.
-        _ if let Some(step) = node.verb().and_then(Verb::member_result_step)
+        _ if let Some(id) = node.verb().and_then(Verb::member_result)
             && let Some(members) = txn.player_action_members(&task)? =>
         {
             let mut actions = Vec::new();
             for (_, member) in members {
-                if !txn.step_objects(&member, step)?.is_empty() {
+                if !txn.kept_objects(&member, id)?.is_empty() {
                     actions.push(member);
                 }
             }
@@ -1797,15 +1809,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             ..
         } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
-            when: mtg_contracts::kir::ReflexiveWhen::Performed { step },
+            when:
+                mtg_contracts::kir::ReflexiveWhen::Did {
+                    of: Past::Kept { id },
+                },
             ..
         } => {
-            txn.collect_reflexive_step(&task, *step)?;
+            txn.collect_reflexive_step(&task, *id)?;
             txn.return_kernel(task.resume)?;
         }
-        Node::Delayed { .. } => {
-            return Err("unsupported kernel trigger control".into());
+        Node::Delayed { take, .. } => {
+            let (frame, take) = (txn.kernel_root()?.clone(), take.clone());
+            txn.create_delayed_trigger(&frame, &take)?;
+            txn.return_kernel(task.resume)?;
         }
+        Node::Reflexive { .. } => return Err("unsupported kernel trigger control".into()),
+        Node::Keep { .. } => return Err("a kernel step is read without its name".into()),
     }
     Ok(())
 }
@@ -1855,7 +1874,8 @@ fn repeat_after(
     // Never continue on an earlier pass's win or invent a terminal loss.
     let flipper = node.repeated_flipper();
     let missing = if let Some(player) = flipper
-        && txn.read_step_result(&reader, 0)?.is_none()
+        && let Some(flip) = steps.first().and_then(Node::kept)
+        && txn.kept_result(&reader, flip)?.is_none()
     {
         if txn.chooser(&task, player)?.is_some() {
             return Err("missing called flip for a live player".into());
@@ -1865,7 +1885,7 @@ fn repeat_after(
         false
     };
     if more == Some(0) || missing || !txn.condition(&reader, again)? {
-        if flipper.is_some() && !task.path.is_empty() {
+        if flipper.is_some() {
             evaluated::record_number(txn, &task, Quantity::from_u64(iteration.into()))?;
         }
         return txn.return_kernel(task.resume);
@@ -1900,7 +1920,7 @@ fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
 /// regardless of the cards. Publishing either answer could distinguish a
 /// miss from a decline. Follow the same nested offers as `performable`.
 pub(super) fn offered_without_private_read(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         Node::If {
             otherwise: None, ..
         } => true,
@@ -1928,15 +1948,16 @@ pub(super) fn offered_without_private_read(node: &Node) -> bool {
 }
 
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
+    let node = node.unnamed();
     Ok(match node {
         Node::Seq(nodes) => {
             for node in nodes {
                 // A local dependent move can only become possible once the
                 // earlier step of this optional sequence has been performed.
                 if matches!(
-                    node,
-                    Node::Do(Verb::Move {
-                        what: SetExpr::LiveResult { .. },
+                    node.verb(),
+                    Some(Verb::Move {
+                        what: SetExpr::Past { .. },
                         ..
                     })
                 ) {
@@ -1976,13 +1997,13 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         // CR 608.2d: probe the same action with all candidates. No
         // selection is committed before the optional is accepted.
         Node::Choose { var, body, .. }
-            if let Some((set, _, _)) = node.fixed_battlefield_choice() =>
+            if let Some((set, minimum, _)) = node.fixed_battlefield_choice() =>
         {
+            let pool = txn.control_objects(task, set)?;
+            let enough = Quantity::from(pool.len() as i64) >= *minimum;
             let mut child = task.child(0);
-            child
-                .bindings
-                .insert(*var, Binding::Objects(txn.control_objects(task, set)?));
-            txn.performable(&child, body)?
+            child.bindings.insert(*var, Binding::Objects(pool));
+            enough && txn.performable(&child, body)?
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.34a: zero permanents and players is a legal choice.
@@ -2009,6 +2030,14 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             body,
             ..
         } => txn.performable(task, body)?,
+        // CR 701.15a: goading needs a creature still there.
+        Node::Do(Verb::DesignateObjects { on, .. }) => !txn.control_objects(task, on)?.is_empty(),
+        Node::Do(Verb::AddMana { .. }) => true,
+        Node::Do(Verb::GiveCounters { player, .. }) => txn
+            .control_players(task, player)?
+            .into_iter()
+            .any(|player| txn.is_live(player)),
+        Node::UnlessPays { node, .. } => txn.performable(&task.child(0), node)?,
         // CR 122.5, 608.2d: a move needs both live ends and the counters.
         Node::Do(verb @ Verb::TransferCounters { .. }) => task.transfer_possible(txn, verb)?,
         // CR 608.2d: a counter kind can be chosen only when the move it
@@ -2220,7 +2249,9 @@ fn decide(
         (true, false) => StepDecision::Declined,
     };
     let perform = match node {
-        Node::Optional { .. } | Node::IfPays { .. } => decision == StepDecision::Accepted,
+        Node::Optional { .. } | Node::Attempt { .. } | Node::IfPays { .. } => {
+            decision == StepDecision::Accepted
+        }
         Node::UnlessPays { .. } => decision != StepDecision::Accepted,
         _ => return Err("invalid kernel decision node".into()),
     };
@@ -2257,13 +2288,20 @@ fn bind_pick(
     var: u32,
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
-    // CR 107.1c, 118.12: choosing zero declines without performing a step.
-    if txn.node_at(&task)?.0.tap_choice().is_some() {
-        if selected.is_empty() {
-            txn.record_decision(&task, StepDecision::Declined)?;
-            return txn.return_kernel(task.resume);
-        }
-        txn.record_decision(&task, StepDecision::Accepted)?;
+    let node = txn.node_at(&task)?.0;
+    let taps = node.tap_choice().is_some();
+    // CR 118.12: a pick no one was asked for had nothing to pick from.
+    if node.decided_choice().is_some() {
+        let decision = match &task.stage {
+            _ if !selected.is_empty() => StepDecision::Accepted,
+            Stage::Ask(_) => StepDecision::Declined,
+            _ => StepDecision::Unable,
+        };
+        txn.record_decision(&task, decision)?;
+    }
+    // CR 107.1c: choosing zero performs no step.
+    if taps && selected.is_empty() {
+        return txn.return_kernel(task.resume);
     }
     // CR 701.54d: save the selection even when the designation already holds.
     if choosing_for_action(txn, &task)?

@@ -57,3 +57,9 @@
    its card preview. It takes no room, so nothing on the table moves. */
 .corner { position: relative; z-index: 34; flex: none; block-size: 0; }
 .corner > * { position: absolute; inset-block-start: -.375rem; inset-inline-end: 1rem; }
+
+/* Read-only replay phase track: keep step contrast without stop hover or disabled dimming. */
+.readOnlyTrack { display: contents; }
+.readOnlyTrack button:disabled { opacity: 1; }
+.readOnlyTrack button:hover:not([aria-current]) { background: transparent; color: var(--game-disabled); }
+.readOnlyTrack button[data-passed]:hover:not([aria-current]) { color: var(--game-muted); }

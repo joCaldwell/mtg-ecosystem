@@ -73,7 +73,9 @@ impl VerbDesc for Modify {
                         .expect(object, &[RefKind::Object], "restricted creature")
                         .map(drop),
                     CombatScope::Target {
-                        target: set @ (SetExpr::Targets { .. } | SetExpr::Pool { .. }),
+                        target:
+                            set
+                            @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
                     } => walk.set(set),
                     CombatScope::Target { .. } => unaudited("restricted creature set"),
                     // Its filter binds only "you" (`audit_combat_rules`).
@@ -108,7 +110,7 @@ impl VerbDesc for Modify {
                 } else if changes.iter().any(Change::moves_or_modifies) {
                     walk.set(what)?;
                 } else {
-                    walk.continuous_recipient(what)?;
+                    walk.battlefield_recipient(what)?;
                 }
                 if changes.is_empty() {
                     return kind("empty continuous effect");
@@ -358,13 +360,8 @@ impl Walk<'_, '_> {
         if to == (Ref::BoundVar { id: var }) {
             self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
             if !self.scan
-                && (!matches!(
-                    from,
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Battlefield,
-                        ..
-                    }
-                ) || *chooser != (PlayerExpr::ControllerOf { object: what })
+                && (!self.earlier_permanents(from)
+                    || *chooser != (PlayerExpr::ControllerOf { object: what })
                     || !(what == Ref::Source
                         || matches!(what, Ref::BoundVar { id } if self.attachment_choices.contains(&id))))
             {
@@ -443,15 +440,11 @@ impl Walk<'_, '_> {
             } => Ok(()),
             Change::Controller { player } => self.player(player),
             Change::Copy { of, exceptions } => {
-                // CR 608.2b, 707.2: both executors read the original as an
-                // announced target or the source, and nothing else.
-                if !matches!(of, Ref::Target { .. } | Ref::Source) {
-                    return unaudited("copied permanent reference");
-                }
-                self.expect(of, &[RefKind::Object], "copied permanent")?;
+                self.expect(of, &[RefKind::Object, RefKind::Pool], "copied permanent")?;
                 if self.scan {
                     return Ok(());
                 }
+                self.copied_original(of)?;
                 for exception in exceptions {
                     match exception {
                         // CR 707.9a, 602.1: "this ability" names a printed
@@ -676,12 +669,13 @@ impl Walk<'_, '_> {
         }
         match named {
             Some((
-                Ref::StepResult {
-                    step,
+                Ref::Past {
+                    of: Past::Kept { id },
                     role: StepRole::Objects,
+                    ..
                 },
                 rest,
-            )) => self.audit_moved_result(*step, &Pred(rest.to_vec())),
+            )) => self.audit_moved_result(*id, &Pred(rest.to_vec())),
             Some((what, [])) if self.damage_object(what, true)? => Ok(()),
             Some(_) => unaudited("resolving move replacement needs one permanent"),
             None => audit_plain_facts(&subject.filter().expect("a matching scope")),
@@ -690,13 +684,11 @@ impl Walk<'_, '_> {
 
     /// CR 608.2c: what an earlier step of this sequence dealt damage to
     /// ("dealt damage this way") or put onto the battlefield ("it").
-    fn audit_moved_result(&self, step: u32, rest: &Pred) -> Result<(), KirError> {
-        let dealt = |producer: &StepProducer| {
-            (producer.signature).is_some_and(|s| s.verb == EvaluatedVerb::Damage)
-        };
-        match self.steps.get(step as usize) {
-            Some(Some(producer))
-                if dealt(producer) || producer.result_zone == Some(ResultZone::Battlefield) =>
+    fn audit_moved_result(&self, id: u32, rest: &Pred) -> Result<(), KirError> {
+        match self.producer(id) {
+            Some(producer)
+                if producer.verb() == Some(EvaluatedVerb::Damage)
+                    || producer.reaches() == Some(&ZoneExpr::Battlefield) =>
             {
                 audit_plain_facts(rest)
             }
@@ -728,6 +720,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::TurnedFaceUp
                 | EventObjectRole::Transformed
                 | EventObjectRole::Spared
+                | EventObjectRole::Subject
         ) && self
             .env
             .event
@@ -837,8 +830,8 @@ impl Walk<'_, '_> {
     /// about it.
     fn captured(&self, what: &SetExpr, bound: bool) -> Result<Holders<'_>, KirError> {
         let holder = match what {
-            SetExpr::LiveResult {
-                zone: ResultZone::Exile,
+            SetExpr::Past {
+                reached: Some(ZoneExpr::Exile),
                 ..
             } => Holder::Exiled,
             _ if self.spell_target(what)? => Holder::Spell,
@@ -895,14 +888,13 @@ impl Walk<'_, '_> {
     /// stack (and the permanent it becomes), or what a step that acts on one
     /// object put onto the battlefield.
     fn single_recipient(&self, what: &SetExpr) -> bool {
-        let one = |step: u32| {
-            let producer = self.steps.get(step as usize).and_then(Option::as_ref);
-            producer.is_some_and(|p| p.single_object)
-        };
         match what {
-            SetExpr::One { .. } => true,
-            SetExpr::LiveResult { zone, step, .. } => *zone == ResultZone::Stack || one(*step),
-            _ => false,
+            SetExpr::One { .. }
+            | SetExpr::Past {
+                reached: Some(ZoneExpr::Stack),
+                ..
+            } => true,
+            set => set.kept_id().is_some_and(|id| self.kept_one(id)),
         }
     }
 
@@ -934,7 +926,7 @@ impl Walk<'_, '_> {
         // CR 603.7c, 611.2c: a delayed ability can fix control on the
         // battlefield incarnation proved by its creator's event.
         match what {
-            SetExpr::Captured {} => self.audit_control_set(what),
+            what if self.earlier_permanents(what) => Ok(()),
             _ => self.audit_continuous_objects(what),
         }
     }
@@ -947,19 +939,11 @@ impl Walk<'_, '_> {
         change: &Change,
         until: &Until,
     ) -> Result<(), KirError> {
-        match change {
-            // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
-            Change::Copy { of, .. } if *of == Ref::Source && *what != SetExpr::source() => {
-                return unaudited(
-                    "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
-                );
+        // A copy effect's shape is checked with its verb (CR 707.2, 613.2a).
+        if let Change::SetPowerToughness { power, toughness } = change {
+            for value in power.iter().chain(toughness) {
+                self.audit_base_stat(value)?;
             }
-            Change::SetPowerToughness { power, toughness } => {
-                for value in power.iter().chain(toughness) {
-                    self.audit_base_stat(value)?;
-                }
-            }
-            _ => {}
         }
         if self.spell_target(what)? {
             // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
@@ -970,13 +954,7 @@ impl Walk<'_, '_> {
                 _ => Ok(()),
             };
         }
-        match what {
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
-                ..
-            } => Ok(()),
-            _ => self.audit_continuous_objects(what),
-        }
+        self.audit_continuous_objects(what)
     }
 
     /// CR 611.2e: fixed characteristics applied with a creature card's
@@ -1020,8 +998,8 @@ impl Walk<'_, '_> {
         // CR 113.6, 611.2c, 702.62a: a live exiled result.
         if matches!(
             what,
-            SetExpr::LiveResult {
-                zone: ResultZone::Exile,
+            SetExpr::Past {
+                reached: Some(ZoneExpr::Exile),
                 ..
             }
         ) {
@@ -1065,36 +1043,15 @@ impl Walk<'_, '_> {
                 self.resolving_board_filter(filter, false, &[])?;
                 Ok(Tiers::EXECUTES)
             }
-            // CR 611.2c, 608.2c: "they" is the set an earlier continuous
-            // step of this sequence captured, every member a battlefield
-            // incarnation. The reference walk proves the step dominates.
-            SetExpr::Pool {
-                pool:
-                    Ref::StepResult {
-                        step,
-                        role: StepRole::Objects,
-                    },
-            } if self
-                .steps
-                .get(*step as usize)
-                .and_then(Option::as_ref)
-                .and_then(|p| p.signature)
-                .is_some_and(|s| {
-                    s.verb == EvaluatedVerb::Continuous
-                        || self.player_group.is_some() && s.verb == EvaluatedVerb::CreateTokens
-                }) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
-                ..
-            } => Ok(Tiers::EXECUTES),
+            // CR 611.2c, 608.2c: "they" is the set an earlier step of this
+            // sequence acted on, every member a battlefield incarnation.
+            // The reference walk proves the step dominates.
+            what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
             // CR 400.7h, 400.7a: the spells an earlier resolution cast of
             // this sequence put onto the stack, and the permanents each
             // becomes.
-            SetExpr::LiveResult {
-                zone: ResultZone::Stack,
+            SetExpr::Past {
+                reached: Some(ZoneExpr::Stack),
                 ..
             } => Ok(Tiers::EXECUTES),
             _ => unaudited("keyword grant targets"),
@@ -1135,6 +1092,8 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => self.resolving_board_filter(filter, false, &self.bound),
+            // CR 608.2c, 611.2c: what an earlier step acted on or put there.
+            what if self.earlier_permanents(what) => Ok(()),
             _ => unaudited("continuous effect objects"),
         }
     }
@@ -1392,19 +1351,14 @@ impl Walk<'_, '_> {
         };
         Ok(match target {
             // CR 508.1d, 608.2c: the tokens this instruction created.
-            SetExpr::Pool {
-                pool:
-                    Ref::StepResult {
-                        step,
-                        role: StepRole::Objects,
-                    },
-            } => {
-                self.player_group.is_some()
-                    && *until == Until::EndOfTurn
-                    && self
-                        .step_projection(*step, StepRole::Objects)?
-                        .signature
-                        .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
+            SetExpr::Past {
+                of: Past::Kept { id },
+                reached: None,
+                ..
+            } if self.kept_projection(*id, StepRole::Objects)?.verb()
+                == Some(EvaluatedVerb::CreateTokens) =>
+            {
+                self.player_group.is_some() && *until == Until::EndOfTurn
             }
             // CR 601.2c, 608.2b, 611.2c: every legal member of an announced
             // group or a variable occurrence's sole slot, each affected
@@ -1492,7 +1446,8 @@ impl Walk<'_, '_> {
             // earlier step acted on (CR 608.2c), or the battlefield object
             // the trigger event names.
             InstallableRule::UntapSkip {
-                affects: affects @ (SetExpr::Targets { .. } | SetExpr::Pool { .. }),
+                affects:
+                    affects @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
                 ..
             } => {
                 if let Until::AsLongAs { cond } = until {
@@ -1534,12 +1489,13 @@ impl Walk<'_, '_> {
                     },
             } => match object.named() {
                 Some((
-                    Ref::StepResult {
-                        step,
+                    Ref::Past {
+                        of: Past::Kept { id },
                         role: StepRole::Objects,
+                        ..
                     },
                     rest,
-                )) => self.audit_moved_result(*step, &Pred(rest.to_vec())),
+                )) => self.audit_moved_result(*id, &Pred(rest.to_vec())),
                 Some((what, [])) => self.audit_regenerate(what),
                 _ => unaudited("installed replacement ban scope"),
             },
@@ -1672,13 +1628,25 @@ impl Walk<'_, '_> {
                 ..
             } if self.target_has_facts(*slot) => Ok(()),
             Amount::Distinct { .. } if value.counts_graveyard_types() => Ok(()),
-            Amount::Var {
+            Amount::StatOf {
+                object:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
+                ..
+            }
+            | Amount::Var {
                 of:
-                    Ref::StepResult {
+                    Ref::Past {
+                        of: Past::Kept { .. },
                         role: StepRole::Amount,
                         ..
                     },
             } => Ok(()),
+            Amount::Total { set, .. } | Amount::Distinct { set, .. } if set.kept_id().is_some() => {
+                Ok(())
+            }
             _ => self.audit_verb_amount(value),
         }
     }

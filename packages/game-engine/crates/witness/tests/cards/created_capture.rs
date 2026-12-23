@@ -101,8 +101,8 @@ fn rakdos_guildmage_and_doubling_season_created_captures() {
         let edits: [&dyn Fn(&mut Vec<serde_json::Value>); 4] = [
             &|c| drop(c.pop()),
             &Vec::clear,
-            &|c| c[1] = mtn.clone(),
-            &|c| c[0] = src.clone(),
+            &|c| c[1]["prior"] = mtn.clone(),
+            &|c| c[0]["prior"] = src.clone(),
         ];
         for edit in edits {
             reject_forged(
@@ -113,13 +113,13 @@ fn rakdos_guildmage_and_doubling_season_created_captures() {
                         .unwrap()
                         .values_mut()
                         .next()
-                        .unwrap()[0]["capture"]["created"]
+                        .unwrap()[0]["taken"][0]["result"]["objects"]
                         .as_array_mut()
                         .unwrap();
                     assert_eq!(c.len(), 2);
                     edit(c);
                 },
-                "resolution trigger created capture invariant",
+                "delayed trigger taken entry invariant",
             );
         }
         run_until(&mut g, q, at_end(turn, true));

@@ -150,14 +150,18 @@ fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
     }
 }
 
-/// CR 603.7c: capture all the tokens actually made by the first instruction.
-fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
+/// CR 603.7c: `verb` reads, as its name 0, all the tokens the creator's step
+/// `of` actually made.
+fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
             event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
-            capture_from: Some(0),
-            capture_event_object: None,
-            capture_target: None,
+            take: vec![kir::Take {
+                id: 0,
+                from: kir::TakeFrom::Past {
+                    of: kir::Past::Kept { id: of },
+                },
+            }],
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant)
                     .with_instructions([Instruction::act(verb, block)]),

@@ -94,7 +94,7 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
     .then(|| format!("/effects/{at}/steps/0"))
 }
 
-/// CR 608.2h: every X reader joins the tap at the account's step address.
+/// CR 608.2h: every X reader reads the tap at the account's step address.
 pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
     let mut result = None;
@@ -111,18 +111,15 @@ pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option
         }
     });
     let Some(from) = result else { return Ok(None) };
-    let found = card_result::result_producer(cx, &from.step, from.role)
-        .filter(|found| found.node.tap_choice().is_some())
+    let index = named::instruction(cx, &from.step)
+        .filter(|&index| {
+            let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+            node.unnamed().tap_choice().is_some()
+        })
         .ok_or_else(|| operand("tap", "x_scope"))?;
-    let (index, step) = (found.index, found.step()?);
-    if !card_result::claim(cx, index) {
-        return Err(operand("tap", "multiple_results"));
-    }
+    let id = card_result::keep(cx, index);
     Ok(Some(Amount::Var {
-        of: Ref::StepResult {
-            step,
-            role: kir::StepRole::Amount,
-        },
+        of: Ref::kept(id, kir::StepRole::Amount),
     }))
 }
 
@@ -142,10 +139,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
 
 /// Untap the named or selected permanents (CR 701.26b).
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    let what = match card_result::battlefield_result(cx, what)? {
-        Some(arrived) => arrived,
-        None => permanents(cx, what)?,
-    };
+    let what = permanents(cx, what)?;
     Ok(cx.act(Verb::Untap { what }))
 }
 
@@ -162,12 +156,6 @@ pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<S
         return Ok(SetExpr::One { object });
     }
     if let Some(what) = referent::target_group(cx, what)? {
-        return Ok(what);
-    }
-    if let Some(what) = card_result::continuous_result(cx, what)? {
-        return Ok(what);
-    }
-    if let Some(what) = card_result::acted_selection(cx, what)? {
         return Ok(what);
     }
     if let Some(count) = cx.bind_optional_target_group(what)? {
