@@ -113,6 +113,10 @@ pub enum CostQuantity {
     /// CR 107.1c, 601.2b: "up to" this many, picked while the spell is
     /// announced; none pays nothing.
     UpTo(u32),
+    /// CR 118.3, 601.2h: "all", or "your hand": every object that matches as
+    /// the cost is paid and pays no other part of it. Nobody picks them, and
+    /// having none still pays it.
+    All,
 }
 
 impl CostQuantity {
@@ -153,9 +157,10 @@ impl SpellCostTerm {
     pub fn locked(&self, x: Option<&Quantity>) -> Result<Option<CostTerm>, String> {
         let term = self.map_life(|amount| match amount {
             CostQuantity::Fixed(n) => n.clone(),
-            CostQuantity::X | CostQuantity::AnyNumber | CostQuantity::UpTo(_) => {
-                x.cloned().unwrap_or_else(Quantity::zero)
-            }
+            CostQuantity::X
+            | CostQuantity::AnyNumber
+            | CostQuantity::UpTo(_)
+            | CostQuantity::All => x.cloned().unwrap_or_else(Quantity::zero),
         });
         match term {
             CostTerm::Object {
@@ -451,6 +456,7 @@ impl<A: LifeAmount> ActivationCost<A> {
                         cost.valid() && !cost.random
                     } else {
                         cost.valid_counting_x() && !cost.picked_count()
+                            || cost.valid_taking_all() && battlefield
                     }) && (battlefield
                         || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
                             && cost.action.takes_permanents()),
@@ -529,6 +535,18 @@ impl<A: LifeAmount> ActivationCost<A> {
             if !valid || std::mem::replace(&mut seen[slot], true) {
                 return false;
             }
+        }
+        // CR 601.2h: the source's own departure can't also be one of "all".
+        let source_moves = self.0.iter().filter_map(|term| match term {
+            CostTerm::Object {
+                cost: ObjectCost::Source { action },
+            } => Some(*action),
+            _ => None,
+        });
+        if (self.chosen())
+            .is_some_and(|cost| { source_moves }.any(|action| cost.all_disturbed_by(action)))
+        {
+            return false;
         }
         // CR 601.2h, 701.21a: the source is sacrificed once, so a chosen
         // sacrifice beside its own takes only other permanents.
@@ -713,8 +731,16 @@ impl ChosenObjectCost {
     pub fn fixed_count(&self) -> Option<u32> {
         match &self.count {
             CostQuantity::Fixed(n) => n.to_u32(),
-            CostQuantity::X | CostQuantity::AnyNumber | CostQuantity::UpTo(_) => None,
+            CostQuantity::X
+            | CostQuantity::AnyNumber
+            | CostQuantity::UpTo(_)
+            | CostQuantity::All => None,
         }
+    }
+
+    /// CR 601.2h: it takes every object that matches, asking nobody.
+    pub fn takes_all(&self) -> bool {
+        matches!(self.count, CostQuantity::All)
     }
 
     /// CR 601.2f, 107.3a: the term with its X locked to the announced value;
@@ -739,6 +765,7 @@ impl ChosenObjectCost {
     }
 
     /// CR 107.3a: the count, one not announced yet at its least legal value.
+    /// "All" of nothing is still paid.
     pub fn least_count(&self) -> usize {
         match self.count {
             CostQuantity::AnyNumber => 1,
@@ -749,7 +776,10 @@ impl ChosenObjectCost {
     /// A term with an announced count is judged as the same term counting one
     /// object (CR 601.2b, 602.2b).
     pub(crate) fn valid_counting_x(&self) -> bool {
-        if self.fixed_count().is_none() {
+        if self.takes_all() {
+            // Only `valid_taking_all` admits it.
+            false
+        } else if self.fixed_count().is_none() {
             Self {
                 count: CostQuantity::fixed(1),
                 ..self.clone()
@@ -758,6 +788,34 @@ impl ChosenObjectCost {
         } else {
             self.valid()
         }
+    }
+
+    /// CR 601.2h: a cost taking every matching hand card or permanent.
+    pub(crate) fn valid_taking_all(&self) -> bool {
+        use ChosenCostAction::{Discard, Sacrifice};
+        let one = Self {
+            count: CostQuantity::fixed(1),
+            ..self.clone()
+        };
+        self.takes_all()
+            && matches!(self.action, Discard | Sacrifice)
+            && !self.random
+            && !self.another
+            && self.minimum_power.is_none()
+            && one.valid()
+    }
+
+    /// CR 601.2h: whether paying `action` beside this cost could change
+    /// which objects there are to take, so that their order decides them.
+    pub(crate) fn all_disturbed_by(&self, action: ChosenCostAction) -> bool {
+        use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
+        self.takes_all()
+            && match action {
+                ReturnToHand => true,
+                Sacrifice | Exile { .. } => self.action == Sacrifice,
+                Discard => self.action == Discard,
+                Reveal | Tap => false,
+            }
     }
 
     pub(crate) fn valid(&self) -> bool {

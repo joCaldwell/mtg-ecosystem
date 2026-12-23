@@ -1371,6 +1371,10 @@ fn cost_limit<'t, A: 't>(
                 ..
             }
             | CostTerm::RemoveChosenCounters { filter, .. } => chosen(filter),
+            // CR 601.2h: "all" takes what is left, so no source is needed.
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } if cost.takes_all() => Limit::Free,
             CostTerm::Object { cost } => {
                 let (action, filter) = match cost {
                     ObjectCost::Source { action } => (*action, None),
