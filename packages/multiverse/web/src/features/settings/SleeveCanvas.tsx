@@ -31,6 +31,7 @@ export function SleeveCanvas({ design, index, snap, pick, replace }: {
   const layer = design.layers[index];
   function start(e: PointerEvent<SVGSVGElement>) {
     if (drag.current || e.button !== 0) return;
+    e.currentTarget.focus({ preventScroll: true });
     const target = e.target as Element;
     const mode = target.closest<SVGGElement>("[data-handle]")?.dataset.handle;
     const i = mode ? index : Number(target.closest<SVGGElement>("[data-layer]")?.dataset.layer ?? -1);
@@ -70,7 +71,7 @@ export function SleeveCanvas({ design, index, snap, pick, replace }: {
   function finish(e: PointerEvent<SVGSVGElement>) {
     if (drag.current?.id === e.pointerId) { drag.current = null; move(false); }
   }
-  return <svg viewBox="-52 -60 504 680" aria-label="Editable sleeve" className={styles.canvas}
+  return <svg viewBox="-52 -60 504 680" aria-label="Editable sleeve" tabIndex={0} className={styles.canvas}
     onPointerDown={start} onPointerMove={update} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
     <svg width="400" height="560">{sleevePrint(design, true)}</svg>
     {layer && !layer.locked && !layer.hidden && <Handles layer={layer}/>}

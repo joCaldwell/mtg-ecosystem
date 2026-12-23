@@ -101,7 +101,7 @@ function TableEditor({ field, name, inherited, section, setSection, picker, card
   const [category, setCategory] = useState(section === "mat" ? "Landscapes" : "Designs");
   const [query, setQuery] = useState("");
   const preview = usePreviewDice();
-  const categories = section === "mat" ? ["Landscapes", "Felt", "Card art"] : ["Designs", "Color", "My designs", "Card art"];
+  const categories = section === "mat" ? ["Landscapes", "Felt", "Card art"] : ["Designs", "Color & gradient", "My designs", "Card art"];
   const search = category === "Card art";
   const showArt = section !== "dice" && (search || category === "Landscapes");
   const cards = useCardSearch(!showArt ? "" : search && query.trim() ? query : landscapes.map(name => `!"${name}"`).join(" or "));

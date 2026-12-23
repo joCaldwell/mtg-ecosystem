@@ -27,10 +27,12 @@ function choices(saved: ReturnType<typeof usePreferences>["tableLook"], designs:
     look.intensity = intensity;
   }
   if (dice !== undefined) look.dice = dieFinishes.find(name => name === dice) ?? defaultLook.dice;
-  if (sleeve !== undefined) look.sleeve = typeof sleeve === "string" ? sleeveNames.find(name => name === sleeve) ?? defaultLook.sleeve
-    : "paint" in sleeve ? printedSleeve(sleeve.paint)
-    : "design_id" in sleeve ? designs.filter(d => d.id === sleeve.design_id).map(printedSleeve)[0] ?? defaultLook.sleeve
-    : creditedArt([sleeve])[0] ?? defaultLook.sleeve;
+  if (typeof sleeve === "string") look.sleeve = sleeveNames.find(name => name === sleeve) ?? defaultLook.sleeve;
+  else if (sleeve && "paint" in sleeve) look.sleeve = printedSleeve(sleeve.paint);
+  else if (sleeve && "design_id" in sleeve) {
+    const design = designs.find(d => d.id === sleeve.design_id);
+    look.sleeve = design ? printedSleeve(design) : defaultLook.sleeve;
+  } else if (sleeve) look.sleeve = creditedArt([sleeve])[0] ?? defaultLook.sleeve;
   return look;
 }
 

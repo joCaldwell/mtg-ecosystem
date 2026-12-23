@@ -26,6 +26,12 @@ export function Preview({ design, deck }: { design: Design; deck?: boolean }) {
   return <TableSleeve deck={deck} sample={{ name: design.name, print: sleevePrint(design) }}/>;
 }
 
+export function HandPreview({ design, close }: { design: Design; close: () => void }) {
+  return <Dialog title="In hand" onClose={close}>
+    <div className={styles.fan}>{[0, 1, 2].map(i => <span key={i}><Preview design={design}/></span>)}</div>
+  </Dialog>;
+}
+
 function Elements({ insert, full, choose }: { insert: (kind: Motif) => void; full: boolean; choose: (d: Design) => void }) {
   const [all, show] = useState(false);
   const template = (d: Design) => <button type="button" key={d.name} className={styles.template} onClick={() => { choose(d); show(false); }}>
@@ -35,14 +41,14 @@ function Elements({ insert, full, choose }: { insert: (kind: Motif) => void; ful
     <div>
       <div className={styles.row}><h3>Templates</h3><Button variant="ghost" size="sm" onClick={() => show(true)}>View all</Button></div>
       <div className={styles.pair}>{templates.slice(1, 3).map(template)}</div>
-      <div className={styles.pair}>{templates.slice(-2).map(d => <Button key={d.name} size="sm" onClick={() => choose(d)}>{d.name}</Button>)}</div>
+      <div className={styles.pair}>{templates.slice(-2).map(d => <Button key={d.name} size="sm" aria-label={"Start with " + d.name} onClick={() => choose(d)}>{d.name}</Button>)}</div>
     </div>
+    <Button disabled={full} icon={<Icon name="plus"/>} onClick={() => insert("Text")}>Add text</Button>
     {Object.entries({ Symbols: symbols, Shapes: shapes, Frames: frames }).map(([name, kinds]) => <div key={name}>
       <h3>{name}</h3>
       <div className={styles.motifs}>{kinds.map(kind => <button key={kind} type="button" aria-label={`Add ${kind}`} title={`Add ${kind}`}
         disabled={full} onClick={() => insert(kind)}><Picture kind={kind}/></button>)}</div>
     </div>)}
-    <Button disabled={full} icon={<Icon name="plus"/>} onClick={() => insert("Text")}>Add text</Button>
     {full && <small>40 elements used</small>}
     {all && <Dialog title="Choose a template" onClose={() => show(false)}>
       <div className={styles.gallery}>{templates.map(template)}</div>
@@ -74,7 +80,7 @@ function SaveDesign({ design, copy, deck, close, saved }: Omit<Props, "initial">
           options={[{ value: "keep", label: "My designs only" }, { value: "apply", label: deck ? "Apply to " + deck : "Set as default" }]}/>
       </div>
     </div>
-    <p className={styles.note}>{assign ? deck ? `Only ${deck} will use this copy.` : "All decks using the default sleeve will change. Deck overrides stay the same."
+    <p className={styles.note}>{assign ? deck ? `This changes only the sleeve for ${deck}.` : "All decks using the default sleeve will change. Deck overrides stay the same."
       : "Your deck sleeves will stay the same."} {guestMode && "Saved in this browser."}</p>
     {error && <ErrorLine>{error}</ErrorLine>}
   </Dialog>;
@@ -154,7 +160,7 @@ export function SleeveEditor({ initial, close, ...props }: Props) {
     select(null);
   }
   function shortcut(e: KeyboardEvent) {
-    if (dialog || e.target instanceof HTMLInputElement || e.defaultPrevented || chosen) return;
+    if (dialog || !e.currentTarget.contains(e.target as Node) || e.target instanceof HTMLInputElement || e.defaultPrevented || chosen) return;
     const key = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) {
       if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
@@ -171,7 +177,7 @@ export function SleeveEditor({ initial, close, ...props }: Props) {
   }
   function dismiss() { if (design === initial) close(); else open("discard"); }
   return <Dialog title="Sleeve designer" width="wide" onClose={dismiss} onEscape={dismiss} bodyClassName={styles.body}>
-    <div className={styles.editor} onKeyDown={shortcut} onBlur={() => gesture.current = null}
+    <div className={styles.editor} tabIndex={-1} data-autofocus="" onKeyDown={shortcut} onBlur={() => gesture.current = null}
       onPointerDown={() => gesture.current = null} data-mode={mode}>
       <div className={styles.head}>
         <strong>{design.name}</strong>
@@ -242,7 +248,7 @@ export function SleeveEditor({ initial, close, ...props }: Props) {
         </div>
       </aside>
     </div>
-    {dialog === "fan" && <Dialog title="In hand" onClose={() => open(null)}><div className={styles.fan}>{[0, 1, 2].map(i => <span key={i}><Preview design={design}/></span>)}</div></Dialog>}
+    {dialog === "fan" && <HandPreview design={design} close={() => open(null)}/>}
     {dialog === "save" && <SaveDesign {...props} design={design} close={() => open(null)}/>}
     {dialog === "discard" && <ConfirmDialog title="Discard changes?" tone="danger" confirmLabel="Discard" cancelLabel="Keep editing"
       onClose={() => open(null)} onConfirm={close}>Your unsaved sleeve changes will be lost.</ConfirmDialog>}

@@ -20,6 +20,10 @@ const paths = {
 };
 
 // Fixed geometry, including every fleck and treetop, across all backs.
+const scatter = (i: number) => {
+  const n = Math.sin(i * 17.29) * 8351;
+  return n - Math.floor(n);
+};
 const details = {
   Circle: <circle r="98" />,
   Moth: <>
@@ -51,8 +55,8 @@ const details = {
   Halo: <><circle r="95" fill="none" strokeWidth="4"/><circle r="83" fill="none" strokeWidth="1"/>
     {repeat(12, i => <circle cy="-89" r="3" transform={`rotate(${i * 30})`}/>)}</>,
   Arch: <path fill="none" strokeWidth="2.5" d="M-170 250V-68Q-170 -193 0 -252Q170 -193 170 -68V250Z M-160 240V-68Q-160 -182 0 -241Q160 -182 160 -68V240Z"/>,
-  Stars: repeat(98, i => <g transform={`translate(${(i * 137) % 367 - 184} ${(i * i * 47) % 523 - 261})`}>
-    {i % 8 ? <circle r={i % 3 + .5} opacity=".6"/> : <path d="M0 -9 2 -2 8 0 2 2 0 9 -2 2 -8 0 -2 -2Z"/>}</g>),
+  Stars: repeat(98, i => <g transform={`translate(${Math.round(scatter(i + 1) * 367 - 184)} ${Math.round(scatter(i + 213) * 523 - 261)})`}>
+    {i % 8 ? <circle r={i % 3 * .55 + .8} opacity=".6"/> : <path d="M0 -9 2 -2 8 0 2 2 0 9 -2 2 -8 0 -2 -2Z"/>}</g>),
   Mountains: repeat(3, i => <path opacity={[.36, .54, 1][i]} d={`M-200 85L${Array.from({ length: 81 }, (_, j) =>
     `${j * 5 - 200},${Math.round(-56 + i * 33 + Math.sin(j / 4 + i * 11) * 13 + Math.cos(j * .07 + 4) * 20 + Math.sin(j * 17) * 5)}`).join(" ")}L200 85Z`}/>),
   Forest: <><path d="M-200 70H200V90H-200Z"/>{repeat(51, i => <path transform={`translate(${i * 8 - 200} 80) scale(${(.42 + (i * 13 % 23) / 52) * (.65 + Math.abs(i - 25) / 38)})`}
@@ -62,14 +66,15 @@ const details = {
 export function motif(kind: Motif, text = "T", font = "Georgia") {
   if (kind === "Text") return <text textAnchor="middle" y="21" fontFamily={font} fontSize="66" fontWeight="bold"
     textLength={Math.min(200, 44 * Array.from(text).length)} lengthAdjust="spacingAndGlyphs">{text}</text>;
-  return kind in paths ? <path d={paths[kind as keyof typeof paths]} fillRule="evenodd"/> : details[kind as keyof typeof details];
+  const shape = (paths as Partial<Record<Motif, string>>)[kind];
+  return shape ? <path d={shape} fillRule="evenodd"/> : details[kind as keyof typeof details];
 }
 
 function Ink({ paint, children }: { paint: Paint; children: ReactNode }) {
   const id = useId();
   const { fill, colors, angle } = paint;
   const x = Math.cos(radians(angle)) / 2, y = Math.sin(radians(angle)) / 2;
-  const stops = colors.map((color, i) => <stop key={i} offset={i / (colors.length - 1)} stopColor={color}/>);
+  const stops = colors.map((color, i) => <stop key={i} offset={i / Math.max(1, colors.length - 1)} stopColor={color}/>);
   const ink = fill === "Solid" ? colors[0] : `url(#${id})`;
   return <g fill={ink} stroke={ink} strokeWidth="0">
     {fill !== "Solid" && <defs>{fill === "Linear"
