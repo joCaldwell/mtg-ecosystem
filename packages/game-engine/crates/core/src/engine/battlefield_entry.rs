@@ -852,7 +852,7 @@ fn entry_counters(
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
             && !txn.state.rules.tokens.contains_key(&o.id.card)
     });
-    replacement::replace_quantity(
+    replacement::replace_entry_quantity(
         txn,
         replacement::QuantityMember::Counters {
             holder: TargetEntity::Object { object: entrant.id },

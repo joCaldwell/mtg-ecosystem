@@ -407,7 +407,7 @@ impl RulesTxn {
         original: &Quantity,
         produced_by_effect: bool,
     ) -> Result<QuantityApplication, RuleError> {
-        replace_quantity(self, member, original, produced_by_effect, &[])
+        replace_quantity(self, member, original, produced_by_effect)
     }
 
     /// CR 119.10: settle one source's positive gain against the prior and
@@ -636,7 +636,17 @@ fn live_giver_keys(txn: &RulesTxn, request: &OrderRequest) -> Result<Vec<Replace
 fn has_counter_rules(txn: &RulesTxn) -> Result<bool, String> {
     Ok(!active_replacements(txn, &[ReplacedKind::PutCounters])?.is_empty())
 }
-pub(super) fn replace_quantity(
+fn replace_quantity(
+    txn: &RulesTxn,
+    member: QuantityMember<'_>,
+    original: &Quantity,
+    produced_by_effect: bool,
+) -> Result<QuantityApplication, RuleError> {
+    replace_entry_quantity(txn, member, original, produced_by_effect, &[])
+}
+/// [`RulesTxn::replace_quantity`] for the counters a permanent enters with,
+/// ordered with its `givers` of that counter.
+pub(super) fn replace_entry_quantity(
     txn: &RulesTxn,
     member: QuantityMember<'_>,
     original: &Quantity,
