@@ -478,6 +478,7 @@ impl Export<'_> {
         let mut memory = inspect::ExileMemory::default();
         let mut keeps_effect = false;
         let mut parts = vec![];
+        let mut shown = vec![];
         for &part in object.components() {
             let first = part == *id;
             let handle = self.handles.get(&part.card).ok_or("no component handle")?;
@@ -499,27 +500,31 @@ impl Export<'_> {
 
             let face_down = face_down.filter(|_| first);
             let down = face_down.is_some();
-            let shown = match down {
-                true => crate::query::face_down_definition(),
-                false => values.current()?,
-            };
             let back_face = !down && values.key().is_ok_and(|key| key.face() == CardFace::Back);
+            // The row's text is the named card's, which a copy of a merged
+            // permanent has more than (CR 702.140e, 731.2a).
+            let named = named_definition(txn, &kind)?;
+            let root = named.unwrap_or(values.definition);
+            let face = match named {
+                _ if down => crate::query::face_down_definition(),
+                Some(_) => (root.back_face.as_deref())
+                    .filter(|_| back_face)
+                    .unwrap_or(root),
+                None => values.current()?,
+            };
+            let copying = kind.copying().is_some();
+            let card = inspect::Shown::of(root, face, copying, back_face, down);
             if first {
-                let entered = inspect::entered_face(values.definition, shown, back_face, down);
-                chosen = entered.entry_choice().map(ChoiceAsk::of);
+                chosen = card.entered.entry_choice().map(ChoiceAsk::of);
             }
             let paid = |fact: &RememberedFact| {
                 matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
             };
-            // CR 707.8: a card that is a copy has only the face it copied.
-            let lasting = match kind.copying() {
-                Some(_) => vec![shown],
-                None => inspect::lasting_faces(values.definition, shown, down),
-            };
-            lasting.iter().for_each(|face| memory.read(face));
-            let facts = lasting.iter().flat_map(|face| face.remembered_facts());
+            card.lasting.iter().for_each(|face| memory.read(face));
+            let facts = card.lasting.iter().flat_map(|face| face.remembered_facts());
             let facts: BTreeSet<_> = facts.collect();
             keeps_effect |= facts.contains(&RememberedFact::Effect);
+            shown.push(card);
             if facts.iter().any(paid) {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
@@ -541,6 +546,19 @@ impl Export<'_> {
                     FaceDown::Listed(_) => BoardFaceDown::Unknown,
                 }),
             });
+        }
+        // A copy's row can say only what its named card allows.
+        let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
+        let copies = face_down.is_none() && parts.iter().any(is_copy);
+        let allowed = inspect::allowed(&shown, *class_level);
+        let prepared = *prepared && (phased_out.is_some() || self.has_prepare_copy(*id));
+        let withheld = |has: bool, allowed: bool| has && copies && !allowed;
+        let no_level = withheld(class_level.is_some(), allowed.class_level);
+        let no_doors = withheld(!unlocked.is_empty(), allowed.unlocked);
+        let not_prepared = withheld(prepared, allowed.prepared);
+        let not_monstrous = withheld(*monstrous, allowed.monstrous);
+        if no_level || no_doors || not_prepared || not_monstrous {
+            inexact = inexact.or(Some(None));
         }
         if let Some(source) = inexact {
             let source = source.or_else(|| own_id.clone());
@@ -591,10 +609,13 @@ impl Export<'_> {
             damage: marked_damage.clone(),
             counters: counters(object),
             attached_to,
-            class_level: *class_level,
-            unlocked: unlocked.iter().map(|&half| half.into()).collect(),
-            prepared: *prepared && (phased_out.is_some() || self.has_prepare_copy(*id)),
-            monstrous: Some(*monstrous),
+            class_level: class_level.filter(|_| !no_level),
+            unlocked: (unlocked.iter())
+                .filter(|_| !no_doors)
+                .map(|&half| half.into())
+                .collect(),
+            prepared: prepared && !not_prepared,
+            monstrous: Some(*monstrous && !not_monstrous),
             goaded_by: goaders
                 .iter()
                 .copied()
@@ -771,13 +792,9 @@ impl Export<'_> {
         // CR 707.8a: a board's token copy has every face of the card, which
         // a copy of a card that was itself a copy doesn't. CR 707.8: a card
         // that copied such a token has a face the token had alone.
-        if let BoardPermanentKind::Copy {
-            of: BoardCopyOf::Card { oracle_id },
-            card,
-        } = kind
+        if let BoardPermanentKind::Copy { card, .. } = kind
+            && let Some(printed) = named_definition(self.txn, kind)?
         {
-            let printed = self.txn.prepared.catalog.definition_by_oracle_id(oracle_id);
-            let printed = printed.ok_or("a copied card is not in the catalog")?;
             let (own, printed) = match card {
                 None => (values.changed_definition(), Some(printed)),
                 Some(_) => {
@@ -974,6 +991,26 @@ impl Export<'_> {
         }
         Ok(())
     }
+}
+
+/// The definition of the card a row of `kind` names: its own, or the one it
+/// copies.
+fn named_definition<'t>(
+    txn: &'t RulesTxn,
+    kind: &BoardPermanentKind,
+) -> Result<Option<&'t Definition>, String> {
+    let (BoardPermanentKind::Card { oracle_id }
+    | BoardPermanentKind::Copy {
+        of: BoardCopyOf::Card { oracle_id },
+        ..
+    }) = kind
+    else {
+        return Ok(None);
+    };
+    let named = txn.prepared.catalog.definition_by_oracle_id(oracle_id);
+    named
+        .map(Some)
+        .ok_or_else(|| "a copied card is not in the catalog".into())
 }
 
 /// How a card of `owner` is in exile, if it is.
