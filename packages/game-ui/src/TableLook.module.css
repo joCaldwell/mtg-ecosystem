@@ -1,0 +1,59 @@
+.fill, .shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  object-fit: cover;
+}
+.shade {
+  background: linear-gradient(to left, #080809c9, transparent 13rem),
+    radial-gradient(ellipse at 47% 49%, #05080999, #07080960 46%, #05040409 92%),
+    linear-gradient(#0002, transparent 20%, transparent 79%, #0004);
+}
+
+/* Tile the nap at a fixed scale. Only the edge above the hand is exposed. */
+.cloth::before, .cloth::after, .sleeve::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.cloth::before {
+  background:
+    url('./table-grain.svg'),
+    repeating-linear-gradient(45deg, #fff2 0, transparent 1px, #0005 2px, transparent 3px),
+    repeating-linear-gradient(-45deg, transparent 0, #0005 1px, transparent 2px);
+  opacity: .15;
+}
+.cloth::after {
+  top: auto;
+  height: var(--game-binding, .375rem);
+  background:
+    linear-gradient(#0009, #fff2 28%, transparent 50%, #0009),
+    repeating-linear-gradient(106deg, #0009, #eee7cc38 .9px, #0007 2px);
+  box-shadow: 0 -1px 2px #0006;
+}
+.sleeve {
+  isolation: isolate;
+  background: #111;
+  border-radius: 2.4% / 1.8%;
+}
+.sleeve::after { background: url('./sleeve-film.svg') center / 100% 100% no-repeat; }
+.sleeve::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: url('./table-grain.svg');
+  border-radius: inherit;
+  opacity: .16;
+}
+/* Layered sleeve edges and a deeper contact shadow beneath the library. */
+.deck {
+  box-shadow:
+    0 1px #111, 1px 2px #383835, 1px 3px #080808, 1px 4px #30302e,
+    1px 5px #111, 2px 6px #282827, 2px 7px #090909,
+    2px 8px 3px #000b, 5px 11px 10px #0009;
+}

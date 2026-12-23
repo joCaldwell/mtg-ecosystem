@@ -397,7 +397,7 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
+      { id: `${prefix}library`, label: 'Library', sleeved: !seat, count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
         ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: newest ? card(newest) : null, ids: exiled.map((o) => o.handle), ...own },

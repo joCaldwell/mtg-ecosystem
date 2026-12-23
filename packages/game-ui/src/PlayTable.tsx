@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { defaultLook, Playmat, TableLookContext } from './TableLook.tsx';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PlayContext, type PlayContextValue } from './play-context.ts';
 import { guardAdapter, viewerModel, type PlayAdapter, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
@@ -163,6 +164,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
   const menuGone = menu !== null && menuItems.length === 0;
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
+  // A roll can come from a card on another board. Follow the roller, not the anchor.
+  const roller = rollNotice?.outcome.seat ?? rollSeat;
+  const look = useContext(TableLookContext);
   const board = shownSeat?.seat, zones = board?.zones ?? model.player.zones, piles = board?.piles ?? model.piles;
   const railRef = useRef<HTMLElement>(null);
   useRailNames(railRef, zones.map((zone) => [...zone.cards.map((card) => `${card.id}:${card.face.name}`), ...(zone.emblems ?? []).map((emblem) => `${emblem.name}:${emblem.text}`)].join(',')).join('|'));
@@ -205,7 +209,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       <div ref={layout} className={styles.layout} style={sizing} data-play-layout="" data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}
         data-stage={stage ? stage.open ? 'open' : 'shut' : undefined}>
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
-          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
+          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties}><Playmat seat={board ? 'opponent' : 'viewer'} /></div>
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
             width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
@@ -230,9 +234,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </>}
         <PlayTableRail railRef={railRef} label={`${board?.name ?? model.player.name}: command zone and piles`} board={board} zones={zones} piles={piles}
           overlayOpen={Boolean(overlay) && overlayPlacement !== 'dock'} overlayAnchor={overlayAnchor} />
-        <PlayTableNotices layout={layout} rollNotice={rollNotice} revealNotice={revealNotice} turn={turn} overlay={overlay}
-          rollAnchor={rollAnchor} rollSeat={rollSeat} landedDiceId={landedDiceId} setLandedDiceId={setLandedDiceId}
-          rollAnnouncement={rollAnnouncement} announceRoll={announceRoll} setRevealRoom={setRevealRoom} />
+        <TableLookContext.Provider value={roller && roller !== model.player.id ? defaultLook : look}>
+          <PlayTableNotices layout={layout} rollNotice={rollNotice} revealNotice={revealNotice} turn={turn} overlay={overlay}
+            rollAnchor={rollAnchor} rollSeat={rollSeat} landedDiceId={landedDiceId} setLandedDiceId={setLandedDiceId}
+            rollAnnouncement={rollAnnouncement} announceRoll={announceRoll} setRevealRoom={setRevealRoom} />
+        </TableLookContext.Provider>
         {stage && <div className={styles.veil} aria-hidden="true" />}
         {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} data-from={origin ? '' : undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
           style={stageBox ?? { opacity: 0 }}>{stage.content}</div>}

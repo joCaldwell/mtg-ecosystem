@@ -70,6 +70,9 @@
   z-index: 1;
 }
 .slot[data-size='grid'] > .card { block-size: 100%; }
+/* Keep the light fixed above the table as the card turns. */
+:where(.slot[data-size='field']) > .card { box-shadow: 0 1px 1px #000c, 1px 3px 4px #0008, 3px 6px 9px #0006; }
+:where(.slot[data-size='field'][data-tapped]) > .card { box-shadow: 1px 0 1px #000c, 3px -1px 4px #0008, 6px -3px 9px #0006; }
 .slot[data-tapped] > .card {
   inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
   transform: rotate(90deg);
