@@ -15,6 +15,8 @@ import { pickMarks } from './choosing.ts';
  * their events, each view's stack zone, and the speed setting. */
 export interface LiveBeats {
   readonly trail: readonly TrailStep[];
+  readonly until?: number | undefined;
+  readonly liveDuringCombat?: TrailStep['observation'] | null;
   readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
   readonly speed: BeatSpeed;
   readonly onSpeedChange: (speed: BeatSpeed) => void;

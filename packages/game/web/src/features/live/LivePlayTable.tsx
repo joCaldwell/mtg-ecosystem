@@ -283,7 +283,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // latest view. An ended game shows its final board at once: automated
   // seats can queue turns of beats after the viewer is out.
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: beats?.speed ?? 'instant', finished: over !== null, yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
+    speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null || !!beats?.liveDuringCombat,
+    yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
     played: moved?.to === 'lands' ? moved.id : '' });
 
   // Sends the stops still waiting, set below by the autopilot.
@@ -336,9 +337,12 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     || (held && options.some((option) => state.picks[option.slot]?.includes(option.index)))
     || chooseTablePick(asked, state.picks, options, namedSlots(asked, explanation) ? state.armed : null) !== null;
 
+  // Combat playback has no draft. Only the host's current priority can pass.
+  const live = beats?.liveDuringCombat;
+  const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
-    view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
-    requestKey, passKey, inFlight, move, send, respond, sendingPass,
+    view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
+    requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
     onPassed: (token) => setMoved({ token, to: 'pass', id: '' }),
   });
   flushStops.current = autopilot.flushStops;

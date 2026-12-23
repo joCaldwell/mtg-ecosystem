@@ -6,6 +6,22 @@ import { seatHandle, type View } from '../../presentation/live-printings.ts';
 import styles from './StackBeats.module.css';
 
 
+export function useSkipBeats(active: boolean, skip: () => void) {
+  // Esc skips to now, unless something else took it first (an overlay
+  // closing). It never takes Esc from what follows: a cast or payment
+  // still backs out on the same press.
+  useEffect(() => {
+    if (!active) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented
+        || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"], [popover], [data-play-overlay]')) return;
+      skip();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [active]);
+}
+
 /** What the stack section shows while beats play: a stack and dots behind
  * the latest view, which everything else on the table already shows. */
 interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly number[]; readonly holder: number | null; readonly landed?: true }
@@ -29,7 +45,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, yours, objects, played }: {
+export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
   readonly trail: readonly TrailStep[];
   /** The stack zone each committed view shows. */
@@ -38,6 +54,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   readonly tones: ReadonlyMap<number, number>;
   readonly speed: BeatSpeed;
   readonly finished: boolean;
+  /** End of a combat catch-up already in progress when a decision arrived. */
+  readonly until: number | undefined;
   /** The viewer's open decision's key, or ''. */
   readonly yours: string;
   /** The hand card the viewer's own land play already shows on the board, or '': it lands once, not again. */
@@ -116,7 +134,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   const asked = useRef(yours);
   if (yours !== asked.current) {
     asked.current = yours;
-    deadline.current = yours && pending ? performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion()) : null;
+    deadline.current = yours && pending
+      ? Math.min(until ?? Infinity, performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion())) : null;
   }
   if (!pending) deadline.current = null;
   // The phase already waiting ends now; the rest is paced to the deadline.
@@ -223,19 +242,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     return () => run.stop();
   }, [playing]);
   const skip = () => toNow(true);
-  // Esc skips to now, unless something else took it first (an overlay
-  // closing). It never takes Esc from what follows: a cast or payment
-  // still backs out on the same press.
-  useEffect(() => {
-    if (!playing) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented
-        || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"], [popover], [data-play-overlay]')) return;
-      skip();
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [playing]);
+  useSkipBeats(!!playing, skip);
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
   const owed = useMemo(() => owedBy(now.queue, !!shown?.landed), [now.queue, shown?.landed]);

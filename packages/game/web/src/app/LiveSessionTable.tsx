@@ -10,6 +10,7 @@ import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidt
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { LimitPause } from '../features/live/LimitPause.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
+import { useCombatPlayback } from './use-combat-playback.ts';
 import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveStartingBar, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionLabel, waitingMessage } from '../session/status.ts';
@@ -188,9 +189,37 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
-  const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
+  const playback = useCombatPlayback(snapshot.trail, speed, !interactive || !!gone || !observation || snapshot.connection !== 'ready');
+  const frame = playback.step;
+  const displayed = frame?.observation ?? observation;
+  const model = useMemo(() => {
+    const read = snapshot.read;
+    if (!read) return null;
+    return livePlayModel(frame ? { ...read, next: frame.cursor, state: { status: 'available', observation: frame.observation } } : read,
+      snapshot.metadata, images, tokens);
+  }, [snapshot.read, frame, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  // Load only the visible faces that will enter the viewer's attackers row.
+  // The existing text fallback still handles an unavailable image.
+  useEffect(() => {
+    if (textCards) return;
+    const urls = new Set<string>();
+    for (const { step, damage } of playback.frames) {
+      if (damage || step === frame) continue;
+      const { view } = step.observation;
+      for (const { attacker, defender } of view.combat) {
+        if (defender !== view.viewer) continue;
+        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
+        if (src) urls.add(src);
+      }
+    }
+    for (const src of urls) {
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.src = src;
+    }
+  }, [playback.frames, frame, prints, images, textCards]);
   const emblems = view?.emblems;
   const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
@@ -205,8 +234,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return stacks.get(step)!;
     };
   }, [prints, images]);
-  const beats = useMemo(() => ({ trail: snapshot.trail, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
-    [snapshot.trail, stackAt, speed, account]);
+  const beats = useMemo(() => ({ trail: playback.trail, until: playback.until, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
+    [playback.trail, playback.until, frame, observation, stackAt, speed, account]);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
@@ -239,10 +268,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
-  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} forecast={observation.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={draft} request={request} enabled={openingEnabled}
+  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && displayed && logPanel
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
         limit={limit && ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
-          owner={!limit.go_on || limit.go_on.player === observation.view.viewer} waiting={model.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
+          owner={!limit.go_on || limit.go_on.player === displayed.view.viewer} waiting={model.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
           back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
