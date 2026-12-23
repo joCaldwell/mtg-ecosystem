@@ -158,8 +158,9 @@ const PICK_BUTTONS = 3;
  * otherwise each card shows its place ("Next draw", "Bottom 2") and a
  * pick of row. A card in an ordered row reorders within
  * it by drag or, focused, by ←/→, and a row's key moves it there; each
- * move is announced. A click inspects the card in the table's preview;
- * with `choose` it chooses the card, as its Choose button does.
+ * move is announced. A click inspects the card in the table's preview, and
+ * Space stays the bar's; with `choose` both choose the card, as its Choose
+ * button does.
  * Stack objects to order that would be too narrow as cards are a list of the
  * stack's rows, each with its words once, moved by drag or ↑/↓.
  * With `grouped`, each row shows as its own labelled group, an empty one
@@ -426,7 +427,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && !list && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
-      <button type="button" className={list ? styles.entry : styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
+      <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${named(id)}, ${place(row, index)}`}
         aria-describedby={list ? `${notes}${id}` : describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
