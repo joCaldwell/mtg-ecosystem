@@ -50,6 +50,7 @@ pub(crate) mod look;
 mod manifest;
 mod mill;
 mod move_zone;
+mod named;
 mod phasing;
 mod piles;
 mod play_card;

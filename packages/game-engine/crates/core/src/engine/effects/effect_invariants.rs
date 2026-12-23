@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::kir::NamedStep;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
+    ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
     ValueDomain,
 };
 
@@ -1190,19 +1190,15 @@ fn battlefield_capture(
     targets: &[ObjectId],
 ) -> bool {
     let origin = &effect.origin;
-    let Some((producer, step)) =
-        NamedStep::find(program, origin.cursor, id).and_then(NamedStep::producer)
-    else {
+    let Some(step) = NamedStep::find(program, origin.cursor, id) else {
         return false;
     };
-    let NamedStep { cursor, path, .. } = step;
-    let exiled_one = |id| {
-        NamedStep::find(program, cursor, id).is_some_and(|earlier| kir::exiles_one(earlier.node))
+    let supply = step.supply(program);
+    let Some((producer, NamedStep { cursor, path, .. })) = step.producer() else {
+        return false;
     };
-    let mass_return = kir::mass_return(producer);
-    if !(mass_return || kir::battlefield_producer(producer, &exiled_one))
-        || !(program.instructions.get(cursor as usize))
-            .is_some_and(|Instruction::Kernel { node, .. }| node.performed_once_at(&path).is_some())
+    if !(program.instructions.get(cursor as usize))
+        .is_some_and(|Instruction::Kernel { node, .. }| node.performed_once_at(&path).is_some())
     {
         return false;
     }
@@ -1221,14 +1217,12 @@ fn battlefield_capture(
             targets,
         );
     }
-    // CR 400.7j, 608.2f: each card a mass return put onto the
-    // battlefield is one confirmed arrival of that one move.
-    if mass_return {
-        return targets
+    // CR 400.7j, 608.2f: each card the step put onto the battlefield is one
+    // confirmed arrival of that one move.
+    supply.is_some_and(|supply| supply.enters() && (!supply.one || targets.len() == 1))
+        && targets
             .iter()
-            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)));
-    }
-    confirmed_arrival(txn, effect, producer, targets)
+            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)))
 }
 
 /// CR 611.2e, 400.7: the change belongs only to the successor.

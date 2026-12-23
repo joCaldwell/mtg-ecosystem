@@ -772,6 +772,12 @@ fn measured_member(
     if txn.current(member.prior).is_ok() {
         return txn.object_before(member.prior).map(Some);
     }
+    // CR 608.2h: a later step or a cost moved what this step left in place.
+    if member.destination.is_none()
+        && let Some(known) = crate::engine::last_known::departed(txn, member.prior)
+    {
+        return Ok(Some(known.clone()));
+    }
     // CR 608.2h: an object moved from a public zone to a hidden
     // one is read from its last-known information. Only a card
     // hidden in its origin and destination and never revealed has
@@ -1315,7 +1321,11 @@ fn live_result(
                 txn.current(*id).is_ok_and(|object| {
                     moved.is_none_or(|at| object.zone == at)
                         && match reached {
-                            None => moved.is_none() || in_result_zone(None, object),
+                            None => {
+                                moved.is_none()
+                                    || in_result_zone(None, object)
+                                    || object.present_on_battlefield()
+                            }
                             Some(ZoneExpr::Battlefield) => object.present_on_battlefield(),
                             reached => in_result_zone(reached, object),
                         }

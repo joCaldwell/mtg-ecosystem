@@ -24,10 +24,11 @@ impl Instruction {
         let Some((first, later)) = range.split_first() else {
             return false;
         };
+        let Self::Kernel { node, .. } = first;
         first.source_block() == block
-            && first.verb().is_some_and(|verb| {
-                matches!(verb, Verb::Move { .. }) && kir::battlefield_producer(verb, &|_| false)
-            })
+            && matches!(first.verb(), Some(Verb::Move { .. }))
+            && kir::supplies(node, kir::Singles::NONE)
+                .is_some_and(|supply| supply.one && supply.enters())
             && later.iter().all(|i| {
                 i.source_block() == block
                     && matches!(

@@ -51,8 +51,7 @@ fn result_below(named: &Node) -> Option<Vec<u32>> {
     if named.projects_number() || named.projects_players() {
         return Some(vec![]);
     }
-    let (_, child) = kir::step_producer_verb(named)?;
-    Some(child.into_iter().collect())
+    Some(kir::step_producer_verb(named)?.below)
 }
 
 impl Resolving {
@@ -117,9 +116,25 @@ impl<'p> NamedStep<'p> {
 
     /// The verb that supplies the entry's result, and the address it acts at.
     pub(in crate::engine) fn producer(mut self) -> Option<(&'p Verb, Self)> {
-        let (verb, below) = kir::step_producer_verb(self.node)?;
-        self.path.extend(below);
-        Some((verb, self))
+        let producer = kir::step_producer_verb(self.node)?;
+        self.path.extend(producer.below);
+        Some((producer.verb, self))
+    }
+
+    /// What the step leaves for a later reader of `program`.
+    pub(in crate::engine) fn supply(&self, program: &'p SpellProgram) -> Option<kir::Supply> {
+        let kept = |id| {
+            Self::find(program, self.cursor, id)
+                .and_then(|earlier| earlier.supply(program))
+                .is_some_and(|supply| supply.one)
+        };
+        kir::supplies(
+            self.node,
+            kir::Singles {
+                kept: &kept,
+                ..kir::Singles::NONE
+            },
+        )
     }
 }
 
@@ -221,7 +236,7 @@ fn kept_verb<'txn>(
         return Ok(None);
     };
     let named = named_step(txn, frame, entry)?;
-    Ok(kir::step_producer_verb(named).map(|(verb, _)| verb))
+    Ok(kir::step_producer_verb(named).map(|producer| producer.verb))
 }
 
 /// The instruction an entry's step belongs to.

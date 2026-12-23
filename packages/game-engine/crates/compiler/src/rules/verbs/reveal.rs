@@ -521,7 +521,7 @@ pub(crate) fn until_put(
 /// The filter a reveal "until" tests: a library card's printed
 /// characteristics, and one it shares with an object named before the reveal
 /// (CR 205.3m, 608.2h).
-fn until_filter(cx: &StepCx<'_>, printed: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+fn until_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
     let mut plain = printed.clone();
     let shared = crate::operands::shared_value(printed, &mut plain, |what| {
         let object = referent::resolve(cx, what)?;

@@ -74,7 +74,7 @@ pub(super) fn measured_object(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Ref, Failure> {
-    match card_result::measured_result(cx, object)? {
+    match named::measured(cx, object)? {
         Some(measured) => Ok(measured),
         None => pilot_object(cx, object),
     }

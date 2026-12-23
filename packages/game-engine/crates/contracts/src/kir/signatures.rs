@@ -1258,13 +1258,6 @@ impl Verb {
     }
 }
 
-/// The leaf that supplies one unambiguous projection within a Seq sibling.
-/// Stage 1 allows a direct action or a single guarded body.
-pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>)> {
-    let (verb, child) = step_producer_verb(node)?;
-    Some((producer_signature(verb)?, child))
-}
-
 /// CR 609.3, 701.9, 701.21: these group actions settle a player
 /// projection even when nobody can act. An admitted destination redirect
 /// preserves the discard or sacrifice action (CR 614.6).
@@ -1483,21 +1476,6 @@ pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
     steps.iter().find(|step| step.kept() == Some(id))
 }
 
-pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
-    match node.unnamed() {
-        Node::Do(verb) => Some((verb, None)),
-        Node::Choose { body, .. } if node.tap_choice().is_some() => Some((body.verb()?, Some(0))),
-        Node::Optional { node, .. }
-        | Node::IfPays { node, .. }
-        | Node::If {
-            then: node,
-            otherwise: None,
-            ..
-        } => Some((node.verb()?, Some(0))),
-        _ => None,
-    }
-}
-
 /// Why an instruction cannot be the event of a "When you do" trigger
 /// ([`performed_producer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1520,159 +1498,6 @@ impl PerformedRejection {
             Self::Actor => "reflexive trigger actor",
         }
     }
-}
-
-/// CR 400.7j: a singleton stays at most one through a return from exile.
-fn singleton_movement(what: &SetExpr, exiled_one: &dyn Fn(u32) -> bool) -> bool {
-    match what {
-        SetExpr::One {
-            object:
-                Ref::Target { .. }
-                | Ref::Source
-                | Ref::EventObject {
-                    role: EventObjectRole::ZoneChangeSuccessor,
-                },
-        } => true,
-        SetExpr::Past {
-            of: Past::Kept { id },
-            reached: Some(ZoneExpr::Exile),
-            ..
-        } => exiled_one(*id),
-        _ => false,
-    }
-}
-
-/// CR 400.7j: whether `node` saves the exile of at most one object.
-pub fn exiles_one(node: &Node) -> bool {
-    matches!(
-        step_producer_verb(node),
-        Some((
-            Verb::Move {
-                what: SetExpr::One { .. },
-                to: Destination::Exile { .. }
-            },
-            _
-        ))
-    )
-}
-
-/// CR 400.7j, 611.2c, 701.7: origins that can prove a complete
-/// battlefield capture after resolution. The token controller is retained
-/// as the creating effect's controller. Search keeps its own admission.
-/// `exiled_one` says whether an earlier entry is [`exiles_one`]'s.
-pub fn battlefield_producer(verb: &Verb, exiled_one: &dyn Fn(u32) -> bool) -> bool {
-    match verb {
-        Verb::Search { search, .. } => search.battlefield_result(),
-        Verb::Move { what, to } => {
-            move_result_zone(to) == Some(ZoneExpr::Battlefield)
-                && singleton_movement(what, exiled_one)
-        }
-        Verb::CreateTokens { controller, .. } => controller.is_you(),
-        _ => false,
-    }
-}
-
-/// CR 400.7, 608.2f: a mass return, one move of every matching card
-/// from a graveyard, a hand or exile onto the battlefield in one event.
-/// A continuous effect may fix its live successors (CR 611.2c); other
-/// readers keep [`battlefield_producer`].
-pub fn mass_return(verb: &Verb) -> bool {
-    matches!(
-        verb,
-        Verb::Move {
-            what: SetExpr::Matching {
-                zone: ZoneExpr::Graveyards
-                    | ZoneExpr::Graveyard { .. }
-                    | ZoneExpr::Hand { .. }
-                    | ZoneExpr::Exile,
-                ..
-            },
-            to,
-        } if move_result_zone(to) == Some(ZoneExpr::Battlefield)
-    )
-}
-
-/// CR 400.7j, 614.6: the public successor zone of a plain move.
-/// Eligibility to read that successor is checked separately.
-pub fn move_result_zone(to: &Destination) -> Option<ZoneExpr> {
-    match to {
-        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Some(ZoneExpr::Exile),
-        Destination::Battlefield { .. } => Some(ZoneExpr::Battlefield),
-        _ => None,
-    }
-}
-
-/// CR 111.1: a singular reference needs exactly one printed token.
-pub fn single_token(parts: &[TokenPart]) -> bool {
-    matches!(parts, [part] if part.count.as_fixed() == Some(&Quantity::from(1)))
-}
-
-/// What a later part of the same effect can find of a producing step's
-/// objects ([`object_result`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ObjectResult {
-    /// At most one object, in a public zone (CR 400.7j).
-    One,
-    /// Possibly more than one object.
-    Several,
-    /// The step moved its object to a hidden zone (CR 400.7j).
-    Hidden,
-}
-
-/// CR 400.7j, 608.2h: how many objects a later read of `verb`'s step finds,
-/// and whether it can find them: a move of one object, one player's
-/// discard or sacrifice of one, a destroy of one, one created token, or one
-/// card exiled from the top of one library. `None` for a verb whose step
-/// records no objects such a read may measure. The one rule for the
-/// compiler and the checker.
-pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
-    let one = |single: bool| {
-        if single {
-            ObjectResult::One
-        } else {
-            ObjectResult::Several
-        }
-    };
-    let fixed_one =
-        |amount: Option<&Amount>| amount.and_then(Amount::as_fixed) == Some(&Quantity::from(1));
-    Some(match verb {
-        Verb::Move { what, to } => match to {
-            Destination::Exile { .. }
-            | Destination::ExileUntilSourceLeaves
-            | Destination::OwnerGraveyard
-            | Destination::Battlefield { .. }
-            | Destination::BattlefieldWithEffects { .. } => {
-                one(matches!(what, SetExpr::One { .. }))
-            }
-            Destination::ExileLinkedToSource { .. }
-            | Destination::OwnerHand
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryNth { .. }
-            | Destination::OwnerLibraryBottomRandom
-            | Destination::OwnerLibraryShuffled => ObjectResult::Hidden,
-            Destination::OneTappedRestOwnerHand => return None,
-        },
-        Verb::Tap { what } | Verb::Untap { what } | Verb::Destroy { what, .. } => {
-            one(matches!(what, SetExpr::One { .. }))
-        }
-        Verb::Sacrifice { player, count, .. } => {
-            one(!player.is_group() && fixed_one(count.as_ref()))
-        }
-        Verb::Discard {
-            player,
-            amount,
-            what: None,
-            ..
-        } => one(!player.is_group() && fixed_one(amount.as_ref())),
-        Verb::CreateTokens { parts, .. } => one(single_token(parts)),
-        Verb::ExileLibraryTop {
-            player,
-            amount,
-            until: None,
-        } => one(!player.is_group() && fixed_one(Some(amount))),
-        _ => return None,
-    })
 }
 
 /// CR 603.12, 603.12a: the action `node` performs, when "When you do"

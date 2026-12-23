@@ -153,7 +153,7 @@ pub(in crate::compose) fn token_equipment(
                 attacking: None,
             })
             .keep(0),
-            crate::rules::attach_to_result(kir::Ref::Source, host, 0),
+            crate::rules::attach_to_result(kir::Ref::Source, host, kir::SetExpr::kept(0)),
         ]),
         block,
     )];

@@ -116,9 +116,9 @@ pub(super) fn lower(
     };
     let result = match from {
         Some(_) => None,
-        None => card_result::step_result(cx, subject)?,
+        None => named::live(cx, subject)?,
     };
-    let Some((set, _)) = result else {
+    let Some(set) = result else {
         if cost.is_some() {
             return Err(operand("play_permission", "alternative_cost"));
         }
@@ -129,19 +129,13 @@ pub(super) fn lower(
     };
     // CR 406.3: each of these exiles face up, or face down only cards you
     // looked at, which you may go on looking at.
-    let known = (set.kept_id().and_then(|id| cx.kept(id))).is_some_and(|exile| {
-        matches!(
-            exile.verb(),
-            Some(
-                Verb::ExileLibraryTop { .. }
-                    | Verb::Move {
-                        to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
-                        ..
-                    }
-            )
-        )
-    });
-    if !known {
+    if !matches!(
+        &set,
+        SetExpr::Past {
+            reached: Some(kir::ZoneExpr::Exile),
+            ..
+        }
+    ) {
         return Err(operand("play_permission_subject", "not_exiled_in_view"));
     }
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
@@ -247,7 +241,7 @@ fn from_graveyard(
 
 /// CR 514.2, 611.2a-b: the permission's end.
 fn until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<kir::Until, Failure> {
     use ast::EffectGrantPlayPermissionDuration as D;

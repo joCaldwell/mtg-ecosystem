@@ -47,15 +47,6 @@ impl VerbDesc for Status {
                 }
                 Ok(Tiers::EXECUTES)
             }
-            // CR 701.26b: only untap reads such an arrival.
-            Evaluated::TapStatus {
-                what:
-                    SetExpr::Past {
-                        reached: Some(ZoneExpr::Battlefield),
-                        ..
-                    },
-                ..
-            } if matches!(verb, Verb::Untap { .. }) => Ok(Tiers::EXECUTES),
             // CR 400.7, 608.2c: the live battlefield object of the event,
             // acted on only while it is the same incarnation.
             Evaluated::TapStatus {
@@ -198,7 +189,7 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
             | SetExpr::Matching { .. }
             | SetExpr::Targets { .. }
-            | SetExpr::Past { reached: None, .. }
+            | SetExpr::Past { .. }
     ) {
         out.insert(Capability::TapPermanentV1);
     }
@@ -206,11 +197,7 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
 
 fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     match what {
-        SetExpr::One { .. }
-        | SetExpr::Past {
-            reached: Some(ZoneExpr::Battlefield),
-            ..
-        } => {
+        SetExpr::One { .. } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Matching { .. }
@@ -220,13 +207,10 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         {
             out.insert(Capability::UntapControllerLandsV1);
         }
-        SetExpr::Matching { .. }
-        | SetExpr::Targets { .. }
-        | SetExpr::Past { reached: None, .. } => {
+        SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Past { .. } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Pool { .. }
-        | SetExpr::Past { .. }
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

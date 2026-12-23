@@ -110,6 +110,8 @@ impl Walk<'_, '_> {
                 _ => unaudited("destroy target domain"),
             },
             _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
+            // CR 400.7, 608.2c: what an earlier step acted on or put there.
+            what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
             SetExpr::Targets { slots } if !regeneration_forbidden => {
                 self.battlefield_target_set(slots)?;
                 Ok(Tiers::EXECUTES)
@@ -159,7 +161,7 @@ impl Walk<'_, '_> {
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
             _ => {}
         }
-        if self.takes(what) && count.is_none() {
+        if count.is_none() && (self.takes(what) || self.earlier_permanents(what)) {
             return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);

@@ -43,8 +43,8 @@ pub(crate) use counters::counter_capabilities;
 use filter::{Controllers, candidate_move, candidate_move_check, without_attachment_host};
 pub use filter::{cost_characteristic_predicate, excludes_source};
 pub(in crate::kir) use filter::{hidden_card_filter, names_object};
+use kept::StepProducer;
 pub use kept::{Names, check_next};
-use kept::{StepFacts, StepProducer};
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
     mana_production_supported,
@@ -274,6 +274,10 @@ struct Walk<'a, 'e> {
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
+    /// Variables that hold at most one object, however they are chosen.
+    single_vars: BTreeSet<u32>,
+    /// CR 701.20a: inspected variables whose cards every player saw.
+    shown_vars: BTreeSet<u32>,
     /// The enclosing public count, scoped to its body.
     counted_pool: Option<u32>,
     /// The enclosing binding of the source's linked exiled cards, whose
@@ -343,11 +347,6 @@ struct Walk<'a, 'e> {
 /// module describes all of its verbs, so a new or extended verb is
 /// described in that one module.
 trait VerbDesc: Sync {
-    /// The facts a later step reads of this verb's step.
-    fn step(&self, _verb: &Verb) -> StepFacts {
-        StepFacts::default()
-    }
-
     /// Binds and scopes each operand (CR 608.2b, 608.2h).
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError>;
 
@@ -443,6 +442,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             absent_reads: None,
             player_group: None,
             permanent_choices: vec![],
+            single_vars: BTreeSet::new(),
+            shown_vars: BTreeSet::new(),
             graveyard_pools: vec![],
             counted_pool: None,
             linked_pool: None,

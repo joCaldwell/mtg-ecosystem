@@ -136,13 +136,12 @@ pub(super) fn lower(
     let Some(duration) = duration else {
         if let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
             && bare_keyword(grant, None)? == "suspend"
-            && let Some((
+            && let Some(
                 what @ SetExpr::Past {
                     reached: Some(kir::ZoneExpr::Exile),
                     ..
                 },
-                _,
-            )) = card_result::step_result(cx, object)?
+            ) = named::live(cx, object)?
         {
             return Ok(cx.act(continuous::effect(
                 what,
@@ -153,7 +152,7 @@ pub(super) fn lower(
         // CR 611.2a, 400.7: no stated duration. The keyword follows
         // just this battlefield incarnation, even after the source leaves.
         if let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
-            && let Some(recipient) = card_result::single_entry_result(cx, object)?
+            && let Some(recipient) = named::live(cx, object)?
         {
             let keywords = abilities
                 .iter()
@@ -287,10 +286,6 @@ fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExp
         set
     } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         SetExpr::One { object }
-    } else if let Some(set) = card_result::battlefield_result(cx, what)? {
-        set
-    } else if let Some(set) = card_result::acted_selection(cx, what)? {
-        set
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
     } else {

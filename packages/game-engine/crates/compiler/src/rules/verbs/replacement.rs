@@ -225,7 +225,7 @@ fn lower_move(
         }
         // CR 400.7, 608.2c: the permanent an earlier instruction put onto
         // the battlefield, or one the text already named.
-        MoveExile::Named(what) => Scope::one(match card_result::lasting_entry_result(cx, what)? {
+        MoveExile::Named(what) => Scope::one(match named::live(cx, what)? {
             Some(set) => Ref::kept(
                 (set.kept_id()).ok_or_else(|| reject("move_subject:result"))?,
                 kir::StepRole::Objects,
@@ -248,6 +248,8 @@ fn lower_move(
             }),
         ),
     };
+    let until = continuous::until(cx, effect.duration.as_deref(), None)
+        .ok_or_else(|| reject("move_duration"))?;
     Ok(cx.act(Verb::InstallReplacement {
         replacement: Replacement::each(
             kir::ReplacedEvent::Move {
@@ -261,8 +263,7 @@ fn lower_move(
                 reveal: false,
             },
         ),
-        until: continuous::until(cx, effect.duration.as_deref(), None)
-            .ok_or_else(|| reject("move_duration"))?,
+        until,
     }))
 }
 

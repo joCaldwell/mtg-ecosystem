@@ -198,15 +198,17 @@ fn delayed_on(
     for sentence in &effect.effects {
         direct_sentence(sentence)?;
     }
-    append_spell_effects(
-        &mut program,
-        &effect.effects,
-        source_block as usize,
-        &mut BTreeMap::new(),
-        scope,
-        Context::Triggered,
-        &vars,
-    )?;
+    crate::references::own_program(|| {
+        append_spell_effects(
+            &mut program,
+            &effect.effects,
+            source_block as usize,
+            &mut BTreeMap::new(),
+            scope,
+            Context::Triggered,
+            &vars,
+        )
+    })?;
     let reads = |id: u32| {
         names::nodes(&program.instructions).any(|node| {
             kir::past_reads(node).is_some_and(|reads| reads.contains(&kir::Past::Kept { id }))
@@ -412,16 +414,18 @@ pub(crate) fn reflexive(
             object: kir::Pred::default(),
         });
     }
-    append_spell_effects(
-        &mut program,
-        &trigger.effects,
-        cx.source_block as usize,
-        &mut BTreeMap::new(),
-        scope,
-        Context::Triggered,
-        // CR 603.7, 603.12: the created trigger is its own ability.
-        &VarIds::default(),
-    )?;
+    crate::references::own_program(|| {
+        append_spell_effects(
+            &mut program,
+            &trigger.effects,
+            cx.source_block as usize,
+            &mut BTreeMap::new(),
+            scope,
+            Context::Triggered,
+            // CR 603.7, 603.12: the created trigger is its own ability.
+            &VarIds::default(),
+        )
+    })?;
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
             when,

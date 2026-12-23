@@ -139,7 +139,6 @@ impl Taken {
 impl RulesTxn {
     /// CR 603.7c: the entry `id` when `frame` performs a trigger that took it.
     #[inline]
-    #[inline]
     pub(in crate::engine) fn taken_entry(
         &self,
         frame: &Resolving,
@@ -149,7 +148,6 @@ impl RulesTxn {
     }
 
     /// CR 603.7c: what the resolving trigger still finds of all it took.
-    #[inline]
     #[inline]
     pub(super) fn taken_members(&self) -> Result<Vec<ObjectId>, String> {
         taken_members(self)

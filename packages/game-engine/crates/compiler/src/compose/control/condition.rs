@@ -339,22 +339,17 @@ impl Site<'_> {
             return Ok(None);
         };
         let one = |amount: &kir::Amount| amount.as_fixed() == Some(&Quantity::from(1));
-        let exiled = match kir::step_producer_verb(&nodes[last]) {
-            Some((
-                kir::Verb::ExileLibraryTop {
-                    player: PlayerExpr::Is { .. },
-                    amount,
-                    until: None,
-                },
-                None,
-            )) => slot.is_none() && one(amount),
-            Some((
-                kir::Verb::Move {
-                    to: kir::Destination::Exile { .. },
-                    what,
-                },
-                None,
-            )) => match (slot, what) {
+        // An exile that may not happen leaves the reader to its own condition.
+        let exiled = match nodes[last].verb() {
+            Some(kir::Verb::ExileLibraryTop {
+                player: PlayerExpr::Is { .. },
+                amount,
+                until: None,
+            }) => slot.is_none() && one(amount),
+            Some(kir::Verb::Move {
+                to: kir::Destination::Exile { .. },
+                what,
+            }) => match (slot, what) {
                 (
                     Some(slot),
                     SetExpr::One {
@@ -778,8 +773,8 @@ pub(super) fn acts_only_on(node: &Node, slot: u32) -> bool {
 fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
     nodes.iter().any(|node| {
         matches!(
-            kir::step_producer_verb(node),
-            Some((
+            kir::step_producer_verb(node).map(|step| step.verb),
+            Some(
                 kir::Verb::Move {
                     what,
                     to: kir::Destination::OwnerHand
@@ -789,8 +784,7 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                         | kir::Destination::OwnerLibraryBottomRandom
                         | kir::Destination::OwnerLibraryShuffled,
                 },
-                _,
-            )) if match what {
+            ) if match what {
                 SetExpr::One { object: Ref::Target { slot: s } } => *s == slot,
                 SetExpr::Targets { slots } => slots == &[slot],
                 _ => false,

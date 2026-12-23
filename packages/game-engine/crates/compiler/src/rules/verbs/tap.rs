@@ -110,10 +110,12 @@ pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option
         }
     });
     let Some(from) = result else { return Ok(None) };
-    let found = card_result::result_producer(cx, &from.step, from.role)
-        .filter(|found| found.node.tap_choice().is_some())
+    let index = named::instruction(cx, &from.step)
+        .filter(|&index| {
+            let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+            node.unnamed().tap_choice().is_some()
+        })
         .ok_or_else(|| operand("tap", "x_scope"))?;
-    let index = found.index;
     let id = card_result::keep(cx, index);
     Ok(Some(Amount::Var {
         of: Ref::kept(id, kir::StepRole::Amount),
@@ -147,12 +149,6 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
     if let Some(what) = referent::target_group(cx, what)? {
         return Ok(cx.act(Verb::Tap { what }));
     }
-    if let Some(what) = card_result::continuous_result(cx, what)? {
-        return Ok(cx.act(Verb::Tap { what }));
-    }
-    if let Some(what) = card_result::acted_selection(cx, what)? {
-        return Ok(cx.act(Verb::Tap { what }));
-    }
     if let Some(count) = cx.bind_optional_target_group(what)? {
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::Targets {
@@ -184,15 +180,6 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         }));
     }
     if let Some(what) = referent::target_group(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
-    }
-    if let Some(what) = card_result::battlefield_result(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
-    }
-    if let Some(what) = card_result::continuous_result(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
-    }
-    if let Some(what) = card_result::acted_selection(cx, what)? {
         return Ok(cx.act(Verb::Untap { what }));
     }
     if let Some(count) = cx.bind_optional_target_group(what)? {

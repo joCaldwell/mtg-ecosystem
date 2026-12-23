@@ -424,7 +424,7 @@ impl Walk<'_, '_> {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
                 let (moves, singleton_move, zone) = match producer.performed {
-                    Ok(moves) => (moves, producer.singleton_move, producer.reaches.clone()),
+                    Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
                     Err(rejection) => return unaudited(rejection.detail()),
                 };
                 // The witness carries the one movement, which must

@@ -18,7 +18,7 @@ pub(super) fn effect(what: SetExpr, changes: Vec<Change>, until: Until) -> Verb 
 /// its own failure. `recipient` is the lowered set the effect captures,
 /// once known (CR 611.2c).
 pub(super) fn until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: Option<&ast::Duration>,
     recipient: Option<&SetExpr>,
 ) -> Option<Until> {
@@ -42,7 +42,7 @@ pub(super) fn until(
 /// captures reads the bound twice. `Ok(None)` defers an "as long as" that
 /// failed without them; any other unread duration fails with `unread`.
 pub(super) fn early_until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: Option<&ast::Duration>,
     unread: &dyn Fn() -> Failure,
 ) -> Result<Option<Until>, Failure> {
@@ -57,7 +57,7 @@ pub(super) fn early_until(
 /// failure of the verb's own operands is still the duration's, as it was
 /// when the duration was read first.
 pub(super) fn late_until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: Option<&ast::Duration>,
     early: Option<Until>,
     what: Result<SetExpr, Failure>,
@@ -80,7 +80,7 @@ pub(super) fn late_until(
 /// source is never on the battlefield, so its only bound is one on the
 /// objects its choice chose, each read as its own [`Ref::Recipient`].
 pub(super) fn as_long_as(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,
 ) -> Option<kir::Cond> {
@@ -120,11 +120,12 @@ pub(super) fn as_long_as(
         }) => Some(object),
         _ => None,
     };
+    let cx = std::cell::RefCell::new(cx);
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
         if chosen && !previous && crate::operands::names_chosen(what) {
             return Ok(Ref::Recipient);
         }
-        let named = referent::permanent(cx, what).map_err(|_| reject())?;
+        let named = referent::permanent(&mut cx.borrow_mut(), what).map_err(|_| reject())?;
         (!previous && recipient == Some(&named))
             .then_some(named)
             .ok_or_else(reject)
@@ -153,12 +154,6 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(SetExpr::One { object });
-    }
-    if let Some(set) = card_result::battlefield_result(cx, what)? {
-        return Ok(set);
-    }
-    if let Some(set) = card_result::acted_selection(cx, what)? {
-        return Ok(set);
     }
     if let Some(set) = referent::pronoun(cx, what)? {
         return Ok(set);

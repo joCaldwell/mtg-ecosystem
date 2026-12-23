@@ -94,7 +94,7 @@ impl VerbDesc for Modify {
                         "object",
                     )?;
                 } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant) {
-                    walk.continuous_recipient(what)?;
+                    walk.battlefield_recipient(what)?;
                 } else {
                     walk.set(what)?;
                 }
@@ -314,13 +314,8 @@ impl Walk<'_, '_> {
         if to == (Ref::BoundVar { id: var }) {
             self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
             if !self.scan
-                && (!matches!(
-                    from,
-                    SetExpr::Past {
-                        reached: Some(ZoneExpr::Battlefield),
-                        ..
-                    }
-                ) || *chooser != (PlayerExpr::ControllerOf { object: what })
+                && (!self.earlier_permanents(from)
+                    || *chooser != (PlayerExpr::ControllerOf { object: what })
                     || !(what == Ref::Source
                         || matches!(what, Ref::BoundVar { id } if self.attachment_choices.contains(&id))))
             {
@@ -742,7 +737,7 @@ impl Walk<'_, '_> {
         match self.producer(id) {
             Some(producer)
                 if producer.verb() == Some(EvaluatedVerb::Damage)
-                    || producer.reaches == Some(ZoneExpr::Battlefield) =>
+                    || producer.reaches() == Some(&ZoneExpr::Battlefield) =>
             {
                 audit_plain_facts(rest)
             }
@@ -1011,15 +1006,6 @@ impl Walk<'_, '_> {
             }
             return Ok(());
         }
-        if matches!(
-            what,
-            SetExpr::Past {
-                reached: Some(ZoneExpr::Battlefield),
-                ..
-            }
-        ) {
-            return Ok(());
-        }
         self.audit_continuous_objects(what)
     }
 
@@ -1278,21 +1264,7 @@ impl Walk<'_, '_> {
             // CR 611.2c, 608.2c: "they" is the set an earlier step of this
             // sequence acted on, every member a battlefield incarnation.
             // The reference walk proves the step dominates.
-            what if self.acted_permanents(what) => Ok(Tiers::EXECUTES),
-            SetExpr::Past {
-                of: Past::Kept { id },
-                reached: None,
-                ..
-            } if self.player_group.is_some()
-                && self.producer(*id).and_then(StepProducer::verb)
-                    == Some(EvaluatedVerb::CreateTokens) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
-            SetExpr::Past {
-                reached: Some(ZoneExpr::Battlefield),
-                ..
-            } => Ok(Tiers::EXECUTES),
+            what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
             // CR 400.7h, 400.7a: the spells an earlier resolution cast of
             // this sequence put onto the stack, and the permanents each
             // becomes.
@@ -1338,6 +1310,8 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => self.resolving_board_filter(filter, false, &self.bound),
+            // CR 608.2c, 611.2c: what an earlier step acted on or put there.
+            what if self.earlier_permanents(what) => Ok(()),
             _ => unaudited("continuous effect objects"),
         }
     }

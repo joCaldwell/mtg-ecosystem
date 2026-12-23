@@ -536,7 +536,7 @@ fn lower_sentence_steps<'a>(
         // The step announced exactly the target its X was read from.
         if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
             && (cx.program.targets.len() != slot + 1
-                || referent::resolve(&cx, named).ok()
+                || referent::resolve(&mut cx, named).ok()
                     != u32::try_from(slot).ok().map(|slot| Ref::Target { slot }))
         {
             return Err(original.clone());

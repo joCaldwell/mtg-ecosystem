@@ -423,9 +423,7 @@ impl Walk<'_, '_> {
                     self.control_player(chooser, true)?;
                 }
                 // CR 608.2c: an earlier step's live result is read as the
-                // choice is offered (core `live_result`); a spell's own
-                // steps have no source permanent to act for. CR 701.17c: a
-                // mill's public cards need none, in a spell too.
+                // choice is offered (core `live_result`).
                 if let SetExpr::DamageSources { filter } = from {
                     // CR 609.7a: "a source of your choice".
                     self.pred(filter)?;
@@ -436,23 +434,20 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("damage source choice");
                     }
-                } else if let SetExpr::Past { of, reached, .. } = from {
+                } else if let SetExpr::Past { of, .. } = from {
                     self.set(from)?;
                     // CR 701.17c: only the milling player picks among the
                     // cards their mill moved.
-                    if !self.scan
-                        && reached.is_none()
-                        && of
-                            .kept_id()
-                            .and_then(|id| self.producer(id)?.miller.as_ref())
-                            != Some(chooser)
-                    {
+                    let miller = of
+                        .kept_id()
+                        .and_then(|id| self.producer(id)?.miller.as_ref());
+                    if !self.scan && miller.is_some_and(|miller| miller != chooser) {
                         return unaudited("mill result chooser");
                     }
                     if !self.scan
-                        && reached.as_ref().is_some_and(|zone| {
-                            *zone != ZoneExpr::Battlefield || self.env.context == Context::Spell
-                        })
+                        && miller.is_none()
+                        && !self.earlier_permanents(from)
+                        && !self.earlier_cards(from)
                     {
                         return unaudited("live result choice");
                     }
@@ -529,6 +524,9 @@ impl Walk<'_, '_> {
                         RefKind::Pool
                     },
                 )?;
+                let shown = matches!(from, SetExpr::Revealed { var, .. }
+                    if self.shown_vars.contains(var));
+                self.pick(*var, maximum.as_fixed() == Some(&Quantity::from(1)), shown);
                 let permanents = matches!(
                     from,
                     SetExpr::Matching {

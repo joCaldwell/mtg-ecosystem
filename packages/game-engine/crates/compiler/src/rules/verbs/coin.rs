@@ -163,7 +163,7 @@ pub(super) fn outcome(
     // CR 608.2c: each outcome's names stay clear of the program's and of the
     // other outcomes'.
     cx.vars.names.reserve(nodes(&cx.program.instructions));
-    branch(&mut program, cx.slots, effects)?;
+    references::own_program(|| branch(&mut program, cx.slots, effects))?;
     let instructions = std::mem::take(&mut program.instructions);
     cx.vars.names.reserve(nodes(&instructions));
     if program != SpellProgram::instructions(timing) {

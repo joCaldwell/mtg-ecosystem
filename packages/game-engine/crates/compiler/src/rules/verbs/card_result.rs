@@ -1,20 +1,8 @@
-//! CR 608.2c/h, 701.9c, 701.17c: a printed "discarded/milled/exiled/
-//! returned this way" selects the actual card result of a unique earlier
-//! local action.
-//! "Drawn this way" reads only the number drawn (CR 121.2, 400.2).
-//! "Put into [a player's] graveyard this way" can read the public results of
-//! a single mill addressed to that player, constrained to that destination.
-//! Competing producers, different players, other destinations and
-//! characteristic tests on draws reject.
-//! CR 400.7j, 608.2c: a pronoun immediately following a public move names
-//! the actual new incarnation when the block account resolved it to that
-//! move's result. A found land stays bound across the shuffle. A
-//! pronoun following token creation names every token that
-//! step created. An explicit "exiled this way" names
-//! the unique earlier exile in its sequence. A singular mention needs a
-//! single-object producer.
-//! CR 608.2c: a quantity mention reads the event or the actual of the
-//! producing instruction named by the block account.
+//! CR 608.2c, 608.2h, 701.9c, 701.17c: what a printed "discarded/milled/
+//! exiled/returned/destroyed this way" and an amount read of an earlier step
+//! of the block, by the name of its record. "Drawn this way" reads only the
+//! number drawn (CR 121.2, 400.2). A mention of the objects themselves is
+//! lowered by [`super::named`].
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -31,16 +19,6 @@ fn bare_permanent_filter(filter: &ast::ObjectFilter) -> bool {
         ["types"] => matches!(filter.types.as_deref(), Some([kind]) if kind == "creature"),
         _ => false,
     }
-}
-
-/// A land result needs a land-producing step, proved at its recipient.
-pub(crate) fn land_mention(object: &ast::ObjectRef) -> Option<bool> {
-    let ast::ObjectRef::That(mention) = object else {
-        return None;
-    };
-    (present_fields(&mention.filter) == ["types"]
-        && matches!(mention.filter.types.as_deref(), Some([kind]) if kind == "land"))
-    .then_some(mention.plural.is_some())
 }
 
 /// A direct result mention, classified by printed number and noun.
@@ -74,117 +52,6 @@ pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: &kir::ZoneExpr) ->
         }
         _ => None,
     }
-}
-
-/// A producing step the block account named ([`result_producer`]).
-pub(super) struct ResultProducer<'a> {
-    /// The program instruction it is.
-    pub(super) index: usize,
-    pub(super) node: &'a kir::Node,
-    /// The instructions between it and the last reader of its [`run`].
-    pub(super) later: &'a [Instruction],
-    /// The producer's own shuffle follows it (CR 701.23a, 608.2c).
-    pub(super) shuffled: bool,
-}
-
-/// CR 608.2c: the instructions that earlier results tie to the one at
-/// `index`: every span from a named step to a reader of it that covers
-/// `index` or another such span.
-fn run(cx: &StepCx<'_>, index: usize) -> std::ops::Range<usize> {
-    let instructions = &cx.program.instructions;
-    let names: BTreeMap<u32, usize> = (instructions.iter().enumerate())
-        .filter_map(|(at, Instruction::Kernel { node, .. })| Some((node.kept()?, at)))
-        .collect();
-    let spans: Vec<_> = (instructions.iter().enumerate())
-        .flat_map(|(reader, Instruction::Kernel { node, .. })| {
-            (kir::past_reads(node).into_iter().flatten())
-                .filter_map(|of| names.get(&of.kept_id()?))
-                .map(move |from| *from..reader + 1)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let mut run = index..index + 1;
-    while let Some(span) = spans.iter().find(|span| {
-        span.start < run.end
-            && run.start < span.end
-            && (span.start < run.start || run.end < span.end)
-    }) {
-        run = run.start.min(span.start)..run.end.max(span.end);
-    }
-    run
-}
-
-/// CR 400.7j, 608.2c: the one proof of which step produced the result the
-/// block account named at `step`, an archive path. A selection names the
-/// step that encloses it; objects and quantities name the step itself.
-/// The step is an instruction in this block and above the floor. Only its
-/// own trailing instruction may follow its [`run`]: none, or a search's own
-/// shuffle. Every result reader starts here and keeps its own read rules; a
-/// reader that accepts the producer names it with [`keep`]. `None` when the
-/// account names no such step.
-pub(super) fn result_producer<'a>(
-    cx: &'a StepCx<'_>,
-    step: &str,
-    role: crate::resolution::vocabulary::StepResultRole,
-) -> Option<ResultProducer<'a>> {
-    producer_past(cx, step, role, |_| false)
-}
-
-/// [`result_producer`], where instructions of the same block that `passes`
-/// admits may also stand between the producer's [`run`] and its reader.
-fn producer_past<'a>(
-    cx: &'a StepCx<'_>,
-    step: &str,
-    role: crate::resolution::vocabulary::StepResultRole,
-    passes: impl Fn(&kir::Node) -> bool,
-) -> Option<ResultProducer<'a>> {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    let index = match role {
-        StepResultRole::Objects | StepResultRole::Quantity => {
-            crate::references::instruction_of(step)
-        }
-        StepResultRole::Selection => crate::references::instruction_enclosing(step),
-        _ => None,
-    }?;
-    let instructions = &cx.program.instructions;
-    let instruction @ Instruction::Kernel { node, .. } = instructions.get(index)?;
-    if index < cx.floor.instructions || instruction.source_block() != cx.source_block {
-        return None;
-    }
-    let node = node.unnamed();
-    let end = run(cx, index).end;
-    let later = &instructions[index + 1..end];
-    let shuffled = match &instructions[end..] {
-        [] => false,
-        [shuffle]
-            if shuffle.source_block() == cx.source_block
-                && matches!(
-                    (node.verb(), shuffle.verb()),
-                    (Some(Verb::Search { player, .. }), Some(Verb::Shuffle { player: actor }))
-                        if actor == player
-                ) =>
-        {
-            true
-        }
-        between
-            if between.iter().all(|passed| {
-                let Instruction::Kernel { node, .. } = passed;
-                passed.source_block() == cx.source_block
-                    && passes(node)
-                    && (later.is_empty() || matches!(node, kir::Node::Delayed { .. }))
-            }) =>
-        {
-            false
-        }
-        _ => return None,
-    };
-    Some(ResultProducer {
-        index,
-        node,
-        later,
-        shuffled,
-    })
 }
 
 /// CR 608.2c: the name of the instruction at `index`, whose result the step
@@ -225,126 +92,6 @@ pub(super) fn account_step_result(
     crate::references::step_result(object)
 }
 
-/// CR 608.2c: the objects an earlier instruction of the block acted on or
-/// made, when the block account resolved `object` to them. The producing
-/// instruction must be the one lowered just before; any other referent is
-/// the account's answer for the operand's own lowering (`None`).
-///
-/// - A public move's result is its new incarnations (CR 400.7j): a set of
-///   live successors in the move's destination.
-/// - Created tokens are the step's recorded objects, however many a
-///   replacement made (CR 111.1, 614.1).
-///
-/// A singular mention needs a single-object producer.
-pub(super) fn step_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<(SetExpr, Option<u32>)>, Failure> {
-    let instructions = &cx.program.instructions;
-    let start = cx.floor.instructions;
-    let Some((index, previous)) = instructions.iter().enumerate().next_back() else {
-        return Ok(None);
-    };
-    if index < start || previous.source_block() != cx.source_block {
-        return Ok(None);
-    }
-    let index = if matches!(object, ast::ObjectRef::Related(_)) {
-        if movement_mention(object, &kir::ZoneExpr::Exile).is_none() {
-            return Ok(None);
-        }
-        exile_producer(cx)?
-    } else {
-        picked_exile(cx, object).unwrap_or(index)
-    };
-    let Some(produced) = instructions[index].verb().and_then(Produced::of) else {
-        return Ok(None);
-    };
-    let plural = match &produced.read {
-        Read::Live(zone) => movement_mention(object, zone),
-        Read::Recorded => recorded_mention(object),
-    };
-    let Some(plural) = plural else {
-        return Ok(None);
-    };
-    // CR 608.2c: a pronoun names the step's objects only when the block
-    // account resolved it to them; any other referent is the account's
-    // answer for the operand's own lowering.
-    if !matches!(object, ast::ObjectRef::Related(_))
-        && !names_result(cx, object, index, produced.selected)
-    {
-        return Ok(None);
-    }
-    let single = produced.single
-        || (matches!(produced.read, Read::Live(kir::ZoneExpr::Exile))
-            && instructions[index]
-                .verb()
-                .is_some_and(|verb| moves_one_pick(instructions, verb)));
-    if single == plural {
-        return Err(operand("result", "movement_cardinality"));
-    }
-    let id = keep(cx, index);
-    let set = match produced.read {
-        Read::Live(zone) => reached(id, zone),
-        Read::Recorded => SetExpr::kept(id),
-    };
-    Ok(Some((set, produced.slot)))
-}
-
-/// The instruction the account names by `object`, when only the rest of its
-/// pick stands between them: "Exile one of them face down and put the rest
-/// on the bottom. You may cast that card."
-fn picked_exile(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<usize> {
-    let index = crate::references::instruction_of(&account_step_result(object)?.step)?;
-    let (_, rest) = cx.program.instructions.get(index..)?.split_first()?;
-    rest.iter()
-        .all(|Instruction::Kernel { node, .. }| rest_of_pick(cx, index, node))
-        .then_some(index)
-}
-
-/// Whether `node` moves the cards left by the pick instruction `index` moved.
-fn rest_of_pick(cx: &StepCx<'_>, index: usize, node: &kir::Node) -> bool {
-    matches!(
-        (cx.program.instructions[index].verb(), node.verb()),
-        (
-            Some(Verb::Move { what: SetExpr::Revealed { var, .. }, .. }),
-            Some(Verb::Move { what: SetExpr::Revealed { except, .. }, .. }),
-        ) if *except == Some(*var)
-    )
-}
-
-/// CR 608.2d: whether `verb` moves the cards of a choice of at most one, or
-/// the one card looked at on one library.
-fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
-    let Verb::Move {
-        what: SetExpr::Revealed { var, .. },
-        ..
-    } = verb
-    else {
-        return false;
-    };
-    instructions.iter().any(|Instruction::Kernel { node, .. }| {
-        let (bound, maximum) = match node.unnamed() {
-            kir::Node::Choose {
-                var,
-                domain: kir::ChoiceDomain::Objects { maximum, .. },
-                ..
-            } => (var, maximum),
-            kir::Node::Inspect {
-                var,
-                source:
-                    kir::InspectSource::LibraryTop {
-                        player,
-                        count,
-                        until: None,
-                    },
-                ..
-            } if *player != PlayerExpr::EachPlayer && !player.is_opponents_of_you() => (var, count),
-            _ => return false,
-        };
-        bound == var && maximum.as_fixed() == Some(&Quantity::from(1))
-    })
-}
-
 /// The one earlier instruction of this block that exiled cards.
 fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
     let instructions = &cx.program.instructions;
@@ -353,23 +100,8 @@ fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
         .iter()
         .rposition(|instruction| instruction.source_block() != cx.source_block)
         .map_or(start, |index| start + index + 1);
-    let index = base
-        + producer(
-            instructions[base..]
-                .iter()
-                .map(|Instruction::Kernel { node, .. }| node),
-            ResultFamily::Exile,
-        )?;
-    unread(cx, index)
-}
-
-/// `index`, unless an earlier step already reads that instruction or one
-/// between them.
-fn unread(cx: &StepCx<'_>, index: usize) -> Result<usize, Failure> {
-    if run(cx, index).len() > 1 {
-        return Err(operand("result", "ambiguous_event_result"));
-    }
-    Ok(index)
+    let nodes = (instructions[base..].iter()).map(|Instruction::Kernel { node, .. }| node);
+    Ok(base + producer(nodes, ResultFamily::Exile)?)
 }
 
 /// CR 406.2, 608.2c: the cards this block's one exile put in exile that a
@@ -467,229 +199,6 @@ pub(super) fn exiled_by_each(
     Ok(Some(reached(id, kir::ZoneExpr::Exile)))
 }
 
-/// CR 400.7j, 608.2c: a permanent named by the block account, even
-/// across a shuffle or after earlier readers of it.
-pub(super) fn battlefield_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
-    battlefield_result_if(cx, object, |_| true, false)
-}
-
-/// CR 611.2a: the recipient of an unstated-duration grant must be
-/// one moved permanent or one created token.
-pub(super) fn single_entry_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
-    battlefield_result_if(cx, object, one_entry, false)
-}
-
-/// [`single_entry_result`], also past what earlier sentences made last for
-/// that permanent: its granted abilities and a delayed trigger (CR 608.2c).
-pub(super) fn lasting_entry_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
-    battlefield_result_if(cx, object, one_entry, true)
-}
-
-fn one_entry(verb: &Verb) -> bool {
-    match verb {
-        Verb::Move { .. } => true,
-        Verb::CreateTokens { parts, .. } => kir::single_token(parts),
-        _ => false,
-    }
-}
-
-fn battlefield_result_if(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-    accepts: impl FnOnce(&Verb) -> bool,
-    past_lasting: bool,
-) -> Result<Option<SetExpr>, Failure> {
-    let Some(path) = crate::references::objects_step(object) else {
-        return Ok(None);
-    };
-    let Some(producer) = producer_past(
-        cx,
-        &path,
-        crate::resolution::vocabulary::StepResultRole::Objects,
-        |node| past_lasting && matches!(node, kir::Node::Delayed { .. }),
-    ) else {
-        return Ok(None);
-    };
-    let Some(verb) = producer.node.verb() else {
-        return Ok(None);
-    };
-    // A search run consumes the printed move and emits its own shuffle;
-    // a move or token creation is followed by nothing.
-    let lasting = |later: &Instruction| {
-        matches!(later.verb(), Some(Verb::Continuous { .. }))
-            || matches!(later, Instruction::Kernel { node, .. }
-                if matches!(node.unnamed(), kir::Node::Delayed { .. }))
-    };
-    let exiled_one = |id: u32| {
-        (cx.kept(id)).is_some_and(|Instruction::Kernel { node, .. }| kir::exiles_one(node))
-    };
-    if !(producer.later.iter()).all(|later| past_lasting && lasting(later))
-        || !accepts(verb)
-        || !kir::battlefield_producer(verb, &exiled_one)
-        || matches!(verb, Verb::Search { .. }) != producer.shuffled
-    {
-        return Ok(None);
-    }
-    let index = producer.index;
-    let single = match verb {
-        Verb::CreateTokens { parts, .. } => kir::single_token(parts),
-        _ => true,
-    };
-    let plural = match object {
-        ast::ObjectRef::It(_) => false,
-        ast::ObjectRef::Them(_) => true,
-        ast::ObjectRef::That(mention)
-            if present_fields(&mention.filter) == ["cls"]
-                && (mention.filter.cls == Some(ast::ObjectFilterCls::Permanent)
-                    || (mention.filter.cls == Some(ast::ObjectFilterCls::Token)
-                        && matches!(verb, Verb::CreateTokens { .. }))) =>
-        {
-            mention.plural.is_some()
-        }
-        ast::ObjectRef::That(mention)
-            if present_fields(&mention.filter) == ["types"]
-                && matches!(mention.filter.types.as_deref(), Some([kind]) if kind == "creature")
-                && matches!(verb, Verb::Move { what: SetExpr::One { object: Ref::Target { slot } }, .. }
-                    if cx.program.targets.get(*slot as usize).is_some_and(TargetSpec::graveyard_creature)) =>
-        {
-            mention.plural.is_some()
-        }
-        _ if matches!(verb, Verb::Search { search, .. }
-            if search.filter.0.contains(&Atom::Type { kind: CardKind::Land })) =>
-        {
-            land_mention(object).ok_or_else(|| operand("result", "battlefield_noun"))?
-        }
-        _ => return Err(operand("result", "battlefield_noun")),
-    };
-    if single == plural {
-        return Err(operand("result", "movement_cardinality"));
-    }
-    let id = keep(cx, index);
-    Ok(Some(reached(id, kir::ZoneExpr::Battlefield)))
-}
-
-/// CR 608.2c: "those creatures" after a step that acted on a board set
-/// without moving it names exactly the permanents that step acted on, so
-/// each reader must follow the step or the reader before it directly.
-pub(super) fn acted_selection(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    if recorded_mention(object) != Some(true) {
-        return Ok(None);
-    }
-    let Some(result) = account_step_result(object).filter(|r| r.role == StepResultRole::Selection)
-    else {
-        return Ok(None);
-    };
-    acted_result(cx, &result)
-}
-
-/// CR 608.2c: the battlefield set the instruction lowered just before
-/// acted on ("put a counter on each creature you control"), which a later
-/// step of the block reads as the objects it acted on.
-fn acted_result(
-    cx: &mut StepCx<'_>,
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-) -> Result<Option<SetExpr>, Failure> {
-    let Some(index) = crate::references::instruction_enclosing(&result.step) else {
-        return Ok(None);
-    };
-    let Some(Instruction::Kernel { node, source_block }) = cx.program.instructions.get(index)
-    else {
-        return Ok(None);
-    };
-    if index < cx.floor.instructions || *source_block != cx.source_block {
-        return Ok(None);
-    }
-    let last = run(cx, index).end == cx.program.instructions.len();
-    if node.unnamed().tap_choice().is_some() && last && result.step.ends_with("/what") {
-        let id = keep(cx, index);
-        return Ok(Some(SetExpr::kept(id)));
-    }
-    let Some(verb) = node.verb() else {
-        return Ok(None);
-    };
-    let field = match verb {
-        Verb::PutCounters { .. } => "/on",
-        Verb::Tap { .. } | Verb::Untap { .. } | Verb::DesignateObjects { .. } => "/what",
-        Verb::Damage { .. } => "/to/ref",
-        _ => return Ok(None),
-    };
-    let named_step = result
-        .step
-        .strip_suffix(field)
-        .is_some_and(|step| crate::references::instruction_of(step) == Some(index));
-    if !named_step
-        || !matches!(
-            verb.acted_set(),
-            Some(SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield,
-                ..
-            })
-        )
-    {
-        return Ok(None);
-    }
-    if !last {
-        return Err(operand("result", "selection_scope"));
-    }
-    let id = keep(cx, index);
-    Ok(Some(SetExpr::kept(id)))
-}
-
-/// CR 111.1, 608.2c: the token step a host mention names when earlier
-/// steps already read the same tokens ("create a token. Put X counters on
-/// it and attach this to it"). Returns the token step's name.
-pub(super) fn read_token(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<u32>, Failure> {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    let Some(result) = account_step_result(object).filter(|r| r.role == StepResultRole::Objects)
-    else {
-        return Ok(None);
-    };
-    let Some(producer) = result_producer(cx, &result.step, result.role) else {
-        return Ok(None);
-    };
-    let Some(Verb::CreateTokens { parts, .. }) = producer.node.verb() else {
-        return Ok(None);
-    };
-    // Only readers of these tokens follow them.
-    let own = kept_past(cx, producer.index);
-    if own.is_none()
-        || !(producer.later.iter())
-            .all(|Instruction::Kernel { node, .. }| kir::past_reads(node) == own)
-    {
-        return Ok(None);
-    }
-    if recorded_mention(object) != Some(!kir::single_token(parts)) {
-        return Err(operand("result", "movement_cardinality"));
-    }
-    let index = producer.index;
-    Ok(Some(keep(cx, index)))
-}
-
-/// What a step reads that reads only the named instruction at `index`.
-fn kept_past(cx: &StepCx<'_>, index: usize) -> Option<std::collections::BTreeSet<kir::Past>> {
-    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-    let id = node.kept()?;
-    Some([kir::Past::Kept { id }].into())
-}
-
 /// CR 608.2h: the lexical pool counted at the account's operand.
 pub(super) fn counted_group(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
@@ -742,9 +251,8 @@ pub(super) fn linked_capture(
 
 /// CR 611.2c, 608.2c: a grant's "they" ("They gain haste until end of
 /// turn") names the objects of the step the block account resolved it to:
-/// the set a continuous effect captured, or the objects a step recorded.
-/// Only its earlier readers may follow that step in the block ("Untap them.
-/// They gain haste"). `None` when the account resolved it to anything else.
+/// the set a continuous effect captured, or the live objects of a step.
+/// `None` when the account resolved it to anything else.
 pub(super) fn recipient_result(
     cx: &mut StepCx<'_>,
     what: &ast::EffectGainAbilitiesWhat,
@@ -757,20 +265,12 @@ pub(super) fn recipient_result(
     let Some(resolved) = crate::references::recipient(what) else {
         return Ok(None);
     };
-    let RefEntry::Ref(entry) = &resolved.entry else {
-        return Ok(None);
-    };
-    if let ResolvedRef::Target(target) = &*entry.r#ref {
+    if let RefEntry::Ref(entry) = &resolved.entry
+        && let ResolvedRef::Target(target) = &*entry.r#ref
+    {
         return Ok(acted_targets(cx, target.slot));
     }
-    let ResolvedRef::StepResult(result) = &*entry.r#ref else {
-        return Ok(None);
-    };
-    Ok(match recorded_result(cx, result)? {
-        Some((_, true)) => return Err(operand("result", "movement_cardinality")),
-        Some((id, false)) => Some(SetExpr::kept(id)),
-        None => acted_recipient(cx, result)?,
-    })
+    named::recipients(cx, what)
 }
 
 /// CR 608.2c: "they" resolved to an announced target names the announced
@@ -794,331 +294,14 @@ fn acted_targets(cx: &StepCx<'_>, slot: i64) -> Option<SetExpr> {
     names.then(|| set.clone())
 }
 
-/// CR 608.2c, 611.2c: "they" names the set the previous step acted on,
-/// bound once, or the live successors a mass return left; the grant's
-/// set is fixed when it begins.
-fn acted_recipient(
-    cx: &mut StepCx<'_>,
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-) -> Result<Option<SetExpr>, Failure> {
-    use crate::resolution::vocabulary::StepResultRole;
-    match result.role {
-        StepResultRole::Selection => acted_result(cx, result),
-        StepResultRole::Objects => {
-            let Some(producer) = result_producer(cx, &result.step, result.role) else {
-                return Ok(None);
-            };
-            let Some(produced) = producer.node.verb().and_then(Produced::of) else {
-                return Ok(None);
-            };
-            let Read::Live(zone) = produced.read else {
-                return Ok(None);
-            };
-            if produced.single {
-                return Err(operand("result", "movement_cardinality"));
-            }
-            // CR 400.7, 608.2f: a move's live successors only for a mass
-            // return from a graveyard, a hand or exile (`kir::mass_return`).
-            // Any other matching zone is refused by name; a move of
-            // announced targets stays unread.
-            if let Some(verb @ Verb::Move { what, .. }) = producer.node.verb()
-                && !kir::mass_return(verb)
-            {
-                if matches!(what, SetExpr::Matching { .. }) {
-                    return Err(operand("result", "mass_return_zone"));
-                }
-                return Ok(None);
-            }
-            let index = producer.index;
-            let id = keep(cx, index);
-            Ok(Some(reached(id, zone)))
-        }
-        _ => Ok(None),
-    }
-}
-
 /// CR 608.2c: "destroy all other creatures" after token creation excludes
 /// every object that step recorded (the account's antecedent `result`).
 pub(super) fn excluded_result(
     cx: &mut StepCx<'_>,
     result: &crate::resolution::vocabulary::ResolvedRefStepResult,
 ) -> Result<Ref, Failure> {
-    let (id, _) =
-        recorded_result(cx, result)?.ok_or_else(|| operand("filter", "other:step_result"))?;
-    Ok(Ref::kept(id, kir::StepRole::Objects))
-}
-
-/// The name of the step `result` names, when it records the objects it
-/// acted on, and whether it acts on one; `None` for any other step or a
-/// live-successor result.
-fn recorded_result(
-    cx: &mut StepCx<'_>,
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-) -> Result<Option<(u32, bool)>, Failure> {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    let Some(producer) = result_producer(cx, &result.step, result.role) else {
-        return Ok(None);
-    };
-    let Some(verb) = producer.node.verb() else {
-        return Ok(None);
-    };
-    let Some(produced) = Produced::of(verb) else {
-        return Ok(None);
-    };
-    let role_matches = match result.role {
-        StepResultRole::Objects => true,
-        StepResultRole::Selection => produced.selected,
-        _ => false,
-    };
-    if !role_matches || !matches!(produced.read, Read::Recorded) {
-        return Ok(None);
-    }
-    let index = producer.index;
-    let id = keep(cx, index);
-    Ok(Some((id, produced.single)))
-}
-
-/// CR 608.2c, 611.2c: "them" after the continuous instruction lowered just
-/// before names the set its effect captured; `None` for any other producer.
-pub(super) fn continuous_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
-    if !matches!(
-        cx.program.instructions.last().and_then(Instruction::verb),
-        Some(Verb::Continuous { .. })
-    ) {
-        return Ok(None);
-    }
-    Ok(step_result(cx, object)?.map(|(set, _)| set))
-}
-
-/// CR 400.7j, 608.2h: a measured "it" or singular "that <noun>" the block
-/// account resolved to one earlier step's objects reads the one object
-/// that step left in a public zone. A pronoun the account resolved to the
-/// object a cost acted on reads that object (CR 601.2h, 602.2b; the checker
-/// admits it only where the cost records one). A permanent the step put
-/// onto the battlefield, or a token it created, is read as it is now, so
-/// nothing may move it before the read: no last-known information of it is
-/// kept. `None` for any other referent, which is the operand's own
-/// lowering. Only a read reaches here: an action on the result keeps the
-/// moved-object guard.
-pub(super) fn measured_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<Ref>, Failure> {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    // CR 608.2h: "the sacrificed creature" names one object an earlier step
-    // or cost recorded, like "that"; a plural mention stays refused.
-    let related_one = matches!(object, ast::ObjectRef::Related(related)
-            if related.number == ast::ObjectRefCopyResultNumber::Singular);
-    if !related_one && recorded_mention(object) != Some(false) {
-        return Ok(None);
-    }
-    let Some(result) = account_step_result(object) else {
-        return Ok(None);
-    };
-    if !matches!(
-        result.role,
-        StepResultRole::Objects | StepResultRole::Selection
-    ) {
-        return Ok(None);
-    }
-    if result.step.starts_with("/costs/") {
-        return Ok(Some(Ref::Past {
-            of: kir::Past::Cost,
-            role: kir::StepRole::Objects,
-            side: Some(kir::Side::Was),
-        }));
-    }
-    // CR 608.2c: "the sacrificed permanent" names its verb, so a step that
-    // reads no other and has no such object ("draw two cards") may precede
-    // the read. A second sacrifice, or any mill, may not.
-    let passes = |node: &kir::Node| {
-        related_one
-            && kir::past_reads(node).is_some_and(|reads| reads.is_empty())
-            && !node.any_verb(&mut |verb| {
-                matches!(verb, Verb::Mill { .. }) || kir::object_result(verb).is_some()
-            })
-    };
-    let Some(producer) = producer_past(cx, &result.step, result.role, passes) else {
-        return Ok(None);
-    };
-    let Some(verb) = producer.node.verb() else {
-        return Ok(None);
-    };
-    match kir::object_result(verb) {
-        None => return Ok(None),
-        Some(kir::ObjectResult::Several) => return Err(operand("result", "movement_cardinality")),
-        Some(kir::ObjectResult::Hidden) => return Err(operand("object", "step_result_hidden")),
-        Some(kir::ObjectResult::One) => {}
-    }
-    let stays = matches!(
-        verb,
-        Verb::CreateTokens { .. }
-            | Verb::Move {
-                to: kir::Destination::Battlefield { .. }
-                    | kir::Destination::BattlefieldWithEffects { .. },
-                ..
-            }
-    );
-    let last = producer.index + 1 == cx.program.instructions.len();
-    if stays && !(last && producer.later.is_empty()) {
-        return Err(operand("object", "step_result_successor"));
-    }
-    // CR 608.2h: "it" is what was acted on, as it last was; "the exiled
-    // card" is what it became, and so is a permanent put or made there.
-    let side = if stays || names_card(object) {
-        kir::Side::Became
-    } else {
-        kir::Side::Was
-    };
-    let index = producer.index;
-    let id = keep(cx, index);
-    Ok(Some(Ref::Past {
-        of: kir::Past::Kept { id },
-        role: kir::StepRole::Objects,
-        side: Some(side),
-    }))
-}
-
-/// Whether a mention's noun is "card".
-fn names_card(object: &ast::ObjectRef) -> bool {
-    let filter = match object {
-        ast::ObjectRef::That(mention) => &mention.filter,
-        ast::ObjectRef::Related(mention) => &mention.filter,
-        _ => return false,
-    };
-    filter.cls == Some(ast::ObjectFilterCls::Card)
-}
-
-/// How a consumer reads a producing step's objects.
-enum Read {
-    /// The live successors in the move's public destination.
-    Live(kir::ZoneExpr),
-    /// The objects the step records, which stay the same objects.
-    Recorded,
-}
-
-/// A producing step: how its objects are read, whether exactly one object
-/// results, the announced slot it acted on, and whether its objects are
-/// the set it selected.
-struct Produced {
-    read: Read,
-    single: bool,
-    slot: Option<u32>,
-    selected: bool,
-}
-
-impl Produced {
-    fn of(verb: &Verb) -> Option<Self> {
-        let one = |what: &SetExpr| matches!(what, SetExpr::One { .. });
-        let slot = |what: &SetExpr| match what {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => Some(*slot),
-            _ => None,
-        };
-        let (read, what) = match verb {
-            // CR 401.2: one card from the top of one library.
-            Verb::ExileLibraryTop {
-                player,
-                amount,
-                until: None,
-            } => {
-                let single = matches!(player, PlayerExpr::Is { .. })
-                    && amount.as_fixed() == Some(&Quantity::from(1));
-                return Some(Self {
-                    read: Read::Live(kir::ZoneExpr::Exile),
-                    single,
-                    slot: None,
-                    selected: false,
-                });
-            }
-            Verb::Move { what, to } => (Read::Live(kir::move_result_zone(to)?), what),
-            // CR 111.1: the tokens the step created, however many a
-            // replacement made (CR 614.1).
-            Verb::CreateTokens { parts, .. } => {
-                return Some(Self {
-                    read: Read::Recorded,
-                    single: kir::single_token(parts),
-                    slot: None,
-                    selected: false,
-                });
-            }
-            // CR 608.2c, 611.2c: the battlefield permanents a continuous
-            // effect captured, which are the ones it selected.
-            Verb::Continuous {
-                what:
-                    SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield,
-                        ..
-                    },
-                ..
-            } => {
-                return Some(Self {
-                    read: Read::Recorded,
-                    single: false,
-                    slot: None,
-                    selected: true,
-                });
-            }
-            _ => return None,
-        };
-        Some(Self {
-            read,
-            single: one(what),
-            slot: slot(what),
-            selected: false,
-        })
-    }
-}
-
-/// A pronoun for recorded objects: "it" and a singular "that <noun>" name
-/// one; "them" and "those <noun>" name several.
-pub(crate) fn recorded_mention(object: &ast::ObjectRef) -> Option<bool> {
-    match object {
-        ast::ObjectRef::It(_) => Some(false),
-        ast::ObjectRef::Them(_) => Some(true),
-        ast::ObjectRef::That(mention) => Some(mention.plural.is_some()),
-        _ => None,
-    }
-}
-
-/// The account resolved `object` to the objects of the step lowered to
-/// instruction `index`, or, when that step's objects are the set it
-/// selected, to the selection it acted on.
-/// CR 707.12a: "the copy" / "the copies" read the objects of the copy-card
-/// step the block account resolved the mention to ("Exile target card. Copy
-/// that card three times. You may cast the copies").
-pub(super) fn copy_result(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    let result = account_step_result(object)?;
-    if result.role != StepResultRole::Objects {
-        return None;
-    }
-    let producer = result_producer(cx, &result.step, result.role)?;
-    if !matches!(producer.node.verb(), Some(Verb::CopyCard { .. })) {
-        return None;
-    }
-    let index = producer.index;
-    Some(SetExpr::kept(keep(cx, index)))
-}
-
-fn names_result(cx: &StepCx<'_>, object: &ast::ObjectRef, index: usize, selected: bool) -> bool {
-    use crate::resolution::vocabulary::StepResultRole;
-
-    account_step_result(object).is_some_and(|result| {
-        (result.role == StepResultRole::Objects
-            || (selected && result.role == StepResultRole::Selection))
-            && producer_past(cx, &result.step, result.role, |node| {
-                rest_of_pick(cx, index, node)
-            })
-            .is_some_and(|producer| producer.index == index && run(cx, index).len() == 1)
-    })
+    let found = named::step(cx, result).ok_or_else(|| operand("filter", "other:step_result"))?;
+    Ok(Ref::kept(keep(cx, found.index), kir::StepRole::Objects))
 }
 
 /// The action whose result a printed "this way" names.
@@ -1498,10 +681,8 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
         });
     }
 
-    let Some(found) = result_producer(cx, &producer.step, producer.role) else {
-        return Err(unproved());
-    };
-    let verb = found.node.verb();
+    let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
+    let verb = cx.program.instructions[from].verb();
     if !verb.is_some_and(|verb| {
         ResultFamily::Discard.produces(verb) || ResultFamily::Sacrifice.produces(verb)
     }) {
@@ -1511,7 +692,6 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
     {
         return Err(operand("amount", "quantity_per_member"));
     }
-    let from = found.index;
     let id = keep(cx, from);
     Ok(Amount::Var {
         of: Ref::kept(id, kir::StepRole::Amount),
@@ -1638,7 +818,6 @@ fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<(usize, u32), Failu
                 .map(|Instruction::Kernel { node, .. }| node),
             family,
         )?;
-    let index = unread(cx, index)?;
     let id = keep(cx, index);
     Ok((index, id))
 }
@@ -1752,10 +931,7 @@ pub(super) fn reported_players(
         (PlayerResultRead::Performed, Some(_)) => true,
         _ => false,
     };
-    if from < cx.floor.instructions
-        || run(cx, from).end != instructions.len()
-        || instruction.source_block() != cx.source_block
-        || !compatible
+    if from < cx.floor.instructions || instruction.source_block() != cx.source_block || !compatible
     {
         return Err(unproved());
     }

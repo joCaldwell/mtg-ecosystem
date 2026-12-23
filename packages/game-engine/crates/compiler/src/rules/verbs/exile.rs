@@ -553,7 +553,7 @@ pub(super) fn printed_until(
     };
     // CR 608.2c: check both possessives against the accounted player,
     // including "that library" on a move whose subject is implicit.
-    let same = |zone: &ast::ZoneRef, position| {
+    let mut same = |zone: &ast::ZoneRef, position| {
         let Some(word) = zone.owner.as_deref() else {
             return false;
         };

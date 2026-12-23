@@ -280,7 +280,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         {
             if *controller != Some(ast::EffectMoveZoneController::Owner)
                 || !references::moved_result_owner(what)
-                || references::objects_result_instruction(what) != Some(producer)
+                || references::creator_instruction(what) != Some(producer)
                 || card_result::movement_mention(what, &kir::ZoneExpr::Exile).is_none()
             {
                 return Err(step("move-zone", "taken_entry_operand"));
@@ -293,17 +293,19 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 attacking,
             ));
         }
-        if let Some((what, slot)) = card_result::step_result(cx, what)? {
-            let controller = match controller {
-                Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf {
-                    object: Ref::Target {
-                        slot: slot
-                            .ok_or_else(|| operand("result", "owner_requires_single_target"))?,
-                    },
-                },
-                None | Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
-            };
+        if let Some(what) = named::live(cx, what)? {
             uncountered()?;
+            let target = what.kept_id().and_then(|id| named::acted_target(cx, id));
+            let controller = match (controller, target) {
+                // CR 110.2a: the one target's owner is known as announced.
+                (Some(ast::EffectMoveZoneController::Owner), Some(slot)) => PlayerExpr::OwnerOf {
+                    object: Ref::Target { slot },
+                },
+                (Some(ast::EffectMoveZoneController::Owner), None) => {
+                    return Ok(owner_return(cx, what, *tapped == Some(true), attacking));
+                }
+                (None | Some(ast::EffectMoveZoneController::You), _) => PlayerExpr::you(cx.context),
+            };
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::Battlefield {

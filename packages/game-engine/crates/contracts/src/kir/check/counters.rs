@@ -468,11 +468,8 @@ impl Walk<'_, '_> {
             } => self.audited_relative_filter(filter)?,
             SetExpr::Pool {
                 pool: Ref::BoundVar { .. },
-            }
-            | SetExpr::Past {
-                reached: None | Some(ZoneExpr::Battlefield),
-                ..
             } => {}
+            on if self.earlier_permanents(on) => {}
             SetExpr::EventMembers { role } => self.event_members(*role)?,
             SetExpr::TappedFor { .. } => {}
             SetExpr::Targets { .. } => self.audit_counter_targets(on)?,

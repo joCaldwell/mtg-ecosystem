@@ -6,20 +6,6 @@ use super::*;
 pub(super) struct Tokens;
 
 impl VerbDesc for Tokens {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            reaches: match verb {
-                // CR 707.12: a card copy is made in its card's zone; the
-                // checker admits only exiled cards.
-                Verb::CopyCard { .. } => Some(ZoneExpr::Exile),
-                // CR 111.1: a token is created on the battlefield.
-                Verb::CreateTokens { .. } => Some(ZoneExpr::Battlefield),
-                _ => None,
-            },
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::CopyCard { what, count } => {

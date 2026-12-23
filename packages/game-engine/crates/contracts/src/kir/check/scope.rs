@@ -468,6 +468,21 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(())
     }
 
+    /// What a later step may know of the objects `var` names: whether they
+    /// are at most one, and whether every player saw them.
+    pub(super) fn pick(&mut self, var: u32, single: bool, shown: bool) {
+        for (known, vars) in [
+            (single, &mut self.single_vars),
+            (shown, &mut self.shown_vars),
+        ] {
+            if known {
+                vars.insert(var);
+            } else {
+                vars.remove(&var);
+            }
+        }
+    }
+
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
@@ -477,11 +492,11 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// CR 608.2c, 608.2h: the battlefield snapshot of the enclosing
     /// [`Node::BindObjects`], never a graveyard one, or the permanents an
-    /// earlier step acted on.
+    /// earlier step acted on or put there.
     pub(super) fn counted_permanents(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
             if self.counted_pool == Some(*id) && !self.graveyard_pools.contains(id))
-            || self.acted_permanents(what)
+            || self.earlier_permanents(what)
     }
 
     /// CR 109.2, 608.2d, 701.15a: a pool chosen from among creatures.

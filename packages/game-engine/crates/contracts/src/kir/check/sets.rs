@@ -6,16 +6,6 @@ impl Walk<'_, '_> {
     /// successor. Recursion into other sets and amounts uses the ordinary
     /// reference walk. Creation grants must capture the whole fresh batch.
     pub(super) fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
-        self.live_recipient(what, false)
-    }
-
-    /// A continuous effect's recipients, which may also be a mass
-    /// return's successors, fixed when the effect begins (CR 611.2c).
-    pub(super) fn continuous_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
-        self.live_recipient(what, true)
-    }
-
-    fn live_recipient(&mut self, what: &SetExpr, continuous: bool) -> Result<(), KirError> {
         let SetExpr::Past {
             of: Past::Kept { id },
             reached: Some(ZoneExpr::Battlefield),
@@ -27,11 +17,8 @@ impl Walk<'_, '_> {
         if self.scan {
             return self.set(what);
         }
-        let producer = self.kept_projection(*id, StepRole::Objects)?;
-        if !filter.0.is_empty()
-            || producer.reaches != Some(ZoneExpr::Battlefield)
-            || !(producer.battlefield_producer || continuous && producer.mass_return)
-        {
+        self.kept_projection(*id, StepRole::Objects)?;
+        if !filter.is_empty() || !self.earlier_permanents(what) {
             return unaudited("live battlefield recipient");
         }
         Ok(())
@@ -154,12 +141,11 @@ impl Walk<'_, '_> {
                     return Ok(());
                 }
                 let producer = self.kept_projection(*id, StepRole::Objects)?;
-                let supplied = match reached {
-                    Some(_) => producer.reaches == *reached,
-                    // CR 701.17c: only a mill's cards are told apart here.
-                    None => filter.is_empty() || producer.miller.is_some(),
-                };
-                if !supplied {
+                // CR 701.17c: where they went or were milled from tells what
+                // kind of card the filter reads.
+                let told_apart =
+                    filter.is_empty() || reached.is_some() || producer.miller.is_some();
+                if !told_apart || !producer.finds(reached.as_ref()) {
                     return unaudited("live result destination");
                 }
                 Ok(())
@@ -232,7 +218,7 @@ impl Walk<'_, '_> {
         read?;
         let producer = self.producer(id);
         let verb = producer.and_then(StepProducer::verb);
-        let to = producer.and_then(|producer| producer.reaches.clone());
+        let to = producer.and_then(|producer| producer.reaches().cloned());
         // How many there were needs no characteristic.
         if !self.scan
             && (reached.is_some() || !filter.is_empty())

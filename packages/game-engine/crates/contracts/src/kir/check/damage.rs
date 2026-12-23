@@ -290,8 +290,8 @@ impl Walk<'_, '_> {
                 }
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. },
-                }
-                | SetExpr::Past { reached: None, .. } => Ok(()),
+                } => Ok(()),
+                set if self.earlier_permanents(set) => Ok(()),
                 // CR 120.2: one object part of a hit can join sets of
                 // different shapes; each must be a damage recipient set.
                 SetExpr::Union { parts } => parts.iter().try_for_each(|set| {

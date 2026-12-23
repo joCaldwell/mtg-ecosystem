@@ -9,16 +9,6 @@ use super::*;
 pub(super) struct MoveZone;
 
 impl VerbDesc for MoveZone {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        let Verb::Move { what, to } = verb else {
-            return StepFacts::default();
-        };
-        StepFacts {
-            reaches: move_result_zone(to),
-            singleton_move: matches!(what, SetExpr::One { .. }),
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::ReturnFromLinkedExile => Ok(()),
@@ -691,13 +681,31 @@ impl Walk<'_, '_> {
             // CR 400.7h: finding the cast spell does not retire its stack
             // entry. Only the announced spell target path handles that move.
             (
-                SetExpr::Past {
-                    reached: Some(ZoneExpr::Battlefield | ZoneExpr::Exile),
-                    ..
-                }
-                | SetExpr::Revealed { .. },
+                SetExpr::Revealed { .. },
                 Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 400.7j, 608.2c: what an earlier step acted on or moved to a
+            // public zone, still there, moves in one event.
+            (
+                what,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
+            ) if self.earlier_permanents(what) || self.earlier_cards(what) => Ok(Tiers::EXECUTES),
+            // CR 400.3, 401.1, 701.24c: one such object to its owner's
+            // library.
+            (
+                what @ SetExpr::Past {
+                    of: Past::Kept { id },
+                    ..
+                },
+                Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. }
+                | Destination::OwnerLibraryShuffled,
+            ) if self.kept_one(*id)
+                && (self.earlier_permanents(what) || self.earlier_cards(what)) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 401.4, 400.7: a move into a library never mixes cards
             // already in that library with cards from another zone, which
             // the runtime refuses as "library placement mixed with a zone
@@ -709,14 +717,12 @@ impl Walk<'_, '_> {
             // CR 401.4, 701.20a: revealed library cards go beneath their
             // owner's library in a random order.
             // CR 401.4, 702.85a: so do the cards an earlier step exiled.
-            (
-                SetExpr::Revealed { .. }
-                | SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                },
-                Destination::OwnerLibraryBottomRandom,
-            ) => Ok(Tiers::EXECUTES),
+            (SetExpr::Revealed { .. }, Destination::OwnerLibraryBottomRandom) => {
+                Ok(Tiers::EXECUTES)
+            }
+            (what, Destination::OwnerLibraryBottomRandom) if self.earlier_cards(what) => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 607.2a, 406.3: an ability exiles cards an enclosing
             // inspection shows face down, linked to its source.
             (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { face_down: true })
@@ -732,20 +738,15 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            (
-                SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                }
-                | SetExpr::Revealed { .. },
-                Destination::Battlefield { controller, .. },
-            ) if controller.is_you()
-                || matches!(
-                    controller,
-                    PlayerExpr::OwnerOf {
-                        object: Ref::Target { .. }
-                    }
-                ) =>
+            (what, Destination::Battlefield { controller, .. })
+                if (matches!(what, SetExpr::Revealed { .. }) || self.earlier_cards(what))
+                    && (controller.is_you()
+                        || matches!(
+                            controller,
+                            PlayerExpr::OwnerOf {
+                                object: Ref::Target { .. }
+                            }
+                        )) =>
             {
                 Ok(Tiers::EXECUTES)
             }

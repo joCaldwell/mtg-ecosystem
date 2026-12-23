@@ -187,9 +187,7 @@ pub(super) fn lower(
         set
     } else if let Some(object) = attached_host(cx, on, TargetRequirement::Permanent)? {
         SetExpr::One { object }
-    } else if let Some((set, _)) = card_result::step_result(cx, on)? {
-        set
-    } else if let Some(set) = card_result::acted_selection(cx, on)? {
+    } else if let Some(set) = named::live(cx, on)? {
         set
     } else if let Some(set) = referent::target_group(cx, on)? {
         set

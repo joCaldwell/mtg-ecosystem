@@ -64,6 +64,7 @@ mod pred;
 mod refs;
 mod signatures;
 mod statics;
+mod supplies;
 pub(crate) mod tiers;
 mod verbs;
 
@@ -78,6 +79,7 @@ pub use pred::*;
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;
+pub use supplies::*;
 pub use tiers::*;
 pub(crate) use tiers::{inspect_executable_source, validate_detached};
 pub use verbs::*;

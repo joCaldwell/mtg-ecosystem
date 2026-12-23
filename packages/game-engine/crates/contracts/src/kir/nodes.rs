@@ -1275,7 +1275,11 @@ impl Node {
                 Self::Choose { .. } if chosen => true,
                 Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
                 Self::Choose { .. } if depth == 0 && root.distributes_selection() => true,
-                Self::Choose { .. } if node.installs_for_chosen_object() => true,
+                // CR 608.2d: one selection of objects performs its body once.
+                Self::Choose {
+                    domain: ChoiceDomain::Objects { .. },
+                    ..
+                } => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
                 | Self::If { .. }

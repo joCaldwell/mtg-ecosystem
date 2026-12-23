@@ -43,21 +43,6 @@ fn audited_quality(spell: &Pred) -> Result<(), KirError> {
 }
 
 impl VerbDesc for Play {
-    /// CR 400.7h, 608.2g: the spell one resolution cast put onto the stack.
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            reaches: matches!(
-                verb,
-                Verb::Play {
-                    any_number: false,
-                    ..
-                }
-            )
-            .then_some(ZoneExpr::Stack),
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::GrantPlay { what, .. } => walk.set(what),

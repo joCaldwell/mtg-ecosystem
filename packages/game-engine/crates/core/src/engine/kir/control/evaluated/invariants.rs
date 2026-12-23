@@ -1020,7 +1020,7 @@ fn validate_battlefield_result(
                     return Err("multiple arrivals for one move".into());
                 }
             }
-            _ => return Ok(()),
+            _ => {}
         },
         Verb::Continuous { until, .. } => {
             return validate_captured_result(txn, task, until, result);

@@ -13,19 +13,6 @@ use super::*;
 pub(super) struct Library;
 
 impl VerbDesc for Library {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            reaches: match verb {
-                Verb::ExileLibraryTop { .. } => Some(ZoneExpr::Exile),
-                Verb::Search { search, .. } if search.battlefield_result() => {
-                    Some(ZoneExpr::Battlefield)
-                }
-                _ => None,
-            },
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             // CR 701.57a, 702.85a: the found cards are counted.

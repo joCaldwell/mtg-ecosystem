@@ -458,28 +458,28 @@ impl HistoryLedger {
         successor: ObjectId,
         event: Option<&OccurrenceId>,
     ) -> bool {
-        use mtg_contracts::kir::{SetExpr, Verb};
+        use mtg_contracts::kir::{Ref, SetExpr, Verb, ZoneExpr};
+        // CR 400.7, 608.2f: the zone each card came from, where the text
+        // names it; any other set may span zones.
         let from = match producer {
-            Verb::Search { .. } => Zone::Library { owner },
-            Verb::Move {
-                what: SetExpr::Past { .. },
-                ..
-            } => Zone::Exile,
-            Verb::Move {
-                what: SetExpr::One { .. },
-                ..
-            } => Zone::Graveyard { owner },
-            // CR 400.7, 608.2f: each card a mass return moved from its
-            // owner's zone (`kir::mass_return`).
-            Verb::Move {
-                what: SetExpr::Matching { zone, .. },
-                ..
-            } => match zone {
-                mtg_contracts::kir::ZoneExpr::Graveyard { .. }
-                | mtg_contracts::kir::ZoneExpr::Graveyards => Zone::Graveyard { owner },
-                mtg_contracts::kir::ZoneExpr::Hand { .. } => Zone::Hand { owner },
-                mtg_contracts::kir::ZoneExpr::Exile => Zone::Exile,
-                _ => return false,
+            Verb::Search { .. } => Some(Zone::Library { owner }),
+            Verb::Move { what, .. } => match what {
+                SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
+                    ..
+                } => Some(Zone::Exile),
+                SetExpr::One {
+                    object: Ref::Target { .. },
+                } => Some(Zone::Graveyard { owner }),
+                SetExpr::Matching { zone, .. } => match zone {
+                    ZoneExpr::Graveyard { .. } | ZoneExpr::Graveyards => {
+                        Some(Zone::Graveyard { owner })
+                    }
+                    ZoneExpr::Hand { .. } => Some(Zone::Hand { owner }),
+                    ZoneExpr::Exile => Some(Zone::Exile),
+                    _ => return false,
+                },
+                _ => None,
             },
             _ => return false,
         };
@@ -488,7 +488,8 @@ impl HistoryLedger {
                 && matches!(&row.id, HistoryId::Actual(id) if event.is_none_or(|e| *e == id.occurrence))
                 && matches!(&row.fact, HistoryFact::Moved {
                     from: Some(zone), to: Some(Zone::Battlefield), appearance, ..
-                } if *zone == from && appearance.object == Some(successor))
+                } if from.map_or(*zone != Zone::Battlefield, |from| *zone == from)
+                    && appearance.object == Some(successor))
         })
     }
 

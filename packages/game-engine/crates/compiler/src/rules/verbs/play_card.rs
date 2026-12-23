@@ -185,7 +185,7 @@ pub(super) fn lower(
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {
-            let Some(set) = card_result::copy_result(cx, copies) else {
+            let Some(set) = named::live(cx, copies)? else {
                 return Err(operand("play_card_subject", "copy_result"));
             };
             (
@@ -216,14 +216,13 @@ fn among_cards(cx: &mut StepCx<'_>, among: &ast::ObjectRef) -> Result<SetExpr, F
 }
 
 fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    match card_result::step_result(cx, exiled)? {
-        Some((
+    match named::live(cx, exiled)? {
+        Some(
             set @ SetExpr::Past {
                 reached: Some(kir::ZoneExpr::Exile),
                 ..
             },
-            _,
-        )) => Ok(set),
+        ) => Ok(set),
         Some(_) => Err(operand("play_card_subject", "result_zone")),
         None => Err(operand("play_card_subject", variant(exiled))),
     }

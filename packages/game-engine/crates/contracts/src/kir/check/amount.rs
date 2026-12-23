@@ -156,13 +156,13 @@ impl Walk<'_, '_> {
                     pool @ Ref::Past {
                         of: Past::Kept { id },
                         role: StepRole::Objects,
-                        ..
+                        side,
                     },
                 ..
             } => {
                 self.sided(pool, true)?;
                 self.expect(pool, &[RefKind::Pool], "measured step object")?;
-                if !self.scan && !self.producer(*id).is_some_and(|step| step.single_object) {
+                if !self.scan && !self.producer(*id).is_some_and(|step| step.measured(*side)) {
                     return scope(format!("name {id} saves no single public object"));
                 }
                 Ok(())

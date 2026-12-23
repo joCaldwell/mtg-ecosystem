@@ -40,41 +40,26 @@ struct KeptStep {
 }
 
 pub(super) struct StepProducer {
-    pub(super) battlefield_producer: bool,
-    /// CR 608.2f, 611.2c: a mass return a continuous effect may read
-    /// ([`signatures::mass_return`]).
-    pub(super) mass_return: bool,
     /// Control results (a number, or the players who said yes) have no
     /// verb or object projection.
     pub(super) signature: Option<&'static VerbSignature>,
     /// What a control result supplies when `signature` is `None`.
     control_role: StepRole,
-    /// CR 400.7j: the one public zone the step's objects reach.
-    pub(super) reaches: Option<ZoneExpr>,
+    /// CR 400.7j: what a later step finds of its objects.
+    supply: Option<Supply>,
+    /// CR 608.2h: whether the object a hidden zone took was public before.
+    known_before: bool,
     /// CR 701.17c: the player a mill step's cards belong to, the only one
     /// who may pick among them.
     pub(super) miller: Option<PlayerExpr>,
     /// CR 608.2c: the set the step acts on where it is.
     acts_on: Option<SetExpr>,
-    pub(super) singleton_move: bool,
-    /// A later read of the step finds at most one object, in a public zone
-    /// (CR 400.7j, [`signatures::object_result`]).
-    pub(super) single_object: bool,
-    /// CR 400.7j: the step exiles at most one object ([`signatures::exiles_one`]).
-    exiles_one: bool,
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
     pub(super) settled_group_movement: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
     /// it is then a move ([`signatures::performed_producer`]).
     pub(super) performed: Result<bool, signatures::PerformedRejection>,
-}
-
-/// What a later read finds of a producing verb's step ([`StepProducer`]).
-#[derive(Default)]
-pub(super) struct StepFacts {
-    pub(super) reaches: Option<ZoneExpr>,
-    pub(super) singleton_move: bool,
 }
 
 /// Checks the program's next instruction, which may read what the earlier
@@ -115,50 +100,72 @@ impl Names {
 }
 
 impl StepProducer {
-    fn of(node: &Node, exiled_one: &dyn Fn(u32) -> bool) -> Option<Self> {
+    fn of(node: &Node, singles: Singles<'_>, shown: &dyn Fn(u32) -> bool) -> Option<Self> {
         if node.projects_number() || node.projects_players() {
             return Some(Self {
-                battlefield_producer: false,
-                mass_return: false,
                 signature: None,
                 control_role: if node.projects_players() {
                     StepRole::Player
                 } else {
                     StepRole::Amount
                 },
-                reaches: None,
+                supply: None,
+                known_before: false,
                 miller: None,
                 acts_on: None,
-                singleton_move: false,
-                single_object: false,
-                exiles_one: false,
                 settled_group_movement: false,
                 performed: Err(signatures::PerformedRejection::Producer),
             });
         }
-        let (verb, _) = signatures::step_producer_verb(node)?;
-        let signature = signatures::producer_signature(verb)?;
-        let StepFacts {
-            reaches,
-            singleton_move,
-        } = verb_desc(verb).step(verb);
+        let producer = step_producer_verb(node)?;
+        let verb = producer.verb;
         Some(Self {
-            battlefield_producer: battlefield_producer(verb, exiled_one),
-            mass_return: signatures::mass_return(verb),
-            signature: Some(signature),
+            signature: Some(signatures::producer_signature(verb)?),
             control_role: StepRole::Amount,
-            reaches,
+            supply: producer.supply(singles),
+            known_before: moved_from_view(verb).is_none_or(shown),
             miller: match verb {
                 Verb::Mill { player, .. } => Some(player.clone()),
                 _ => None,
             },
             acts_on: verb.acted_set().cloned(),
-            singleton_move,
-            single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
-            exiles_one: signatures::exiles_one(node),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
                 .map(|verb| matches!(verb, Verb::Move { .. })),
+        })
+    }
+
+    /// Whether a later step finds the live objects at `reached`, the one
+    /// way the entry's set is written ([`Supply::live`]).
+    pub(super) fn finds(&self, reached: Option<&ZoneExpr>) -> bool {
+        self.supply
+            .as_ref()
+            .is_some_and(|supply| match &supply.home {
+                Home::Stay | Home::Public => reached.is_none(),
+                Home::Reached(zone) => reached == Some(zone),
+                Home::Hidden => false,
+            })
+    }
+
+    /// CR 400.7j: the one zone the step put its objects in.
+    pub(super) fn reaches(&self) -> Option<&ZoneExpr> {
+        match &self.supply.as_ref()?.home {
+            Home::Reached(zone) => Some(zone),
+            _ => None,
+        }
+    }
+
+    /// Whether the step has at most one object.
+    pub(super) fn one(&self) -> bool {
+        self.supply.as_ref().is_some_and(|supply| supply.one)
+    }
+
+    /// CR 608.2h: whether a value can be read of the one object the step
+    /// acted on, or, for `Became`, of what it made of it.
+    pub(super) fn measured(&self, side: Option<Side>) -> bool {
+        self.supply.as_ref().is_some_and(|supply| {
+            supply.one
+                && (supply.home != Home::Hidden || side == Some(Side::Was) && self.known_before)
         })
     }
 
@@ -236,21 +243,33 @@ impl Walk<'_, '_> {
         self.kept_step(id)?.producer.as_ref()
     }
 
-    /// CR 608.2c: "those permanents", the set an earlier step acted on where
-    /// it was: every member is a battlefield incarnation.
-    pub(super) fn acted_permanents(&self, what: &SetExpr) -> bool {
-        self.acting_step(what).is_some_and(|producer| {
-            matches!(
-                producer.verb(),
-                Some(
-                    EvaluatedVerb::Continuous
-                        | EvaluatedVerb::PutCounters
-                        | EvaluatedVerb::TapStatus
-                        | EvaluatedVerb::Damage
-                        | EvaluatedVerb::Designate
-                )
-            )
+    /// CR 400.7j, 608.2c: "it", "those permanents": the live permanents an
+    /// earlier step acted on where they were or put onto the battlefield.
+    pub(super) fn earlier_permanents(&self, what: &SetExpr) -> bool {
+        what.kept_id().is_some_and(|id| {
+            let supply = self.producer(id).and_then(|step| step.supply.as_ref());
+            supply
+                .is_some_and(|supply| supply.permanents() && supply.live(id).as_ref() == Some(what))
         })
+    }
+
+    /// CR 400.7j, 608.2c: "that card", "those cards", "the nonland card": the
+    /// cards an earlier step left in exile or in a graveyard, still there.
+    pub(super) fn earlier_cards(&self, what: &SetExpr) -> bool {
+        let SetExpr::Past { of, reached, .. } = what else {
+            return false;
+        };
+        (of.kept_id().and_then(|id| self.producer(id))).is_some_and(|step| {
+            step.finds(reached.as_ref())
+                && (step.supply.as_ref()).is_some_and(|supply| {
+                    matches!(supply.home, Home::Public | Home::Reached(ZoneExpr::Exile))
+                })
+        })
+    }
+
+    /// Whether the entry `id` holds at most one object.
+    pub(super) fn kept_one(&self, id: u32) -> bool {
+        self.producer(id).is_some_and(StepProducer::one)
     }
 
     /// Whether every member of `what` was a creature as an earlier step
@@ -446,9 +465,11 @@ impl Walk<'_, '_> {
         if let Some(id) = kept
             && !self.scan
         {
-            let producer = StepProducer::of(node, &|id| {
-                self.producer(id).is_some_and(|step| step.exiles_one)
-            });
+            let singles = Singles {
+                kept: &|id| self.kept_one(id),
+                var: &|var| self.single_vars.contains(&var),
+            };
+            let producer = StepProducer::of(node, singles, &|var| self.shown_vars.contains(&var));
             let decision = crate::kir::decided_step(node).map(|(_, path)| !path.is_empty());
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));

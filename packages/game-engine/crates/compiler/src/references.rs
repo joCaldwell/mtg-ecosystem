@@ -110,6 +110,9 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
+    /// The instructions of the program that creates the one lowering now
+    /// ([`own_program`]).
+    outer: HashMap<String, usize>,
     /// The bound variable of each step lowered to an inspection
     /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
     /// player whose cards they are, and whether they are a whole hand: a
@@ -895,6 +898,27 @@ pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
     });
 }
 
+/// CR 603.7, 603.12: lower `body`, steps of this block that make a program
+/// of their own: neither program's instructions answer for the other's.
+pub(crate) fn own_program<R>(body: impl FnOnce() -> R) -> R {
+    type Steps = HashMap<String, usize>;
+    fn swap(enter: impl FnOnce(&mut Table) -> (Steps, Steps)) -> (Steps, Steps) {
+        BLOCK.with(|block| block.borrow_mut().as_mut().map(enter).unwrap_or_default())
+    }
+    let (lowered, outer) = swap(|table| {
+        let lowered = std::mem::take(&mut table.lowered);
+        let outer = std::mem::replace(&mut table.outer, lowered.clone());
+        (lowered, outer)
+    });
+    let result = body();
+    swap(|table| {
+        table.lowered = lowered;
+        table.outer = outer;
+        Default::default()
+    });
+    result
+}
+
 /// The instructions from `from` on now lie inside one: a step lowered to one
 /// of them is no longer an instruction of its own.
 pub(crate) fn enclosed(from: usize) {
@@ -1041,6 +1065,13 @@ pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option
 /// CR 608.2c: the account's proved object-result antecedent.
 pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize> {
     instruction_of(&objects_step(what)?)
+}
+
+/// CR 603.7c: [`objects_result_instruction`], of the program that creates the
+/// one lowering now.
+pub(crate) fn creator_instruction(what: &ast::ObjectRef) -> Option<usize> {
+    let step = objects_step(what)?;
+    BLOCK.with(|block| block.borrow().as_ref()?.outer.get(&step).copied())
 }
 
 /// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
