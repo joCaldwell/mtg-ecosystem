@@ -1,6 +1,6 @@
 //! Viewer-independent object projection core and ability source metadata.
 use super::*;
-use crate::query::production::token_mana_text;
+use crate::query::production::{mana_text, may_change_itself};
 
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone, PartialEq, Eq)]
@@ -25,6 +25,7 @@ pub(super) struct ObjectCore {
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
     pub(super) activation_ban: Option<mtg_view::VisibleActivationBan>,
     pub(super) token: Option<VisibleToken>,
+    pub(super) mana_text: Option<mtg_view::ManaText>,
     pub(super) copied_oracle_id: Option<String>,
     pub(super) copy_exceptions: Option<mtg_view::VisibleCopyExceptions>,
     pub(super) gained: Vec<mtg_view::VisibleGainedAbility>,
@@ -361,9 +362,6 @@ fn object_core(
                 .copied()
                 .map(mtg_view::keyword_wire)
                 .collect(),
-            mana_text: (face_up && recipe)
-                .then(|| token_mana_text(definition))
-                .flatten(),
             predefined: if printed_active
                 && recipe
                 && !(definition.mana_abilities.is_empty() && definition.activated.is_empty())
@@ -383,6 +381,22 @@ fn object_core(
     } else {
         None
     };
+    // CR 731.2a: a merged permanent, or a copy of one, has text that no card
+    // it names gives whole.
+    let merged = face_up
+        && (!object.merged.is_empty() || copiable_identity::has_merged_values(txn, object)?);
+    let recipe = token.is_some() && copied_oracle_id.is_none();
+    // A copy that names no card looks like a recipe token, whose proof lets a
+    // reader take its own statics as settled.
+    let unnamed_copy = merged && recipe && object.merged.is_empty();
+    let mana_text = (face_up && (recipe || merged)).then(|| {
+        let mut statics = definition.static_abilities.iter();
+        if unnamed_copy && statics.any(|ability| may_change_itself(&ability.effect)) {
+            mtg_view::ManaText::Unproved
+        } else {
+            mana_text(definition, merged)
+        }
+    });
     let copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
@@ -475,6 +489,7 @@ fn object_core(
             .activation_ban_with_sources(object.id, static_sources)?
             .map(Into::into),
         token,
+        mana_text,
         copied_oracle_id,
         // CR 707.9a: abilities copy exceptions added, by their printed card.
         gained: txn
