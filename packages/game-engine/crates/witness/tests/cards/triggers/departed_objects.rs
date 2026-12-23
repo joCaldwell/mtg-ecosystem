@@ -278,3 +278,37 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
         "zone 0=B; ctrl 0=0; ctr 0:+1=1",
     );
 }
+
+/// CR 608.2h, 707.2, 708.9: once it has left, a trigger's creature is named by its last
+/// name and size, a Clone's too, alike for every seat; a face-down one still in play stays unnamed.
+#[test]
+fn a_trigger_names_the_creature_that_left() {
+    let mut g = setup(
+        &[
+            record!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"), // Stalking Vengeance
+            record!("b5516bc9-ec8d-4323-8748-96c49d7d0622"), // Deadly Tempest
+            record!("0aae277e-e58e-4115-b5fd-0459451e17ec"), // Willbender
+            record!("241d00bf-3301-4385-b559-d50565603dcc"), // Stonehoof Chieftain
+            crate::permanent_copies::CLONE,
+        ],
+        "any; 0B Stalking Vengeance; 0B Grizzly Bears*2; 0H Giant Growth; 0H Willbender; 0H Clone; 0H Deadly Tempest; 0B Forest; \
+         0B Island*7; 0B Swamp*6; 0B Stonehoof Chieftain; 0H Willbender; 0B Island*3; 1H Lightning Bolt; 1B Mountain; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast_down 4; pay 8,9,10; settle; play 5 pay=11,12,13,14 prio; to_choice; pickc 1; settle; \
+         play 3 t=2 pay=7 check; play 6 pay=15..=20 prio; choice; chk reason=0:OrderTriggers",
+    );
+    let asked = &serde_json::json!(g.observe_seat(0).decision_context)["candidates"][1];
+    assert_eq!(asked["event_reads"][0]["was"]["power"], "5");
+    exec(&mut g, "order 0,1,2,3; t p1; t p1; t p1; t p1");
+    for was in "Grizzly Bears 2/2,Willbender 2/2,Grizzly Bears 5/5,Grizzly Bears 2/2".split(',') {
+        let reads = format!("chk reads 0=died:{was}; chk reads 1=died:{was}");
+        exec(&mut g, &format!("req; {reads}; pass 4"));
+    }
+    exec(
+        &mut g,
+        "settle; cast_down 22; pay 23,24,25; settle; to_turn 1; to_turn 0; atk 22->1; req; chk reads 1=attacked:22; pass; \
+         play 26 t=22 pay=27 prio; pass 4; req; chk reads 1=attacked:Willbender 2/2; restore; chk reads 0=attacked:Willbender 2/2; settle",
+    );
+}

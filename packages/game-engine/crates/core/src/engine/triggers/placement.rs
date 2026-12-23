@@ -257,8 +257,11 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
             // meaning of an index (CR 400.7, 603.3b).
             for read in &mut label.event_reads {
                 match read {
-                    TriggerEventRead::Object { gone, .. }
-                    | TriggerEventRead::Stack { gone, .. } => *gone = false,
+                    TriggerEventRead::Object { gone, was, .. } => {
+                        *gone = false;
+                        *was = None;
+                    }
+                    TriggerEventRead::Stack { gone, .. } => *gone = false,
                     TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
                 }
             }

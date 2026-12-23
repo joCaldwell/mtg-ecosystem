@@ -175,26 +175,31 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
 }
 
 type EventReads = NonNullable<View['stack'][number]['event_reads']>;
+type Departed = NonNullable<Extract<EventReads[number], { kind: 'object' }>['was']>;
 
 /** CR 400.7: an object that moved and the card it became read alike ("Died")
- * and are one thing to a player: of the two, those `named` for this seat stay. */
+ * and are one thing to a player: of the two, those `named` for this seat, or
+ * by what they were, stay, the object that moved first. */
 export function oncePerMove(reads: EventReads | undefined, named: (handle: string) => boolean): EventReads {
   const became = (read: EventReads[number]) => read.kind === 'object' && read.role === 'zone_change_successor';
   return (reads ?? []).filter((read, _, all) => {
     if (read.kind !== 'object') return true;
     const alike = all.flatMap((other) => other.kind === 'object' && other.label === read.label ? [other] : []);
-    const shown = (after: boolean) => alike.filter((other) => became(other) === after && !other.gone && named(other.object)).length;
+    const shown = (after: boolean) => alike.filter((other) => became(other) === after && (other.was || !other.gone && named(other.object))).length;
     const twins = alike.some(became) && !alike.every(became);
     return !twins || became(read) === shown(true) > shown(false);
   });
 }
+
+/** CR 608.2h: an object that has left, by its last name and, if a creature, its last size: "Grizzly Bears (3/3)". */
+const wasNamed = ({ name, power, toughness }: Departed): string => power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
 
 /** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
   stackRead: (stack: string) => string | null, name: (seat: number) => string): string[] {
   return oncePerMove(entry.event_reads, (handle) => objectName(handle) !== null).map((read) => {
     switch (read.kind) {
-      case 'object': return `${read.label}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
+      case 'object': return `${read.label}: ${read.was ? wasNamed(read.was) : read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
       case 'player': return `${read.label}: ${name(read.player)}`;
       case 'amount': return `Amount: ${read.amount}`;
       case 'stack': return (read.gone ? null : stackRead(read.stack)) ?? 'Spell or ability that left the stack';

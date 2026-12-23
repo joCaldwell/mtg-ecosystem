@@ -1211,32 +1211,32 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(Some(&*row.oracle_id), permission(card), "{raw}");
             assert_eq!(row.source_oracle_id.as_deref(), permission(source), "{raw}");
         }
-        // `reads V=<role:c|role:pS|stack:c|amount:N|…:!,…|->`: seat V's event reads of
-        // the top stack entry (CR 603.3b); `!` marks a read that is gone.
+        // `reads V=<role:c|role:pS|stack:c|amount:N|…:!|…:Grizzly Bears 3/3,…|->`: seat V's event reads
+        // of the top entry (CR 603.3b), a stack read by its spell's card; one gone as `!` or what it `was`.
         "reads" => {
             let viewer = PlayerId(parse_u8(arg));
             let stack = g.observe_seat(viewer.0).view.stack;
-            // A stack read names its spell's card.
             let card = |h: &str| {
-                let row = stack
-                    .iter()
-                    .find(|e| e.handle.as_ref().is_some_and(|s| s.0 == h));
-                let h = row
-                    .and_then(|e| e.spell.clone())
-                    .unwrap_or(ObjectHandle(h.into()));
+                let row = stack.iter().find(|e| json!(e.handle) == h);
+                let spell = row.and_then(|e| e.spell.clone());
+                let h = spell.unwrap_or(ObjectHandle(h.into()));
                 g.resolve_handle(viewer, &h).unwrap().card.0
             };
             let got: Vec<_> = (stack.last().unwrap().event_reads.iter())
                 .map(|read| {
                     let v = json!(read);
+                    let w = &v["was"];
                     let at = match (&v["gone"], &v["player"], v.get("object").or(v.get("stack"))) {
+                        _ if w.is_object() => {
+                            format!("{} {}/{}", w["name"], w["power"], w["toughness"])
+                        }
                         (serde_json::Value::Bool(true), ..) => "!".into(),
                         (_, serde_json::Value::Number(p), _) => format!("p{p}"),
                         (.., Some(h)) => card(h.as_str().unwrap()).to_string(),
-                        _ => v["amount"].to_string().replace('"', ""),
+                        _ => v["amount"].to_string(),
                     };
                     let label = v.get("role").unwrap_or(&v["kind"]).as_str().unwrap();
-                    format!("{label}:{at}")
+                    format!("{label}:{at}").replace('"', "")
                 })
                 .collect();
             assert!(got.iter().eq(values(rhs)), "{raw}: {got:?}");
