@@ -1,0 +1,129 @@
+//! Admission checks for counter, targeting, tap, status, mana-spent, and keyword-action events.
+use crate::kir::{CounterKind, KirError, ObjectDesignation, Pred};
+
+use super::check::{ObjectReads, check_event_object, links_chosen_type};
+use super::{ActionSubject, EventGroupBy, EventPattern, KeywordAction, ObjectStatus};
+
+pub(super) fn check_shape(
+    pattern: &EventPattern,
+    depth: usize,
+    group: Option<EventGroupBy>,
+) -> Result<(), KirError> {
+    match pattern {
+        // CR 607.2d: the becomes-target matcher reads no linked answer, so
+        // a chosen type there would match nothing.
+        EventPattern::BecomesTarget { object, .. } if links_chosen_type(object) => {
+            return Err(KirError::Unaudited(
+                "linked chosen type in a becomes-target pattern".into(),
+            ));
+        }
+        EventPattern::CounterThreshold {
+            counter, threshold, ..
+        } if *threshold == 0 || !counter.admitted() => {
+            return Err(KirError::Unaudited("counter threshold".into()));
+        }
+        // CR 606.4: positive loyalty costs also place counters. Their kind
+        // is authorized by the loyalty path, outside ordinary counter verbs.
+        EventPattern::CountersPlaced {
+            counter: Some(counter),
+            ..
+        } if !counter.admitted() && *counter != CounterKind::Loyalty => {
+            return Err(KirError::Unaudited("counter placement kind".into()));
+        }
+        EventPattern::CountersPlaced {
+            per_counter: true,
+            counter: None,
+            ..
+        }
+        | EventPattern::CountersPlaced {
+            per_counter: true,
+            placer: Some(_),
+            ..
+        } => {
+            return Err(KirError::Scope("per-counter placement by a player".into()));
+        }
+        event if event.matches_each_counter_placed() && depth > 0 => {
+            return Err(KirError::Scope(
+                "per-counter placement requires its own event".into(),
+            ));
+        }
+        // Spending a unit names an independent ability slot (CR 106.6).
+        event if event.taps_for_mana() && depth > 0 => {
+            return Err(KirError::Scope(
+                "tap for mana requires its own event".into(),
+            ));
+        }
+        EventPattern::ManaSpent { .. } | EventPattern::LinkedStaticApplied { .. }
+            if depth > 0 || group.is_some() =>
+        {
+            return Err(KirError::Scope(
+                "event requires its own ability slot".into(),
+            ));
+        }
+        _ => {}
+    }
+    if let EventPattern::KeywordAction { subject, action } = pattern
+        && (!matches!(
+            (subject, action),
+            (
+                ActionSubject::Player(_),
+                KeywordAction::Surveil | KeywordAction::Tempt
+            ) | (
+                ActionSubject::Object(_),
+                KeywordAction::Connive | KeywordAction::Explore | KeywordAction::Exert
+            )
+        ))
+    {
+        return Err(KirError::Scope("keyword action subject".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn check_tap_and_status(
+    pattern: &EventPattern,
+    object: &Pred,
+    attachment: bool,
+) -> Result<(), KirError> {
+    if let EventPattern::BecomesTapped {
+        payment: Some(payment),
+        activator,
+        untapped,
+        ..
+    } = pattern
+    {
+        if *untapped || activator.is_some() || payment.keyword != crate::ActivationKeyword::Crew {
+            return Err(KirError::Unaudited("tap payment".into()));
+        }
+        check_event_object(&payment.source, attachment, ObjectReads::default())?;
+    }
+    // CR 106.12a: only a tap pays a mana ability's cost.
+    if matches!(
+        pattern,
+        EventPattern::BecomesTapped {
+            activator: Some(_),
+            untapped: true,
+            ..
+        }
+    ) {
+        return Err(KirError::Unaudited("untapped mana producer".into()));
+    }
+    if matches!(
+        pattern,
+        EventPattern::BecomesTapped {
+            activator: None,
+            produced: Some(_),
+            ..
+        }
+    ) {
+        return Err(KirError::Scope("mana type of a tap for no mana".into()));
+    }
+    if let EventPattern::BecomesStatus { status, .. } = pattern
+        && !status.watched_by_others()
+        && (*object != Pred::source()
+            || matches!(status, ObjectStatus::ClassLevel(0 | 1))
+            || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
+    {
+        return Err(KirError::Unaudited("source status transition".into()));
+    }
+    Ok(())
+}

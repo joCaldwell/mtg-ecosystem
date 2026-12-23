@@ -10,7 +10,7 @@ import { castsAt, clearCasts, observeCasts } from '../web/src/presentation/live-
 import { advance, live, next, skip, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals, revealPace } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
-import { Recording } from '../web/src/presentation/replay.ts';
+import { Recording, unpackReplay } from '../web/src/presentation/replay.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
@@ -853,4 +853,11 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   const { decisions, summaries } = replay.timeline();
   assert.deepEqual(decisions, [1]);
   assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);
+  // Pack/unpack pools objects, rewrites art to own-origin paths, and restores choices + decision tokens.
+  const pres = presentation as unknown as PresentationArtifact;
+  const packed = replay.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', catalog_sha256: pres.catalog_sha256, profile: 'p', next: c!.cursor, state: { status: 'available', observation: c!.observation }, lifecycle: null, outcome: { outcome: 'win', player: 0 } }, pres)!;
+  assert.match(packed.metadata!.cards[0]!.faces[0]!.image_url!, /^\/api\/card-images\/private\/grid\//);
+  const restored = unpackReplay(packed)!;
+  assert.deepEqual(restored.recording.timeline().decisions, [1]);
+  assert.equal(restored.recording.steps[0]!.observation.decision?.token, decision.token);
 });

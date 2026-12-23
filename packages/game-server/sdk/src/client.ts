@@ -16,7 +16,7 @@ export { parseClientConfig, readClientConfig } from './public.ts';
 export type { ClientConfig, PresentationDescriptor, PresentationArtifact } from './public.ts';
 export { HttpError, TransportError } from './transport.ts';
 import { ROUTES } from '../generated/routes.ts';
-export { ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
+export { stream as validateStreamPage, ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
 export type {
   CommandEnvelope, Answer, PayAnswer, ExactQuantity,
   StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, VisiblePaidCosts, VisiblePaidCounters, VisiblePaidObject, PaidAction, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter,

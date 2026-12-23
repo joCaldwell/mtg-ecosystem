@@ -1,12 +1,17 @@
 import { facesOf } from './live-faces.ts';
-import { textOnlyImages, type Printings } from './live-printings.ts';
-import type { Answer, Observation } from '@multiverse/game-server-sdk';
+import { ownOriginImages, textOnlyImages, type Printings, type VisibleObject } from './live-printings.ts';
+import { REPLAY_SCHEMA_VERSION, MAX_REPLAY_WEIGHT, MAX_CHOICE_SUMMARY_CHARS, type StoredReplay as PackedReplay, type StoredReplayStep } from './replay-format.ts';
+export type { StoredReplay as PackedReplay } from './replay-format.ts';
+import type { Answer, Observation, SeatResume } from '@multiverse/game-server-sdk';
+import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { observeLog, type LiveLog, type LogStep } from './live-log.ts';
 
 /** The recap can navigate the recording but never receives private views. */
 export interface ReplayLink {
   readonly rounds: readonly number[];
   readonly partial: boolean;
+  /** True once saved on the server (or loaded from a saved replay). */
+  readonly saved?: boolean;
   watch(round?: number): void;
 }
 
@@ -85,16 +90,22 @@ export class Recording {
   private trimmed = false;
   private choices = new Map<string, string | undefined>();
   private checkpoints = new Map<string, LiveLog>();
+  private revision = 0;
+
+  /** Increments whenever new steps or confirmed choices are added. */
+  get version() { return this.revision; }
 
   append(trail: readonly LogStep[]) {
     const last = this.steps.at(-1);
     if (last && last === trail.at(-1)) return;
+    let added = false;
     for (const step of trail) {
       if (last && BigInt(step.cursor) <= BigInt(last.cursor)) continue;
       this.steps.push(step);
       this.weight += cost(step);
+      added = true;
     }
-    while (this.steps.length > 1 && this.weight > 100_000) {
+    while (this.steps.length > 1 && this.weight > MAX_REPLAY_WEIGHT) {
       const removed = this.steps.shift()!;
       this.trimmed = true;
       this.weight -= cost(removed);
@@ -102,14 +113,104 @@ export class Recording {
       const token = removed.observation.decision?.token;
       if (token !== undefined && token !== this.steps[0]!.observation.decision?.token) this.choices.delete(token);
     }
+    if (added) this.revision++;
   }
 
   /** Remember only the visible summary of a consumed choice, never raw answers. */
-  mark(observation: Observation, answer: Answer, prints: Printings) {
+  mark(observation: Observation, answer: Answer, prints: Printings): boolean {
     const decision = observation.decision;
     if (!decision || decision.shape.shape === 'pay' || paymentReasons.has(decision.reason.reason)
-      || answer.answer === 'pay' || answer.answer === 'back' || answer.answer === 'cancel') return;
-    this.choices.set(decision.token, summarizeDecision(observation, answer, prints));
+      || answer.answer === 'pay' || answer.answer === 'back' || answer.answer === 'cancel') return false;
+    const summary = summarizeDecision(observation, answer, prints)?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || undefined;
+    if (this.choices.has(decision.token) && this.choices.get(decision.token) === summary) return false;
+    this.choices.set(decision.token, summary);
+    this.revision++;
+    return true;
+  }
+
+  /** Pack this recording into a viewer-only, object-pooled payload for server storage.
+   * Rewrites card art to own-origin paths and preserves original cursors and decision tokens. */
+  pack(read: SeatResume, metadata: PresentationArtifact | null, startIndex = 0): PackedReplay | null {
+    if (!read.outcome) return null;
+    const slice = startIndex > 0 ? this.steps.slice(startIndex) : this.steps;
+    if (slice.length < 2) return null;
+    const pool: VisibleObject[] = [];
+    const indexByObject = new Map<string, number>();
+    const seenTokens = new Set<string>();
+    const steps: StoredReplayStep[] = [];
+    for (const step of slice) {
+      if (step.observation.view.viewer !== read.viewer) return null;
+      if (step.observation.decision && step.observation.decision.player !== read.viewer) return null;
+      if (step.observation.decision) seenTokens.add(step.observation.decision.token);
+      const objects = step.observation.view.objects.map(obj => {
+        const key = JSON.stringify(obj);
+        let id = indexByObject.get(key);
+        if (id === undefined) { id = pool.length; indexByObject.set(key, id); pool.push(obj); }
+        return id;
+      });
+      steps.push({
+        cursor: step.cursor,
+        observation: {
+          ...step.observation,
+          view: { ...step.observation.view, objects },
+        },
+        ...(step.events ? { events: step.events } : {}),
+      });
+    }
+    const choices: [string, string | null][] = [];
+    for (const [token, summary] of this.choices) {
+      if (seenTokens.has(token)) choices.push([token, summary?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || null]);
+    }
+    const ownImage = ownOriginImages('/api/card-images');
+    const cleanMeta: PresentationArtifact | null = metadata && metadata.catalog_sha256 === read.catalog_sha256
+      ? {
+          presentation_version: metadata.presentation_version,
+          catalog_sha256: metadata.catalog_sha256,
+          cards: metadata.cards.map(card => ({
+            oracle_id: card.oracle_id,
+            printing_id: card.printing_id,
+            source_sha256: card.source_sha256,
+            ability_mapping: card.ability_mapping,
+            faces: card.faces.map(face => ({
+              face_index: face.face_index,
+              name: face.name,
+              oracle_text: face.oracle_text,
+              mana_cost: face.mana_cost,
+              type_line: face.type_line,
+              image_url: face.image_url ? ownImage(face.image_url, 'hand') : null,
+            })) as typeof card.faces,
+          })),
+        }
+      : null;
+    if (BigInt(read.next) < BigInt(slice.at(-1)!.cursor)) return null;
+    return {
+      schema_version: REPLAY_SCHEMA_VERSION,
+      read: {
+        match_id: read.match_id,
+        viewer: read.viewer,
+        profile: read.profile,
+        catalog_sha256: read.catalog_sha256,
+        protocol_version: read.protocol_version,
+        engine_build_id: read.engine_build_id,
+        server_build_id: read.server_build_id,
+        next: read.next,
+        outcome: read.outcome,
+      },
+      partial: this.trimmed || startIndex > 0,
+      metadata: cleanMeta,
+      pool,
+      steps,
+      choices,
+    };
+  }
+
+  /** Hydrate a validated archived recording into an in-memory read-only Recording. */
+  static restore(steps: readonly LogStep[], choices: readonly (readonly [string, string | null])[], partial: boolean): Recording {
+    const recording = new Recording();
+    recording.append(steps);
+    recording.trimmed ||= partial;
+    for (const [token, summary] of choices) recording.choices.set(token, summary ?? undefined);
+    return recording;
   }
 
   /** Reuse occasional live log snapshots. Seeking never runs the log forward
@@ -124,7 +225,15 @@ export class Recording {
     let start = index;
     while (start >= 0 && !this.checkpoints.has(this.steps[start]!.cursor)) start--;
     const checkpoint = start < 0 ? null : this.checkpoints.get(this.steps[start]!.cursor)!;
-    const log = observeLog(checkpoint, checkpoint?.scope ?? 'replay', this.steps.slice(start + 1, index + 1));
+    let log = checkpoint;
+    // Build missing checkpoints lazily so repeated seeks through an archive
+    // only reconstruct the log from the previous block.
+    while (start + 64 <= index) {
+      log = observeLog(log, log?.scope ?? 'replay', this.steps.slice(start + 1, start + 65));
+      start += 64;
+      this.checkpoints.set(this.steps[start]!.cursor, log);
+    }
+    if (start < index || !log) log = observeLog(log, log?.scope ?? 'replay', this.steps.slice(start + 1, index + 1));
     return { step: this.steps[index]!, log };
   }
 
@@ -148,4 +257,59 @@ export class Recording {
 
 function cost({ observation, events }: LogStep) {
   return 40 + observation.view.objects.length + (observation.decision?.candidates.length ?? 0) + (events?.length ?? 0);
+}
+
+/** Validate and unpack an archived replay payload into a read-only Recording
+ * and final committed SeatResume + PresentationArtifact. Returns null if incompatible. */
+export function unpackReplay(raw: unknown): { readonly recording: Recording; readonly read: SeatResume; readonly metadata: PresentationArtifact | null } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = raw as Partial<PackedReplay>;
+  if (data.schema_version !== REPLAY_SCHEMA_VERSION || !data.read || !data.read.outcome
+    || !Array.isArray(data.pool) || !Array.isArray(data.steps) || data.steps.length < 2 || !Array.isArray(data.choices)) return null;
+  const { read, pool } = data;
+  if (typeof read.match_id !== 'string' || !read.match_id || typeof read.viewer !== 'number' || typeof read.catalog_sha256 !== 'string') return null;
+  if (data.metadata !== null && (!data.metadata || data.metadata.catalog_sha256 !== read.catalog_sha256 || !Array.isArray(data.metadata.cards))) return null;
+  let prev = -1n;
+  const steps: LogStep[] = [];
+  for (const packed of data.steps) {
+    if (!packed || typeof packed.cursor !== 'string' || !/^(0|[1-9]\d{0,19})$/.test(packed.cursor) || !packed.observation?.view) return null;
+    const cursor = BigInt(packed.cursor);
+    if (cursor <= prev) return null;
+    prev = cursor;
+    const view = packed.observation.view;
+    if (view.viewer !== read.viewer || !Array.isArray(view.objects)) return null;
+    if (packed.observation.decision && packed.observation.decision.player !== read.viewer) return null;
+    const objects: VisibleObject[] = [];
+    for (const idx of view.objects) {
+      if (typeof idx !== 'number' || !Number.isSafeInteger(idx) || idx < 0 || idx >= pool.length) return null;
+      objects.push(pool[idx]!);
+    }
+    const observation: Observation = { ...packed.observation, view: { ...view, objects } };
+    steps.push({ cursor: packed.cursor, observation, ...(packed.events ? { events: packed.events } : {}) });
+  }
+  const choices: [string, string | null][] = [];
+  for (const entry of data.choices) {
+    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string') return null;
+    if (entry[1] !== null && typeof entry[1] !== 'string') return null;
+    choices.push([entry[0], entry[1]]);
+  }
+  const lastStep = steps[steps.length - 1]!;
+  const finalRead: SeatResume = {
+    protocol_version: read.protocol_version,
+    match_id: read.match_id,
+    viewer: read.viewer,
+    engine_build_id: read.engine_build_id,
+    server_build_id: read.server_build_id,
+    catalog_sha256: read.catalog_sha256,
+    profile: read.profile,
+    next: read.next,
+    state: { status: 'available', observation: lastStep.observation },
+    lifecycle: null,
+    outcome: read.outcome,
+  };
+  return {
+    recording: Recording.restore(steps, choices, Boolean(data.partial)),
+    read: finalRead,
+    metadata: data.metadata ?? null,
+  };
 }

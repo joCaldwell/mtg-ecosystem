@@ -7,12 +7,13 @@ import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playableDecks, type PlayableList } from "./playable.ts";
 /** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
 function gzipped(accept: string | undefined, body: string): Buffer | null {
-  if (body.length < 1024) return null;
-  const accepted = String(accept ?? "").split(",").some(part => {
+  return body.length >= 1024 && acceptsGzip(accept) ? gzipSync(body, { level: 3 }) : null;
+}
+function acceptsGzip(accept: string | undefined): boolean {
+  return String(accept ?? "").split(",").some(part => {
     const [coding, ...params] = part.trim().toLowerCase().split(";");
     return coding === "gzip" && !params.some(p => /^\s*q=0(\.0*)?\s*$/.test(p));
   });
-  return accepted ? gzipSync(body, { level: 3 }) : null;
 }
 function num(value: unknown, name = "number", min = 0): number {
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") throw new ServiceError(`${name} must be an integer`);
@@ -85,6 +86,26 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });
     res.end(packed ?? encoded);
   };
+  const replayPath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/replay$/);
+  if (replayPath) {
+    if (req.method === "GET") {
+      const replay = await games.getReplay(actor, replayPath[1]);
+      const gzip = acceptsGzip(req.headers["accept-encoding"]);
+      const body = gzip ? replay.gzipped : Buffer.from(replay.json, "utf8");
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", "Content-Length": body.length, ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
+      res.end(body); return;
+    }
+    if (req.method === "POST") {
+      const encoding = String(req.headers["content-encoding"] ?? "").trim().toLowerCase();
+      const contentType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+      const compressed = encoding === "gzip";
+      if (encoding && encoding !== "gzip" && encoding !== "identity") return json(415, { error: "Unsupported replay encoding" });
+      if (contentType !== "application/json") return json(415, { error: "Content-Type must be application/json" });
+      const raw = await readRequestBody(req);
+      return sendJson(200, await games.saveReplay(actor, replayPath[1], raw, compressed));
+    }
+    return json(405, { error: "Replay operation unavailable" });
+  }
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|report|recap|title|rounds|board|board\/ready))?$/);
   if (req.method === "GET" && url.pathname === "/api/games/history") return sendJson(200, { games: await games.history(actor) });

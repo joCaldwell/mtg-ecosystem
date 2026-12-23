@@ -95,6 +95,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX, reportable, starting };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
+        unpackReplay: (raw: any) => raw?.recording ? raw : null,
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
       if (name === "../../api/client.ts") return { ApiError, api: {
         getGame() { const d = deferred(); reads.push(d); return d.promise; },
@@ -289,4 +290,31 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     assert.equal(elements(renderPage()).some(n => n.type === "GameSession"), true);
     assert.equal(p.timers.size, 1, "5s background status poll stays scheduled");
   } finally { p.stop(); }
+});
+
+test("reopening a completed game from Play history loads the archived replay without requesting a seat", async () => {
+  const replayReq = deferred();
+  const r = rig(false);
+  new vm.Script(code).runInContext(r.context);
+  const host = {
+    account: "1", backHref: "/play", ApiError: r.ApiError,
+    api: {
+      getGame() { const d = deferred(); r.reads.push(d); return d.promise; },
+      humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },
+      getReplay: () => replayReq.promise,
+    },
+    ui: Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
+  };
+  const renderReplay = () => { r.resetCursor(); const v = r.exported.LiveGamePage({ gameId, initialReplay: 2, TableAppearance: "TableAppearance", host }); r.flushEffects(); return v; };
+  try {
+    renderReplay();
+    r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
+    assert.equal(elements(renderReplay()).find(n => n.type === "LiveTableShell")?.props.status, "Opening replay");
+    const rec = { steps: [{}, {}] };
+    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: { outcome: "win", player: 0 } }, metadata: null }); await flush();
+    const table = elements(renderReplay()).find(n => n.type === "FinalGameTable");
+    assert.equal(table?.props.recording, rec);
+    assert.equal(table?.props.initialReplay, 2);
+    assert.equal(r.grants.length, 0);
+  } finally { r.stop(); }
 });

@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -42,7 +42,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { GameHistoryItem, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice };
+export type { GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -166,7 +166,7 @@ export interface Envelope {
 }
 
 export { ApiError, errorWords } from "./transport.ts";
-import { request } from "./transport.ts";
+import { postGzipReplay, request } from "./transport.ts";
 
 type StateResponse = { state: DeckState; command?: CommandMeta };
 export type Outcome = "accept" | "reject";
@@ -192,6 +192,9 @@ const accountApi = {
   recap: (id: string) => request<GameRecap>("GET", `/api/games/${id}/recap`),
   renameGame: (id: string, title: string) => request<{ title: string | null }>("POST", `/api/games/${id}/title`, { title }),
   recordRounds: (id: string, rounds: GameRound[]) => request<{ saved: true }>("POST", `/api/games/${id}/rounds`, { rounds }),
+  getReplay: (id: string, signal?: AbortSignal) => request<StoredReplay>("GET", `/api/games/${id}/replay`, undefined, signal),
+  saveReplay: (id: string, pack: (startIndex?: number) => StoredReplay | null, limits: Parameters<typeof postGzipReplay>[2]) =>
+    postGzipReplay<{ saved: boolean; kept?: boolean }>(`/api/games/${id}/replay`, pack, limits),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
