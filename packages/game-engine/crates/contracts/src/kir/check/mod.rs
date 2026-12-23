@@ -535,12 +535,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                 condition,
                 then,
                 otherwise,
-            } => self.if_node(condition, then, otherwise.as_deref()),
+            } => {
+                let delay = !in_control && node.guarded_delay().is_some();
+                self.if_node(condition, then, otherwise.as_deref(), delay)
+            }
             Node::Optional {
                 chooser,
                 up_to,
                 node: child,
             } => self.optional(chooser, *up_to, child),
+            Node::Attempt { actor, node: child } => self.attempt(actor, child),
             Node::ForEach {
                 var,
                 over:

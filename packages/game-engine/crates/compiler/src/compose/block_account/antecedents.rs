@@ -2,10 +2,9 @@
 use super::*;
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
-/// instruction of the preceding sentence: a sentence of instructions, bare or
-/// (for "if you do") under its own "if" condition, exactly one of them
-/// optional and none decided by another player. "If
-/// you do" after a mandatory payment reads its start (CR 118.12).
+/// instruction of the sentence it reads ([`decision_sentence`]), or to its
+/// only instruction, a required one (CR 118.12). That sentence is bare or
+/// (for "if you do") under its own "if" condition.
 pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
@@ -24,7 +23,10 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         if !(list == "/effects" || list.ends_with("/effects")) {
             return true;
         }
-        let Some(prior) = prior_sentence(path).and_then(|prior| paths.sentence(&prior)) else {
+        let Some(at) = read_sentence(paths, path) else {
+            return false;
+        };
+        let Some(prior) = paths.sentence(&at) else {
             return false;
         };
         // CR 118.12: imperative exile prints no payer. Only "If you do"
@@ -32,14 +34,17 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         if super::super::control::exile_payment(prior, sentence) {
             return true;
         }
-        // CR 107.3c: "where X is ..." defines the X of a payment this
-        // sentence reads; no other decision prints one.
-        if prior.bindings.is_some() && !super::super::control::pays_defined_x(prior, sentence) {
+        // CR 107.3c: "where X is ..." defines the X of a payment only for
+        // the sentence that reads it.
+        if prior.bindings.is_some()
+            && matches!(prior.steps.as_slice(), [ast::Effect::PayCost(_)])
+            && !super::super::control::pays_defined_x(prior, sentence)
+        {
             return false;
         }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
-        decider_field(prior, outcome).is_some()
+        decider_field(paths, &at, outcome).is_some()
             && prior
                 .steps
                 .iter()
@@ -54,14 +59,24 @@ pub(super) fn prior_sentence(path: &str) -> Option<String> {
     Some(format!("{list}/{prior}"))
 }
 
-/// CR 118.12, 608.2c: the one decision of `prior` that a following "if
+/// The sentence whose decision the sentence at `path` reads.
+fn read_sentence(paths: &AbilityPaths<'_>, path: &str) -> Option<String> {
+    let (list, index) = path.rsplit_once('/')?;
+    let at = |index| format!("{list}/{index}");
+    let read = super::super::control::decision_sentence(index.parse().ok()?, |index| {
+        paths.sentence(&at(index))
+    })?;
+    Some(at(read))
+}
+
+/// CR 118.12, 608.2c: the one decision of the sentence at `prior` that a "if
 /// [player] does / doesn't / can't" sentence reads, as the sentence-relative
 /// path of its printed decider: an "unless [player] pays" condition's payer
 /// (CR 118.12a), the chooser of its one optional step (CR 608.2d), or the
-/// player of a lone mandatory sacrifice whose performance "if [they] do"
-/// reads (CR 701.21a).
+/// player who takes its one required action.
 pub(super) fn decider_field(
-    prior: &ast::Sentence,
+    paths: &AbilityPaths<'_>,
+    prior: &str,
     outcome: ast::PlayerFilterPrecedingAction,
 ) -> Option<String> {
     let ast::Sentence {
@@ -72,7 +87,7 @@ pub(super) fn decider_field(
         bindings: _,
         after_conditional: None,
         steps,
-    } = prior
+    } = paths.sentence(prior)?
     else {
         return None;
     };
@@ -95,15 +110,9 @@ pub(super) fn decider_field(
     }
     let (index, step) = match (optional.next(), optional.next(), steps.as_slice()) {
         (Some(one), None, _) => one,
-        (None, _, [step @ ast::Effect::Sacrifice(sacrifice)])
-            if condition.is_none()
-                && sacrifice.optional.is_none()
-                && one_decider(&sacrifice.who)
-                && matches!(
-                    outcome,
-                    ast::PlayerFilterPrecedingAction::Performed
-                        | ast::PlayerFilterPrecedingAction::Unable
-                ) =>
+        (None, _, [step])
+            if super::super::control::required_action(paths.sentence(prior)?).is_some()
+                && (paths.player(&format!("{prior}/steps/0/who"))).is_none_or(one_decider) =>
         {
             (0, step)
         }
@@ -373,11 +382,8 @@ impl Walker<'_> {
         let (Some(_), outcome) = super::super::control::decision_read(condition)? else {
             return None;
         };
-        let prior = prior_sentence(sentence)?;
-        let decider = format!(
-            "{prior}/{}",
-            decider_field(self.paths.sentence(&prior)?, outcome)?
-        );
+        let prior = read_sentence(self.paths, sentence)?;
+        let decider = format!("{prior}/{}", decider_field(self.paths, &prior, outcome)?);
         let of = format!("{decider}/of");
         self.out.iter().find_map(|entry| match entry {
             RefEntry::Ref(r) if r.path == decider && r.scope.is_none() => {

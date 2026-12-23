@@ -260,7 +260,8 @@ fn execute_kernel(
         return txn.begin_retarget(frame);
     }
     if let Node::Delayed { take, .. } = &node {
-        return txn.execute_delayed_trigger(frame, take);
+        txn.create_delayed_trigger(&frame, take)?;
+        return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     }
     // CR 608.2n: a spell's own departure is not an evaluated movement; a
     // permanent's "exile this" is evaluated below.

@@ -383,17 +383,44 @@ pub(crate) fn names_objects_of(sentence: &ast::Sentence, step: &ast::Effect) -> 
     let Some(path) = step_path(step) else {
         return false;
     };
-    let mut named = false;
-    sentence.visit_operands(|_, node| {
-        named |= typed_node(&node).and_then(lookup).is_some_and(|resolved| {
-            matches!(&resolved.entry, RefEntry::Ref(entry)
-                if matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
-                    if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
-                        && result.step.strip_prefix(path.as_str())
-                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))))
+    names(sentence, |named| {
+        matches!(named, ResolvedRef::StepResult(result)
+            if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
+                && result.step.strip_prefix(path.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+    })
+}
+
+/// CR 608.2c: whether `sentence` names a result of a step `of` accepts.
+pub(crate) fn names_result(sentence: &ast::Sentence, of: impl Fn(&str) -> bool) -> bool {
+    names(
+        sentence,
+        |named| matches!(named, ResolvedRef::StepResult(result) if of(&result.step)),
+    )
+}
+
+/// CR 601.2c: whether `sentence` names a target that `earlier` announces.
+pub(crate) fn names_target_of(sentence: &ast::Sentence, earlier: &[ast::Sentence]) -> bool {
+    let mut announced = std::collections::HashSet::new();
+    for sentence in earlier {
+        sentence.visit_operands(|_, node| {
+            announced.extend(selection(&node).map(str::to_owned));
         });
+    }
+    names(sentence, |named| {
+        matches!(named, ResolvedRef::Target(target)
+            if selection_of(target.slot).is_some_and(|id| announced.contains(&id)))
+    })
+}
+
+fn names(sentence: &ast::Sentence, named: impl Fn(&ResolvedRef) -> bool) -> bool {
+    let mut any = false;
+    sentence.visit_operands(|_, node| {
+        any |= typed_node(&node).and_then(lookup).is_some_and(
+            |resolved| matches!(&resolved.entry, RefEntry::Ref(entry) if named(&entry.r#ref)),
+        );
     });
-    named
+    any
 }
 
 /// CR 201.5, 700.7: the account names this object node the ability's

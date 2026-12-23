@@ -134,12 +134,30 @@ impl Site<'_> {
                 };
                 return optional(chooser, node);
             }
+            // CR 118.12: the action's own subject takes it, or else "you".
+            Kind::Attempt { path } => {
+                if kir::records_decision(&node) {
+                    return Ok(*node);
+                }
+                let who = format!("{path}/who");
+                let printed = crate::resolution::AbilityPaths::operands(self.typed)
+                    .player(&who)
+                    .is_some();
+                Node::Attempt {
+                    actor: match printed {
+                        true => self.player(&who)?,
+                        false => PlayerExpr::you(self.context),
+                    },
+                    node,
+                }
+            }
             Kind::Pays {
                 path,
                 step,
                 outcome,
                 reader,
                 who,
+                otherwise,
             } => {
                 // CR 608.2d, 118.12: the payer decides; a separately printed
                 // chooser, and the reading sentence's decider, name the same
@@ -223,20 +241,51 @@ impl Site<'_> {
                 {
                     return reject("reflexive:object_payment");
                 }
-                if *outcome == Outcome::NotPerformed {
-                    return Ok(Node::UnlessPays {
+                let (node, fallback) = match otherwise {
+                    Some(on) => {
+                        let (first, fallback) = self.branches(reader, *on, *node)?;
+                        (Box::new(first), Some(fallback))
+                    }
+                    None => (node, None),
+                };
+                let pay = |node| match outcome {
+                    Outcome::NotPerformed => Node::UnlessPays {
                         payer,
                         payment,
                         node,
-                    });
-                }
-                let pay = |node| Node::IfPays {
-                    payer,
-                    payment,
-                    required: step.required(),
-                    x,
-                    node,
+                    },
+                    Outcome::Performed | Outcome::Unable => Node::IfPays {
+                        payer,
+                        payment,
+                        required: step.required(),
+                        x,
+                        node,
+                    },
                 };
+                if let Some(fallback) = fallback {
+                    if *outcome == Outcome::Unable {
+                        return reject("otherwise:sentence_shape");
+                    }
+                    // CR 608.2c: "otherwise" is the outcome the sentence
+                    // didn't name, read once its own part is done.
+                    let mut steps = vec![pay(node)];
+                    let paid = Siblings::new(&steps, self.vars);
+                    let read = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
+                    let condition = match read {
+                        Cond::Not { condition } => *condition,
+                        read => Cond::Not {
+                            condition: Box::new(read),
+                        },
+                    };
+                    let named = paid.named();
+                    give(&mut steps, named);
+                    steps.push(Node::If {
+                        condition,
+                        then: Box::new(fallback),
+                        otherwise: None,
+                    });
+                    return Ok(Node::Seq(steps));
+                }
                 if *outcome == Outcome::Unable {
                     // CR 608.2c, 609.3: "can't" reads the required payment as
                     // a preceding sibling. It is not its on-success body.

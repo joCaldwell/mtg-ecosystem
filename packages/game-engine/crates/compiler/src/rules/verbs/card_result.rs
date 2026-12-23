@@ -7,7 +7,7 @@
 use super::*;
 
 /// An unqualified mention of a card, with no characteristic or relation.
-pub(super) fn bare_card_filter(filter: &ast::ObjectFilter) -> bool {
+pub(crate) fn bare_card_filter(filter: &ast::ObjectFilter) -> bool {
     filter.cls == Some(ast::ObjectFilterCls::Card)
         && crate::operands::present_fields(filter) == ["cls"]
 }
@@ -368,6 +368,7 @@ impl ResultFamily {
 pub(crate) enum Arrival<'a> {
     Graveyard(&'a ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner),
     YourHand,
+    Battlefield,
     Exile,
 }
 
@@ -423,6 +424,7 @@ pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>
                     (ResultFamily::ToGraveyard, Arrival::Graveyard(owner))
                 }
                 (ast::Zone::Hand, Some(Your)) => (ResultFamily::Return, Arrival::YourHand),
+                (ast::Zone::Battlefield, None) => (ResultFamily::Return, Arrival::Battlefield),
                 (ast::Zone::Exile, None) => (ResultFamily::Exile, Arrival::Exile),
                 _ => return Err(operand("result", "destination")),
             };
@@ -441,6 +443,21 @@ pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>
         reached,
         who,
     }))
+}
+
+/// The cards "you" put into the zone `to` this way, among those of `filter`.
+pub(crate) fn put_this_way(filter: &ast::ObjectFilter, to: &ast::ZoneRef) -> ast::ObjectFilter {
+    let mut put = filter.clone();
+    put.relation = Some(Box::new(ast::ObjectRelation::ZoneChange(Box::new(
+        ast::ObjectRelationZoneChange {
+            period: None,
+            who: None,
+            to: Box::new(to.clone()),
+            from: None,
+            scope: Some(ast::LitThisWay::ThisWay),
+        },
+    ))));
+    put
 }
 
 impl ThisWay<'_> {
@@ -486,6 +503,7 @@ impl ThisWay<'_> {
             // CR 400.3, 701.17a: "a graveyard" is any player's.
             Some(Arrival::Graveyard(Owner::Any)) => Some(kir::ZoneExpr::Graveyards),
             Some(Arrival::YourHand) => Some(kir::ZoneExpr::Hand { of: you.clone() }),
+            Some(Arrival::Battlefield) => Some(kir::ZoneExpr::Battlefield),
             Some(Arrival::Exile) => Some(kir::ZoneExpr::Exile),
             Some(Arrival::Graveyard(Owner::Your)) => {
                 Some(kir::ZoneExpr::Graveyard { of: you.clone() })

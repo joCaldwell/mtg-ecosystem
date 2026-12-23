@@ -62,7 +62,7 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
             otherwise: None,
             ..
         } => requires_target(then, slot),
-        Node::Optional { node, .. } => requires_target(node, slot),
+        Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, slot),
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,
@@ -295,6 +295,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         }
         Node::Keep { node, .. }
         | Node::Optional { node, .. }
+        | Node::Attempt { node, .. }
         | Node::UnlessPays { node, .. }
         | Node::IfPays { node, .. } => visit_verbs_in(node, enter_triggers, visit),
         Node::Choose {

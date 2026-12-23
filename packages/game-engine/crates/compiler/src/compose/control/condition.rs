@@ -425,14 +425,23 @@ impl Site<'_> {
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
         // CR 118.12: the sibling immediately before the reader, when it
-        // records a decision: one player's optional action or a resolution
-        // payment, possibly under its own condition. An intervening
-        // instruction cannot supply the dependency (as for `paid_sentence`).
-        let (siblings, decided, conditional) = siblings
+        // records a decision: one player's action or a resolution payment,
+        // possibly under its own condition. An intervening instruction cannot
+        // supply the dependency (as for `paid_sentence`), except the reader of
+        // the opposite outcome ([`decision_sentence`]).
+        let (siblings, index, decided, conditional) = siblings
             .filter(|_| path == top)
             .and_then(|siblings| {
-                let (decided, below) = kir::decided_step(siblings.nodes.last()?)?;
-                Some((siblings, decided, !below.is_empty()))
+                let last = siblings.nodes.len().checked_sub(1)?;
+                let index = match kir::decided_step(&siblings.nodes[last]) {
+                    Some(_) => last,
+                    None => {
+                        let of = decision_of(&siblings.nodes[last])?;
+                        (siblings.nodes.iter()).position(|node| node.kept() == Some(of))?
+                    }
+                };
+                let (decided, below) = kir::decided_step(&siblings.nodes[index])?;
+                Some((siblings, index, decided, !below.is_empty()))
             })
             .ok_or_else(|| unsupported("compose.control", "decision_step"))?;
         // CR 118.12, 608.2c: a conditional step whose condition failed made
@@ -448,14 +457,33 @@ impl Site<'_> {
         if decider_of(decided) != Some(&decider) {
             return reject("decision_player");
         }
-        let of = siblings.past(siblings.nodes.len() - 1);
+        // CR 400.2, 402.3: whether a pick of hidden cards was impossible is
+        // the chooser's to know.
+        if outcome == ast::PlayerFilterPrecedingAction::Unable
+            && let Some((_, from)) = decided.decided_choice()
+            && !matches!(
+                from,
+                SetExpr::Past { .. }
+                    | SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
+                        ..
+                    }
+            )
+        {
+            return reject("decision:hidden_choice");
+        }
+        let of = siblings.past(index);
         use ast::PlayerFilterPrecedingAction as O;
         let is = |is| Cond::Past { of, is };
+        let not_done = || Cond::Not {
+            condition: Box::new(is(kir::StepDecision::Accepted)),
+        };
         Ok(match outcome {
             O::Performed => is(kir::StepDecision::Accepted),
-            O::NotPerformed => Cond::Not {
-                condition: Box::new(is(kir::StepDecision::Accepted)),
-            },
+            O::NotPerformed => not_done(),
+            // CR 608.2b: a required action skipped with its illegal target
+            // leaves no record.
+            O::Unable if matches!(decided, Node::Attempt { .. }) => not_done(),
             O::Unable => is(kir::StepDecision::Unable),
         })
     }
@@ -591,6 +619,9 @@ impl Site<'_> {
                     right: kir::Amount::Fixed { value },
                 }
             }
+            C::PutActionHistory(put) if let Some(siblings) = siblings => {
+                self.put_this_way(path, put, siblings)?
+            }
             // CR 702.33d: "if this spell was kicked" reads the spell's own
             // declared kicker cost.
             C::Kicked(clause)
@@ -645,6 +676,91 @@ impl Site<'_> {
         }))
     }
 
+    /// CR 608.2c, 614.6: "if you put [a card] into [a zone] this way" counts
+    /// the cards of an earlier step that reached that zone, however the step
+    /// was decided. "If you don't put the card into [a zone]" asks it of the
+    /// one card the instruction just before was to move there.
+    fn put_this_way(
+        &self,
+        path: &str,
+        put: &ast::ConditionPutActionHistory,
+        siblings: &Siblings<'_>,
+    ) -> Result<Cond, Failure> {
+        use crate::rules::card_result::{producer, put_this_way, this_way};
+        use ast::PutActionSubject as Subject;
+        let refused = || unsupported("compose.control", "condition:put_card");
+        let you = matches!(*put.who, ast::PlayerRef::You(_));
+        let contextual = put.scope == ast::AmountVariantLifeChangeScope::Contextual;
+        let (set, (cmp, value)) = match &*put.subject {
+            Subject::Filter(cards) if you && !contextual => {
+                let printed = put_this_way(&cards.filter, &put.to);
+                let way = this_way(&printed)?.ok_or_else(refused)?;
+                let step = producer(siblings.nodes, way.family)?;
+                let of = siblings.past(step);
+                let set = way.members(&siblings.nodes[step], of, None, self.context, false)?;
+                (set, compare_fixed(&cards.comparison)?)
+            }
+            subject @ (Subject::DefiniteDescription(_) | Subject::Object(_))
+                if you && contextual =>
+            {
+                let step = siblings.nodes.len().checked_sub(1).ok_or_else(refused)?;
+                let (what, to) = match kir::step_producer_verb(&siblings.nodes[step]) {
+                    Some(kir::Producer {
+                        verb: kir::Verb::Move { what, to },
+                        ..
+                    }) => (what, to),
+                    _ => return Err(refused()),
+                };
+                let same = match (subject, what.clone()) {
+                    (
+                        Subject::DefiniteDescription(card),
+                        SetExpr::Revealed { except: None, .. },
+                    ) => crate::rules::card_result::bare_card_filter(&card.filter),
+                    (
+                        Subject::Object(card),
+                        SetExpr::Revealed {
+                            var, except: None, ..
+                        },
+                    ) => crate::references::inspection(&card.what).is_some_and(|(at, _)| at == var),
+                    (
+                        Subject::Object(_),
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    ) => {
+                        let named = format!("{path}/subject/what");
+                        self.resolution.target_slot_at(self.index, &named)? == Some(slot)
+                    }
+                    _ => false,
+                };
+                let reached = match (put.to.zone, to) {
+                    (ast::Zone::Hand, kir::Destination::OwnerHand) => kir::ZoneExpr::Hand {
+                        of: PlayerExpr::you(self.context),
+                    },
+                    (ast::Zone::Battlefield, kir::Destination::Battlefield { .. }) => {
+                        kir::ZoneExpr::Battlefield
+                    }
+                    _ => return Err(refused()),
+                };
+                if !same {
+                    return Err(refused());
+                }
+                let set = SetExpr::Past {
+                    of: siblings.past(step),
+                    reached: Some(reached),
+                    filter: kir::Pred::default(),
+                };
+                (set, (Cmp::AtLeast, Quantity::from(1)))
+            }
+            _ => return Err(refused()),
+        };
+        Ok(Cond::Compare {
+            left: kir::Amount::Count { set },
+            cmp,
+            right: kir::Amount::Fixed { value },
+        })
+    }
+
     /// The matching permanents "you" or an existential member controls.
     fn controlled(
         &self,
@@ -674,9 +790,70 @@ impl Site<'_> {
 /// payer (CR 118.12, 608.2d).
 fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
     match decided {
-        Node::Optional { chooser, .. } => Some(chooser),
-        Node::Choose { .. } => decided.tap_choice(),
+        Node::Optional { chooser: actor, .. } | Node::Attempt { actor, .. } => Some(actor),
+        Node::Choose { .. } => Some(decided.decided_choice()?.0),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
+        _ => None,
+    }
+}
+
+/// The step whose decision `reader` reads as its condition.
+fn decision_of(reader: &Node) -> Option<u32> {
+    let Node::If { condition, .. } = reader.unnamed() else {
+        return None;
+    };
+    let read = match condition {
+        Cond::Not { condition } => condition,
+        condition => condition,
+    };
+    match read {
+        Cond::Past {
+            of: kir::Past::Kept { id },
+            ..
+        } => Some(*id),
+        _ => None,
+    }
+}
+
+/// CR 118.12, 608.2c: the sentence whose decision the sentence at `reader`
+/// reads: the one before it, or before a reader of the opposite outcome with
+/// no choice of its own ("You may A. If you do, B. If you don't, C").
+pub(crate) fn decision_sentence<'e>(
+    reader: usize,
+    at: impl Fn(usize) -> Option<&'e ast::Sentence>,
+) -> Option<usize> {
+    use ast::PlayerFilterPrecedingAction as O;
+    let read = |index| {
+        let sentence: &'e ast::Sentence = at(index)?;
+        let read = decision_read(sentence.condition.as_deref()?)?;
+        (sentence.condition_kind == Some(ast::SentenceConditionKind::If))
+            .then_some((sentence, read))
+    };
+    let prior = reader.checked_sub(1)?;
+    if let Some((_, (who, outcome))) = read(reader)
+        && let Some((first, (before, other))) = read(prior)
+        && who == before
+        && matches!(
+            (other, outcome),
+            (O::Performed, O::NotPerformed) | (O::NotPerformed, O::Performed)
+        )
+        && first.otherwise.is_none()
+        && !first.steps.iter().any(may_choose)
+    {
+        return prior.checked_sub(1);
+    }
+    Some(prior)
+}
+
+fn may_choose(step: &ast::Effect) -> bool {
+    step.modifiers().optional || matches!(step, ast::Effect::OptionalGroup(_))
+}
+
+/// CR 118.12: a sentence's one required action, whose outcome the "if you
+/// do / don't / can't" sentence after it reads.
+pub(crate) fn required_action(sentence: &ast::Sentence) -> Option<&ast::Effect> {
+    match sentence.steps.as_slice() {
+        [step] if !may_choose(step) => Some(step),
         _ => None,
     }
 }

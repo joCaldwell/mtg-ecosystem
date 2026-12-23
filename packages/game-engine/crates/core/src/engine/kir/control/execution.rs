@@ -1285,6 +1285,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             task.stage = Stage::Ask(AskKind::Optional { chooser });
             txn.install_kernel(task);
         }
+        Node::Attempt { actor, node: child } => {
+            // CR 118.12, 800.4a: a departed player can't take the action.
+            let able = txn.chooser(&task, actor)?.is_some() && txn.performable(&task, child)?;
+            return txn.decide(task, &node, able, able);
+        }
         Node::ForEach {
             over: Domain::Players { .. },
             ..
@@ -1797,9 +1802,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.collect_reflexive_step(&task, *id)?;
             txn.return_kernel(task.resume)?;
         }
-        Node::Delayed { .. } | Node::Reflexive { .. } => {
-            return Err("unsupported kernel trigger control".into());
+        Node::Delayed { take, .. } => {
+            let (frame, take) = (txn.kernel_root()?.clone(), take.clone());
+            txn.create_delayed_trigger(&frame, &take)?;
+            txn.return_kernel(task.resume)?;
         }
+        Node::Reflexive { .. } => return Err("unsupported kernel trigger control".into()),
         Node::Keep { .. } => return Err("a kernel step is read without its name".into()),
     }
     Ok(())
@@ -2006,6 +2014,14 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             body,
             ..
         } => txn.performable(task, body)?,
+        // CR 701.15a: goading needs a creature still there.
+        Node::Do(Verb::DesignateObjects { on, .. }) => !txn.control_objects(task, on)?.is_empty(),
+        Node::Do(Verb::AddMana { .. }) => true,
+        Node::Do(Verb::GiveCounters { player, .. }) => txn
+            .control_players(task, player)?
+            .into_iter()
+            .any(|player| txn.is_live(player)),
+        Node::UnlessPays { node, .. } => txn.performable(&task.child(0), node)?,
         // CR 122.5, 608.2d: a move needs both live ends and the counters.
         Node::Do(verb @ Verb::TransferCounters { .. }) => task.transfer_possible(txn, verb)?,
         // CR 608.2d: a counter kind can be chosen only when the move it
@@ -2217,7 +2233,9 @@ fn decide(
         (true, false) => StepDecision::Declined,
     };
     let perform = match node {
-        Node::Optional { .. } | Node::IfPays { .. } => decision == StepDecision::Accepted,
+        Node::Optional { .. } | Node::Attempt { .. } | Node::IfPays { .. } => {
+            decision == StepDecision::Accepted
+        }
         Node::UnlessPays { .. } => decision != StepDecision::Accepted,
         _ => return Err("invalid kernel decision node".into()),
     };
@@ -2245,13 +2263,20 @@ fn bind_pick(
     var: u32,
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
-    // CR 107.1c, 118.12: choosing zero declines without performing a step.
-    if txn.node_at(&task)?.0.tap_choice().is_some() {
-        if selected.is_empty() {
-            txn.record_decision(&task, StepDecision::Declined)?;
-            return txn.return_kernel(task.resume);
-        }
-        txn.record_decision(&task, StepDecision::Accepted)?;
+    let node = txn.node_at(&task)?.0;
+    let taps = node.tap_choice().is_some();
+    // CR 118.12: a pick no one was asked for had nothing to pick from.
+    if node.decided_choice().is_some() {
+        let decision = match &task.stage {
+            _ if !selected.is_empty() => StepDecision::Accepted,
+            Stage::Ask(_) => StepDecision::Declined,
+            _ => StepDecision::Unable,
+        };
+        txn.record_decision(&task, decision)?;
+    }
+    // CR 107.1c: choosing zero performs no step.
+    if taps && selected.is_empty() {
+        return txn.return_kernel(task.resume);
     }
     // CR 701.54d: save the selection even when the designation already holds.
     if choosing_for_action(txn, &task)?

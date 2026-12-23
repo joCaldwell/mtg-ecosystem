@@ -125,6 +125,7 @@ pub(in super::super) fn admitted(
             && (matches!(
                 node.unnamed(),
                 Node::Optional { .. }
+                    | Node::Attempt { .. }
                     | Node::UnlessPays { .. }
                     | Node::IfPays { .. }
                     | Node::If { .. }
@@ -305,6 +306,16 @@ fn push_wrap(
     nodes: &mut Vec<Node>,
     (site, targets, moves): (&Site<'_>, &[TargetSpec], Moves),
 ) -> Result<(), Failure> {
+    let later = match child.kind {
+        Some(Kind::Condition {
+            otherwise: None, ..
+        })
+        | Some(Kind::Pays {
+            otherwise: None, ..
+        })
+        | Some(Kind::Optional { .. }) => created_after(&mut body),
+        _ => vec![],
+    };
     let (body, name) = match (body.pop(), body.is_empty()) {
         (Some(Node::Keep { id, node }), true) => (*node, Some(id)),
         (Some(node), true) => (node, None),
@@ -332,7 +343,7 @@ fn push_wrap(
         otherwise: None,
     } = &node
         && let Node::Seq(readers) = &**then
-        && kir::past_reads(then).is_none_or(|reads| !reads.is_empty())
+        && (!later.is_empty() || kir::past_reads(then).is_none_or(|reads| !reads.is_empty()))
     {
         nodes.extend(readers.iter().map(|reader| {
             let guarded = Node::If {
@@ -345,13 +356,69 @@ fn push_wrap(
                 None => guarded,
             }
         }));
+    } else if let Node::If {
+        condition:
+            Cond::Past {
+                of,
+                is: kir::StepDecision::Accepted,
+            },
+        then,
+        otherwise: None,
+    } = &node
+        && about_steps(then, &[*of])
+    {
+        nodes.push((**then).clone());
     } else {
         nodes.push(match name {
             Some(id) => node.keep(id),
             None => node,
         });
     }
+    nodes.extend(later);
     Ok(())
+}
+
+/// CR 603.7a, 603.12: whether `node` only creates a trigger, or changes
+/// objects, that `steps` made: without them it does nothing.
+fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
+    let of = |id: Option<u32>| id.is_some_and(|id| steps.contains(&kir::Past::Kept { id }));
+    match node.unnamed() {
+        Node::Delayed { take, .. } => {
+            !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
+        }
+        Node::Reflexive {
+            when: kir::ReflexiveWhen::Did { of },
+            ..
+        } => steps.contains(of),
+        Node::Do(Verb::Continuous { what, .. }) => of(what.kept_id()),
+        _ => false,
+    }
+}
+
+/// CR 603.7a, 608.2c: the closing instructions of a guarded body up to its
+/// last created trigger, when they are only about what its earlier steps
+/// did. They follow the guard as well as end its body: a body that was not
+/// performed leaves them nothing.
+fn created_after(body: &mut Vec<Node>) -> Vec<Node> {
+    if !(body.last()).is_some_and(|last| {
+        matches!(
+            last.unnamed(),
+            Node::Delayed { .. } | Node::Reflexive { .. }
+        )
+    }) {
+        return vec![];
+    }
+    let made: Vec<_> = (body.iter())
+        .filter_map(|node| node.kept().map(|id| kir::Past::Kept { id }))
+        .collect();
+    let about = (body.iter().rev())
+        .take_while(|node| about_steps(node, &made))
+        .count();
+    // The guard takes the name of its body's one step.
+    match body.len() - about {
+        0 => vec![],
+        kept => body.split_off(kept),
+    }
 }
 
 /// Render the block's instructions `tree.start..tree.end`.
@@ -447,7 +514,7 @@ fn wrap(
     for (order, wrap) in peeled.wraps.iter().enumerate() {
         let (start, end) = (
             position(wrap.sentence, wrap.start)?,
-            position(wrap.sentence, wrap.end)?,
+            position(wrap.last, wrap.end)?,
         );
         if start >= end || end > total {
             return reject("empty_wrapped_range");

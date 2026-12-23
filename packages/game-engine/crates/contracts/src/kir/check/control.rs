@@ -399,9 +399,10 @@ impl Walk<'_, '_> {
         condition: &Cond,
         then: &Node,
         otherwise: Option<&Node>,
+        delay: bool,
     ) -> Result<(), KirError> {
         self.condition(condition)?;
-        self.control_body(then, true)?;
+        self.control_body(then, !delay)?;
         if let Some(otherwise) = otherwise {
             self.control_body(otherwise, true)?;
         }
@@ -450,6 +451,20 @@ impl Walk<'_, '_> {
         // whether the action can be started.
         if !crate::kir::optional_feasible(child) {
             return unaudited("optional action feasibility");
+        }
+        self.control_body(child, true)
+    }
+
+    /// CR 118.12, 609.3: a required action reads as done or impossible, so
+    /// one that could be done in part has no single answer.
+    pub(super) fn attempt(&mut self, actor: &PlayerExpr, child: &Node) -> Result<(), KirError> {
+        if self.scan {
+            self.player(actor)?;
+            return self.control_body(child, true);
+        }
+        self.control_player(actor, true)?;
+        if actor.is_group() || !crate::kir::attempt_feasible(child) {
+            return unaudited("required action feasibility");
         }
         self.control_body(child, true)
     }

@@ -1520,10 +1520,17 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
         let (yours, inner) = match node {
             Node::Do(verb) => break verb,
             Node::Optional {
-                chooser,
+                chooser: actor,
                 up_to: false,
                 node,
-            } => (chooser.is_you(), node),
+            }
+            | Node::Attempt { actor, node } => (actor.is_you(), node),
+            // CR 603.12: with a false condition nothing was performed.
+            Node::If {
+                then,
+                otherwise: None,
+                ..
+            } => (true, then),
             Node::Choose {
                 chooser,
                 domain: ChoiceDomain::Objects { .. },
@@ -1660,16 +1667,18 @@ pub fn optional_feasible(node: &Node) -> bool {
             otherwise: None,
             ..
         } => optional_feasible(then),
-        // CR 608.2b/d, 611.2c: an effect on one object (the source, an
-        // announced target or the event's object), a copy included. The
-        // setter audit checks its changes, recipient and duration; core
+        // CR 608.2b/d, 611.2c: an effect on objects, a copy included. The
+        // setter audit checks its changes, recipients and duration; core
         // offers it only while a recipient (and a copy's original) remains.
         // A creature-type addition alone is not offered: core gives it only
         // to a recipient that lacks one (CR 701.47a, amass).
         Node::Do(Verb::Continuous {
             what:
-                SetExpr::One {
-                    object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+                SetExpr::One { .. }
+                | SetExpr::Past { .. }
+                | SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
                 },
             changes,
             ..
@@ -1705,6 +1714,13 @@ pub fn optional_feasible(node: &Node) -> bool {
         }
         // CR 701.34a: proliferate chooses any number, zero included.
         node if node.proliferate_choice() => true,
+        // CR 701.15a: goading needs a creature still there.
+        Node::Do(Verb::DesignateObjects { .. }) => true,
+        // CR 106.4, 107.14: a player can always add mana or get counters.
+        Node::Do(Verb::AddMana { .. }) => true,
+        Node::Do(Verb::GiveCounters { player, .. }) => !player.is_group(),
+        // CR 118.12a: an action "unless" a player pays is that action.
+        Node::UnlessPays { node, .. } => optional_feasible(node),
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: removal requires the chosen object to have the counters;
@@ -1775,6 +1791,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::ClearStatus
                     | V::Destroy
                     | V::Shuffle
+                    | V::Counter
                     | V::PartitionLibrary,
                     _,
                 ) => true,
@@ -1785,15 +1802,33 @@ pub fn optional_feasible(node: &Node) -> bool {
     }
 }
 
+/// CR 609.3: a required action is impossible exactly when
+/// [`optional_feasible`]'s test of `node` fails: nothing could have been
+/// done in part. "Discard two cards" with one card in hand does.
+pub fn attempt_feasible(node: &Node) -> bool {
+    let whole = |amount: &Amount| amount.as_fixed().is_some_and(|n| *n <= Quantity::from(1));
+    optional_feasible(node)
+        && !node.any_along(Edges::BODIES, &mut |node| match node {
+            Node::Do(Verb::Mill { amount, .. }) => !whole(amount),
+            Node::Do(Verb::Discard { amount, .. }) => !amount.as_ref().is_some_and(whole),
+            Node::Do(Verb::RemoveCounters { amount, .. }) => *amount != Some(Quantity::from(1)),
+            Node::Do(Verb::TransferCounters { .. }) | Node::Seq(_) | Node::UnlessPays { .. } => {
+                true
+            }
+            _ => false,
+        })
+}
+
 /// CR 118.12: a step whose decision a later sibling may read as "if you do /
-/// don't / can't": one player's optional action, or a resolution payment.
+/// don't / can't": one player's optional or required action or pick, or
+/// a resolution payment.
 /// A choice made by each of several players is not one decision.
 pub fn records_decision(node: &Node) -> bool {
     match node.unnamed() {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
-        Node::Choose { .. } => node.tap_choice().is_some(),
-        Node::IfPays { .. } | Node::UnlessPays { .. } => true,
+        Node::Choose { .. } => node.decided_choice().is_some(),
+        Node::Attempt { .. } | Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }
 }

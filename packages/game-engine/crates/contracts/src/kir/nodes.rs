@@ -645,6 +645,13 @@ pub enum Node {
         up_to: bool,
         node: Box<Node>,
     },
+    /// CR 118.12, 609.3: a required action whose outcome a later step reads
+    /// ("If you do / can't"). `actor` takes it if it can be started, and no
+    /// one is asked: the decision is Accepted or Unable.
+    Attempt {
+        actor: PlayerExpr,
+        node: Box<Node>,
+    },
     /// Performs `body` once per member, binding `BoundVar { id: var }`.
     ForEach {
         var: u32,
@@ -849,6 +856,7 @@ macro_rules! node_children {
             }
             Node::Keep { node, .. }
             | Node::Optional { node, .. }
+            | Node::Attempt { node, .. }
             | Node::UnlessPays { node, .. }
             | Node::IfPays { node, .. }
             | Node::BindObjects { body: node, .. }
@@ -1015,6 +1023,17 @@ impl Node {
                 body,
             } if distributes_object_actions(*var, body) => &[0],
             _ if self.distributes_tokens() => &[0],
+            Self::If {
+                then: node,
+                otherwise: None,
+                ..
+            }
+            | Self::IfPays { node, .. }
+            | Self::Optional { node, .. }
+                if matches!(**node, Self::Do(_)) =>
+            {
+                &[0]
+            }
             _ => return None,
         };
         match self.performed_once_at(path)?.verb()? {
@@ -1051,9 +1070,27 @@ impl Node {
                 Some((self, program))
             }
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
-            Self::IfPays { .. } => self
-                .reflexive_payment()
-                .and_then(|(_, _, trigger)| trigger.resolution_followup()),
+            Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
+                trigger.resolution_followup()
+            }
+            _ => self.guarded_delay()?.resolution_followup(),
+        }
+    }
+
+    /// CR 603.7a: the delayed trigger that is all a condition or payment
+    /// guards ("If it was kicked, sacrifice it at the beginning of ...").
+    pub fn guarded_delay(&self) -> Option<&Self> {
+        match self.unnamed() {
+            Self::If {
+                then: node,
+                otherwise: None,
+                ..
+            }
+            | Self::IfPays { node, .. }
+                if matches!(**node, Self::Delayed { .. }) =>
+            {
+                Some(node)
+            }
             _ => None,
         }
     }
@@ -1164,6 +1201,7 @@ impl Node {
             | Self::Perform { body, .. }
             | Self::Inspect { body, .. }
             | Self::Optional { node: body, .. }
+            | Self::Attempt { node: body, .. }
             | Self::UnlessPays { node: body, .. }
             | Self::IfPays { node: body, .. }
             | Self::Repeat { body, .. }
@@ -1294,6 +1332,7 @@ impl Node {
                 | Self::BindObjects { .. }
                 | Self::If { .. }
                 | Self::Optional { .. }
+                | Self::Attempt { .. }
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
@@ -1480,6 +1519,24 @@ impl Node {
             matches!(body.verb(), Some(Verb::Tap { what: SetExpr::Pool { pool: Ref::BoundVar { id } } }) if id == var)).then_some(player)
     }
 
+    /// CR 118.12, 608.2d: one player's pick of objects, which was made if
+    /// anything was picked, and what they pick from. A pick of two or more
+    /// could be made in part, so it has no single answer.
+    pub fn decided_choice(&self) -> Option<(&PlayerExpr, &SetExpr)> {
+        match self.unnamed() {
+            Self::Choose {
+                chooser: ChoiceBy::Decision { player },
+                domain: ChoiceDomain::Objects { set, minimum, .. },
+                ..
+            } if !player.is_group()
+                && minimum.as_fixed().is_some_and(|n| *n <= Quantity::from(1)) =>
+            {
+                Some((player, set))
+            }
+            _ => None,
+        }
+    }
+
     /// CR 608.2d, 609.3: a single public selection of exactly or up to
     /// a fixed number of battlefield objects, before capping to availability.
     pub fn fixed_battlefield_choice(&self) -> Option<(&SetExpr, &Quantity, &Quantity)> {
@@ -1564,6 +1621,7 @@ impl Node {
         match self {
             Self::Seq(_) | Self::Keep { .. } | Self::BindObjects { .. } => true,
             Self::Optional { .. }
+            | Self::Attempt { .. }
             | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }

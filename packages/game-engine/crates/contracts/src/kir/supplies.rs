@@ -153,6 +153,7 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
                 body.child(0)?
             }
             Node::Optional { node, .. }
+            | Node::Attempt { node, .. }
             | Node::IfPays { node, .. }
             | Node::If {
                 then: node,

@@ -626,12 +626,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn execute_delayed_trigger(
+    pub(super) fn create_delayed_trigger(
         &mut self,
-        frame: Resolving,
+        frame: &Resolving,
         take: &[Take],
     ) -> Result<(), String> {
-        execute_delayed_trigger(self, frame, take)
+        create_delayed_trigger(self, frame, take)
     }
 
     #[inline]
@@ -971,20 +971,20 @@ fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
         }
     }
 }
-fn execute_delayed_trigger(
+fn create_delayed_trigger(
     txn: &mut RulesTxn,
-    frame: Resolving,
+    frame: &Resolving,
     take: &[Take],
 ) -> Result<(), String> {
-    let (entries, found) = taken::take_entries(txn, &frame, take)?;
+    let (entries, found) = taken::take_entries(txn, frame, take)?;
     if found {
-        let key = txn.register_resolution_trigger(&frame, entries)?;
+        let key = txn.register_resolution_trigger(frame, entries)?;
         if let Some(row) = txn.resolution_trigger_row(key) {
             let trigger = txn.resolution_trigger_node(row)?;
             taken::validate_taken(txn, key.creator, row, trigger)?;
         }
     }
-    txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+    Ok(())
 }
 
 /// CR 603.12: the controller's payment `batch` of `payment` creates the

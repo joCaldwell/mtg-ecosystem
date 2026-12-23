@@ -252,22 +252,38 @@ fn decides(node: &Node) -> bool {
 /// other player sees a decision pending. "If it's a land card, you may put
 /// it onto the battlefield" asks its looker whatever the card is, and does
 /// nothing for a card that does not match (`Optional` over `If`). That
-/// rewrite is made only for the body's last instruction, so no later
-/// instruction reads the recorded decision (CR 118.12). Any other decision
+/// rewrite is made only where no later instruction reads the recorded
+/// decision (CR 118.12); one may read whether the card moved, which every
+/// player saw (CR 400.2). Any other decision
 /// under a condition on the looked-at cards rejects as
 /// `compose.inspection:private_match_decision`.
 fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> Result<(), Failure> {
-    if let Node::Seq(members) = body
-        && let Some(last) = members.last_mut()
-        && let Node::If {
-            condition,
-            then,
-            otherwise: None,
-        } = last
+    if let Node::Seq(members) = body {
+        for at in 0..members.len() {
+            let (read, later) = members[at..].split_first_mut().expect("a member");
+            if (read.kept()).is_none_or(|id| !later.iter().any(|node| reads_decision(node, id))) {
+                ask_first(var, viewer, read)?;
+            }
+        }
+    }
+    hidden_match_decides(var, body)
+}
+
+/// Turn a question under a condition on the cards of `var` into that
+/// question over the condition.
+fn ask_first(var: u32, viewer: &kir::PlayerExpr, node: &mut Node) -> Result<(), Failure> {
+    if let Node::Keep { node, .. } = node {
+        return ask_first(var, viewer, node);
+    }
+    if let Node::If {
+        condition,
+        then,
+        otherwise: None,
+    } = node
         && let Node::Optional {
             chooser,
             up_to: false,
-            node,
+            node: action,
         } = then.as_mut()
         && chooser == viewer
         && reads_var(condition, var)?
@@ -277,13 +293,31 @@ fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> R
             up_to: false,
             node: Box::new(Node::If {
                 condition: condition.clone(),
-                then: std::mem::replace(node, Box::new(Node::Seq(vec![]))),
+                then: std::mem::replace(action, Box::new(Node::Seq(vec![]))),
                 otherwise: None,
             }),
         };
-        *last = asked;
+        *node = asked;
     }
-    hidden_match_decides(var, body)
+    Ok(())
+}
+
+/// Whether `node` reads what was decided of the step named `id`.
+fn reads_decision(node: &Node, id: u32) -> bool {
+    fn read(condition: &kir::Cond, step: kir::Past) -> bool {
+        match condition {
+            kir::Cond::Past { of, .. } => *of == step,
+            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
+                read(condition, step)
+            }
+            kir::Cond::All { conditions } => conditions.iter().any(|at| read(at, step)),
+            _ => false,
+        }
+    }
+    node.any_along(
+        kir::Edges::BODIES,
+        &mut |node| matches!(node, Node::If { condition, .. } if read(condition, kir::Past::Kept { id })),
+    )
 }
 
 fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {

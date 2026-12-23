@@ -54,10 +54,13 @@ macro_rules! may_fields {
     ($step:expr, $effect:ident => $fields:expr, $other:expr) => {{
         use ast::Effect as E;
         match $step {
+            E::AddMana($effect) => $fields,
             E::Attach($effect) => $fields,
             E::CardType($effect) => $fields,
             E::Choice($effect) => $fields,
+            E::Connive($effect) => $fields,
             E::CopyCard($effect) => $fields,
+            E::Counter($effect) => $fields,
             E::CreateToken($effect) => $fields,
             E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,
@@ -66,8 +69,13 @@ macro_rules! may_fields {
             E::DistributeCounters($effect) => $fields,
             E::Exile($effect) => $fields,
             E::GainAbilities($effect) => $fields,
+            E::GainControl($effect) => $fields,
+            E::GetCounters($effect) => $fields,
+            E::Goad($effect) => $fields,
+            E::LoseAbilities($effect) => $fields,
             E::MoveCounters($effect) => $fields,
             E::MoveZone($effect) => $fields,
+            E::Pump($effect) => $fields,
             E::PutCounters($effect) => $fields,
             E::RemoveCounters($effect) => $fields,
             E::ReturnToHand($effect) => $fields,
@@ -75,6 +83,7 @@ macro_rules! may_fields {
             E::Search($effect) => $fields,
             E::Shuffle($effect) => $fields,
             E::ShuffleIntoLibrary($effect) => $fields,
+            E::SwitchPt($effect) => $fields,
             E::Variant25($effect) => $fields,  // transform
             E::Variant52($effect) => $fields,  // keyword action
             E::Variant105($effect) => $fields, // tap / untap
@@ -97,8 +106,8 @@ use crate::references::PaymentX;
 use apply::give;
 pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
 pub(super) use condition::compare_fixed;
-pub(crate) use condition::decision_read;
 use condition::{OwnRead, Siblings, acts_only_on, negates_target};
+pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent};
 pub(super) use optional::{keeps_objects, optional_or};
@@ -115,13 +124,14 @@ fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
 }
 
-/// One printed control construct over core steps `[start, end)` of core
-/// sentence `sentence`. `depth` orders wraps over the same range: a
+/// One printed control construct from core step `start` of core sentence
+/// `sentence` to before step `end` of sentence `last`. `depth` orders wraps over the same range: a
 /// sentence condition encloses a group, which encloses a step choice.
 #[derive(Clone, Debug)]
 struct Wrap<'e> {
     sentence: usize,
     start: usize,
+    last: usize,
     end: usize,
     depth: u8,
     kind: Kind<'e>,
@@ -132,6 +142,8 @@ struct Wrap<'e> {
 enum Kind<'e> {
     /// The chooser's printed player path, or the imperative "you".
     Optional { who: Option<String> },
+    /// CR 118.12: a required action at `path` whose outcome is read.
+    Attempt { path: String },
     /// `path` points to the condition in the printed reference account.
     Condition {
         path: String,
@@ -147,6 +159,7 @@ enum Kind<'e> {
         /// The reader's condition path and printed decider (implicit for "you").
         reader: String,
         who: Option<&'e ast::PlayerRef>,
+        otherwise: Option<ast::SentenceOtherwiseOn>,
     },
     UnlessPays {
         path: String,
@@ -195,16 +208,18 @@ impl Peeled<'_> {
         self.wraps.is_empty() && self.repeat.is_none()
     }
 
-    /// CR 608.2d, 118.12: no repeat, and only choice and payment wraps
-    /// ("you may", "unless [a player] pays", "you may [cost]. If you do"):
-    /// what a spell's mode admits.
+    /// CR 608.2d, 118.12: no repeat, and only choices, payments and what
+    /// reads them ("you may", "unless [a player] pays", "if you do"): what a
+    /// spell's mode admits.
     pub(super) fn choices_only(&self) -> bool {
         self.repeat.is_none()
-            && self.wraps.iter().all(|wrap| {
-                matches!(
-                    wrap.kind,
-                    Kind::Optional { .. } | Kind::Pays { .. } | Kind::UnlessPays { .. }
-                )
+            && self.wraps.iter().all(|wrap| match wrap.kind {
+                Kind::Optional { .. }
+                | Kind::Attempt { .. }
+                | Kind::Pays { .. }
+                | Kind::UnlessPays { .. } => true,
+                Kind::Condition { condition, .. } => decision_read(condition).is_some(),
+                Kind::Instead { .. } | Kind::Branch => false,
             })
     }
 }

@@ -38,7 +38,7 @@ pub(in super::super) fn keeps_objects(node: &Node) -> bool {
         Node::If {
             then, otherwise, ..
         } => keeps_objects(then) && otherwise.as_deref().is_none_or(keeps_objects),
-        Node::Optional { node, .. } => keeps_objects(node),
+        Node::Optional { node, .. } | Node::Attempt { node, .. } => keeps_objects(node),
         Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
             matches!(
                 payment,

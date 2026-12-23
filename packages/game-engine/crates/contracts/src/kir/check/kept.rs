@@ -273,7 +273,13 @@ impl Walk<'_, '_> {
     /// CR 111.1, 603.7c: whether `node` names every pass of a token creation
     /// distributed over players, which only a created trigger takes.
     pub(super) fn gathers(&self, node: &Node) -> bool {
-        node.kept().is_some() && node.verb().is_none() && node.controller_creation().is_some()
+        node.kept().is_some()
+            && node.verb().is_none()
+            && !matches!(
+                node.unnamed(),
+                Node::If { .. } | Node::IfPays { .. } | Node::Optional { .. }
+            )
+            && node.controller_creation().is_some()
     }
 
     pub(super) fn gathering(&mut self, node: &Node) -> Result<(), KirError> {
@@ -541,6 +547,8 @@ impl Walk<'_, '_> {
                     ..
                 }
             ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
+        // CR 603.7a: a condition or payment may guard one delayed trigger.
+        let delay = !in_control && node.guarded_delay().is_some();
         // CR 608.2c, 611.2c: a direct member may be a continuous instruction
         // over a battlefield query; later members read the set it captured.
         let own_until = match node {
@@ -579,6 +587,7 @@ impl Walk<'_, '_> {
                 Node::Do(_)
                     | Node::If { .. }
                     | Node::Optional { .. }
+                    | Node::Attempt { .. }
                     | Node::IfPays { .. }
                     | Node::UnlessPays { .. }
                     | Node::Choose {
@@ -602,6 +611,7 @@ impl Walk<'_, '_> {
         let checked = self.node(
             node,
             !(final_followup
+                || delay
                 || own_until.is_some()
                 || reads_own_effect
                 || repeat

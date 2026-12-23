@@ -512,6 +512,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::PlayerActionHistory(_)
             | C::PlayerCounters(_)
             | C::PrecedingAction(_)
+            | C::PutActionHistory(_)
             | C::Remains(_)
             | C::Status(_)
             | C::TurnOf(_)
