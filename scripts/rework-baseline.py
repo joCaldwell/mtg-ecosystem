@@ -6,9 +6,8 @@ new directory OUT. `ensure [--ref REF]` returns the shared baseline for REF
 (default origin/main) and the archive, creating it on first use. The baseline
 is an exported source tree (git archive), the two binaries built from it, and
 the whole-archive coverage receipts (with blocker-labels.tsv, see
-blocker_labels.py), bulk IR artifact and tier scan. Pass its
-paths to rework-sweep.py as --baseline-sim, --baseline-coverage,
---baseline-bulk and --baseline-source; the printed JSON names each one.
+blocker_labels.py), bulk IR artifact and tier scan; the printed JSON names each
+path for `blocker-probe.py` and `review_diff.py --identical`.
 
 Both commands build the dev profile by default: its compiler output equals the
 release profile's (only producer_build_id differs) and it builds sooner. Pass

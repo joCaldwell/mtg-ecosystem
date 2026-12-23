@@ -8,10 +8,7 @@
   "scripts": {
     "check:docs": "python3 scripts/check-docs.py",
     "check:tests": "python3 scripts/check-test-budget.py",
-    "check:test-share": "python3 scripts/check-test-share.py",
-    "check:test-helpers": "python3 scripts/check-test-helpers.py",
     "engine:bootstrap": "sh scripts/engine-bootstrap.sh",
-    "engine:doctor": "sh scripts/engine-env.sh node scripts/engine-doctor.ts",
     "engine:bin-fill": "sh scripts/engine-env.sh node scripts/server-release.mjs fill",
     "engine:frames": "node scripts/server-release.mjs frames",
     "engine:dev": "sh scripts/engine-dev.sh",
@@ -25,7 +22,6 @@
     "build": "npm run build --workspaces",
     "test": "npm run test --workspaces",
     "ingest": "node scripts/ingest-scryfall.ts",
-    "archive-parser": "node scripts/archive-parser.ts",
     "validate": "node scripts/validate-parser.ts"
   },
   "devDependencies": {
