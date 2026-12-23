@@ -5,7 +5,7 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
-import { isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
+import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
 import { cardKey, plural, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
 const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
@@ -37,12 +37,13 @@ export interface LiveLogPanel {
 /** A card named by Oracle identity alone (a revealed card): it has no
  * object, so its zone is unknown and the image follows the private-zone rule,
  * as printedSources does. A several-faced card shows its first face, named by
- * all of them, and turns to the second in the preview; `shows` names one side. */
+ * all of them, and turns to the second in the preview; `shows` picks one side. */
 export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string, shows?: Shows): PlayLogCard {
   const faces = printedFaces(printed, images, oracle_id), urls = printed.cards.get(oracle_id)?.faces.map((f) => f.image_url) ?? [];
   // Only a card with a picture on each side has a front: a split card or an adventurer is one side.
   const at = shows === 'front' ? (urls.length > 1 && urls[0] && urls[1] && urls[0] !== urls[1] ? 0 : -1)
-    : shows && faces.filter((f) => shows.includes(f.name)).length === 1 ? faces.findIndex((f) => shows.includes(f.name)) : -1;
+    : !shows ? -1 : 'says' in shows ? faces.indexOf(faceSaying(faces, shows.says, (f) => f.text)!)
+    : faces.filter((f) => shows.includes(f.name)).length === 1 ? faces.findIndex((f) => shows.includes(f.name)) : -1;
   const pair = faces.length ? facePair(faces, Math.max(0, at)) : { face: { name: 'Unidentified card' } };
   const face = at < 0 && faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
   return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
