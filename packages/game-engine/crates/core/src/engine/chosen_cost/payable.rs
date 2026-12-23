@@ -12,8 +12,8 @@ type EarlyPicks = (Vec<ObjectId>, Vec<JointRule>);
 pub(in crate::engine) struct SpellPayer {
     player: PlayerId,
     spell: ObjectId,
-    /// Where it is cast from and by what permission, until it is on the stack.
-    from: Option<(Zone, Option<casting::PlayPermissionId>)>,
+    /// The cast proposed, until the spell is on the stack.
+    proposed: Option<casting::SpellAnnouncement>,
     owed: Vec<ChosenObjectCost>,
 }
 
@@ -32,7 +32,7 @@ impl SpellPayer {
         Self {
             player,
             spell,
-            from: None,
+            proposed: None,
             owed,
         }
     }
@@ -43,10 +43,9 @@ impl SpellPayer {
         cast: &casting::SpellAnnouncement,
         definition: &Definition,
     ) -> Self {
-        let (from, permission) = (cast.cast_from, cast.play_permission.as_ref());
-        let route = txn.route_terms(definition, from, permission);
+        let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
         Self {
-            from: Some((from, permission.cloned())),
+            proposed: Some(cast.clone()),
             ..Self::new(cast.player, cast.original_object, definition, &route)
         }
     }
@@ -114,19 +113,11 @@ impl SpellPayer {
             (stack.iter()).find(|entry| entry.kind.is_spell() && entry.source == Some(self.spell))
         {
             txn.quote_declared(entry, |_| ())?.0
-        } else if let Some((from, permission)) = &self.from {
+        } else if let Some(cast) = &self.proposed {
+            let (source, from) = (cast.source(), cast.cast_from);
             let (printed, none) = (&PlayCost::Printed, &cast::Declaration::default());
-            let permission = permission.as_ref();
-            costs::price_cast(
-                txn,
-                self.spell,
-                self.player,
-                *from,
-                permission,
-                printed,
-                none,
-            )?
-            .1
+            let permission = cast.play_permission.as_ref();
+            costs::price_cast(txn, source, self.player, from, permission, printed, none)?.1
         } else {
             return Ok(false);
         };

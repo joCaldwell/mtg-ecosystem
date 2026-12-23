@@ -120,11 +120,7 @@ impl RulesTxn {
     /// no other amount (CR 119.8). Every life payment and every offer of
     /// one reads this.
     #[inline]
-    pub(in crate::engine) fn can_pay_life(
-        &self,
-        player: PlayerId,
-        amount: &Quantity,
-    ) -> Result<bool, String> {
+    pub fn can_pay_life(&self, player: PlayerId, amount: &Quantity) -> Result<bool, String> {
         can_pay_life(self, player, amount)
     }
 

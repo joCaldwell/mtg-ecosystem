@@ -964,9 +964,11 @@ impl Strategy<'_> {
                     self.memory.payment.announced_cost = Some(cost.clone());
                 }
                 if payable {
-                    // CR 119.4: no plan gains life, so this payment reverses.
-                    let own = v.players.iter().find(|p| p.player == v.viewer);
-                    if outer && own.is_some_and(|own| life.as_ref() > Some(&own.life)) {
+                    // CR 119.4, 119.8: no plan makes life payable that is not
+                    // now, so this payment reverses.
+                    if let (true, Some(life)) = (outer, life)
+                        && !game.map_or(Ok(false), |game| game.can_pay_life(v.viewer, life))?
+                    {
                         self.memory.payment.abandoned(v.viewer);
                     }
                     Answer::Pay {
