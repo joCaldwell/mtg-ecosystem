@@ -63,6 +63,10 @@ fn a_land_turns_into_a_creature_and_untaps() {
         &[ABBEY],
         "any; empty; 0B Westvale Abbey; 0B Swamp*5; 0B Grizzly Bears*5",
     );
+    check(
+        &g,
+        "can_act 0.1={5}, {T}, sacrifice 5 creatures: Transform and untap=-",
+    );
     exec(
         &mut g,
         "act 0.1; pay 1,2,3,4,5; choice; pickc 6,7,8,9,10; settle_stack; recover",
@@ -356,9 +360,10 @@ fn an_artifact_swaps_day_and_night() {
         &[CELESTUS, PHOENIX, RUFFIAN],
         "any; empty; 0B The Celestus; 0G Sunstreak Phoenix; 1B Tavern Ruffian; 0B Mountain*5; 0H Forest; libs Forest*20",
     );
+    check(&g, "can_act 0={3}, {T}: Change day or night=-");
     exec(
         &mut g,
-        "act 0; pay 3,4,5; to_choice; chk transforms 2=1; flag y; pay 6,7; to_choice; flag n; settle_stack; recover",
+        "act 0; req; chk title 0={3}, {T}: Change day or night; pay 3,4,5; to_choice; chk transforms 2=1; flag y; pay 6,7; to_choice; flag n; settle_stack; recover",
     );
     check(&g, "zone 1=B; tap 1=y; life 0=41");
     exec(

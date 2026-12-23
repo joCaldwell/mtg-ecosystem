@@ -338,7 +338,7 @@ pub(super) fn action_words(step: &Node) -> Option<Selection> {
         Some(Mill { .. }) => ("Mill cards?", "Mill", "Skip milling"),
         Some(Counter { .. }) => ("Counter it?", "Counter", "Skip counter"),
         Some(CopyCard { .. } | CopyStackObject { .. }) => ("Make a copy?", "Copy", "Don't copy"),
-        Some(ChangeFace { .. }) => ("Change faces?", "Change face", "Keep this face"),
+        Some(ChangeFace { .. }) => ("Transform it?", "Transform", "Keep this face"),
         _ if step.proliferate_choice() => ("Proliferate?", "Proliferate", "Skip proliferate"),
         _ if matches!(
             step,

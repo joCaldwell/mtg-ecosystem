@@ -242,9 +242,14 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && reportable(game) ? reporting : undefined;
+  function recap(winner: number | undefined) {
+    if (winner === undefined) host.onRecap?.({ kind: "draw" });
+    else if (winner === 0 || winner === 1 || winner === 2 || winner === 3) host.onRecap?.({ kind: "win", winner });
+    else host.onRecap?.(null);
+  }
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(host.onRecap && !denied ? { recap: () => host.onRecap?.(true), ...(host.recordRounds && { record: host.recordRounds }) } : {}),
+    ...(host.onRecap && !denied ? { recap, ...(host.recordRounds && { record: host.recordRounds }) } : {}),
     ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest, report };
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
@@ -261,7 +266,7 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
         {!current?.file && !final && host.onRecap && (game.state === "completed" || game.state === "interrupted") &&
-          <Button variant="primary" onClick={() => host.onRecap?.(false)}>View recap</Button>}
+          <Button variant="primary" onClick={() => host.onRecap?.(null)}>View recap</Button>}
         {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
       {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
