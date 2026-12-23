@@ -190,9 +190,57 @@ pub struct StagedPayment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SureMana {
     pub symbols: Vec<Color>,
-    /// CR 107.4b, 605.4a: how much more it makes in colors that the seat is
-    /// asked for. It pays generic mana only, and none where that isn't sure.
-    pub asked: usize,
+    /// CR 605.4a: the mana it makes besides, one for each trigger that asks
+    /// the seat for its color.
+    pub asked: Vec<AskedMana>,
+}
+
+/// One mana that a trigger adds in a color the seat names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedMana {
+    /// The permanent whose ability asks.
+    pub by: ObjectHandle,
+    /// What it may name; never empty.
+    pub colors: Vec<Color>,
+}
+
+impl AskedMana {
+    /// CR 107.4b: what it is named while it need only pay generic mana: a
+    /// color that isn't `wanted`, if there is one.
+    fn plain(&self, wanted: &BTreeSet<Color>) -> Color {
+        let plain = self.colors.iter().find(|color| !wanted.contains(color));
+        *plain.unwrap_or(&self.colors[0])
+    }
+
+    /// The colors that can pay differently, the plain one first.
+    pub fn choices(&self, wanted: &BTreeSet<Color>) -> Vec<Color> {
+        let plain = self.plain(wanted);
+        let wanted = |color: &Color| *color != plain && wanted.contains(color);
+        let rest = self.colors.iter().copied().filter(wanted);
+        [plain].into_iter().chain(rest).collect()
+    }
+}
+
+/// The colors that `cost`, or the own cost of a source, asks for.
+pub fn wanted_colors(cost: &ManaCost, sources: &[ManaSource]) -> BTreeSet<Color> {
+    let options = sources.iter().flat_map(|source| &source.options);
+    let own = options.flat_map(|o| mana_announcements(o.cost.as_ref(), &o.hybrid));
+    let own = own
+        .filter_map(|(cost, _)| cost)
+        .flat_map(|cost| cost.colored);
+    cost.colored.iter().copied().chain(own).collect()
+}
+
+/// The colors given to asked mana, by the planned step and which of the mana
+/// it is asked for.
+type Named = BTreeMap<(usize, usize), Color>;
+
+/// The answer to a color question that a planned source's tap brings.
+#[derive(Clone, Debug)]
+pub(crate) struct NamedColor {
+    pub source: ObjectHandle,
+    pub by: ObjectHandle,
+    pub color: Color,
 }
 
 /// What core tells of the offered activations.
@@ -204,6 +252,9 @@ pub struct MadeMana {
     /// The candidates of sources whose choice of output nothing visible
     /// reads, but for the symbols that its colors pay.
     pub alike: BTreeSet<u32>,
+    /// The colors spent on this payment may matter beyond paying for it, or
+    /// that can't be told. Read only where some mana is asked for.
+    pub colors_matter: bool,
 }
 
 /// CR 601.2h: the Spend answer when the unrestricted pool allows exactly
@@ -272,6 +323,9 @@ fn prune<T>(
     Some(())
 }
 
+/// Most ways to name the mana that staged steps ask for that are tried.
+const MAX_WAYS: usize = 8;
+
 /// One activation as offered: the option and the mana its output adds
 /// (none when the color is chosen as the ability resolves).
 struct Production<'a> {
@@ -280,7 +334,7 @@ struct Production<'a> {
     /// The mana it surely makes while every other permanent stays.
     made: &'a [Color],
     /// As [`SureMana::asked`].
-    asked: usize,
+    asked: &'a [AskedMana],
     /// The option's own mana cost with the step's hybrid announcement.
     cost: Option<ManaCost>,
 }
@@ -415,11 +469,30 @@ struct Run {
     owns: OwnCosts,
     /// An own cost took mana that the rest of the plan needs.
     touched: bool,
+    named: Named,
 }
 
 impl Run {
     fn covered(&self) -> bool {
         self.waiting.is_empty() && self.split.covered()
+    }
+
+    /// The colors it still lacks, those of a source's own cost first.
+    fn short(&self) -> Vec<Color> {
+        let own = self.waiting.iter().rev().flat_map(|top| &top.cost.colored);
+        own.chain(&self.split.left.colored).copied().collect()
+    }
+
+    /// Whether the payment leaves mana that it could have spent. The reserve
+    /// of a seat that pays `by_hand` stays as it is.
+    fn leaves(&self, by_hand: bool) -> bool {
+        (self.lots.iter().enumerate()).any(|(at, lot)| {
+            let mut left = lot.amount.clone();
+            for share in self.split.shares.iter().filter(|share| share.lot == at) {
+                left.subtract(&share.amount);
+            }
+            lot.spendable && !(by_hand && lot.reserve) && left.is_positive()
+        })
     }
 }
 
@@ -450,6 +523,8 @@ pub struct Staging<'a> {
     pool: &'a ManaPool,
     offers: Vec<(&'a ObjectHandle, &'a ManaSource)>,
     made: &'a MadeMana,
+    /// The [`wanted_colors`], where some mana is asked for.
+    wanted: BTreeSet<Color>,
     tap_payers: &'a [TapPayer],
     tapped: &'a [TapPick],
     staged: &'a [PlannedMana],
@@ -506,8 +581,10 @@ impl<'a> Staging<'a> {
             )
             .collect::<Vec<_>>();
         let owed = any_mana.as_ref().map_or(cost, |any| &any.owed);
+        let asks = made.counted.values().any(|made| !made.asked.is_empty());
         let mut staging = Self {
             decision,
+            wanted: (asks.then(|| wanted_colors(cost, sources))).unwrap_or_default(),
             cost,
             owed,
             any_symbol: any_mana.is_some(),
@@ -574,7 +651,7 @@ impl<'a> Staging<'a> {
     /// The reserve, and by source the mana its pick takes once made.
     pub(crate) fn picked_lots(&self) -> (Vec<Lot>, Vec<(ObjectHandle, Vec<Lot>)>) {
         let steps = (0..self.staged.len()).filter_map(|at| {
-            let (_, lots) = self.step_lots(self.staged, at, &self.picks)?;
+            let (_, lots) = self.step_lots(self.staged, at, &self.picks, &Named::new())?;
             let picked: Vec<_> = lots.into_iter().filter(|lot| lot.pick.is_some()).collect();
             (!picked.is_empty()).then(|| (self.staged[at].source.clone(), picked))
         });
@@ -706,16 +783,15 @@ impl<'a> Staging<'a> {
         Some(picks)
     }
 
-    /// The mana `plan[at]` surely makes, and how much more in colors the seat
-    /// is asked for: its listed output alone once the plan may have given up
-    /// a permanent that adds to it, or when the kind of the extra mana isn't
-    /// known.
+    /// The mana `plan[at]` surely makes, and what the seat is asked the color
+    /// of: its listed output alone once the plan may have given up a
+    /// permanent that adds to it.
     fn units(
         &self,
         plan: &[PlannedMana],
         at: usize,
         production: &Production<'a>,
-    ) -> (&'a [Color], usize) {
+    ) -> (&'a [Color], &'a [AskedMana]) {
         // A source that may wait for its own cost can make its mana last.
         let before = if production.cost.is_some() {
             plan.len()
@@ -724,7 +800,7 @@ impl<'a> Staging<'a> {
         };
         let gives_up = |step| (self.production(step)).is_some_and(|made| made.gives_up_another());
         if plan[..before].iter().any(gives_up) {
-            (production.mana, 0)
+            (production.mana, &[])
         } else {
             (production.made, production.asked)
         }
@@ -736,6 +812,7 @@ impl<'a> Staging<'a> {
         plan: &[PlannedMana],
         at: usize,
         picks: &Picks,
+        named: &Named,
     ) -> Option<(Production<'a>, Vec<Lot>)> {
         let production = self.production(&plan[at])?;
         let option = production.option;
@@ -784,19 +861,20 @@ impl<'a> Staging<'a> {
             }
         }
         // No pick takes mana before its color is known.
-        if asked > 0 {
-            lots.push(Lot {
+        lots.extend(asked.iter().enumerate().map(|(which, asked)| {
+            let named = named.get(&(at, which));
+            Lot {
                 reserve: false,
                 source: Some(plan[at].source.clone()),
                 bucket: None,
                 key: None,
                 spendable: true,
-                color: Color::C,
-                asked: true,
-                amount: (asked as i64).into(),
+                color: *named.unwrap_or(&asked.plain(&self.wanted)),
+                asked: named.is_none(),
+                amount: 1.into(),
                 pick: None,
-            });
-        }
+            }
+        }));
         Some((production, lots))
     }
 
@@ -829,6 +907,8 @@ impl<'a> Staging<'a> {
         })
     }
 
+    /// Asked mana pays generic mana, and is named a color only where the plan
+    /// covers no other way.
     fn run_cost(
         &self,
         cost: &ManaCost,
@@ -836,10 +916,123 @@ impl<'a> Staging<'a> {
         picks: &Picks,
         reaches: &[Reach],
     ) -> Option<Run> {
+        let first = self.run_named(cost, plan, picks, reaches, Named::new())?;
+        if first.covered() {
+            return Some(first);
+        }
+        let mut short = first.short();
+        let mut named = Named::new();
+        while self.name_first(plan, &short, &mut named)? {
+            let run = self.run_named(cost, plan, picks, reaches, named.clone())?;
+            if run.covered() {
+                return Some(run);
+            }
+            short = run.short();
+        }
+        Some(first)
+    }
+
+    /// The asked mana of each step of `plan`.
+    fn asked(&self, plan: &[PlannedMana]) -> Option<Vec<((usize, usize), &'a AskedMana)>> {
+        let mut all = vec![];
+        for at in 0..plan.len() {
+            let (_, asked) = self.units(plan, at, &self.production(&plan[at])?);
+            all.extend((asked.iter().enumerate()).map(|(which, asked)| ((at, which), asked)));
+        }
+        Some(all)
+    }
+
+    /// Names the first of `colors` that some unnamed asked mana can be, on
+    /// that with the fewest others; false when there is none.
+    fn name_first(
+        &self,
+        plan: &[PlannedMana],
+        colors: &[Color],
+        named: &mut Named,
+    ) -> Option<bool> {
+        if self.wanted.is_empty() {
+            return Some(false);
+        }
+        let asked = self.asked(plan)?;
+        let found = colors.iter().find_map(|color| {
+            let open = |(unit, asked): &&((usize, usize), &AskedMana)| {
+                !named.contains_key(unit) && asked.colors.contains(color)
+            };
+            let least = asked
+                .iter()
+                .filter(open)
+                .min_by_key(|(_, a)| a.colors.len())?;
+            Some((least.0, *color))
+        });
+        named.extend(found);
+        Some(found.is_some())
+    }
+
+    /// The answers to the color questions of the staged plan that need no
+    /// asking: those with one color that pays, or, when the payment leaves no
+    /// mana and nothing reads its colors, any that does.
+    pub(crate) fn named_colors(&self) -> Vec<NamedColor> {
+        self.settled_colors().unwrap_or_default()
+    }
+
+    fn settled_colors(&self) -> Option<Vec<NamedColor>> {
+        let asked = self.asked(self.staged)?;
+        if asked.is_empty() {
+            return None;
+        }
+        let (cost, reach) = (&self.picks.whole, [self.shown_reach()]);
+        let run = self.run_cost(cost, self.staged, &self.picks, &reach)?;
+        if !run.covered() {
+            return None;
+        }
+        let free = !self.made.colors_matter && !run.leaves(self.by_hand());
+        let mut settled = vec![];
+        for (unit, asked) in asked {
+            let color =
+                (run.named.get(&unit).copied()).unwrap_or_else(|| asked.plain(&self.wanted));
+            let pays = |other: &Color| {
+                let mut named = run.named.clone();
+                named.insert(unit, *other);
+                (self.run_named(cost, self.staged, &self.picks, &reach, named))
+                    .is_some_and(|run| run.covered())
+            };
+            let mut others = asked.colors.iter().filter(|other| **other != color);
+            if free || !others.any(pays) {
+                settled.push(NamedColor {
+                    source: self.staged[unit.0].source.clone(),
+                    by: asked.by.clone(),
+                    color,
+                });
+            }
+        }
+        Some(settled)
+    }
+
+    fn run_named(
+        &self,
+        cost: &ManaCost,
+        plan: &[PlannedMana],
+        picks: &Picks,
+        reaches: &[Reach],
+        named: Named,
+    ) -> Option<Run> {
+        let mut run = self.run_reaches(cost, plan, picks, reaches, &named)?;
+        run.named = named;
+        Some(run)
+    }
+
+    fn run_reaches(
+        &self,
+        cost: &ManaCost,
+        plan: &[PlannedMana],
+        picks: &Picks,
+        reaches: &[Reach],
+        named: &Named,
+    ) -> Option<Run> {
         let mut touched = false;
         let mut last = None;
         for reach in reaches {
-            let run = self.pass(cost, plan, picks, *reach, false)?;
+            let run = self.pass(cost, plan, picks, named, *reach, false)?;
             if run.covered() {
                 return Some(run);
             }
@@ -847,7 +1040,7 @@ impl<'a> Staging<'a> {
             last = Some(run);
         }
         if touched {
-            let run = self.pass(cost, plan, picks, *reaches.first()?, true)?;
+            let run = self.pass(cost, plan, picks, named, *reaches.first()?, true)?;
             if run.covered() {
                 return Some(run);
             }
@@ -882,12 +1075,13 @@ impl<'a> Staging<'a> {
         cost: &ManaCost,
         plan: &[PlannedMana],
         picks: &Picks,
+        named: &Named,
         reach: Reach,
         patient: bool,
     ) -> Option<Run> {
         let mut steps: Vec<_> = (0..plan.len())
             .map(|at| {
-                let (production, lots) = self.step_lots(plan, at, picks)?;
+                let (production, lots) = self.step_lots(plan, at, picks, named)?;
                 Some(Waiting {
                     source: plan[at].source.clone(),
                     cost: production.cost.unwrap_or(ManaCost {
@@ -969,6 +1163,7 @@ impl<'a> Staging<'a> {
             idle,
             owns,
             touched: took,
+            named: Named::new(),
         })
     }
 
@@ -1121,40 +1316,78 @@ impl<'a> Staging<'a> {
         if self.staged.iter().any(chooses) || self.others() > 1 {
             return None;
         }
-        (self.auto_reaches().iter())
-            .map(|reach| {
-                let run = self.run(self.staged, &[], &self.picks, &[*reach])?;
-                let mut decision = self.decision.clone();
-                let Shape::Pay {
-                    cost,
-                    any_mana,
-                    pool,
-                    ..
-                } = &mut decision.shape
-                else {
-                    return None;
-                };
-                *cost = self.picks.cost.clone();
-                if let Some(any) = any_mana {
-                    any.owed = self.picks.owed.clone();
+        let ways = self.names()?;
+        let ways = ways.iter().flat_map(|named| {
+            let reaches = self.auto_reaches().iter();
+            reaches.map(move |reach| (named.clone(), *reach))
+        });
+        ways.map(|(named, reach)| {
+            let run = self.run_named(self.cost, self.staged, &self.picks, &[reach], named)?;
+            let mut decision = self.decision.clone();
+            let Shape::Pay {
+                cost,
+                any_mana,
+                pool,
+                ..
+            } = &mut decision.shape
+            else {
+                return None;
+            };
+            *cost = self.picks.cost.clone();
+            if let Some(any) = any_mana {
+                any.owed = self.picks.owed.clone();
+            }
+            *pool = free_pool(&run.lots);
+            let debts = (run.waiting.iter().rev())
+                .map(|top| Debt {
+                    cost: unpicked(top, &run.lots),
+                    made: (top.lots.iter())
+                        .filter(|lot| lot.pick.is_none() && lot.spendable)
+                        .fold(BTreeMap::new(), |mut made, lot| {
+                            let sum: &mut Quantity = made.entry(lot.color).or_default();
+                            sum.add(&lot.amount);
+                            made
+                        }),
+                    restricted: top.lots.iter().any(|lot| lot.key.is_some()),
+                })
+                .collect();
+            Some(Around { decision, debts })
+        })
+        .collect()
+    }
+
+    /// The ways to name what the staged steps ask for: none first, then the
+    /// colors that they leave due.
+    fn names(&self) -> Option<Vec<Named>> {
+        let mut ways = vec![Named::new()];
+        if self.asked(self.staged)?.is_empty() {
+            return Some(ways);
+        }
+        let reach = [self.shown_reach()];
+        let run = self.run_named(self.cost, self.staged, &self.picks, &reach, Named::new())?;
+        for color in run.short() {
+            for at in 0..ways.len() {
+                let mut named = ways[at].clone();
+                if ways.len() < MAX_WAYS
+                    && self.name_first(self.staged, &[color], &mut named)?
+                    && !ways.contains(&named)
+                {
+                    ways.push(named);
                 }
-                *pool = free_pool(&run.lots);
-                let debts = (run.waiting.iter().rev())
-                    .map(|top| Debt {
-                        cost: unpicked(top, &run.lots),
-                        made: (top.lots.iter())
-                            .filter(|lot| lot.pick.is_none() && lot.spendable)
-                            .fold(BTreeMap::new(), |mut made, lot| {
-                                let sum: &mut Quantity = made.entry(lot.color).or_default();
-                                sum.add(&lot.amount);
-                                made
-                            }),
-                        restricted: top.lots.iter().any(|lot| lot.key.is_some()),
-                    })
-                    .collect();
-                Some(Around { decision, debts })
-            })
-            .collect()
+            }
+        }
+        Some(ways)
+    }
+
+    /// What of `advice` and `taps`, a full list of reservations, the payment
+    /// needs beside the staged steps; `None` when all of it doesn't pay.
+    pub fn least(
+        &self,
+        advice: &[PlannedMana],
+        taps: &[TapPick],
+    ) -> Option<(Vec<PlannedMana>, Vec<TapPick>)> {
+        let (plan, extra) = self.needed(advice, &self.extra(taps))??;
+        Some((plan, [self.tapped, &extra].concat()))
     }
 
     /// Whether the staged steps, then `fill` and `taps`, pay, with the
@@ -1261,10 +1494,10 @@ impl<'a> Staging<'a> {
         option: u32,
         output: Option<u32>,
         mana: &'a [Color],
-    ) -> (&'a [Color], usize) {
+    ) -> (&'a [Color], &'a [AskedMana]) {
         output
             .and_then(|output| self.made.counted.get(&(offer.candidate, option, output)))
-            .map_or((mana, 0), |made| (&made.symbols, made.asked))
+            .map_or((mana, &[]), |made| (&made.symbols, &made.asked))
     }
 
     fn production(&self, step: &PlannedMana) -> Option<Production<'a>> {
