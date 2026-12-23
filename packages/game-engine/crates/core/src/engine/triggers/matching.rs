@@ -10,7 +10,6 @@ use crate::engine::{
     chosen_cost,
 };
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
-#[cfg(feature = "testkit")]
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Pred, Ref};
 use serde::{Deserialize, Serialize};

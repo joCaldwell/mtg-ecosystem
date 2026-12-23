@@ -435,13 +435,19 @@ impl ActivatedAbility {
         self.x_mana > 0 || self.cost.announces_x()
     }
 
-    /// CR 506.1, 602.1b: the ability can be activated only during a combat
-    /// phase.
+    /// CR 506.1, 506.4, 602.1b: the ability can be activated only during a
+    /// combat phase, or only while its source is attacking or blocking.
     pub fn only_in_combat(&self) -> bool {
-        self.restriction
-            .as_ref()
-            .and_then(|r| r.window.as_ref())
-            .is_some_and(crate::PlayWindow::only_in_combat)
+        let fights = |condition: &kir::Cond| {
+            matches!(condition, kir::Cond::Satisfies { object: kir::Ref::Source, filter }
+            if filter.0.iter().any(|atom| {
+                matches!(atom, kir::Atom::Attacking { .. } | kir::Atom::Blocking)
+            }))
+        };
+        self.restriction.as_ref().is_some_and(|r| {
+            (r.window.as_ref()).is_some_and(crate::PlayWindow::only_in_combat)
+                || r.condition.as_ref().is_some_and(fights)
+        })
     }
 
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an

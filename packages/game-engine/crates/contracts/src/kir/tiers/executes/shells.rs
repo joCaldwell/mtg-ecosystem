@@ -347,7 +347,10 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
         || !fused.triggered.is_empty()
         || !fused.static_abilities.is_empty()
         || !fused.mana_abilities.is_empty()
-        || !fused.keywords.is_empty()
+        || fused
+            .keywords
+            .iter()
+            .any(|k| k.name != KeywordAbility::Fuse)
         || !fused.protection_qualities.is_empty()
         || fused.only_from_graveyard
         || fused.cast_restriction.is_some()

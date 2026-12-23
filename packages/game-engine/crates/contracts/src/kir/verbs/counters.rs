@@ -166,9 +166,10 @@ impl CounterKind {
             "time" => Self::Time,
             "shield" => Self::Shield,
             "finality" => Self::Finality,
-            name => match serde_json::from_value(name.into()) {
-                Ok(keyword) => Self::Keyword { keyword },
-                Err(_) => Self::Named { name: name.into() },
+            // CR 122.1b: only some keywords; a "fuse counter" is just a name.
+            name => match crate::KeywordAbility::named(name).filter(|k| k.facts().counter) {
+                Some(keyword) => Self::Keyword { keyword },
+                None => Self::Named { name: name.into() },
             },
         };
         kind.admitted().then_some(kind)
