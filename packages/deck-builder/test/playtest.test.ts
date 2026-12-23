@@ -4,7 +4,7 @@ import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../s
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { ServiceError } from "../src/errors.ts";
 import { framesOf, stepsOf } from "../src/playtest/history.ts";
-import { heldSinceTurnBegan } from "../src/playtest/model.ts";
+import { heldSinceTurnBegan } from "../src/playtest/players.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 

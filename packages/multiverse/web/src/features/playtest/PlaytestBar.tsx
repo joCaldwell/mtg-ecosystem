@@ -8,7 +8,7 @@ import { href } from "../../app/routes.ts";
 import { artCredit, creditedArt } from "../../domain/art.ts";
 import { Chevron } from "../../ui/index.ts";
 import { STEPS, nextTurn, passed, stepBack, stepForward, stepTo, type TrackToggles } from "./phaseTrack.ts";
-import type { DayNight } from "./playAdapter.ts";
+import type { DayNight } from "./playPicks.ts";
 import { ownedIds, seatName } from "./playModel.ts";
 import styles from "./PlaytestBar.module.css";
 

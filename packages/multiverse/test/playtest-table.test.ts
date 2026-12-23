@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
-import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
+import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
+import type { TableHost } from "../web/src/features/playtest/playPicks.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { commanderless, faceDownSaid, fixAll, fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
