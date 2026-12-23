@@ -419,7 +419,7 @@ function totalRule(shape: PickShape | null): WeightRule | undefined {
  * None for an order, several targets or a repeatable option, where each pick stands for itself. */
 export function pileOptions(request: Decision, pick: TablePick): ReadonlyMap<string, { readonly key: string; readonly index: number }> {
   const { shape } = request, slot = shape.shape === 'pick' && shape.slots.length === 1 ? shape.slots[0]! : null;
-  if (shape.shape !== 'pick' || !slot || slot.repeat || pick.single || takenSlot(request, slot)) return new Map();
+  if (shape.shape !== 'pick' || !slot || slot.repeat || slot.max === 1 || pick.single || takenSlot(request, slot)) return new Map();
   const found = new Map<string, { key: string; index: number }>(), twice = new Set<string>();
   for (const { handle, index, verb, action } of pick.options) {
     if (!handle) continue;

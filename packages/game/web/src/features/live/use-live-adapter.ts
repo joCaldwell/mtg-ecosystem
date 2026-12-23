@@ -166,7 +166,7 @@ export function useLiveAdapter({
     pile: (id) => piles.options.get(id)?.key ?? null,
     amount: (id, group) => {
       const pile = piles.at(group);
-      if (pile) return pile.shown ? { value: String(pile.held), up: pile.held < pile.most, down: pile.held > 0,
+      if (pile) return pile.most ? { value: String(pile.held), up: pile.held < pile.most, down: pile.held > 0,
         label: `${offered(id)[0]!.verb}: ${cardAt(id)?.face.name ?? 'cards'}`, pile: { said: pile.said, ...(pile.take ? { take: pile.take } : {}) } } : null;
       const at = form.splitStep(id);
       return at && { value: String(at.value), label: `${form.splitOn!.control.title}: ${at.field.label}`, up: at.up, down: at.down };

@@ -49,7 +49,7 @@ export type PlayStackSplit = ((card: PlayCard) => string) & { readonly apart?: (
  * copy (an attacker, a target) leaves its stack and the next copy stays
  * choosable on its own. Quiet and grouped offers (a land that only taps
  * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot.
- * Copies one number picks from (`PlayAdapter.pile`) stay together, chosen or not. Undefined when the
+ * Copies one number picks from (`PlayAdapter.pile`) stay together, chosen or not, but for attackers of different seats. Undefined when the
  * host offers nothing. */
 export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount' | 'pile'>): PlayStackSplit | undefined {
   const offer = adapter.candidate?.bind(adapter);
@@ -57,7 +57,7 @@ export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount'
     // A card holding its own amount stands alone.
     if (adapter.amount?.(card.id)) return card.id;
     const pile = adapter.pile?.(card.id);
-    if (pile) return pile;
+    if (pile) return JSON.stringify([pile, card.attack?.label]);
     const candidate = offer(card.id);
     return candidate && !candidate.quiet && !candidate.grouped ? JSON.stringify(candidate) : '';
   }, { apart: (card: PlayCard) => !!adapter.pile?.(card.id) });

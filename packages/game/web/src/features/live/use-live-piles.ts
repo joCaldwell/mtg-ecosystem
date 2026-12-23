@@ -7,9 +7,8 @@ import type { DraftState, DraftStep } from './live-table-model.ts';
 /** One stack's number in the pick being made. */
 export interface LivePile {
   readonly held: number;
+  /** The most it can hold now; its number is hidden at none. */
   readonly most: number;
-  /** Whether the stack shows its number: not with none chosen and no room, nor where a click takes the one still needed. */
-  readonly shown: boolean;
   /** The number the picker opens with. */
   readonly start: number;
   /** What a click on the stack takes, while none is chosen and the question wants an exact number. */
@@ -45,7 +44,7 @@ export function useLivePiles({ view, asked, pick, on, fate, state, draftStep }: 
     const { held, most, exact, needed, limit, to, click } = pileCount(asked, state.picks, group.map((id) => options.get(id)!.index));
     const set = (count: number) => { if (count !== held) draftStep({ picks: to(count), focus: null, armed: null }); };
     const progress = tableProgress(asked, state.picks);
-    return { held, most, shown: held > 0 || most > (exact ? 1 : 0), start: held || (exact ? most : 1), take: exact && !held ? most : undefined, set, click: () => set(click),
+    return { held, most, start: held || (exact ? most : 1), take: exact && !held ? most : undefined, set, click: () => set(click),
       said: [`${held} chosen`, exact ? needed ? `${needed} more needed` : 'no more needed' : / of /.test(progress) ? progress : limit < options.size ? `up to ${limit}` : ''].filter(Boolean).join(', ') };
   };
   return { idle, options, at };
