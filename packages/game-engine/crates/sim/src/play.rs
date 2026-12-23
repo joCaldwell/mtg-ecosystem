@@ -647,8 +647,8 @@ fn timed_losses(game: &Game) -> Vec<((PlayerId, mtg_core::PlayerLossReason), u64
     let mut timed = Vec::new();
     for batch in game.trace().batches() {
         for row in &batch.occurrences {
-            if let mtg_core::ProposedEvent::TurnTransition { next, .. } = &row.proposed {
-                turn = next.number;
+            if let mtg_core::ProposedEvent::TurnTransition { advance } = &row.proposed {
+                turn = advance.next.number;
             }
         }
         timed.extend(batch.player_losses().map(|loss| (loss, turn)));

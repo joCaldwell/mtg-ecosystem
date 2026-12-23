@@ -658,20 +658,26 @@ fn facts(
                 players.insert(*player);
             }
             ProposedEvent::LandPlayed { .. } | ProposedEvent::TurnTransition { .. } => {
-                if let ProposedEvent::TurnTransition { next, owner } = event
-                    && next.number != txn.state.rules.turn.number
+                if let ProposedEvent::TurnTransition { advance } = event
+                    && advance.next.step == TurnStep::Untap
                 {
-                    objects.extend(
-                        txn.installed_phasing()
-                            .phase_in_at_untap(txn, txn.state.rules.turn_owner)?,
-                    );
+                    let active = Some(advance.owner).filter(|owner| txn.is_live(*owner));
+                    objects.extend(txn.installed_phasing().phase_in_at_untap(
+                        txn,
+                        active,
+                        &advance.began,
+                    ));
+                }
+                if let ProposedEvent::TurnTransition { advance } = event
+                    && !advance.began.is_empty()
+                {
                     objects.extend(
                         txn.state
                             .rules
                             .battlefield_cards()
                             .iter()
                             .filter_map(|c| txn.state.rules.objects.get(c))
-                            .filter(|o| o.controller == *owner)
+                            .filter(|o| o.controller == advance.owner)
                             .map(|o| o.id),
                     );
                 }

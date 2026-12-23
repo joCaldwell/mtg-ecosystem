@@ -214,7 +214,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         event: DelayedEvent::step(
             mtg_contracts::BeginningStep::End,
             PlayerExpr::EachPlayer,
-            false,
+            None,
         ),
         capture_from: None,
         capture_event_object: None,

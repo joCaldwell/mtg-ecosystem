@@ -20,6 +20,7 @@
 .notes > .passedChip:has(img) { min-inline-size: 3.5rem; }
 .passedChip [data-form='bare'] { max-inline-size: 0; margin-inline-start: -6px; }
 .full { flex: none; }
+.next { flex: 0 1 auto; max-inline-size: 9rem; }
 .clip { min-inline-size: 0; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
 /* A notice wraps to two lines before it clips; a paused pass's name sits
    small above one line. The chip grows within the bar's height. */

@@ -17,7 +17,6 @@
  {"variant": "Atom::ManaCostX", "item": "CAP-132"},
  {"variant": "Amount::Least", "item": "CAP-198"},
  {"variant": "StaticRule::CostContribution", "item": "CAP-239"},
- {"variant": "StaticRule::SkipStep", "item": "CAP-254"},
  {"variant": "InstallableRule::PlayerKeywords", "item": "CAP-262"},
  {"variant": "InstallableRule::MaximumHandSize", "item": "CAP-262"},
  {"variant": "SetExpr::TappedFor", "item": "CAP-264"},
@@ -44,5 +43,8 @@
  {"variant": "StaticRule::Designate", "item": "AMB-2"},
  {"variant": "Verb::ExchangeLife", "item": "CAP-345"},
  {"variant": "Verb::SetLife", "item": "CAP-345"},
- {"variant": "Ref::PickPlayer", "item": "CAP-337"}
+ {"variant": "Ref::PickPlayer", "item": "CAP-337"},
+ {"variant": "Verb::AddTurns", "item": "AMB-3"},
+ {"variant": "Verb::Skip", "item": "AMB-3"},
+ {"variant": "Verb::EndTurn", "item": "AMB-3"}
 ]
