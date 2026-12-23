@@ -135,10 +135,11 @@ impl Autopilot {
             return None;
         }
         if let Some(paying) = &mut self.pay {
-            // CR 605.4a: a tap may ask for a color. The seat picks it, then
-            // the run goes on.
-            if matches!(decision.reason, Reason::ManaColor { .. }) {
-                return None;
+            // CR 605.4a: a tap may ask for a color. The seat picks one that
+            // can matter to it, then the run goes on.
+            if let Reason::ManaColor { source, .. } = &decision.reason {
+                let answer = paying.mana.name(source.as_ref(), decision)?;
+                return Some((answer, None));
             }
             match pay(paying, observation, decision) {
                 Some(answer) => return Some((answer, None)),
