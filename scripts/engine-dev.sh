@@ -7,6 +7,8 @@
 # https://doc.rust-lang.org/cargo/reference/build-cache.html
 set -eu
 
+if [ "${1:-}" = --verbose ] || [ "${1:-}" = -v ]; then export MTG_VERBOSE=1; shift; fi
+
 case ${1:-} in
     check|build|test|clippy) action=$1; shift ;;
     *) echo 'Usage: npm run engine:dev -- {check|build|test|clippy} [CARGO_ARGS...]' >&2; exit 2 ;;
@@ -29,6 +31,7 @@ for arg in "$@"; do
         -F|--features) has_features=yes ;;
     esac
     case $arg in
+        -v|-vv|-vvv|--verbose) export MTG_VERBOSE=1 ;;
         --package=*) package=${arg#--package=} ;;
         -p?*) package=${arg#-p} ;;
         --test=*) test_name=${arg#--test=} ;;
@@ -98,7 +101,11 @@ exec sh scripts/engine-env.sh sh -ec '
     mkdir -p "$(dirname -- "$lock")"
     exec 9>>"$lock"
     flock 9
-    MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2
+    if [ "${MTG_VERBOSE:-}" = 1 ] || [ "${MTG_VERBOSE:-}" = true ]; then
+        MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2
+    else
+        cache_out=$(MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check 2>&1) || { printf '%s\n' "$cache_out" >&2; exit 1; }
+    fi
     status=0
     cargo "$@" || status=$?
     MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py prune >/dev/null || :

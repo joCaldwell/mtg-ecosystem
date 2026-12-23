@@ -1,17 +1,18 @@
 // `/browse` (contract §18.6): everyone's Public decks, signed in or not.
 // Unlisted and Private decks never reach this list; the server decides that.
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useDeckView } from "../../mtg/index.ts";
 import { errorWords } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckSort, PublicDeckTile } from "../../api/client.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, useScrollRestore } from "../../app/routes.ts";
 import { Button, Checkbox, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, MultiSelect, Page, Select, TextField } from "../../ui/index.ts";
-import { CommanderSearch } from "../decks/index.ts";
 import { PublicShell } from "../public/PublicShell.tsx";
 import { amount, DeckTiles, publicDecks, search, type PublicDeckListing } from "./DeckTile.tsx";
 import styles from "./BrowsePage.module.css";
+
+const CommanderSearch = lazy(() => import("../decks/index.ts").then(m => ({ default: m.CommanderSearch })));
 
 const SORTS: Array<{ value: PublicDeckSort; label: string }> = [
   { value: "views", label: "Most viewed" }, { value: "copies", label: "Most copied" }, { value: "new", label: "Newest" },
@@ -152,17 +153,19 @@ function BrowseDecks() {
         onChange={e => setTerms({ ...terms, name: e.target.value })} /></label>
       <label>Creator<TextField type="search" value={terms.creator} placeholder="@handle" maxLength={25}
         onChange={e => setTerms({ ...terms, creator: e.target.value })} /></label>
-      <div>Commander<CommanderSearch key={filters.commander} onPick={card => set({ commander: card.oracle_id })} /></div>
-      {(["include", "exclude"] as const).map(kind => {
-        const label = kind === "include" ? "Must include" : "Must exclude";
-        return <div key={kind}>{label}
-          {filters[kind].length >= 10 ? <span>10 cards selected</span> :
-            <CommanderSearch key={filters[kind].join("|")} label={label} anyCard onPick={card => {
-              const other = kind === "include" ? "exclude" : "include";
-              set({ [kind]: [...new Set([...filters[kind], card.name])], [other]: filters[other].filter(n => n !== card.name) });
-            }} />}
-        </div>;
-      })}
+      <Suspense fallback={null}>
+        <div>Commander<CommanderSearch key={filters.commander} onPick={card => set({ commander: card.oracle_id })} /></div>
+        {(["include", "exclude"] as const).map(kind => {
+          const label = kind === "include" ? "Must include" : "Must exclude";
+          return <div key={kind}>{label}
+            {filters[kind].length >= 10 ? <span>10 cards selected</span> :
+              <CommanderSearch key={filters[kind].join("|")} label={label} anyCard onPick={card => {
+                const other = kind === "include" ? "exclude" : "include";
+                set({ [kind]: [...new Set([...filters[kind], card.name])], [other]: filters[other].filter(n => n !== card.name) });
+              }} />}
+          </div>;
+        })}
+      </Suspense>
       <Checkbox label="100 cards only" checked={filters.complete} onChange={complete => set({ complete })} />
     </div>}
     {(extra || filters.commander) && <div className={styles.applied}>

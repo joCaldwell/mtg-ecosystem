@@ -99,7 +99,13 @@ test('a published lost call queues beside its source or under the seat strip', a
   const seat = page.getByRole('button', { name: "Show Seat 2's board" });
   await seat.click();
   await expect(panel).toHaveCount(0);
-  publish([1]);
+  // A life change from this flip cannot give away its result.
+  view.players[0]!.life = '37';
+  publish([1], undefined, [{ kind: 'life_changed', player: 0, previous: '40', current: '37' }]);
+  await expect(panel.getByText('Flipping…')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^You life 40\b/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^You life 37\b/ })).toBeVisible();
+  expect(await panel.getByText('Flipping…').isVisible()).toBe(false);
   await expect(panel.getByText('Tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();

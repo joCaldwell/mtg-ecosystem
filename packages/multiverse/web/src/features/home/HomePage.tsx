@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useFolders } from "../../app/Folders.tsx";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -8,12 +8,14 @@ import { bracketLabel } from "../../domain/power.ts";
 import { wholePrice } from "../../domain/price.ts";
 import { parseServerTime } from "../../domain/time.ts";
 import { Button, ErrorPanel, Icon, Loading, Page, useToast } from "../../ui/index.ts";
-import { CommanderSearch, freeDeckName, NewDeckDialog, startDeck } from "../decks/index.ts";
-import { ImportDialog } from "../import/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
 import { HomeShowcase } from "./HomeShowcase.tsx";
 import { RecentlyShared } from "./RecentlyShared.tsx";
 import styles from "./HomePage.module.css";
+
+const CommanderSearch = lazy(() => import("../decks/index.ts").then(m => ({ default: m.CommanderSearch })));
+const NewDeckDialog = lazy(() => import("../decks/index.ts").then(m => ({ default: m.NewDeckDialog })));
+const ImportDialog = lazy(() => import("../import/index.ts").then(m => ({ default: m.ImportDialog })));
 
 type HomeDialog = "new" | "import";
 
@@ -29,8 +31,8 @@ export function HomePage() {
       : live?.length ? <MyDecks decks={live} onNew={onNew} onImport={onImport} />
       : <FirstDeck first={decks.data.length === 0} onImport={onImport} onNew={onNew} />}
     {decks.data && <RecentlyShared />}
-    {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
-    {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} />}
+    {dialog === "new" && <Suspense fallback={null}><NewDeckDialog onClose={() => setDialog(null)} /></Suspense>}
+    {dialog === "import" && <Suspense fallback={null}><ImportDialog onClose={() => setDialog(null)} /></Suspense>}
   </Page>;
 }
 
@@ -41,13 +43,17 @@ function FirstDeck({ first, onImport, onNew }: { first: boolean; onImport: () =>
   const [busy, setBusy] = useState(false);
   return <HomeBanner art={session.backdrop ? [session.backdrop] : null} title={first ? "Start your first deck" : "Start a deck"}>
     <div className={styles.start}>
-      <CommanderSearch disabled={busy} onPick={function start(card) {
-        setBusy(true);
-        void freeDeckName(card.name).then(name => startDeck(name, card.oracle_id)).catch(e => {
-          toast(`Couldn't start this deck. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => start(card) } });
-          setBusy(false);
-        });
-      }} />
+      <Suspense fallback={null}>
+        <CommanderSearch disabled={busy} onPick={function start(card) {
+          setBusy(true);
+          void import("../decks/index.ts")
+            .then(({ freeDeckName, startDeck }) => freeDeckName(card.name).then(name => startDeck(name, card.oracle_id)))
+            .catch(e => {
+              toast(`Couldn't start this deck. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => start(card) } });
+              setBusy(false);
+            });
+        }} />
+      </Suspense>
       <div className={styles.actions}><Button icon={<Icon name="import" />} onClick={onImport}>Import a list</Button><Button variant="primary" onClick={onNew}>New deck</Button></div>
     </div>
   </HomeBanner>;

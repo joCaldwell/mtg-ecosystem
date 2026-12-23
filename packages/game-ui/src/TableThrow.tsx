@@ -18,8 +18,9 @@ interface DiceState {
  * until Clear dice or the next turn (`turn` changes). They land in the
  * table's largest free lane, its Clear chip at the lane's corner.
  * Only keep the latest outgoing throw if someone rolls in rapid succession. */
-export function TableDice({ result, landedId, turn, onLand, onClear }: {
+export function TableDice({ result, landedId, turn, onLand, onClear, instant }: {
   result: ThrowResult | undefined;
+  instant?: boolean;
   landedId: number | null;
   turn?: unknown;
   onLand: (id: number) => void;
@@ -49,7 +50,7 @@ export function TableDice({ result, landedId, turn, onLand, onClear }: {
 
   return <>
     {[leaving, current].map((roll) => roll && (
-      <TableThrow key={roll.id} result={roll} leaving={roll === leaving} onLane={roll === current ? setLane : undefined} onFinish={() => {
+      <TableThrow key={roll.id} result={roll} instant={!!instant && roll.id === id} leaving={roll === leaving} onLane={roll === current ? setLane : undefined} onFinish={() => {
         if (roll === leaving) setDice((old) => old.leaving === roll ? { ...old, leaving: null } : old);
         else onLand(roll.id);
       }} />
@@ -64,13 +65,14 @@ export function TableDice({ result, landedId, turn, onLand, onClear }: {
 }
 
 /** Keyed by publication. Resize and removal resume the displayed pose. */
-export function TableThrow({ result, onFinish, onLane, fading, leaving = false }: {
+export function TableThrow({ result, onFinish, onLane, fading, leaving = false, instant = false }: {
   result: ThrowResult;
   onFinish: () => void;
   /** Given, the throw lands in the table's free lane, measured once and told here. */
   onLane?: ((lane: Lane) => void) | undefined;
   fading?: boolean;
   leaving?: boolean;
+  instant?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const initial = useRef(result);
@@ -130,7 +132,7 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
     const tick = () => {
       const elapsed = performance.now() - start;
       if (leaving) exit = reduce.matches ? 1 : Math.min(1, elapsed / 360);
-      else state.frame = reduce.matches ? end : Math.min(end, Math.floor((elapsed * HZ) / 1000));
+      else if (state.frame !== end) state.frame = instant || reduce.matches ? end : Math.min(end, Math.floor((elapsed * HZ) / 1000));
       draw();
       if (leaving ? exit === 1 : state.frame === end) finish.current();
       else ticket = view.requestAnimationFrame(tick);
@@ -143,7 +145,7 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
       observer.disconnect();
       view.cancelAnimationFrame(ticket);
     };
-  }, [leaving]);
+  }, [leaving, instant]);
   return <canvas ref={canvas} className={styles.throw} aria-hidden="true" data-toss={result.dice ? 'dice' : 'coin'} data-fading={fading || undefined} />;
 }
 

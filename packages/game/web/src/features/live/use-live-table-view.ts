@@ -38,7 +38,7 @@ export interface LiveTableViewInput {
   readonly payment: LivePayment;
   readonly acting: number | null;
   readonly passing: boolean;
-  readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string> };
+  readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string>; readonly skipRollThrough: number; readonly onRollLand: (id: number) => void };
   readonly ended: boolean;
   readonly forecast: readonly CombatForecast[] | undefined;
   /** The viewer picks attackers: any seat may come to have a forecast. */
@@ -131,14 +131,14 @@ export function useLiveTableView({
   const flipSeat = flip ? seatHandle(flip.player) : '';
   const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
   const rollNotice = coin && flip && onCoinDone ? {
-    outcome: { id: flip.id, coins: flip.kind === 'coin' ? flip.coins : [],
+    outcome: { id: flip.id, instant: flip.id <= beat.skipRollThrough, coins: flip.kind === 'coin' ? flip.coins : [],
       dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
     // A choice among permanents or a payment: the notice never stands in its way.
     clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
-    onDone: onCoinDone,
+    onLand: beat.onRollLand, onDone: onCoinDone,
   } : null;
   const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
 

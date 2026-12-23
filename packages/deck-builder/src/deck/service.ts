@@ -243,20 +243,40 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
        WHERE d.user_id = ? ORDER BY d.name`,
     )
     .all(actor.user_id, actor.user_id) as unknown as Array<Omit<DeckSummary, "commanders" | "commander_art">>;
-  const commanders = db.prepare(
-    `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-     WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`,
-  );
+  if (!rows.length) return [];
+
+  const deckIds = rows.map(r => r.id);
+  const byDeck = new Map<number, CardArt[]>();
+  for (let i = 0; i < deckIds.length; i += 400) {
+    const chunk = deckIds.slice(i, i + 400);
+    const marks = chunk.map(() => "?").join(",");
+    for (const c of db.prepare(
+      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist
+       FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
+    ).all(...chunk) as unknown as Array<CardArt & { deck_id: number }>) {
+      const list = byDeck.get(c.deck_id) ?? [];
+      list.push(c);
+      byDeck.set(c.deck_id, list);
+    }
+  }
+
   return rows.map((r) => {
-    const cards = commanders.all(r.id) as unknown as CardArt[];
-    return { ...r, commanders: cards.map(c => c.name), commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null) };
+    const cards = byDeck.get(r.id) ?? [];
+    return {
+      ...r,
+      commanders: cards.map(c => c.name),
+      commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
+    };
   });
 }
 
 /** The owner's read gate for id-addressed capabilities. Viewers never pass it:
  * they address shared decks by slug through requireViewableDeck (§18.3). */
 export function requireDeck(db: Database, actor: Actor, deckId: number): DeckRow {
-  const deck = db.prepare("SELECT * FROM decks WHERE id = ?").get(deckId) as DeckRow | undefined;
+  const deck = memoRead(db, `deck_row:${deckId}`, () =>
+    (db.prepare("SELECT * FROM decks WHERE id = ?").get(deckId) as DeckRow | undefined) ?? null,
+  );
   if (!deck || !actor || deck.user_id !== actor.user_id)
     throw new ServiceError(
       `There is no deck ${deckId}. List the decks to see which ids exist.`,

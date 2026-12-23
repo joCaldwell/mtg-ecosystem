@@ -5,7 +5,6 @@ import type { AutopilotAsk, AutopilotResult, PassStops, Pilot, PilotStatus } fro
 import { addYield, autoPassStep, dropRule, eitherStops, hostPassStops, hostYield, putRule, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
-import { passLabel } from '../../presentation/your-move.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
@@ -182,8 +181,6 @@ export function useLiveAutopilot({
   const topId = stackIds.at(-1) ?? null;
   const topCard = topId ? cardAt(topId) : undefined;
   const topSource = sourceName(topCard?.face.name);
-  const passes = { label: passLabel(topCard?.face.name, topCard?.onStack?.copy),
-    twin: Boolean(topSource) && stackIds.slice(0, -1).some((id) => id && sourceName(cardAt(id)?.face.name) === topSource) };
   const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
     ?? view.objects.find((o) => o.handle === topEntry.spell)?.oracle_id ?? null : null;
   // The host's trigger key per stack entry, while its stack is this one.
@@ -286,7 +283,7 @@ export function useLiveAutopilot({
   return {
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
-    topEntry, topId, topCard, topSource, passes, stackIds, stackKeys, ruleName,
+    topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
   };
 }

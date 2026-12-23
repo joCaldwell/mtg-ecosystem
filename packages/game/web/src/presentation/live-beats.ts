@@ -43,7 +43,7 @@ export interface StackBeat {
   /** Only passes: 200ms a dot. */
   readonly passes: boolean;
   /** A coin or die decided it: nothing lands before the table has told the result. */
-  readonly rolled?: true;
+  readonly rollId?: number;
 }
 
 const quantity = (value: string) => Number(value);
@@ -124,7 +124,8 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   }
   for (const later of deferred.splice(0)) { close(); depart(later); }
   close();
-  if (rolled(before.view, after.view)) beats.forEach((beat, i) => { beats[i] = { ...beat, rolled: true }; });
+  const rollId = newRoll(before.view, after.view);
+  if (rollId !== undefined) beats.forEach((beat, i) => { beats[i] = { ...beat, rollId }; });
   // Pass dots only have a home while an object is on the stack.
   const now = after.view.passed ?? [];
   if (before.stack.length && !events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
@@ -135,11 +136,13 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   return beats;
 }
 
-/** A coin was flipped or a die rolled between two views. */
-export const rolled = (before: View, after: View): boolean =>
-  (after.random_outcomes?.at(-1)?.id ?? -1) > (before.random_outcomes?.at(-1)?.id ?? -1);
-/** A throw lasts 1.5 s before its notice says the result (`PlayRollNotice`). */
-export const ROLL_MS = 1550;
+/** The last new result in this step. Dice and coins share a publication order. */
+export function newRoll(before: View, after: View): number | undefined {
+  const id = after.random_outcomes?.at(-1)?.id;
+  return id !== undefined && id > (before.random_outcomes?.at(-1)?.id ?? -1) ? id : undefined;
+}
+/** Budget for a throw including the notice's fallback when frames stall. */
+export const ROLL_MS = 2000;
 
 /** The cards the queued beats have still to put where the view already has them. */
 export const toLand = (queue: readonly StackBeat[]): ReadonlySet<string> => new Set(queue.flatMap((beat) =>
