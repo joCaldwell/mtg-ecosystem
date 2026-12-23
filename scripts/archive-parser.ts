@@ -203,7 +203,7 @@ async function main(): Promise<void> {
   for (let i = 0; i < args.length; i += 2) {
     const [flag, value] = [args[i], args[i + 1]];
     if (!flags.includes(flag) || !value || value.startsWith("--") || options.has(flag))
-      throw new Error(`Usage: npm run archive-parser -- [${flags.join(" VALUE] [")} VALUE]`);
+      throw new Error(`Usage: node scripts/archive-parser.ts [${flags.join(" VALUE] [")} VALUE]`);
     options.set(flag, literal.has(flag) ? value : path.resolve(value));
   }
   const verify = options.get("--verify-candidate");
