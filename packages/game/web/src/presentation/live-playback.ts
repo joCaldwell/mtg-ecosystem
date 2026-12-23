@@ -1,5 +1,5 @@
-import type { TrailStep } from '../session/read-state.ts';
 import { firstSpellMs, maxCatchUp, rolled, ROLL_MS, type BeatSpeed } from './live-beats.ts';
+import type { LogStep } from './live-log.ts';
 
 /** One thing the bots did, as the table shows it. */
 export interface Moment {
@@ -7,7 +7,7 @@ export interface Moment {
   /** `stack`: its step's resolutions play on the stack; `art`: the wait for an attack's pictures. */
   readonly kind: 'stack' | 'art' | 'attack' | 'damage';
   /** What the table shows meanwhile. */
-  readonly step: TrailStep;
+  readonly step: LogStep;
   readonly ms: number;
   /** Combat on the viewer: never shortened, and outside the shared budget. */
   readonly kept: boolean;
@@ -17,9 +17,9 @@ export interface Moment {
  * bar and the panels show `moments[0]`, else the latest view. The viewer's
  * question opens once no moment is left. */
 export interface Playback {
-  readonly seen: TrailStep | undefined;
+  readonly seen: LogStep | undefined;
   /** From the last step shown to `seen`. A step before it never shows again. */
-  readonly path: readonly TrailStep[];
+  readonly path: readonly LogStep[];
   readonly moments: readonly Moment[];
   /** When the first moment began, and ends unless it is `kept`. */
   readonly since: number;
@@ -37,17 +37,17 @@ export interface Pacing {
 }
 
 /** The latest view, with nothing left to show. */
-export const live = (seen: TrailStep | undefined, path: readonly TrailStep[] = seen ? [seen] : []): Playback =>
+export const live = (seen: LogStep | undefined, path: readonly LogStep[] = seen ? [seen] : []): Playback =>
   ({ seen, path, moments: [], since: 0, until: 0, arrived: 0, extra: 0 });
 
 const scale = (speed: BeatSpeed) => speed === 'slow' ? 1.75 : 1;
-const left = ({ observation: { view } }: TrailStep, player = view.viewer) => view.players.some(p => p.player === player && p.status === 'left');
-const from = (path: readonly TrailStep[], step: TrailStep) => path.slice(Math.max(0, path.findIndex(s => s.cursor === step.cursor)));
+const left = ({ observation: { view } }: LogStep, player = view.viewer) => view.players.some(p => p.player === player && p.status === 'left');
+const from = (path: readonly LogStep[], step: LogStep) => path.slice(Math.max(0, path.findIndex(s => s.cursor === step.cursor)));
 
 /** The steps after the last one seen join the order. Steps with nothing to
  * show pass with the next moment; the viewer's own turn plays on the live
  * table unless the bots' turns before it are still showing. */
-export function advance(state: Playback, trail: readonly TrailStep[], pacing: Pacing): Playback {
+export function advance(state: Playback, trail: readonly LogStep[], pacing: Pacing): Playback {
   const seen = trail.at(-1), at = state.seen ? trail.indexOf(state.seen) : -1;
   if (!seen || at < 0 || !seen.events) return live(seen);
   // Out of the game, the viewer sees what put them out, then the table as it is.
@@ -87,12 +87,12 @@ export function advance(state: Playback, trail: readonly TrailStep[], pacing: Pa
 
 /** The step as its moment shows it: a player it puts out is still at the
  * table, with the life it leaves them, until the moment is over. */
-function settled(prev: TrailStep, step: TrailStep): TrailStep {
+function settled(prev: LogStep, step: LogStep): LogStep {
   const before = prev.observation.view, { view } = step.observation;
   if (!view.players.some(p => p.status === 'left' && !left(prev, p.player))) return step;
   const life = new Map(view.players.map(p => [p.player, p.life]));
   return { ...step, observation: { ...prev.observation, combat_forecast: [], decision: null, decision_context: null,
-    view: { ...before, turn: view.turn, players: before.players.map(p => ({ ...p, life: life.get(p.player) ?? p.life })) } } };
+    view: { ...before, turn: view.turn, priority: view.turn_owner, players: before.players.map(p => ({ ...p, life: life.get(p.player) ?? p.life })) } } };
 }
 
 /** The first moment is over. */
