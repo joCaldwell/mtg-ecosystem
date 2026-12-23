@@ -118,7 +118,20 @@ function verdict({ item, game }: GameRecap) {
   }
 }
 
-function finish(rounds: GameRound[]) {
+function finish(rounds: GameRound[], lost: boolean) {
+  if (lost) {
+    const index = rounds.findIndex(r => r.seats.some(s => s.seat === 0 && s.out));
+    if (index < 0) return null;
+    const round = rounds[index], reason = round.seats.find(s => s.seat === 0)?.reason;
+    const exact = round.round === 1 || (index > 0 && rounds[index - 1].round === round.round - 1 &&
+      rounds[index - 1].seats.some(s => s.seat === 0 && !s.out));
+    const when = round.round === 0 ? "during setup" : `${exact ? "in" : "by"} round ${round.round}`;
+    if (reason === "conceded") return `You conceded ${when}.`;
+    if (reason === "commander_damage") return `You lost to commander damage ${when}.`;
+    if (reason === "poison") return `You lost to poison ${when}.`;
+    if (reason === "failed_draw") return `You tried to draw from an empty library ${when}.`;
+    return `You went out ${when}.`;
+  }
   const last = rounds.at(-1);
   const out = last?.seats.filter(p => p.out && !rounds.at(-2)?.seats.find(s => s.seat === p.seat)?.out) ?? [];
   if (!last?.final || !out.length || rounds.at(-2)?.round !== last.round - 1) return null;
@@ -181,7 +194,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
   const lineup = game.bots ? [game.deck, ...game.bots] : [];
   const same = !!lineup.length && lineup.every(s => "precon" in s || decks.data?.some(d => d.id === s.deck_id && d.revision === s.revision));
-  const exchange = item.outcome && finish(rounds);
+  const exchange = item.outcome && finish(rounds, item.outcome.kind === "win" && !youWon);
   const replayLink: ReplayLink | undefined = replay
     ? { ...replay, saved: Boolean(replay.saved || data.replay) }
     : data.replay && data.replay.rounds.length

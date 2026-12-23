@@ -514,7 +514,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={over === null ? casts : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={replay || over === null ? casts : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

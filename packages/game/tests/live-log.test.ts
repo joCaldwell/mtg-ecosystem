@@ -6,7 +6,7 @@ import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, toLand, withArrivals } from '../web/src/presentation/live-beats.ts';
-import { castsAt, clearCasts, observeCasts } from '../web/src/presentation/live-casts.ts';
+import { castsAt, clearCasts, observeCasts, replayCasts } from '../web/src/presentation/live-casts.ts';
 import { advance, live, next, skip, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals, revealPace } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
@@ -327,9 +327,11 @@ const shows = (from: Playback) => {
   }
   return seen;
 };
+/** Stack card names match their handles in these cast sequences. */
+const castCards = ({ observation: { view: { stack } } }: LogStep) =>
+  stack.map((e) => ({ id: e.handle, face: { name: e.handle } }) as PlayCard);
 /** What the table lists as cast once it is up to date. */
-const listed = (trail: LogStep[], feed = observeCasts(null, 'match', trail)) => castsAt(feed, null, null, ({ observation: { view: { stack } } }) =>
-  stack.map((e) => ({ id: e.handle, face: { name: e.handle } }) as PlayCard)).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
+const listed = (trail: LogStep[], feed = observeCasts(null, 'match', trail)) => castsAt(feed, null, null, castCards).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
 test('the bots\' turns show once and in order: their casts in a row, then the attack that puts you out, still at the table until it is over', () => {
   const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3), out = [seat(0, { life: '-4', status: 'left' }), seat(1)], on = (handle: string, more: object = {}) => view({ ...theirs, stack: [spell(handle, 1, { handle, ...more })] });
   const failed = (result: string) => ({ outcome: { result } });
@@ -345,6 +347,11 @@ test('the bots\' turns show once and in order: their casts in a row, then the at
   // Put away while a round plays, the list still gets what is yet to show; once you are out, the next turn puts it away.
   assert.deepEqual(listed(trail.slice(0, 8), clearCasts(observeCasts(null, 'match', trail.slice(0, 8)), trail[2]!.cursor, undefined)), [['Seat 2', 'two 1 countered']]);
   assert.deepEqual(listed(trail), []);
+  const late = { ...theirs, round: 2, turn: 6, players: out };
+  const replay = story([view({ players: out })], [view({ ...late, stack: on('last').stack })], [view(late), ended('last', failed('countered'))]);
+  assert.equal(replayCasts(replay, 2, [], -1, castCards).groups[0]?.casts[0]?.failed, 'countered');
+  const earlier = replayCasts(replay, 1, [], -1, castCards).row?.casts[0];
+  assert.deepEqual([earlier?.name, earlier?.failed], ['last', null]);
   // A skip goes to the attack on you, also one still to come, and shows no cast on the way.
   const pacing = { now: 0, speed: 'normal' as const }, kinds = (from: Playback) => shows(from).map(({ kind }) => kind), early = skip(advance(live(trail[0]), trail.slice(0, 3), pacing), pacing);
   assert.deepEqual([kinds(skip(skip(advance(live(trail[0]), trail, pacing), pacing), pacing)), kinds(early), kinds(advance(early, trail.slice(0, 7), pacing)), kinds(advance(advance(early, trail.slice(0, 7), pacing), trail, pacing))],
@@ -853,6 +860,12 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   const { decisions, summaries } = replay.timeline();
   assert.deepEqual(decisions, [1]);
   assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);
+  const quiet = new Recording();
+  const pass = (i: number, life = '40') => ({ cursor: String(i), events: [], observation: { ...a!.observation,
+    decision: null, decision_context: null, view: view({ priority: i % 2, players: [seat(0, { life }), seat(1)] }) } });
+  quiet.append([pass(1), pass(2), pass(3)]);
+  quiet.append([pass(3), pass(4, '39'), pass(5)]);
+  assert.deepEqual(quiet.steps.map(step => step.observation.view.players[0]?.life), ['40', '39', '40']);
   // Pack/unpack pools objects, rewrites art to own-origin paths, and restores choices + decision tokens.
   const pres = presentation as unknown as PresentationArtifact;
   const packed = replay.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', catalog_sha256: pres.catalog_sha256, profile: 'p', next: c!.cursor, state: { status: 'available', observation: c!.observation }, lifecycle: null, outcome: { outcome: 'win', player: 0 } }, pres)!;

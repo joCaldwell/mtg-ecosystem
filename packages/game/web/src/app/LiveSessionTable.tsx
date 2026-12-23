@@ -119,12 +119,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   }, [recording]);
   // Commit a submitted human decision to the replay only once the host
   // consumes it: rejected, cancelled or abandoned moves are never marked.
-  const pendingChoice = useRef<{ recording: Recording; confirm(): void } | null>(null);
+  const pendingChoice = useRef<{ recording: Recording; token: string; confirm(): void } | null>(null);
   const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
   const savedRev = useRef(-1);
   useLayoutEffect(() => {
-    if (!savedRecording) recording?.append(snapshot.trail);
     const pending = pendingChoice.current;
+    if (!savedRecording) recording?.append(snapshot.trail, pending?.token);
     if (pending && (pending.recording !== recording || snapshot.command.phase === 'ready')) {
       pendingChoice.current = null;
       if (pending.recording === recording && snapshot.command.disposition === 'consumed') pending.confirm();
@@ -406,7 +406,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     const panel = liveLogPanel(past.log, observation.view, snapshot.metadata, images, tokens, position === recording.steps.length - 1 ? winner : undefined);
     const exit = { label: 'Back to recap', go: openRecap };
     return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
-      <ReplayTable {...display} model={historical} view={observation.view} forecast={observation.combat_forecast}
+      <ReplayTable {...display} stackAt={stackAt} model={historical} view={observation.view} forecast={observation.combat_forecast}
         log={panel} printed={printed}
         recording={recording} index={position} seek={seek} exit={openRecap}
         playFromHere={way?.playFromHere} playFromHereBusy={way?.playFromHereBusy} />
@@ -419,7 +419,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     // Submission synchronously enters sending. Dropped or stale intents leave the command untouched.
     if (after === before || after.phase !== 'sending') return;
     pendingChoice.current = recording && observation?.decision?.token === intent.context.token && !nothingToChoose(observation.decision)
-      ? { recording, confirm: () => recording.mark(observation, intent.response, prints) } : null;
+      ? { recording, token: intent.context.token, confirm: () => recording.mark(observation, intent.response, prints) } : null;
   };
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{shown && displayed && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{(frame ? null : over) ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}

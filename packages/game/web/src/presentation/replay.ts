@@ -82,8 +82,22 @@ export function roundOf({ observation: { view } }: LogStep) {
   return view.setup ? 0 : view.turn.round;
 }
 
-/** One mounted seat, in memory only. Keep the newest stretch of a long game.
- * Count objects as well as steps so large boards get a smaller window. */
+/** A pass or empty phase can change who has priority without changing the
+ * table. Keep all events, gaps, combat steps and actual choices. */
+function quietStep(before: LogStep, step: LogStep): boolean {
+  if (!step.events || step.events.length) return false;
+  const { view, decision } = step.observation, previous = before.observation.view;
+  if (decision && decision.reason.reason !== 'priority') return false;
+  if (view.setup || previous.setup || view.turn.number !== previous.turn.number ||
+    (view.combat.length && view.turn.step !== previous.turn.step)) return false;
+  const visible = ({ view, combat_forecast }: Observation) => JSON.stringify({
+    ...view, priority: undefined, choosing: undefined, turn: { ...view.turn, step: undefined }, combat_forecast,
+  });
+  return visible(before.observation) === visible(step.observation);
+}
+
+/** Keep the opening and the latest view intact. Compact quiet intermediate
+ * steps before charging the recording budget, including on archived reads. */
 export class Recording {
   readonly steps: LogStep[] = [];
   private weight = 0;
@@ -95,12 +109,21 @@ export class Recording {
   /** Increments whenever new steps or confirmed choices are added. */
   get version() { return this.revision; }
 
-  append(trail: readonly LogStep[]) {
+  append(trail: readonly LogStep[], pendingToken?: string) {
     const last = this.steps.at(-1);
     if (last && last === trail.at(-1)) return;
     let added = false;
     for (const step of trail) {
       if (last && BigInt(step.cursor) <= BigInt(last.cursor)) continue;
+      // Wait for the next cursor before folding a step. A submitted decision
+      // may still be awaiting confirmation when its successor arrives.
+      const prior = this.steps.at(-2), tail = this.steps.at(-1);
+      const token = tail?.observation.decision?.token;
+      if (prior && tail && (!token || (token !== pendingToken && !this.choices.has(token))) && quietStep(prior, tail)) {
+        this.steps.pop();
+        this.weight -= cost(tail);
+        this.checkpoints.delete(tail.cursor);
+      }
       this.steps.push(step);
       this.weight += cost(step);
       added = true;
@@ -207,9 +230,9 @@ export class Recording {
   /** Hydrate a validated archived recording into an in-memory read-only Recording. */
   static restore(steps: readonly LogStep[], choices: readonly (readonly [string, string | null])[], partial: boolean): Recording {
     const recording = new Recording();
+    for (const [token, summary] of choices) recording.choices.set(token, summary ?? undefined);
     recording.append(steps);
     recording.trimmed ||= partial;
-    for (const [token, summary] of choices) recording.choices.set(token, summary ?? undefined);
     return recording;
   }
 
