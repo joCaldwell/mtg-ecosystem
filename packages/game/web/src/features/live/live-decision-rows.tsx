@@ -524,7 +524,7 @@ export function useDecisionRow({
     // Looked-at cards offered to cast: the confirm says what it does, and is
     // absent once none may be.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
-    // CR 502.3: whether each of these untaps. A lone one is a yes or no, so both answers are buttons.
+    // CR 502.3: whether each of these untaps. A lone one is a yes or no, so both answers are buttons, neither on Space: one pressed to pass must not cost an untap.
     const staying = asked.reason.reason === 'stay_tapped', lone = staying && pick.single && pick.options.length === 1 ? pick.options[0]! : null;
     const kept = state.picks.flat().length;
     const confirmLabel = lone ? explanation.submit ?? null : staying ? `Keep ${kept} tapped` : plays ? !plays.length ? null : plays.some((action) => action.startsWith('play_land')) ? 'Play' : 'Cast'
@@ -540,7 +540,7 @@ export function useDecisionRow({
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
-    const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
+    const primary = back ? null : passOption ? 'pass' : lone ? null : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),

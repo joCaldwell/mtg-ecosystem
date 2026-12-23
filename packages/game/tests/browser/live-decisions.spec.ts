@@ -1000,10 +1000,11 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
 
 for (const many of [1, 2]) test(`what may stay tapped: ${many === 1 ? 'one permanent is a yes or no' : 'several say how many stay'}`, async ({ page }) => {
   const proof = await host(page, 'stay', { many }), bar = page.getByRole('region', { name: 'Test' });
-  await expect(bar.getByRole('button', { name: many === 1 ? 'Untap' : 'Untap all', exact: true })).toBeEnabled();
+  await expect(bar.getByRole('button', { name: many === 1 ? 'Keep tapped' : 'Untap all', exact: true })).toBeEnabled();
+  await page.keyboard.press('Space'); // answers neither
   if (many > 1) for (const _ of [0, 1]) await page.getByRole('button', { name: /^Choosable: Choose/ }).first().click();
-  await bar.getByRole('button', { name: many === 1 ? /^Keep tapped/ : /^Keep 2 tapped/ }).click();
-  await expect.poll(() => proof.commands.map((sent) => (sent as { picks: number[][] }).picks[0]!.length)).toEqual([many]);
+  await bar.getByRole('button', { name: many === 1 ? 'Untap' : /^Keep 2 tapped/, exact: true }).click();
+  await expect.poll(() => proof.commands.map((sent) => (sent as { picks: number[][] }).picks[0]!.length)).toEqual([many === 1 ? 0 : 2]);
 });
 
 test('keeping one of each type: a type with one candidate is taken, the other is chosen on the table', async ({ page }) => {

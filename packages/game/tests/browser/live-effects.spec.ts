@@ -127,6 +127,9 @@ test('a card attached to a player marks and lights that player, from the card an
   await plains.hover();
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
   await shoot(page, info, 'attached-card-hovered');
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]');
+  await expect(preview).toContainText('Attached to Seat 3');
+  await expect(preview).not.toContainText('while attached');
   const line = page.locator('[data-effect-id="attached:v0-o1"]');
   await expect(line).toContainText('Attached Plains → Seat 3');
   await line.hover();

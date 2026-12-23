@@ -143,7 +143,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   const stats = under ? null : current.liveStats ?? current.manualStats;
   // What it holds on others while something lasts (CR 611.2b), after what is on it.
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
-  const holds = effects?.filter((effect) => effect.ends === 'while' && effect.source.id === current.id && !on.includes(effect)) ?? [];
+  const holds = effects?.filter((effect) => effect.ends === 'while' && effect.source.id === current.id && effect.cards?.length && !on.includes(effect)) ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
