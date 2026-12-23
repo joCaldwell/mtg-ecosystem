@@ -98,7 +98,7 @@ pub(crate) fn static_interference(
                     Change::AbilitiesOf { .. } => {
                         reaches_source && matches!(affects, Scope::Matching { .. })
                     }
-                    Change::RemoveAllAbilities { .. }
+                    Change::RemoveAllAbilities
                     | Change::Subtypes { .. }
                     | Change::Colors { .. }
                     | Change::AddTypes { .. }
@@ -257,7 +257,7 @@ pub(crate) fn static_interference(
 pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
     match effect {
         StaticEffect::Continuous { changes, .. } => changes.iter().any(|change| match change {
-            Change::RemoveAllAbilities { .. }
+            Change::RemoveAllAbilities
             | Change::Subtypes { .. }
             | Change::Colors { .. }
             | Change::AddTypes { .. }
@@ -482,7 +482,7 @@ pub(crate) fn text_loss(changes: &[Change]) -> Option<TextLoss> {
             }
         )
     };
-    if (changes.iter()).any(|change| matches!(change, Change::RemoveAllAbilities { .. })) {
+    if (changes.iter()).any(|change| matches!(change, Change::RemoveAllAbilities)) {
         Some(TextLoss::All)
     } else {
         (changes.iter().any(sets_land_types)).then_some(TextLoss::Printed)

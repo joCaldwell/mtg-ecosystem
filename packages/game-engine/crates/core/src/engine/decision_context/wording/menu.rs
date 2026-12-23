@@ -124,7 +124,7 @@ fn first_change(changes: &[Change]) -> Option<String> {
             Change::SwitchPowerToughness => "Switch power and toughness",
             Change::Controller { .. } => "Change control",
             _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",
-            Change::RemoveAllAbilities { .. }
+            Change::RemoveAllAbilities
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => "Remove abilities",
             Change::Copy { .. } => "Copy",

@@ -30,7 +30,7 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::QualityProtection { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
-        | Change::RemoveAllAbilities { .. }
+        | Change::RemoveAllAbilities
         | Change::AddSupertype { .. } | Change::AddTypes { .. }
         | Change::Subtypes { .. }
         | Change::SetCardTypes { .. }

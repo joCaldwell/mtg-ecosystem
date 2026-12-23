@@ -44,9 +44,7 @@ pub enum ResolvedChange {
     ForbidKeywords {
         keywords: Vec<KeywordAbility>,
     },
-    RemoveAllAbilities {
-        except_own_grants: bool,
-    },
+    RemoveAllAbilities,
     GrantAbility {
         step: u32,
     },

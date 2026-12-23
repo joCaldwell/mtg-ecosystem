@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
-    ValueDomain,
+    self, ChoiceDomain, ColorsValue, CombatSays, Lasts, PlayerExpr, ReplacedEvent, ReplacementUses,
+    Stat, ValueDomain,
 };
 
 impl RulesTxn {
@@ -295,11 +295,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *until == e.duration.until
                             && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
                             && txn.valid_continuous_capture(e, what, targets);
-                        // CR 611.2a-b: the kind admits the stored duration.
-                        let admitted = mtg_contracts::kir::ContinuousKind::duration_refusal(
-                            what, changes, until,
-                        )
-                        .is_none();
+                        let admitted = until.admits(&Lasts::Changes { what, changes });
                         admitted && (direct || pooled)
                     }
                     // CR 400.7: a permitted card that has since left exile is
@@ -368,7 +364,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         };
                         let mut seats = txn.state.rules.original_seating.iter();
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && same
                             && !players.is_empty()
                             && players
@@ -387,7 +383,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         ResolvedEffectKind::DamageCantBePrevented { kind },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && *kind == event.kind
                             && e.target_handles.is_empty()
                     }
@@ -411,7 +407,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && node_rule.admitted()
                             && node_rule.spells == *spells
                             && node_rule.from == *from
@@ -465,7 +461,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && abilities == saved
                             && e.target_handles.len() == 4
                             && txn.state.rules.cards.contains_key(&target.card)
@@ -474,17 +470,15 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     // incarnation it captured, dropped as that one leaves;
                     // its saved values name a printed face (CR 707.2b).
                     (
-                        Node::Do(
-                            verb @ Verb::Continuous {
-                                what,
-                                changes,
-                                until,
-                            },
-                        ),
+                        Node::Do(Verb::Continuous {
+                            what,
+                            changes,
+                            until,
+                        }),
                         ResolvedEffectKind::Copy { target, values },
                     ) => {
                         once && *until == e.duration.until
-                            && verb.continuous_admits_until() == Some(true)
+                            && until.admits(&Lasts::Changes { what, changes })
                             && matches!(changes.as_slice(), [Change::Copy { .. }])
                             && txn.valid_continuous_capture(e, what, std::slice::from_ref(target))
                             && txn
@@ -504,7 +498,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && event == saved
                             && valid_bindings(txn, e, event, &event.named(), bound)
                     }
@@ -522,7 +516,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && *until == e.duration.until
-                            && rule.admits_until(until)
+                            && until.admits(&Lasts::Rule(rule))
                             && next == saved
                             && e.target_handles.len() == 4
                             && txn
@@ -542,7 +536,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     ) => {
                         use CombatScope as S;
                         once && *until == e.duration.until
-                            && affects.admits_until(until)
+                            && until.admits(&Lasts::Combat(affects.hold()))
                             && combat_rules_bound(txn, e, rules, saved_rules)
                             && match (affects, saved_scope) {
                                 (

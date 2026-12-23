@@ -734,7 +734,7 @@ pub(super) fn set_pt(
 }
 
 /// CR 611.2a-c: a setter for its printed duration; none is indefinite. The
-/// checker's [`kir::ContinuousKind`] table decides which it admits.
+/// checker's [`Until::admits`] decides which it admits.
 fn setter(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
@@ -761,9 +761,7 @@ pub(super) fn lose_abilities(
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     let change = match removal {
-        ast::AbilityRemoval::All(_) => Change::RemoveAllAbilities {
-            except_own_grants: false,
-        },
+        ast::AbilityRemoval::All(_) => Change::RemoveAllAbilities,
         ast::AbilityRemoval::Listed(list) => Change::RemoveKeywords {
             keywords: list
                 .abilities

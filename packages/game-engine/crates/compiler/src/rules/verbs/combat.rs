@@ -166,7 +166,7 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
 }
 
 /// CR 611.2a: the one duration mapping reads the printed words, and
-/// `CombatScope::admits_until` admits each scope's durations.
+/// `Until::admits` admits each scope's durations.
 fn lasting(
     cx: &mut StepCx<'_>,
     affects: CombatScope<kir::SetExpr>,
@@ -174,7 +174,7 @@ fn lasting(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     let until = super::continuous::until(cx, Some(duration), None)
-        .filter(|until| affects.admits_until(until))
+        .filter(|until| until.admits(&kir::Lasts::Combat(affects.hold())))
         .ok_or_else(|| operand("duration", variant(duration)))?;
     Ok(cx.act(Verb::SetCombatRules {
         affects,
@@ -272,7 +272,7 @@ pub(super) fn cant_attack_you(
         says: CombatSays::Cant,
     };
     let affects = CombatScope::Target { target };
-    if !affects.admits_until(&until) {
+    if !until.admits(&kir::Lasts::Combat(affects.hold())) {
         return Err(reject("duration"));
     }
     Ok(cx.act(Verb::SetCombatRules {

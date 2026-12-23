@@ -143,9 +143,7 @@ fn fixed_resolved_change(
         Change::ForbidKeywords { keywords } => ResolvedChange::ForbidKeywords {
             keywords: keywords.clone(),
         },
-        Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
-            except_own_grants: *except_own_grants,
-        },
+        Change::RemoveAllAbilities => ResolvedChange::RemoveAllAbilities,
         Change::Colors { op, colors } => match colors.listed() {
             Some(colors) => ResolvedChange::Colors {
                 op: *op,

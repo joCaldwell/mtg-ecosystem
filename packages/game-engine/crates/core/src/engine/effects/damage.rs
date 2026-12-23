@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
 use crate::engine::kir::exchanged;
-use mtg_contracts::kir::CounterKind;
+use mtg_contracts::kir::{CounterKind, Lasts};
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -677,13 +677,20 @@ fn apply_effect_event(
                 }
                 (
                     Instruction::Kernel {
-                        node: Node::Do(verb),
+                        node:
+                            Node::Do(
+                                verb @ Verb::Continuous {
+                                    what,
+                                    changes,
+                                    until,
+                                },
+                            ),
                         source_block,
                     },
                     kind
                     @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) if let Some(task) = member => {
-                    verb.continuous_admits_until() == Some(true)
+                    until.admits(&Lasts::Changes { what, changes })
                         && *source_block == effect.origin.source_block
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
@@ -696,13 +703,20 @@ fn apply_effect_event(
                 }
                 (
                     Instruction::Kernel {
-                        node: Node::Do(verb),
+                        node:
+                            Node::Do(
+                                verb @ Verb::Continuous {
+                                    what,
+                                    changes,
+                                    until,
+                                },
+                            ),
                         source_block,
                     },
                     kind
                     @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) => {
-                    verb.continuous_admits_until() == Some(true)
+                    until.admits(&Lasts::Changes { what, changes })
                         && *source_block == effect.origin.source_block
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
@@ -754,7 +768,7 @@ fn apply_effect_event(
                     | ResolvedEffectKind::CantBeReplaced { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
-                    rule.admits_until(until)
+                    until.admits(&Lasts::Rule(rule))
                         && *source_block == effect.origin.source_block
                         && txn
                             .installed_rule_kinds(frame, member, rule)?

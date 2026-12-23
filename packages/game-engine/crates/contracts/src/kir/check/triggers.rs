@@ -287,10 +287,10 @@ impl Walk<'_, '_> {
                 ..
             }) => true,
             Node::Do(Verb::Continuous {
-                what: what @ SetExpr::Captured {},
+                what: SetExpr::Captured {},
                 changes,
                 ..
-            }) => ContinuousKind::of(what, changes) == ContinuousKind::Control,
+            }) => matches!(changes.as_slice(), [Change::Controller { .. }]),
             // CR 120.1, 603.7c: the single bound incarnation is
             // the recipient of the directed damage instruction.
             Node::ForEach {

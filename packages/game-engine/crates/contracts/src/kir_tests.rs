@@ -368,7 +368,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         &combat,
     );
 
-    use ContinuousKind as K;
+    // CR 611.2a-b, 514.2: which effects each duration can end.
     let as_src: Until = k(
         r#"{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}"#,
     );
@@ -380,41 +380,43 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         as_src,
         Until::Indefinite,
     ];
-    for (kind, row) in [
-        (K::Control, [true, false, true, false, true, true]),
-        (K::Pump, [true, true, false, true, false, false]),
-        (K::Grant, [true, true, true, false, true, false]),
-        (K::Setter, [true, true, false, true, true, true]),
-        (K::PoolSubtypes, [false, false, false, false, false, true]),
+    let anim = r#"{"change":"add_types","kinds":["creature"]},{"change":"set_power_toughness","power":{"amount":"fixed","value":"2"},"toughness":{"amount":"fixed","value":"2"}}"#;
+    let vamp = r#"{"change":"subtypes","op":"add","family":"creature","subtypes":["Vampire"]}"#;
+    for (changes, row) in [
+        (
+            r#"{"change":"controller","player":$YT}"#.into(),
+            [true, false, true, false, true, true],
+        ),
+        (
+            r#"{"change":"switch_power_toughness"}"#.into(),
+            [true, false, false, false, false, false],
+        ),
+        (
+            r#"{"change":"add_keywords","keywords":["flying"]}"#.into(),
+            [true, true, true, false, true, false],
+        ),
+        (
+            format!("{anim},{vamp}"),
+            [true, true, false, true, true, true],
+        ),
+        (vamp.into(), [true, true, false, true, true, false]),
+        (
+            r#"{"change":"remove_all_abilities"}"#.into(),
+            [true, true, false, true, true, false],
+        ),
     ] {
-        assert!(us.iter().zip(row).all(|(u, e)| kind.admits_until(u) == e));
+        let changes: Vec<Change> = k(&format!("[{changes}]"));
+        let what = &SetExpr::target(0);
+        let effect = Lasts::Changes {
+            what,
+            changes: &changes,
+        };
+        assert_eq!(
+            us.each_ref().map(|until| until.admits(&effect)),
+            row,
+            "{changes:?}"
+        );
     }
-    let anim: Vec<Change> = k(
-        r#"[{"change":"add_types","kinds":["creature"]},{"change":"set_power_toughness","power":{"amount":"fixed","value":"2"},"toughness":{"amount":"fixed","value":"2"}}]"#,
-    );
-    let vamp: Change =
-        k(r#"{"change":"subtypes","op":"add","family":"creature","subtypes":["Vampire"]}"#);
-    let lose = Change::RemoveAllAbilities {
-        except_own_grants: false,
-    };
-    let r = |c: Vec<Change>, u| ContinuousKind::duration_refusal(&SetExpr::target(0), &c, &u);
-    assert!(
-        r(anim.clone(), Until::Indefinite).is_none()
-            && r(
-                [anim.clone(), vec![vamp.clone()]].concat(),
-                Until::Indefinite
-            )
-            .is_none()
-    );
-    assert_eq!(
-        r(vec![vamp], Until::Indefinite),
-        Some("creature subtypes duration")
-    );
-    assert_eq!(
-        r(vec![lose.clone()], Until::Indefinite),
-        Some("ability loss duration")
-    );
-    assert!(r(vec![lose], Until::EndOfTurn).is_none());
 
     let mut val = serde_json::to_value(k::<Node>("$G1S")).unwrap();
     val["do"]["extra"] = 1.into();

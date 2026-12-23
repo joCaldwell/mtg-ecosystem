@@ -13,7 +13,7 @@ mod tokens;
 pub use changes::{
     Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
 };
-pub use continuous::{CombatScope, ContinuousKind, Until};
+pub use continuous::{CombatScope, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
     PlayerCounters, SplitHalf, plain_counter_name,
@@ -612,9 +612,8 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
-    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
-    /// 613.4c-d, 514.2).
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for an
+    /// admitted duration (CR 611.2a-c, 613.1f, 613.4c-d, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
             Self::Continuous { what, changes, .. } => match changes.as_slice() {
@@ -768,19 +767,6 @@ impl Verb {
                     })
             }
             _ => false,
-        }
-    }
-
-    /// A continuous effect's duration admitted by its kind; `None` for any
-    /// other verb.
-    pub fn continuous_admits_until(&self) -> Option<bool> {
-        match self {
-            Self::Continuous {
-                what,
-                changes,
-                until,
-            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
-            _ => None,
         }
     }
 

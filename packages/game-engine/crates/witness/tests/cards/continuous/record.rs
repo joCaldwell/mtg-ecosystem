@@ -1,4 +1,4 @@
-//! CR 113.10, 205.1b, 514.2, 611.2a/c, 613.1d–f, 613.4b, 701.47: continuous records, forged ability-loss, indefinite Amass, partial P/T, locked sets.
+//! CR 113.10, 205.1b, 514.2, 611.2a/c, 613.1d–f, 613.4b, 701.47: continuous records, ability loss, indefinite Amass, partial P/T, locked sets.
 use super::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -46,28 +46,14 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
         "subtypes 1=Bear,Zombie; col 1=B,G; life 0=41; life 1=39; life 2=39; life 3=39",
     );
 
-    // Turn to Frog: blue 1/1 Frog, loses abilities, forged except_own_grants rejected, cleanup restores Vampire 2/3 Flying.
+    // Turn to Frog: blue 1/1 Frog, loses abilities, cleanup restores Vampire 2/3 Flying.
     let mut g = setup(
         &[TURN_TO_FROG],
         "0H Turn to Frog; 1B Vampire Nighthawk; 0B Island*2; libs Forest*6",
     );
     exec(
         &mut g,
-        "play 0 t=1 pay=2..=3 check; chk pt 1=1/1; chk col 1=U; chk subtypes 1=Frog; chk kw 1=-",
-    );
-    let mut forged = g.fork();
-    let ResolvedEffectKind::Continuous { changes, .. } = &mut forged.state.rules.effects[0].kind
-    else {
-        panic!("cont")
-    };
-    let [ResolvedChange::RemoveAllAbilities { except_own_grants }] = changes.as_mut_slice() else {
-        panic!("rem")
-    };
-    *except_own_grants = true;
-    assert!(forged.validate_state().is_err());
-    exec(
-        &mut g,
-        "next_turn; recover; chk pt 1=2/3; chk has_kw 1=Flying; chk col 1=B; chk subtypes 1=Vampire,Shaman",
+        "play 0 t=1 pay=2..=3 check; chk pt 1=1/1; chk col 1=U; chk subtypes 1=Frog; chk kw 1=-; next_turn; recover; chk pt 1=2/3; chk has_kw 1=Flying; chk col 1=B; chk subtypes 1=Vampire,Shaman",
     );
     assert!(g.state.rules.effects.is_empty());
 

@@ -76,9 +76,7 @@ impl VerbDesc for MoveZone {
             Verb::Move { what, to } => {
                 walk.set(what)?;
                 match to {
-                    Destination::BattlefieldWithEffects { changes } => {
-                        walk.entry_changes(what, changes)
-                    }
+                    Destination::BattlefieldWithEffects { changes } => walk.entry_changes(changes),
                     _ => walk.destination(to),
                 }
             }

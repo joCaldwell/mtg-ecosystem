@@ -172,7 +172,7 @@ pub(super) fn lower(
     };
     // CR 611.2a-c: the one duration mapping; an "as long as" bound that may
     // name the captured recipient is read again with it. The checker admits
-    // a grant's durations (`ContinuousKind::admits_until`).
+    // a grant's durations (`Until::admits`).
     let unread = || operand("granted_ability_duration", variant(duration));
     let early = continuous::early_until(cx, Some(duration), &unread)?;
     let vars = cx.vars;

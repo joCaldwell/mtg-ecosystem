@@ -422,7 +422,7 @@ fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) 
         }
         // CR 702.16: protection never changes what a tap can do.
         ResolvedChange::QualityProtection { .. } => false,
-        ResolvedChange::RemoveAllAbilities { .. }
+        ResolvedChange::RemoveAllAbilities
         | ResolvedChange::GrantAbility { .. }
         | ResolvedChange::Colors { .. }
         | ResolvedChange::AddTypes { .. }

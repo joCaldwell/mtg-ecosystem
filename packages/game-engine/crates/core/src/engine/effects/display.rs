@@ -981,7 +981,7 @@ fn change_direction(change: &ResolvedChange) -> ChangeDir {
         }
         ResolvedChange::RemoveKeywords { .. }
         | ResolvedChange::ForbidKeywords { .. }
-        | ResolvedChange::RemoveAllAbilities { .. } => ChangeDir::Down,
+        | ResolvedChange::RemoveAllAbilities => ChangeDir::Down,
         ResolvedChange::Controller { .. } | ResolvedChange::Owners => ChangeDir::Control,
         _ => ChangeDir::Other,
     }
@@ -1061,16 +1061,15 @@ fn change_text(
         ResolvedChange::GrantAbility { .. } => {
             Some(format!("{} an ability", verb("gains", "gain")))
         }
-        ResolvedChange::RemoveAllAbilities { except_own_grants } => {
-            let other = *except_own_grants
-                && all.iter().any(|c| {
-                    matches!(
-                        c,
-                        ResolvedChange::AddKeywords { .. }
-                            | ResolvedChange::QualityProtection { .. }
-                            | ResolvedChange::GrantAbility { .. }
-                    )
-                });
+        ResolvedChange::RemoveAllAbilities => {
+            let other = (all.iter().skip_while(|c| *c != change)).any(|c| {
+                matches!(
+                    c,
+                    ResolvedChange::AddKeywords { .. }
+                        | ResolvedChange::QualityProtection { .. }
+                        | ResolvedChange::GrantAbility { .. }
+                )
+            });
             Some(format!(
                 "{} all {}abilities",
                 verb("loses", "lose"),
@@ -1760,7 +1759,7 @@ where
             kind = VisibleEffectKind::Continuous;
             removes_all_abilities = changes
                 .iter()
-                .any(|c| matches!(c, ResolvedChange::RemoveAllAbilities { .. }));
+                .any(|c| matches!(c, ResolvedChange::RemoveAllAbilities));
             let ordered = set_views(targets)?;
             let ordered_changes: Vec<ResolvedChange> = changes
                 .iter()

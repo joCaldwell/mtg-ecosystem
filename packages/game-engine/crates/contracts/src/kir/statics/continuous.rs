@@ -1,3 +1,4 @@
+use super::super::lasting::{Holder, Holders};
 use super::*;
 
 /// CR 613.6, 613.8: a static whose first layer is 4 may read card types in
@@ -15,7 +16,7 @@ pub(super) fn layer4_scope(filter: &Pred) -> bool {
 
 // CR 613.8: only the Creature term can depend on a layer-4 change.
 // The interpreter settles that term against resolving animation first.
-fn only_stable_creature_filter(filter: &Pred) -> bool {
+pub(in crate::kir) fn only_stable_creature_filter(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| {
         matches!(
             atom,
@@ -28,71 +29,6 @@ fn only_stable_creature_filter(filter: &Pred) -> bool {
                 Atom::Subtype { .. } | Atom::NotSubtype { .. } | Atom::AnyOf { .. }
             ))
     })
-}
-
-/// CR 205.1a, 305.7: a layer-4 change that replaces or removes types.
-fn type_replacement(change: &Change) -> bool {
-    matches!(
-        change,
-        Change::SetCardTypes { .. }
-            | Change::RemoveCardTypes { .. }
-            | Change::Subtypes {
-                op: ChangeOp::Set,
-                ..
-            }
-    )
-}
-
-/// CR 113.10, 613.1f: a layer-6 change that removes or forbids abilities.
-fn ability_removal(change: &Change) -> bool {
-    matches!(
-        change,
-        Change::RemoveAllAbilities { .. }
-            | Change::RemoveKeywords { .. }
-            | Change::ForbidKeywords { .. }
-    )
-}
-
-fn distinct<T: PartialEq>(items: &[T]) -> bool {
-    !items.is_empty()
-        && items
-            .iter()
-            .enumerate()
-            .all(|(i, item)| !items[..i].contains(item))
-}
-
-/// CR 205.1a: the permanent card types an effect can set, in canonical
-/// order. Instants and sorceries keep their type and are not admitted.
-fn replacement_kinds(kinds: &[CardKind]) -> bool {
-    distinct(kinds)
-        && kinds.windows(2).all(|k| k[0] < k[1])
-        && kinds.iter().all(|k| {
-            matches!(
-                k,
-                CardKind::Land | CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-            )
-        })
-}
-
-/// CR 113.10b: removable keywords. Flash never functions on the battlefield
-/// and printed protection from everything is read from the card.
-fn removable_keywords(keywords: &[KeywordAbility]) -> bool {
-    distinct(keywords)
-        && keywords.iter().all(|k| {
-            !matches!(
-                k,
-                KeywordAbility::Flash
-                    | KeywordAbility::ProtectionFromEverything
-                    | KeywordAbility::Decayed
-                    | KeywordAbility::Flanking
-            )
-        })
-}
-
-fn filter_requires(scope: &Scope, kind: CardKind) -> bool {
-    scope
-        .filter()
-        .is_some_and(|f| f.0.contains(&Atom::Type { kind }))
 }
 
 /// CR 613.8: conditions on a layer-4 change read nothing any layer changes.
@@ -211,7 +147,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             && rest.iter().all(|a| matches!(a, Atom::Type { .. }));
     }
     match scope {
-        Scope::Source => !changes.iter().any(ability_removal),
+        Scope::Source => !changes.iter().any(|c| removes(c, Layer::Ability)),
         // CR 305.7: Blood Moon's "nonbasic lands"; a removal reads layer 5.
         // An entering permanent's controller is not yet bound (CR 614.12),
         // so a scope that removes its abilities reads no control.
@@ -220,7 +156,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                 && (!changes.iter().any(|c| {
                     matches!(
                         c,
-                        Change::RemoveAllAbilities { .. }
+                        Change::RemoveAllAbilities
                             | Change::Subtypes {
                                 op: ChangeOp::Set,
                                 family: SubtypeFamily::Land,
@@ -256,13 +192,9 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
     }
 }
 
-/// CR 208.3a, 308.2: a subtype grant or modifier can include kindred
-/// permanents. Power and toughness apply only while they are creatures.
-fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
-    match scope {
-        Scope::Source => d.characteristics.can_have_creature_types(),
-        Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
-    }
+/// CR 113.10, 205.1a: whether a change takes types or abilities away.
+fn removes(change: &Change, in_layer: Layer) -> bool {
+    change.takes_away() && change.layer() == in_layer
 }
 
 pub(super) fn validate_continuous(
@@ -280,32 +212,25 @@ pub(super) fn validate_continuous(
     let Some(first_layer) = changes.iter().map(Change::layer).min() else {
         return invalid("empty-continuous");
     };
-    // CR 303.4, 613.1b: "You control enchanted …" is an Aura's
-    // whole layer-2 effect. Its recipient is whatever the Aura
-    // is attached to (CR 303.4m); the type noun repeats the
-    // enchant restriction, which the CR 303.4c/704.5m
-    // state-based action enforces, not a filter. "You" is the Aura's
-    // controller as layer 2 orders it (CR 613.8a). A control
-    // change with a later-layer part or a condition is rejected.
+    let to = Holders::of_static(functioning_zone, affects, condition, definition);
+    let admitted = changes.iter().all(|change| change.admitted(changes, &to));
+    // CR 303.4m, 613.1b: "You control enchanted …" reaches whatever the Aura
+    // is attached to: the type noun repeats the enchant restriction, which
+    // the CR 303.4c/704.5m state-based action enforces, not a filter.
     if first_layer == Layer::Control {
-        return match (changes, affects.attachment(), condition) {
-            ([Change::Controller { player }], Some(filter), None)
-                if on_battlefield
-                    && *player == PlayerExpr::static_controller()
-                    && definition
-                        .characteristics
-                        .subtypes
-                        .iter()
-                        .any(|s| s == "Aura")
-                    && filter.iter().all(|atom| matches!(atom, Atom::Type { .. })) =>
-            {
-                Ok(())
-            }
-            _ => invalid("continuous-change"),
+        let aura = on_battlefield
+            && (definition.characteristics.subtypes.iter()).any(|s| s == "Aura")
+            && affects
+                .attachment()
+                .is_some_and(|f| f.iter().all(|a| matches!(a, Atom::Type { .. })));
+        return if aura && admitted {
+            Ok(())
+        } else {
+            invalid("continuous-change")
         };
     }
-    let replaces = changes.iter().any(type_replacement);
-    let removes = changes.iter().any(ability_removal);
+    let replaces = changes.iter().any(|c| removes(c, Layer::Type));
+    let removes = changes.iter().any(|c| removes(c, Layer::Ability));
     let scope_ok = if replaces || removes {
         replacement_scope_valid(affects, definition, changes)
     } else {
@@ -347,7 +272,7 @@ pub(super) fn validate_continuous(
             }
     };
     let from_graveyard = functioning_zone == crate::FunctioningZone::Graveyard
-        && graveyard_grant(affects, changes, condition);
+        && graveyard_grant(affects, condition);
     if !(on_battlefield || from_graveyard)
         || !scope_ok
         || condition.is_some_and(|c| !condition_ok(c))
@@ -355,32 +280,14 @@ pub(super) fn validate_continuous(
         return invalid("continuous-scope");
     }
     // CR 109.2a-b, 611.3a: a scope reaching spells or cards off the
-    // battlefield is admitted for layer-4 and layer-5 changes the
-    // off-battlefield readers apply (no Land: land play reads printed
-    // types). They
-    // are idempotent, so an object matched by two members of one
-    // printed group is changed once (CR 613.1d).
-    if affects.zone().is_some_and(|zone| !zone.is_battlefield())
+    // battlefield. Its changes are idempotent, so an object matched by two
+    // members of one printed group is changed once (CR 613.1d).
+    if to.holder == Holder::Elsewhere
         && !(matches!(
             affects.zone(),
             Some(ZoneExpr::Stack | ZoneExpr::NotBattlefield)
         ) && condition.is_none()
-            && affects.member().is_none()
-            && affects.attachment().is_none()
-            && changes.iter().all(|change| {
-                matches!(
-                    change,
-                    Change::AddTypes { kinds } if !kinds.contains(&CardKind::Land)
-                ) || matches!(
-                    change,
-                    Change::AllCreatureTypes
-                        | Change::Colors { .. }
-                        | Change::Subtypes {
-                            op: ChangeOp::Add,
-                            ..
-                        }
-                )
-            }))
+            && affects.member().is_none())
     {
         return invalid("continuous-zone");
     }
@@ -404,15 +311,13 @@ pub(super) fn validate_continuous(
     {
         return invalid("member-unread");
     }
-    for change in changes {
-        if !continuous_change_supported(change, affects, changes, condition, definition, replaces) {
-            return invalid("continuous-change");
-        }
+    if !admitted {
+        return invalid("continuous-change");
     }
     Ok(())
 }
 
-fn member_read(affects: &Scope, amount: &Amount) -> bool {
+pub(in crate::kir) fn member_read(affects: &Scope, amount: &Amount) -> bool {
     affects.member().is_some_and(|id| {
         *amount
             == Amount::StatOf {
@@ -422,214 +327,11 @@ fn member_read(affects: &Scope, amount: &Amount) -> bool {
     })
 }
 
-fn modifier_member(affects: &Scope, amount: &Amount) -> bool {
+pub(in crate::kir) fn modifier_member(affects: &Scope, amount: &Amount) -> bool {
     member_read(affects, amount)
         || matches!(pt_operand(amount),
             Amount::CountersOn { object: Ref::BoundVar { id }, counter: Some(kind) }
             if Some(*id) == affects.member() && *kind != CounterKind::Loyalty)
-}
-
-fn continuous_change_supported(
-    change: &Change,
-    affects: &Scope,
-    changes: &[Change],
-    condition: Option<&Cond>,
-    definition: &crate::Definition,
-    replaces: bool,
-) -> bool {
-    let kind = definition.characteristics.kind;
-    // CR 208.3, 613.6: an effect that makes its recipients
-    // creatures in layer 4 sets both base P/T in 7b, for the
-    // same recipients.
-    let animates = changes
-        .iter()
-        .any(|c| matches!(c, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature)));
-    let sets_base = changes.iter().any(|c| {
-        matches!(
-            c,
-            Change::SetPowerToughness {
-                power: Some(_),
-                toughness: Some(_)
-            }
-        )
-    });
-    match change {
-        // CR 613.4c, 613.8a: live opponents and counters
-        // on objects are independent of layer-7 results.
-        Change::PowerToughness { power, toughness } => {
-            creature_type_scope(affects, definition)
-                && [power, toughness].into_iter().all(|n| {
-                    n.as_fixed().is_some() || pt_modifier_amount(n) || modifier_member(affects, n)
-                })
-        }
-        Change::SetPowerToughness {
-            power: Some(power),
-            toughness: Some(toughness),
-        } => {
-            (creature_type_scope(affects, definition) || animates)
-                && [power, toughness]
-                    .into_iter()
-                    .all(|n| n.as_fixed().is_some() || member_read(affects, n))
-        }
-        Change::SetPowerToughness { .. } => false,
-        // CR 702.16a, 903.4f: live protection is read in layer 6.
-        Change::ColorProtection {
-            colors: ColorsValue::OutsideCommanderIdentity {},
-        } => creature_type_scope(affects, definition),
-        Change::ColorProtection {
-            colors: ColorsValue::Listed { colors },
-        } => colors_within(colors, 1, 5) && creature_type_scope(affects, definition),
-        Change::ColorProtection { .. } => false,
-        Change::QualityProtection { qualities } => {
-            Pred::valid_protection(qualities) && creature_type_scope(affects, definition)
-        }
-        Change::AddKeywords { keywords } => {
-            !keywords.is_empty()
-                && keywords.iter().all(|k| {
-                    match k {
-                        _ if k.is_color_protection() => false,
-                        // CR 702.11, 702.12, 702.18: these work on
-                        // noncreature permanents as well.
-                        KeywordAbility::Ascend
-                        | KeywordAbility::Hexproof
-                        | KeywordAbility::Indestructible
-                        | KeywordAbility::Shroud => true,
-                        KeywordAbility::Flash
-                        | KeywordAbility::ProtectionFromEverything
-                        | KeywordAbility::Decayed
-                        | KeywordAbility::Flanking => false,
-                        _ => creature_type_scope(affects, definition),
-                    }
-                })
-        }
-        Change::GrantAbility {
-            ability: GrantedAbility::Mana(ability),
-        } => granted_mana_supported(affects, condition, ability),
-        Change::GrantAbility {
-            ability: GrantedAbility::Activated(ability),
-        } => granted_activated_supported(affects, ability),
-        Change::GrantAbility {
-            ability: GrantedAbility::Triggered(ability),
-        } => granted_triggered_supported(condition, ability),
-        Change::AbilitiesOf { of } => {
-            condition.is_none() && borrowed_abilities_supported(affects, of, definition)
-        }
-        Change::Controller { .. } | Change::Copy { .. } | Change::SwitchPowerToughness => false,
-        Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
-            removable_keywords(keywords) && creature_type_scope(affects, definition)
-        }
-        Change::RemoveAllAbilities { except_own_grants } => {
-            let grants = changes
-                .iter()
-                .any(|c| c.grants_unquoted() || c.grants_ability());
-            *except_own_grants == grants
-        }
-        Change::SetCardTypes { kinds } => {
-            let creature = kinds.contains(&CardKind::Creature);
-            replacement_kinds(kinds)
-                && !affects.is_set()
-                && (!creature
-                    || filter_requires(affects, CardKind::Creature)
-                    || changes
-                        .iter()
-                        .any(|c| matches!(c, Change::SetPowerToughness { .. })))
-        }
-        Change::RemoveCardTypes { kinds } => {
-            *kinds == [CardKind::Creature]
-                && *affects == Scope::Source
-                && kind == CardKind::Creature
-                && changes.len() == 1
-        }
-        Change::Subtypes {
-            op: ChangeOp::Set,
-            family: SubtypeFamily::Creature,
-            subtypes,
-        } => {
-            distinct(subtypes)
-                && subtypes.iter().all(|s| is_creature_subtype(s))
-                && !affects.is_set()
-                && (creature_type_scope(affects, definition)
-                    || changes.iter().any(|c| {
-                        matches!(c, Change::SetCardTypes { kinds }
-                            if kinds.contains(&CardKind::Creature))
-                    }))
-        }
-        Change::Subtypes {
-            op: ChangeOp::Set,
-            family: SubtypeFamily::Land,
-            subtypes,
-        } => {
-            distinct(subtypes)
-                && subtypes.iter().all(|s| super::super::is_basic_land_type(s))
-                && (filter_requires(affects, CardKind::Land)
-                    || changes.iter().any(|c| {
-                        matches!(c, Change::SetCardTypes { kinds }
-                            if kinds.contains(&CardKind::Land))
-                    }))
-        }
-        Change::Colors { colors, .. } => match colors {
-            ColorsValue::Listed { colors } => colors.iter().all(|color| *color != Color::C),
-            // CR 607.2d, 613.8a: the source's linked entry
-            // color, which no layer changes.
-            ColorsValue::SourceChosen {} => entry_choice(definition, true),
-            ColorsValue::Chosen { .. } | ColorsValue::OutsideCommanderIdentity {} => false,
-        },
-        Change::Subtypes {
-            op: ChangeOp::Add,
-            family: SubtypeFamily::Creature,
-            subtypes,
-        } => {
-            !replaces
-                && creature_type_scope(affects, definition)
-                && affects
-                    .filter()
-                    .is_none_or(|f| only_stable_creature_filter(&f))
-                && !subtypes.is_empty()
-                && subtypes.iter().all(|s| is_creature_subtype(s))
-                && changes.iter().filter(|c| c.layer() == Layer::Type).count() == 1
-        }
-        // CR 205.1b, 205.3d, 305.6: "in addition to its other
-        // land types" on lands; a basic land type brings its
-        // intrinsic mana ability.
-        Change::Subtypes {
-            op: ChangeOp::Add,
-            family: SubtypeFamily::Land,
-            subtypes,
-        } => {
-            !replaces
-                && distinct(subtypes)
-                && !subtypes.is_empty()
-                && subtypes.iter().all(|s| is_land_subtype(s))
-                && filter_requires(affects, CardKind::Land)
-        }
-        // CR 205.1b: a static adds card types, keeping every
-        // other type; a creature gets its base P/T from the
-        // same effect.
-        Change::AddSupertype { .. } => false,
-        Change::AddTypes { kinds } => {
-            !replaces
-                && !kinds.is_empty()
-                && kinds.iter().all(|k| match k {
-                    CardKind::Artifact | CardKind::Enchantment => true,
-                    CardKind::Creature => sets_base,
-                    _ => false,
-                })
-        }
-        // CR 205.3d, 205.3m: every creature type counts only
-        // while the recipient is a creature, so the change
-        // needs no type filter and its scope reads nothing a
-        // layer-4 effect changes beyond the card types the
-        // layer-4 resolver re-tests (CR 613.8a), as for
-        // `AddTypes`.
-        Change::AllCreatureTypes => {
-            !replaces
-                && changes.len() == 1
-                && match affects {
-                    Scope::Source => kind == CardKind::Creature,
-                    Scope::Matching { .. } => affects.attachment().is_none_or(<[Atom]>::is_empty),
-                }
-        }
-    }
 }
 
 pub(super) fn validate_define_power_toughness(

@@ -20,7 +20,7 @@ pub(super) fn lower(
 ) -> Result<Instruction, Failure> {
     let bound = cx.bound_x();
     // CR 611.2a: the one duration mapping reads the printed words; the
-    // checker admits a pump's durations (`ContinuousKind::admits_until`).
+    // checker admits a pump's durations (`Until::admits`).
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
     let set = recipients(cx, what)?;

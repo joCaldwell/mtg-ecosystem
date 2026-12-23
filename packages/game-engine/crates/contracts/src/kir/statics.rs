@@ -22,6 +22,7 @@ pub use combat::{
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
+pub(super) use continuous::{member_read, modifier_member, only_stable_creature_filter};
 use damage::damage_event_valid;
 pub use damage::{
     DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
@@ -32,7 +33,8 @@ pub use entry::{
     AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
 };
 use entry::{choice_predicate_linked, validate_entry};
-use grants::{borrowed_abilities_supported, graveyard_grant};
+pub(super) use grants::borrowed_abilities_supported;
+use grants::graveyard_grant;
 pub use grants::{
     borrowed_activated_supported, borrowed_mana_supported, emblem_static_supported,
     emblem_triggered_supported, granted_activated_supported, granted_creator_refused,

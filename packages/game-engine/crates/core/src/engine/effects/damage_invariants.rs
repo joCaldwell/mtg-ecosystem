@@ -678,7 +678,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             && (txn.static_change_vocabulary().any(|c| {
                 matches!(
                     c,
-                    Change::RemoveAllAbilities { .. }
+                    Change::RemoveAllAbilities
                         | Change::RemoveKeywords { .. }
                         | Change::ForbidKeywords { .. }
                         | Change::Subtypes {
@@ -689,7 +689,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 )
             }) || txn
                 .resolved_change_vocabulary()
-                .any(|c| matches!(c, Change::RemoveAllAbilities { .. })));
+                .any(|c| matches!(c, Change::RemoveAllAbilities)));
         let keywords_valid = expected_keywords
                 .iter()
                 .all(|k| removable || d.source.keywords.contains(k))

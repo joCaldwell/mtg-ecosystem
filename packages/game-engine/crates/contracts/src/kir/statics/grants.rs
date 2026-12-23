@@ -1,3 +1,4 @@
+use super::super::lasting::{Holder, Holders};
 use super::*;
 
 /// CR 113.10a, 602.1, 613.1f: the admitted quoted activated abilities. Each
@@ -39,7 +40,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// CR 607.2a, 613.1f: a static that gives the abilities of the cards exiled
 /// with it. Tapping for a cost must not change who has them, and card types
 /// alone name the cards, so no reader needs more than their own values.
-pub(super) fn borrowed_abilities_supported(
+pub(in crate::kir) fn borrowed_abilities_supported(
     affects: &Scope,
     of: &SetExpr,
     definition: &crate::Definition,
@@ -205,6 +206,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 changes,
                 condition: None,
             } => {
+                let to = Holders::resolved(Holder::FromEmblem);
                 // CR 613.6: no card carries a layer-4 set to later layers,
                 // so a type change is the effect's only layer.
                 let typed = changes.iter().any(|c| c.layer() == Layer::Type);
@@ -212,16 +214,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                     && (!typed
                         || (layer4_scope(filter)
                             && changes.iter().all(|c| c.layer() == Layer::Type)))
-                    && changes.iter().all(|change| match change {
-                        Change::AddSupertype {
-                            supertype: Supertype::Legendary,
-                        } => true,
-                        change if change.grants_unquoted() => true,
-                        Change::PowerToughness { power, toughness } => {
-                            power.as_fixed().is_some() && toughness.as_fixed().is_some()
-                        }
-                        _ => false,
-                    })
+                    && changes.iter().all(|c| c.admitted(changes, &to))
             }
             StaticEffect::Rule {
                 rule:
@@ -411,11 +404,7 @@ pub fn granted_mana_supported(
 
 /// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
 /// battlefield facts settled before the ability layer.
-pub(super) fn graveyard_grant(
-    affects: &Scope,
-    changes: &[Change],
-    condition: Option<&Cond>,
-) -> bool {
+pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool {
     fn guard(c: &Cond) -> bool {
         match c {
             Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
@@ -433,13 +422,4 @@ pub(super) fn graveyard_grant(
         if predicate_in_layer(filter, Layer::Ability)
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
-        && changes.iter().all(|c| {
-            c.grants_unquoted()
-                || matches!(
-                    c,
-                    Change::GrantAbility {
-                        ability: GrantedAbility::Mana(_)
-                    }
-                )
-        })
 }

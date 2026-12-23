@@ -2,6 +2,7 @@
 //! installed replacements and rules, and attachments (CR 611.2c, 613,
 //! 614, 701.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::super::lasting::{Holder, Holders, Lasts};
 use super::*;
 
 pub(super) struct Modify;
@@ -91,10 +92,10 @@ impl VerbDesc for Modify {
                         ],
                         "object",
                     )?;
-                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant) {
-                    walk.continuous_recipient(what)?;
-                } else {
+                } else if changes.iter().any(Change::moves_or_modifies) {
                     walk.set(what)?;
+                } else {
+                    walk.continuous_recipient(what)?;
                 }
                 if changes.is_empty() {
                     return kind("empty continuous effect");
@@ -116,7 +117,7 @@ impl VerbDesc for Modify {
                     return unaudited("optional target read only by a continuous change");
                 }
                 for change in changes {
-                    walk.resolving_change(what, change)?;
+                    walk.resolving_change(change)?;
                 }
                 Ok(())
             }
@@ -338,8 +339,9 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// The operands of one change of a resolving continuous effect.
-    fn resolving_change(&mut self, what: &SetExpr, change: &Change) -> Result<(), KirError> {
+    /// The operands of one change of a resolving continuous effect; its
+    /// values are read by [`Change::admitted`].
+    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
                 for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
@@ -350,69 +352,16 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             Change::SetPowerToughness { power, toughness } => {
-                if power.is_none() && toughness.is_none() {
-                    return kind("empty base power/toughness change");
-                }
                 for amount in [power, toughness].into_iter().flatten() {
                     self.amount(amount)?;
                 }
                 Ok(())
             }
-            // CR 113.10–11, 613.1f: a grant, removal or prohibition names at least one ability.
-            Change::AddKeywords { keywords }
-            | Change::RemoveKeywords { keywords }
-            | Change::ForbidKeywords { keywords } => {
-                if keywords.is_empty() {
-                    return kind("empty keyword change");
-                }
-                // CR 702.147a: changing the marker alone would leave
-                // the recipient's attack triggers unchanged.
-                if keywords.contains(&KeywordAbility::Decayed) {
-                    return unaudited("unpaired decayed keyword change");
-                }
-                if matches!(change, Change::AddKeywords { .. })
-                    && keywords.iter().any(|k| k.is_color_protection())
-                {
-                    return kind("colour protection outside its change");
-                }
-                Ok(())
-            }
-            Change::QualityProtection { qualities } => {
-                if !Pred::valid_protection(qualities) {
-                    return kind("protection qualities");
-                }
-                Ok(())
-            }
-            // CR 702.16a: distinct colours, at least one.
-            Change::ColorProtection {
-                colors: ColorsValue::Listed { colors },
-            } => {
-                if !colors_within(colors, 1, 5) {
-                    return kind("colour protection colours");
-                }
-                Ok(())
-            }
-            // CR 608.2d, 105.4: a colour an enclosing decided choice named.
+            // CR 105.4, 608.2d: colors an enclosing decided choice named.
             Change::ColorProtection {
                 colors: ColorsValue::Chosen { var },
-            } => {
-                self.bound_reads.insert(*var);
-                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
-                    return scope("chosen colors outside their choice");
-                }
-                Ok(())
             }
-            Change::ColorProtection {
-                colors: ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {},
-            } => scope("dynamic static colors outside a static"),
-            Change::Colors {
-                colors: ColorsValue::Listed { .. },
-                ..
-            }
-            | Change::AllCreatureTypes
-            | Change::SwitchPowerToughness => Ok(()),
-            // CR 608.2d: colors an enclosing decided choice named.
-            Change::Colors {
+            | Change::Colors {
                 colors: ColorsValue::Chosen { var },
                 ..
             } => {
@@ -422,22 +371,6 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            // CR 607.2d: a source's entry choice is read only by its
-            // static (`kir::statics`).
-            Change::Colors {
-                colors: ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {},
-                ..
-            } => scope("dynamic static colors outside a static"),
-            Change::AddTypes { kinds } => {
-                if kinds.is_empty() {
-                    return kind("empty type change");
-                }
-                Ok(())
-            }
-            Change::Subtypes {
-                family: SubtypeFamily::Creature,
-                ..
-            } => Ok(()),
             // CR 108.3, 611.2c: each member's owner; audited with the verb.
             Change::Controller {
                 player:
@@ -480,49 +413,7 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            Change::RemoveAllAbilities { .. } => Ok(()),
-            // CR 205.1a, 305.7: resolving type replacement is not admitted.
-            Change::AddSupertype { .. }
-            | Change::SetCardTypes { .. }
-            | Change::RemoveCardTypes { .. }
-            | Change::Subtypes {
-                family: SubtypeFamily::Land,
-                ..
-            } => kind("resolving type replacement"),
-            // CR 113.10a, 611.2c: a resolving grant gives the captured
-            // recipients the quoted ability, checked as a static's grant is
-            // (`kir::statics`). Its recipients are fixed, so no filter
-            // re-reads them; it has no saved mana row.
-            Change::GrantAbility { ability }
-                if matches!(
-                    what,
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Exile,
-                        ..
-                    }
-                ) =>
-            {
-                match ability {
-                    GrantedAbility::Triggered(a)
-                        if super::super::statics::held_trigger_supported(
-                            a,
-                            FunctioningZone::Exile,
-                        ) =>
-                    {
-                        Ok(())
-                    }
-                    _ => kind("exiled card ability grant"),
-                }
-            }
-            Change::GrantAbility {
-                ability: GrantedAbility::Activated(a),
-            } if super::super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
-            Change::GrantAbility {
-                ability: GrantedAbility::Triggered(a),
-            } if super::super::statics::granted_triggered_supported(None, a) => Ok(()),
-            Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
-                kind("resolving ability grant")
-            }
+            _ => Ok(()),
         }
     }
 
@@ -788,13 +679,9 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2a-c, 613: one resolving continuous effect. Each
-    /// [`ContinuousKind`] keeps its own recipient rule and lasts as
-    /// [`ContinuousKind::admits_until`] says:
-    /// - control (layer 2) alone;
-    /// - a signed power/toughness change (7c) or switch (7d) alone;
-    /// - a keyword grant (6) alone;
-    /// - otherwise a characteristic setter over layers 4-7b.
+    /// CR 611.2a-c, 613: one resolving continuous effect. [`Until::admits`]
+    /// says how long it can last and [`Change::admitted`] which changes it
+    /// can have; each change then keeps its own rule for whom it reaches.
     fn audit_continuous(
         &self,
         what: &SetExpr,
@@ -802,15 +689,16 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<Tiers, KirError> {
         self.audit_continuous_source(what)?;
-        if changes
-            .iter()
-            .enumerate()
-            .any(|(i, c)| changes[..i].iter().any(|d| same_change_kind(c, d)))
-        {
+        if repeated(changes) {
             return unaudited("repeated continuous change");
         }
-        if let Some(refusal) = ContinuousKind::duration_refusal(what, changes, until) {
-            return unaudited(refusal);
+        if !until.admits(&Lasts::Changes { what, changes }) {
+            return unaudited(match changes {
+                [Change::Controller { .. }] => "gain control duration",
+                [Change::PowerToughness { .. } | Change::SwitchPowerToughness] => "pump duration",
+                _ if changes.iter().all(Change::grants) => "keyword grant duration",
+                _ => "characteristic setter values or duration",
+            });
         }
         // CR 500.5a, 511.2: an effect "until end of combat" ends as its
         // combat phase ends. It is made only where the program runs inside
@@ -818,53 +706,108 @@ impl Walk<'_, '_> {
         if *until == Until::EndOfCombat && !self.env.in_combat {
             return unaudited("end of combat outside a combat phase");
         }
-        // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
-        // gains one creature subtype for as long as it remains.
-        if let SetExpr::Pool {
-            pool: Ref::BoundVar { .. },
-        } = what
-        {
-            if self.counted_permanents(what)
-                && matches!(changes, [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && crate::supported_temporary_keywords(&change.possible_keywords()))
-                && *until == Until::EndOfTurn
-            {
-                return Ok(Tiers::EXECUTES);
+        let grants = changes.iter().all(Change::grants);
+        match until {
+            Until::AsLongAs { cond } if grants => self.audit_grant_bound(cond, what)?,
+            Until::AsLongAs { cond } => self.audit_as_long_as(
+                cond,
+                what,
+                match changes {
+                    [Change::Controller { .. }] => "gain control duration",
+                    _ => "characteristic setter values or duration",
+                },
+            )?,
+            _ => {}
+        }
+        let bound = matches!(
+            what,
+            SetExpr::Pool {
+                pool: Ref::BoundVar { .. }
             }
+        );
+        let to = self.captured(what, bound)?;
+        if let Some(change) = changes.iter().find(|c| !c.admitted(changes, &to)) {
+            return refused(change, grants, to.holder);
+        }
+        // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
+        // gains creature subtypes for as long as it remains.
+        if bound {
             return match changes {
                 [
                     Change::Subtypes {
                         op: ChangeOp::Add,
                         family: SubtypeFamily::Creature,
-                        subtypes,
+                        ..
                     },
-                ] if creature_subtypes(subtypes) => Ok(Tiers::EXECUTES),
+                ] => Ok(Tiers::EXECUTES),
+                [change]
+                    if change.grants_unquoted()
+                        && self.counted_permanents(what)
+                        && *until == Until::EndOfTurn =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
                 _ => unaudited("bound characteristic setter type or duration"),
             };
         }
-        match Shape::of(changes) {
-            Shape::Control(controller) => self
-                .audit_gain_control(what, controller, until)
-                .map(|()| Tiers::EXECUTES),
-            // CR 611.2a, 800.4m: a pump that outlives its turn is reviewed
-            // for execution only.
-            Shape::Pump(power, toughness) => {
-                let tiers = self.audit_pump(what, power, toughness)?;
-                Ok(match until {
-                    Until::EndOfTurn => tiers,
-                    _ => tiers.meet(Tiers::EXECUTES),
-                })
-            }
-            Shape::Switch => self.audit_switch(what).map(|()| Tiers::EXECUTES),
-            Shape::Grant => {
-                if let Until::AsLongAs { cond } = until {
-                    self.audit_grant_bound(cond, what)?;
-                }
-                self.audit_temporary_grant(what, changes)
-            }
-            Shape::Setter => self
-                .audit_characteristic_set(what, changes, until)
-                .map(|()| Tiers::EXECUTES),
+        if grants {
+            return self.audit_temporary_grant(what, changes);
         }
+        let mut tiers = Tiers::ALL;
+        for change in changes {
+            tiers = tiers.meet(match change {
+                Change::Controller { player } => {
+                    self.audit_gain_control(what, player, until)?;
+                    Tiers::EXECUTES
+                }
+                // CR 611.2a, 800.4m: a pump that outlives its turn is
+                // reviewed for execution only.
+                Change::PowerToughness { power, toughness } => {
+                    let tiers = self.audit_pump(what, power, toughness)?;
+                    match until {
+                        Until::EndOfTurn => tiers,
+                        _ => tiers.meet(Tiers::EXECUTES),
+                    }
+                }
+                Change::SwitchPowerToughness => {
+                    self.audit_switch(what)?;
+                    Tiers::EXECUTES
+                }
+                change => {
+                    self.audit_characteristic(what, change, until)?;
+                    Tiers::EXECUTES
+                }
+            });
+        }
+        Ok(tiers)
+    }
+
+    /// What a resolving effect captures, as [`Change::admitted`] asks
+    /// about it.
+    fn captured(&self, what: &SetExpr, bound: bool) -> Result<Holders<'_>, KirError> {
+        let holder = match what {
+            SetExpr::LiveResult {
+                zone: ResultZone::Exile,
+                ..
+            } => Holder::Exiled,
+            _ if self.spell_target(what)? => Holder::Spell,
+            _ => Holder::Captured,
+        };
+        let (creature, vehicle) = match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
+            _ => (bound, false),
+        };
+        // CR 208.3, 301.7b: an ability's own source, or an announced
+        // Vehicle, becomes an artifact creature with its printed stats.
+        let own = matches!(self.env.context, Context::Activated | Context::Triggered)
+            && *what == SetExpr::source();
+        Ok(Holders {
+            creature,
+            printed_stats: own || vehicle,
+            ..Holders::resolved(holder)
+        })
     }
 
     /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`]
@@ -934,9 +877,6 @@ impl Walk<'_, '_> {
         controller: &PlayerExpr,
         until: &Until,
     ) -> Result<(), KirError> {
-        if let Until::AsLongAs { cond } = until {
-            self.audit_as_long_as(cond, what, "gain control duration")?;
-        }
         if *controller != PlayerExpr::you(self.env.context)
             && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
                 if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
@@ -959,228 +899,57 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2c-d, 613.1d-f, 613.4b: fixed values a resolving effect
-    /// installs on its captured recipients. Layer 4 adds artifact, or
-    /// animates (creature, optionally artifact, with fixed creature
-    /// subtypes) or grants every creature type. An animation sets both base
-    /// stats, except an ability's own source or an announced Vehicle that
-    /// becomes an artifact creature with its printed stats (CR 208.3, 301.7b).
-    fn audit_characteristic_set(
+    /// CR 611.2c-d, 613.1d-f, 613.4b: the recipients of a change to
+    /// characteristics other than a signed power/toughness change.
+    fn audit_characteristic(
         &self,
         what: &SetExpr,
-        changes: &[Change],
+        change: &Change,
         until: &Until,
     ) -> Result<(), KirError> {
-        if let Until::AsLongAs { cond } = until {
-            self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
-        }
-        // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
-        if let [Change::Copy { of, .. }] = changes {
-            if *of == Ref::Source && *what != SetExpr::source() {
+        match change {
+            // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
+            Change::Copy { of, .. } if *of == Ref::Source && *what != SetExpr::source() => {
                 return unaudited(
                     "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
                 );
             }
-            return self.audit_continuous_objects(what);
+            Change::SetPowerToughness {
+                power: Some(value), ..
+            } if value.as_fixed().is_none() && !value.is_announced_x() => {
+                self.audit_verb_amount(value)?;
+            }
+            _ => {}
         }
-        let ability_source = matches!(self.env.context, Context::Activated | Context::Triggered)
-            && *what == SetExpr::source();
-        let (creature_target, vehicle_target) = match what {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
-            _ => (false, false),
-        };
-        self.characteristic_values(
-            changes,
-            until,
-            creature_target,
-            ability_source || vehicle_target,
-        )?;
         if self.spell_target(what)? {
             // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
             // the stack and carries to the permanent it becomes; a later
             // zone change ends it (CR 400.7).
-            if matches!(until, Until::AsLongAs { .. })
-                || !changes
-                    .iter()
-                    .all(|change| matches!(change, Change::Colors { .. }))
-            {
-                return unaudited("characteristic setter on a spell");
-            }
-            return Ok(());
+            return match until {
+                Until::AsLongAs { .. } => unaudited("characteristic setter on a spell"),
+                _ => Ok(()),
+            };
         }
-        if matches!(
-            what,
+        match what {
             SetExpr::LiveResult {
                 zone: ResultZone::Battlefield,
                 ..
-            }
-        ) {
-            return Ok(());
+            } => Ok(()),
+            _ => self.audit_continuous_objects(what),
         }
-        self.audit_continuous_objects(what)
     }
 
     /// CR 611.2e: fixed characteristics applied with a creature card's
     /// entry. The move checks the slot. No change reads a second object.
-    pub(super) fn entry_changes(
-        &mut self,
-        what: &SetExpr,
-        changes: &[Change],
-    ) -> Result<(), KirError> {
-        for (i, change) in changes.iter().enumerate() {
-            let fixed = match change {
-                Change::Subtypes {
-                    family: SubtypeFamily::Creature,
-                    ..
-                }
-                | Change::Colors {
-                    colors: ColorsValue::Listed { .. },
-                    ..
-                } => true,
-                Change::AddKeywords { keywords } => {
-                    !keywords.contains(&crate::KeywordAbility::Haste)
-                }
-                Change::QualityProtection { .. }
-                | Change::ColorProtection {
-                    colors: ColorsValue::Listed { .. },
-                } => true,
-                Change::SetPowerToughness { power, toughness } => [power, toughness]
-                    .into_iter()
-                    .flatten()
-                    .all(|v| v.as_fixed().is_some()),
-                _ => false,
-            };
-            if !fixed
-                || changes[..i]
-                    .iter()
-                    .any(|prior| same_change_kind(prior, change))
-            {
-                return unaudited("unsupported or repeated entry characteristic");
-            }
-            self.resolving_change(what, change)?;
+    pub(super) fn entry_changes(&mut self, changes: &[Change]) -> Result<(), KirError> {
+        let to = Holders {
+            creature: true,
+            ..Holders::resolved(Holder::Entering)
+        };
+        if repeated(changes) || !changes.iter().all(|c| c.admitted(changes, &to)) {
+            return unaudited("unsupported or repeated entry characteristic");
         }
-        self.characteristic_values(changes, &Until::Indefinite, true, false)
-    }
-
-    fn characteristic_values(
-        &self,
-        changes: &[Change],
-        until: &Until,
-        creature_target: bool,
-        printed_stats: bool,
-    ) -> Result<(), KirError> {
-        let mut animation = None;
-        let mut subtypes = None;
-        let mut base = None;
-        let mut grants = false;
-        let mut removes = false;
-        for change in changes {
-            let valid = match change {
-                Change::AddTypes { kinds } => match kinds.as_slice() {
-                    [CardKind::Artifact] => true,
-                    [CardKind::Creature] => {
-                        animation = Some(false);
-                        true
-                    }
-                    [CardKind::Artifact, CardKind::Creature] => {
-                        animation = Some(true);
-                        true
-                    }
-                    _ => false,
-                },
-                Change::Subtypes {
-                    op,
-                    family: SubtypeFamily::Creature,
-                    subtypes: listed,
-                } => {
-                    subtypes = Some(*op);
-                    creature_subtypes(listed)
-                        || (listed.is_empty() && *op == ChangeOp::Set && *until == Until::EndOfTurn)
-                }
-                Change::AllCreatureTypes => true,
-                // CR 105.4: distinct colors, never colorless; a chosen set
-                // is checked as it is named (`ChosenValue::within`).
-                Change::Colors { colors, .. } => match colors {
-                    ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
-                    ColorsValue::Chosen { .. } => true,
-                    // A source's entry choice is read only by a static.
-                    ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {} => {
-                        false
-                    }
-                },
-                Change::QualityProtection { .. } => {
-                    grants = true;
-                    true
-                }
-                change if change.grants_keywords() => {
-                    grants = true;
-                    crate::supported_temporary_keywords(&change.possible_keywords())
-                }
-                Change::SetPowerToughness { power, toughness } => {
-                    base = Some((power, toughness));
-                    match (power, toughness) {
-                        (Some(power), Some(toughness))
-                            if power.as_fixed().is_none() || toughness.as_fixed().is_none() =>
-                        {
-                            // CR 611.2d: one value read once for both stats.
-                            if power != toughness {
-                                return unaudited("characteristic setter values or duration");
-                            }
-                            if !power.is_announced_x() {
-                                self.audit_verb_amount(power)?;
-                            }
-                            true
-                        }
-                        _ => [power, toughness]
-                            .into_iter()
-                            .flatten()
-                            .all(|amount| amount.as_fixed().is_some()),
-                    }
-                }
-                // CR 613.1f: a quoted grant beside the setter's other parts,
-                // admitted as the resolving grant check admits it.
-                Change::GrantAbility { ability } => {
-                    grants = true;
-                    match ability {
-                        GrantedAbility::Activated(a) => {
-                            super::super::statics::granted_activated_supported(&Scope::Source, a)
-                        }
-                        GrantedAbility::Triggered(a) => {
-                            super::super::statics::granted_triggered_supported(None, a)
-                        }
-                        GrantedAbility::Mana(_) => false,
-                    }
-                }
-                // CR 113.10–11, 613.1f: remove all abilities or remove or forbid named keywords.
-                Change::RemoveKeywords { .. }
-                | Change::ForbidKeywords { .. }
-                | Change::RemoveAllAbilities {
-                    except_own_grants: false,
-                } => {
-                    removes = true;
-                    true
-                }
-                _ => false,
-            };
-            if !valid {
-                return unaudited("characteristic setter values or duration");
-            }
-        }
-        // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
-        // to an announced creature ("becomes a blue Frog").
-        let both_stats = matches!(base, Some((Some(_), Some(_))));
-        let crew = printed_stats && animation == Some(true) && subtypes.is_none() && base.is_none();
-        if (subtypes.is_some() && animation.is_none() && !creature_target)
-            || (animation.is_some() && !both_stats && !crew)
-            // One effect's grants and its ability loss apply together in
-            // layer 6 (CR 613.6); no admitted card has both.
-            || (removes && grants)
-        {
-            return unaudited("characteristic setter values or duration");
-        }
-        Ok(())
+        changes.iter().try_for_each(|c| self.resolving_change(c))
     }
 
     /// An announced spell, or a spell or permanent (CR 109.2-b).
@@ -1202,20 +971,13 @@ impl Walk<'_, '_> {
     }
 
     /// CR 611.2c, 613.1f, 514.2: admitted keywords, for as long as
-    /// [`ContinuousKind::admits_until`] says, on the
+    /// [`Until::admits`] says, on the
     /// source of an ability that functions on the battlefield (the
     /// incarnation it names, CR 400.7), one announced permanent, the
     /// source's host, a trigger's permanent or a checked board set.
     /// The keyword's own rules govern its operation (CR 702).
     fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
-        let granted = changes.iter().take_while(|c| c.grants_unquoted()).count();
-        let quotes = &changes[granted..];
-        let keywords: Vec<KeywordAbility> = changes[..granted]
-            .iter()
-            .flat_map(Change::possible_keywords)
-            .collect();
-        // CR 113.6, 611.2c, 702.62a: only abilities functioning in
-        // exile and markers read there can affect a live exiled result.
+        // CR 113.6, 611.2c, 702.62a: a live exiled result.
         if matches!(
             what,
             SetExpr::LiveResult {
@@ -1223,20 +985,7 @@ impl Walk<'_, '_> {
                 ..
             }
         ) {
-            if changes
-                .iter()
-                .any(|c| matches!(c, Change::QualityProtection { .. }))
-            {
-                return unaudited("exiled card protection");
-            }
-            return match keywords.as_slice() {
-                [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
-                _ => unaudited("exiled card keywords"),
-            };
-        }
-        // An empty list is a grant of quoted abilities alone.
-        if !keywords.is_empty() && !crate::supported_temporary_keywords(&keywords) {
-            return unaudited("keyword grant targets");
+            return Ok(Tiers::EXECUTES);
         }
         match what {
             SetExpr::One {
@@ -1259,7 +1008,9 @@ impl Walk<'_, '_> {
             // permanent whose ability was paid for.
             SetExpr::One {
                 object: Ref::EventObject { role },
-            } if quotes.is_empty() || *role == EventObjectRole::AbilitySource => {
+            } if !changes.iter().any(Change::grants_ability)
+                || *role == EventObjectRole::AbilitySource =>
+            {
                 self.audit_continuous_event_object(*role)
             }
             // CR 608.2b: each announced permanent still legal as the effect
@@ -1516,7 +1267,7 @@ impl Walk<'_, '_> {
         rules: &[CombatRule],
         until: &Until,
     ) -> Result<(), KirError> {
-        if !affects.admits_until(until) {
+        if !until.admits(&Lasts::Combat(affects.hold())) {
             return unaudited("combat prohibition duration");
         }
         // CR 109.5, 608.2h: one player or everyone but them, read as the
@@ -1633,7 +1384,7 @@ impl Walk<'_, '_> {
     }
 
     /// CR 611.2a-c: each installed rule lasts as
-    /// [`InstallableRule::admits_until`] says. An unpreventable-damage rule
+    /// [`Until::admits`] says. An unpreventable-damage rule
     /// names no source or recipient (CR 615.12). An activation ban names one
     /// announced permanent and forbids all its activated abilities (detain,
     /// CR 701.35a); no resolving producer forbids only nonmana abilities.
@@ -1642,7 +1393,7 @@ impl Walk<'_, '_> {
     /// was installed are not its to count. An untap skip names battlefield
     /// permanents, each skipped alone.
     fn audit_installed_rule(&self, rule: &InstallableRule, until: &Until) -> Result<(), KirError> {
-        if !rule.admits_until(until) {
+        if !until.admits(&Lasts::Rule(rule)) {
             return unaudited("installed rule duration");
         }
         match rule {
@@ -1751,7 +1502,7 @@ impl Walk<'_, '_> {
 
     /// CR 208.3a, 611.2c, 613.4c, 514.2: a signed P/T change captures the
     /// printed permanent recipients for as long as
-    /// [`ContinuousKind::admits_until`] says. Layer 7 applies
+    /// [`Until::admits`] says. Layer 7 applies
     /// the change while a captured permanent is a creature.
     fn audit_pump(
         &self,
@@ -1928,44 +1679,34 @@ impl Walk<'_, '_> {
     }
 }
 
-/// How the checker groups a resolving effect's changes (CR 613.1).
-enum Shape<'a> {
-    Control(&'a PlayerExpr),
-    Pump(&'a Amount, &'a Amount),
-    /// CR 613.4d: [`ContinuousKind::Pump`]'s operand-free member.
-    Switch,
-    Grant,
-    Setter,
+/// Whether two changes of one effect are of one kind; quoted abilities may
+/// differ.
+fn repeated(changes: &[Change]) -> bool {
+    let same = |a: &Change, b: &Change| match (a, b) {
+        (Change::GrantAbility { .. }, Change::GrantAbility { .. }) => a == b,
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    };
+    (changes.iter().enumerate()).any(|(i, c)| changes[..i].iter().any(|d| same(c, d)))
 }
 
-impl<'a> Shape<'a> {
-    /// The operands of [`ContinuousKind::of`], whose duration rule the
-    /// caller has already applied.
-    fn of(changes: &'a [Change]) -> Self {
-        match changes {
-            [Change::Controller { player }] => Self::Control(player),
-            [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
-            [Change::SwitchPowerToughness] => Self::Switch,
-            _ if ContinuousKind::grants(changes) => Self::Grant,
-            _ => Self::Setter,
-        }
+/// Why [`Change::admitted`] refused a change of a resolving effect.
+fn refused<T>(change: &Change, grants: bool, holder: Holder) -> Result<T, KirError> {
+    match change {
+        Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => kind("resolving ability grant"),
+        Change::AddSupertype { .. }
+        | Change::SetCardTypes { .. }
+        | Change::RemoveCardTypes { .. }
+        | Change::Subtypes {
+            family: SubtypeFamily::Land,
+            ..
+        } => kind("resolving type replacement"),
+        _ => unaudited(match holder {
+            Holder::Exiled => "exiled card keywords",
+            Holder::Spell => "characteristic setter on a spell",
+            _ if grants => "keyword grant targets",
+            _ => "characteristic setter values or duration",
+        }),
     }
-}
-
-fn same_change_kind(a: &Change, b: &Change) -> bool {
-    if let (Change::GrantAbility { .. }, Change::GrantAbility { .. }) = (a, b) {
-        return a == b;
-    }
-    std::mem::discriminant(a) == std::mem::discriminant(b)
-}
-
-/// Distinct creature subtypes (CR 205.3m).
-fn creature_subtypes(subtypes: &[String]) -> bool {
-    !subtypes.is_empty()
-        && subtypes
-            .iter()
-            .enumerate()
-            .all(|(i, subtype)| is_creature_subtype(subtype) && !subtypes[..i].contains(subtype))
 }
 
 /// CR 613.4c: a targeted pump names the temporary P/T surface and a
@@ -1992,45 +1733,25 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
             _ => {}
         }
     }
-    match (Shape::of(changes), what) {
-        (Shape::Control(_), _) => {
-            out.insert(Capability::ResolvedControlV1);
-        }
-        // CR 611.2a-b: a pump or grant that outlives its turn names the
-        // lasting resolved-characteristics surface.
-        (Shape::Pump(..) | Shape::Grant, _) if *until != Until::EndOfTurn => {
-            out.insert(Capability::ResolvedCharacteristicsV1);
-        }
-        (Shape::Pump(power, toughness), _)
-            if power.as_fixed().is_none() || toughness.as_fixed().is_none() =>
-        {
-            out.insert(Capability::ResolvedCharacteristicsV1);
-        }
-        (
-            Shape::Pump(..),
+    // CR 611.2a-b: what outlives its turn, or reads a value as it begins,
+    // names the lasting resolved-characteristics surface.
+    let turn = *until == Until::EndOfTurn;
+    let grants = changes.iter().all(Change::grants);
+    out.extend(changes.iter().filter_map(|change| match change {
+        Change::Controller { .. } => Some(Capability::ResolvedControlV1),
+        Change::PowerToughness { .. } if turn && change.fixed_amounts() => match what {
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             }
-            | SetExpr::Targets { .. },
-        ) => {
-            out.insert(Capability::TemporaryPowerToughnessV1);
+            | SetExpr::Targets { .. } => Some(Capability::TemporaryPowerToughnessV1),
+            SetExpr::Matching { .. } => Some(Capability::BoardWipesV1),
+            _ => None,
+        },
+        _ if grants && turn => {
+            (*what == SetExpr::source()).then_some(Capability::ActivatedSourceKeywordGrantV1)
         }
-        (Shape::Pump(..), SetExpr::Matching { .. }) => {
-            out.insert(Capability::BoardWipesV1);
-        }
-        (
-            Shape::Grant,
-            SetExpr::One {
-                object: Ref::Source,
-            },
-        ) => {
-            out.insert(Capability::ActivatedSourceKeywordGrantV1);
-        }
-        (Shape::Setter | Shape::Switch, _) => {
-            out.insert(Capability::ResolvedCharacteristicsV1);
-        }
-        _ => {}
-    }
+        _ => Some(Capability::ResolvedCharacteristicsV1),
+    }));
 }
 
 pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet<Capability>) {

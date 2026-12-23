@@ -478,13 +478,15 @@ pub(super) fn modify(
                 plain!(m);
                 use ast::AbilityRemoval as R;
                 match &*m.removal {
-                    R::All(_) => Change::RemoveAllAbilities {
-                        except_own_grants: false,
-                    },
-                    // "loses all other abilities": the grants of this effect stay.
-                    R::AllOther(_) => Change::RemoveAllAbilities {
-                        except_own_grants: true,
-                    },
+                    R::All(_) => Change::RemoveAllAbilities,
+                    // "loses all other abilities": the grants of this effect
+                    // stay, so they follow it.
+                    R::AllOther(_) => {
+                        let grant = |c: &Change| c.grants_unquoted() || c.grants_ability();
+                        let first = changes.iter().position(grant).unwrap_or(changes.len());
+                        changes.insert(first, Change::RemoveAllAbilities);
+                        continue;
+                    }
                     R::Listed(listed) => Change::RemoveKeywords {
                         keywords: listed
                             .abilities

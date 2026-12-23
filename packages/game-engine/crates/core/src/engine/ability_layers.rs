@@ -696,7 +696,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                         family: SubtypeFamily::Land,
                         ..
                     } => s.land_type_setters = true,
-                    Change::RemoveAllAbilities { .. } => s.ability_removers = true,
+                    Change::RemoveAllAbilities => s.ability_removers = true,
                     Change::GrantAbility { .. } => s.grant_ability = true,
                     // CR 607.2a: read from the cards linked to the source.
                     Change::AbilitiesOf { .. } => {
@@ -841,7 +841,7 @@ fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     if !summary.unresolved {
         return summary.ability_removers;
     }
-    txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities { .. }))
+    txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities))
 }
 fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> u8 {
     let seats = u8::try_from(txn.state.rules.players.len().max(1)).unwrap_or(u8::MAX);
@@ -885,7 +885,7 @@ fn alive_removals<'a>(
         };
         if !changes
             .iter()
-            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+            .any(|c| matches!(c, Change::RemoveAllAbilities))
         {
             continue;
         }
@@ -995,7 +995,7 @@ fn intrinsic_mana_lost(txn: &RulesTxn, object: ObjectId) -> Result<bool, String>
 }
 fn resolved_removal(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.resolved_changes(object)
-        .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
+        .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities))
 }
 fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -1480,7 +1480,7 @@ fn ability_rows<'a>(
                 Change::RemoveKeywords { keywords } => {
                     rows.push((removing, AbilityRow::Remove(keywords)))
                 }
-                Change::RemoveAllAbilities { .. } => rows.push((removing, AbilityRow::RemoveAll)),
+                Change::RemoveAllAbilities => rows.push((removing, AbilityRow::RemoveAll)),
                 Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
                 _ => {}
             }
@@ -1530,9 +1530,7 @@ fn ability_rows<'a>(
             ResolvedChange::ForbidKeywords { keywords } => {
                 forbidden.extend(keywords.iter().copied())
             }
-            // `except_own_grants` needs no reading here: the effect's
-            // own grants follow its removal in change order.
-            ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, AbilityRow::RemoveAll)),
+            ResolvedChange::RemoveAllAbilities => rows.push((order, AbilityRow::RemoveAll)),
             // CR 611.2c: the effect's grant, read from its face.
             ResolvedChange::GrantAbility { step } => {
                 let grant = GrantKey::Effect {

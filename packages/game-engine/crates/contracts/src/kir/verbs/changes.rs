@@ -75,9 +75,9 @@ pub enum Change {
     RemoveKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.10, 613.1f): every ability the recipient has when the
     /// change applies, including intrinsic land mana abilities (CR 305.6).
-    /// With `except_own_grants`, the abilities the same effect grants
-    /// survive ("loses all other abilities").
-    RemoveAllAbilities { except_own_grants: bool },
+    /// What the same effect grants after it in the list survives ("loses all
+    /// other abilities").
+    RemoveAllAbilities,
     /// Layer 6 (CR 613.1f): the recipient can't have the listed keywords,
     /// whenever they would be granted.
     ForbidKeywords { keywords: Vec<KeywordAbility> },
@@ -321,7 +321,7 @@ impl Change {
             | Self::ColorProtection { .. }
             | Self::QualityProtection { .. }
             | Self::RemoveKeywords { .. }
-            | Self::RemoveAllAbilities { .. }
+            | Self::RemoveAllAbilities
             | Self::ForbidKeywords { .. }
             | Self::GrantAbility { .. }
             | Self::AbilitiesOf { .. } => Layer::Ability,
