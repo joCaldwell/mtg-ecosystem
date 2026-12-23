@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
-use crate::query::production::{BoardReads, OwnChange, moves_no_counter};
+use crate::query::production::{BoardReads, OwnChange, follows_creatures, moves_no_counter};
 use mtg_contracts::kir::Lasting;
 
 pub(in crate::engine) struct ChosenFunding<'a> {
@@ -326,12 +326,15 @@ pub(super) fn board_interference(
     }) {
         return Ok(None);
     }
+    let follows = (emblems.iter().flat_map(|(_, statics)| *statics))
+        .any(|ability| follows_creatures(&ability.effect));
     check_battlefield_interference(
         txn,
         proof,
         board,
         lands_read_pt,
         places_counters,
+        follows,
         battlefield,
     )
 }
@@ -393,18 +396,16 @@ fn check_battlefield_interference<'a>(
     mut board: BoardReads,
     lands_read_pt: bool,
     places_counters: bool,
+    mut follows: bool,
     battlefield: Vec<(&'a Object, &'a Definition, Vec<&'a ManaAbility>)>,
 ) -> Result<Option<BoardProduction<'a>>, String> {
-    use crate::query::production::{
-        Holder, follows_creatures, holds_mana_back, own_change, static_interference,
-    };
+    use crate::query::production::{Holder, holds_mana_back, own_change, static_interference};
     use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
 
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
     let mut triggers = vec![];
     let mut holding = vec![];
-    let mut follows = false;
     for (object, definition, abilities) in battlefield {
         let held = triggers.len();
         triggers.extend(
@@ -419,7 +420,7 @@ fn check_battlefield_interference<'a>(
             if !proof && holds_mana_back(effect) {
                 holding.push(object);
             }
-            follows |= !proof && follows_creatures(effect);
+            follows |= follows_creatures(effect);
             // Every source may be a producer in the unbounded ceiling.
             if static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
                 .unwrap_or(true)
