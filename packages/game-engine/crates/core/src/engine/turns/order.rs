@@ -22,6 +22,10 @@ pub struct TurnState {
     /// Until then nobody gets priority and no trigger is put on the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ending: bool,
+    /// CR 614.10: the parts this turn has gone without so far, each once. One
+    /// that begins later in the turn leaves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<TurnPart>,
 }
 
 impl TurnState {
@@ -35,7 +39,34 @@ impl TurnState {
             schedule: PhaseSchedule::printed_at(step),
             extra: None,
             ending: false,
+            skipped: vec![],
         }
+    }
+    /// Whether the turn got to this step or combat phase, skipped or not.
+    fn reached(&self, part: TurnPart) -> bool {
+        let step = match part {
+            TurnPart::Combat => return self.schedule.combats() > 0,
+            TurnPart::Untap => TurnStep::Untap,
+            TurnPart::Upkeep => TurnStep::Upkeep,
+            TurnPart::Draw => TurnStep::Draw,
+            TurnPart::Turn | TurnPart::ExtraTurn => return false,
+        };
+        self.step >= step || self.beginnings() > 1
+    }
+    fn beginnings(&self) -> usize {
+        let begun = self.schedule.begun.iter();
+        begun.filter(|e| e.phase == Phase::Beginning).count()
+    }
+    /// A step is saved as skipped once it is past, a combat phase while none
+    /// began.
+    pub(in crate::engine) fn validate_skipped(&self) -> Result<(), String> {
+        let valid = self.skipped.iter().enumerate().all(|(at, what)| {
+            PARTS.contains(what)
+                && !self.skipped[..at].contains(what)
+                && part(self.step) != Some(*what)
+                && self.reached(*what) == (*what != TurnPart::Combat)
+        });
+        valid.then_some(()).ok_or("skipped part invariant".into())
     }
 }
 
@@ -49,16 +80,6 @@ pub struct ExtraTurnId(pub u64);
 pub struct ExtraTurn {
     pub id: ExtraTurnId,
     pub player: PlayerId,
-}
-
-/// The parts of the game an effect tells a player to go past (CR 614.10).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Skip {
-    pub player: PlayerId,
-    pub what: TurnPart,
-    pub times: SkipTimes,
-    pub during: SkipDuring,
 }
 
 /// A [`Skip`] without its player.
@@ -299,6 +320,14 @@ fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<bool, String> {
     Ok(true)
 }
 
+/// What a turn can go without, in order.
+const PARTS: [TurnPart; 4] = [
+    TurnPart::Untap,
+    TurnPart::Upkeep,
+    TurnPart::Draw,
+    TurnPart::Combat,
+];
+
 /// What a player skips by not beginning this step.
 fn part(step: TurnStep) -> Option<TurnPart> {
     match step {
@@ -328,6 +357,13 @@ fn go_past(
             next.schedule.begun.pop();
             next.step = TurnStep::EndCombat;
         }
+        let first = match what {
+            TurnPart::Combat => next.schedule.combats() == 0,
+            _ => next.beginnings() == 1,
+        };
+        if first && !next.skipped.contains(&what) {
+            next.skipped.push(what);
+        }
         if !proceed(txn, next)? {
             return Ok(false);
         }
@@ -347,6 +383,7 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
         goes_on = go_past(txn, player, &mut next, &mut order, &mut skipped)?;
     }
     if goes_on {
+        next.skipped.retain(|what| part(next.step) != Some(*what));
         return Ok(TurnAdvance {
             next,
             owner: rules.turn_owner,
@@ -402,6 +439,7 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
 /// skipped as the game stands are not among those to come.
 pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, String> {
     let rules = &txn.state.rules;
+    let turn = &*rules.turn;
     let TurnState {
         number,
         round,
@@ -409,19 +447,51 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
         lands_played,
         schedule,
         extra,
-        ending: _,
-    } = &*rules.turn;
+        ending,
+        skipped,
+    } = turn;
     let mut order = rules.turn_order.clone();
     let mut schedule = schedule.clone();
-    if let Some(player) = rules.active {
-        let mut to_come = vec![];
-        for entry in schedule.to_come {
-            if entry.phase != Phase::Combat || !order.skips_part(txn, player, TurnPart::Combat)? {
-                to_come.push(entry);
-            }
-        }
-        schedule.to_come = to_come;
+    let (mut missed, mut comes) = (vec![], vec![]);
+    // Whether this part, the next to come, is skipped as the game stands.
+    let mut skips = |what: TurnPart| -> Result<bool, String> {
+        let skips = match rules.active {
+            Some(player) => order.skips_part(txn, player, what)?,
+            None => false,
+        };
+        (if skips { &mut missed } else { &mut comes }).push(what);
+        Ok(skips)
+    };
+    let steps = &PARTS[..3];
+    let later = match step {
+        TurnStep::Untap if !ending => &steps[1..],
+        TurnStep::Upkeep if !ending => &steps[2..],
+        _ => &[],
+    };
+    for what in later {
+        skips(*what)?;
     }
+    let mut to_come = vec![];
+    for entry in schedule.to_come {
+        match entry.phase {
+            Phase::Beginning => {
+                for what in steps {
+                    skips(*what)?;
+                }
+            }
+            Phase::Combat if skips(TurnPart::Combat)? => continue,
+            _ => {}
+        }
+        to_come.push(entry);
+    }
+    schedule.to_come = to_come;
+    let gone =
+        |what: &TurnPart| skipped.contains(what) || missed.contains(what) && !turn.reached(*what);
+    let without = PARTS
+        .into_iter()
+        .filter(|what| gone(what) && !comes.contains(what));
+    let waits = |skip: &&Skip| skip.during != SkipDuring::ThisTurn && txn.is_live(skip.player);
+    let skips = rules.turn_order.skips.iter().filter(waits).cloned();
     let mut coming = vec![];
     if !order.is_plain(rules.turn_owner) {
         let mut seats = 0;
@@ -450,5 +520,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
         schedule,
         extra: extra.is_some(),
         coming,
+        skips: skips.collect(),
+        without: without.collect(),
     })
 }

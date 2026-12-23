@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { BoardAdmission, GameAdmission, GameBoard, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
-import { openGame } from "../shared/open-game.ts";
+import { openGame, REPORT_NOTE_MAX, reportable } from "../shared/open-game.ts";
 import { limitStop } from "./native-status.ts";
 import { precon, precons } from "./precons.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
@@ -113,6 +113,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   // open long poll (≤20 s) and its retries still bring the final view and outcome.
   const FINAL_READS_MS = 30_000;
   const finalReads = (game: GameRecord) => game.state === "completed" && !game.consumers_stopped && now() - (game.completed_at ?? 0) < FINAL_READS_MS;
+  /** Reports kept per game, and forms opened on it but not sent. */
+  const MAX_REPORTS = 20, MAX_OPEN_REPORTS = 8;
   const sql = <T>(work: () => T) => ports.sql(work);
   type Stale = Extract<GameAdmission, { state: "stale_revision" }>;
   function capture(actor: Actor, deckId: number, revision: number): GameDeck | Stale {
@@ -897,7 +899,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     });
   }
   /** The owner removes an ended game. Its host stops anything left and deletes
-   * the game's stored data, at once or when it next connects. */
+   * the game's stored data, at once or when it next connects; a reported game's
+   * data stays until the account goes. */
   async function removeGame(actor: Actor, id: string): Promise<{ removed: true }> {
     void evictOwnerSpeculative(actor.user_id);
     return exclusive(id, await sql(() => read(actor, id)), async () => {
@@ -907,14 +910,53 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         // Removal never orphans running seats: the delete job may wait for an
         // approved build, so only a stopped game (or one whose server is gone) goes.
         if (!current.consumers_stopped && !(current.server && !ports.servers.exists(current.server))) throw new ServiceError("This game is still stopping. Try again in a moment.", 409);
-        const target: GameStopTarget = { id: current.id, identity: current.identity, ...(current.server ? { server: current.server } : {}) };
-        // The delete trigger already queues this exact target when a stop is unacknowledged.
+        // The delete trigger queues the host's own delete.
         db.prepare("DELETE FROM game_launches WHERE id=? AND user_id=?").run(id, actor.user_id);
-        db.prepare("INSERT INTO game_stop_jobs(id,target_json) VALUES(?,?) ON CONFLICT(id) DO NOTHING").run(id, JSON.stringify(target));
+        db.prepare("DELETE FROM game_reports WHERE game_id=? AND sent_at IS NULL").run(id);
+        if (reports(id)) db.prepare("DELETE FROM game_stop_jobs WHERE id=?").run(id);
       }));
       owned.delete(id);
       return { removed: true as const };
     });
+  }
+  const reports = (id: string) => (db.prepare("SELECT COUNT(*) AS n FROM game_reports WHERE game_id=? AND sent_at IS NOT NULL").get(id) as { n: number }).n;
+  /** The owner reports a problem with a game, live or over. Opening the form
+   * asks without a note, which fixes the answer the report is about; sending it
+   * brings the note, possibly empty. The same request is one report however
+   * often it comes, with its last note. Nothing of the game is returned. */
+  async function report(actor: Actor, id: string, requestId: string, note?: string): Promise<{ sent: boolean }> {
+    validLaunch(requestId, undefined);
+    if (note !== undefined && (typeof note !== "string" || note.length > REPORT_NOTE_MAX)) throw new ServiceError(`A note holds up to ${REPORT_NOTE_MAX} characters.`);
+    const opened = () => {
+      const game = read(actor, id);
+      if (!reportable(game)) throw new ServiceError("A game with another person in it can't be reported.", 409);
+      const row = db.prepare("SELECT game_id,sent_at FROM game_reports WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { game_id: string; sent_at: number | null } | undefined;
+      if (row && row.game_id !== id) throw new ServiceError("This report was already used for another game.", 409);
+      return { game, row };
+    };
+    const { game, row } = await sql(opened);
+    let answer: number | undefined;
+    if (!row) {
+      const native = adapterFor(game), away = () => new ServiceError("The game isn't answering right now. Try again in a minute.", 503);
+      // A server on another build may not know this request.
+      if (closed || !native?.lifecycle_qualified || game.server && options.servers?.status(game.server).status === "update_required") throw away();
+      answer = await call(signal => native.lastAnswer(structuredClone(game), signal)).catch(() => { throw away(); });
+      if (!Number.isSafeInteger(answer) || answer < 0) throw away();
+    }
+    return sql(() => transaction(() => {
+      const { game, row } = opened();
+      if (!row) {
+        const target: GameStopTarget = { id, identity: game.identity, ...(game.server ? { server: game.server } : {}) };
+        // Forms opened and never sent: only the newest few wait.
+        db.prepare("DELETE FROM game_reports WHERE sent_at IS NULL AND rowid IN (SELECT rowid FROM game_reports WHERE user_id=? AND game_id=? AND sent_at IS NULL ORDER BY rowid DESC LIMIT -1 OFFSET ?)").run(actor.user_id, id, MAX_OPEN_REPORTS - 1);
+        db.prepare("INSERT INTO game_reports(user_id,request_id,game_id,target_json,answer,opened_at) VALUES(?,?,?,?,?,?)").run(actor.user_id, requestId, id, JSON.stringify(target), answer!, now());
+      }
+      const sent = row?.sent_at != null;
+      if (note === undefined) return { sent };
+      if (!sent && reports(id) >= MAX_REPORTS) throw new ServiceError("This game already has as many reports as it can hold.", 409);
+      db.prepare("UPDATE game_reports SET note=?,sent_at=coalesce(sent_at,?) WHERE user_id=? AND request_id=?").run(note.trim() || null, now(), actor.user_id, requestId);
+      return { sent: true };
+    }));
   }
   /** A removed server's games end now, paused ones included, with no result. */
   async function serverRemoved(server: string): Promise<void> {
@@ -953,7 +995,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         const native = adapterFor(target);
         // A removed server (account deletion removes them all) was refused by
         // the site and stopped its own games; an away one is retried later.
-        // The record is gone, so the host also deletes the game's stored data.
+        // The record is gone, so the host also deletes the game's stored data;
+        // a reported game the owner removed never gets here.
         const gone = !!target.server && !native && !await sql(() => ports.servers.exists(target.server!));
         if (!gone && !native?.lifecycle_qualified) continue;
         // Only a build this site approves deletes the game's data on this stop;
@@ -995,7 +1038,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         return game.server === server && game.state !== "paused" && (!ended(game) || !game.consumers_stopped);
       });
     },
-    admission, launch, checkBoard, launchBoard, resume, precons: () => sql(() => precons(ports.commanderDisplay)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
+    admission, launch, checkBoard, launchBoard, resume, precons: () => sql(() => precons(ports.commanderDisplay)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);

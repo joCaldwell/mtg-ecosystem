@@ -67,7 +67,9 @@ Resume restarts them. Ending a game interrupts it with `owner_ended` and no
 result at once; an away server stops its seats when it reconnects. Removing an
 ended game deletes its record and queues a stop job whose `owner_deleted` stop
 also deletes the host's copy of the game, once that host next runs an approved
-build. An ended game only stops its seats; nothing changes its cause again.
+build; a [reported](deck-builder-contract.md#175-account-lifecycle) game's copy
+stays. What a machine still holds once its server or account is gone is its
+owner's to delete. An ended game only stops its seats; nothing changes its cause again.
 Restart ends the connection; the server stops its seats,
 reconnects at once and its games resume. The server needs a
 logged-in Linux session (seats run under the systemd user manager). Run it with

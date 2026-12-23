@@ -10,8 +10,9 @@ import styles from './StackBeats.module.css';
  * the latest view, which everything else on the table already shows. */
 interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly number[]; readonly holder: number | null; readonly landed?: true }
 /** `fresh`: the beats the last new view added, whose objects wait hidden;
+ * `combatThrough`: number of beats to land as a displayed forecast clears;
  * `dropped`: that view cut the queue short (a gap, a resume or Instant). */
-interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null; readonly fresh: readonly StackBeat[]; readonly dropped?: true }
+interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null; readonly fresh: readonly StackBeat[]; readonly combatThrough?: number; readonly dropped?: true }
 
 const untagged = (stack: readonly PlayCard[]): readonly PlayCard[] => stack.map((card) => {
   if (!card.onStack?.outcome) return card;
@@ -66,13 +67,27 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     const snap = from < 0 || speed === 'instant';
     // A step can resize a hand with no beat of its own (a cast from a hidden hand).
     let all: StackBeat[] = [...state.queue];
+    // Only forecasts from the last displayed view were on screen. A page
+    // can contain combat and several later spells affecting the same seat.
+    const forecast = new Set(trail[from]?.observation.combat_forecast?.filter(row => row.result).map(row => row.player));
+    let combatThrough = 0;
     if (!snap) trail.slice(from + 1).forEach((step, i) => {
       const prev = trail[from + i]!, was = { view: prev.observation.view }, is = { view: step.observation.view };
       const news = (step.events?.length ?? 0) + (is.view.passed?.length ?? 0) > 0;
       const before = news ? stackAt(prev) : null, after = before && stackAt(step);
-      all = enqueue(all, was.view, is.view, before && after
+      const beats = before && after
         ? stepBeats(step.cursor, { ...was, stack: before }, { ...is, stack: after }, step.events ?? [])
-          .map((b) => played ? { ...b, lands: b.lands.filter((l) => l.kind !== 'appear' || l.previous !== played) } : b) : []);
+          .map((b) => played ? { ...b, lands: b.lands.filter((l) => l.kind !== 'appear' || l.previous !== played) } : b) : [];
+      for (const player of forecast) {
+        const row = step.observation.combat_forecast?.find(row => row.player === player);
+        if (row?.result) continue;
+        const hit = beats.findIndex(beat => beat.lands.some(land => land.kind === 'life' && land.player === player));
+        // A row can lack its result while damage is being dealt. Once
+        // gone, a fully blocked attack must not claim a later spell.
+        if (!row || hit >= 0) forecast.delete(player);
+        if (hit >= 0) combatThrough = Math.max(combatThrough, all.length + hit + 1);
+      }
+      all = enqueue(all, was.view, is.view, beats);
     });
     const queued = all.slice(0, state.queue.length), beats = all.slice(state.queue.length);
     const onScreen = state.queue.at(-1)?.settled ?? (from < 0 ? null : stackAt(trail[from]!)) ?? [];
@@ -80,7 +95,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     // What leaves the board is gone once this view commits: keep a copy now.
     if (arriving.length && scope.current) fx.current.capture(scope.current, arriving);
     now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
-      : { seen: last, queue: [...queued, ...arriving], shown: state.shown ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving };
+      : { seen: last, queue: [...queued, ...arriving], shown: state.shown ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving, combatThrough };
     setState(now);
   }
   // New objects wait hidden for their landing, from the first paint.
@@ -89,7 +104,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     if (now.dropped) fx.current!.skip();
     else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
   }, [now.seen]);
-  const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ ...s, queue: [], shown: null })); }).current;
+  const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] })); }).current;
   // Instant chosen mid-queue: to now.
   useEffect(() => { if (speed === 'instant' && state.queue.length) toNow(true); }, [speed]);
   // Objects on top while the viewer had a decision: they saw those arrive.
@@ -112,28 +127,24 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   latest.current = current;
   // The controls and the final board must describe the live view. Collapse
   // outstanding results together instead of erasing them like a manual skip.
-  const catchUp = (root: HTMLElement) => {
+  const catchUp = (root: HTMLElement, count = latest.current.queue.length) => {
     const { queue, landed, view, objects } = latest.current;
-    const lands = remainingLandings(queue, landed);
+    const through = queue.slice(0, count), rest = queue.slice(count);
+    const lands = remainingLandings(through, landed);
     fx.current!.land(root, lands, view.viewer, objects, 310, reducedMotion(), true);
-    toNow(false);
+    if (!rest.length) return toNow(false);
+    fx.current!.release(through);
+    setState(s => s.queue === queue ? { seen: s.seen, queue: rest, shown: opening(rest[0]!), fresh: [] } : s);
   };
   const first = now.queue[0];
   const behind = !!yours && !!topId && !!first && ![first.stack, first.after, first.settled].some((cards) => cards.some((card) => card.id === topId));
-  // A forecast the player actually saw leaves with the live view. Show
-  // that seat's damage in the same paint, even with older spells queued.
-  // Forecasts entirely within a bot burst were never on screen.
-  const forecast = trail.at(-1)?.observation.combat_forecast;
-  const displayed = useRef(forecast);
-  const combatLanded = displayed.current?.some(row => row.result &&
-    !forecast?.some(next => next.player === row.player && next.result) &&
-    now.fresh.some(beat => beat.lands.some(hit => hit.kind === 'life' && hit.player === row.player)));
-  useLayoutEffect(() => { displayed.current = forecast; }, [forecast]);
-  const immediate = finished || behind || !!combatLanded;
+  // Damage replaces its forecast in the same paint. Keep any later
+  // spells queued unless a decision or the end needs the whole board.
+  const immediate = finished || behind ? pending : now.combatThrough ?? 0;
   useLayoutEffect(() => {
     if (!playing || !immediate || speed === 'instant') return;
     const root = scope.current?.querySelector<HTMLElement>('[data-play-table]');
-    if (root) catchUp(root);
+    if (root) catchUp(root, immediate);
   }, [playing, immediate, speed]);
   useEffect(() => {
     const beat = latest.current.queue[0], root = scope.current?.querySelector<HTMLElement>('[data-play-table]');
@@ -441,6 +452,16 @@ class Effects {
       }
     }
     for (const [player, texts] of floats) this.float(root, player, texts.join(' · '), span, reduced);
+  }
+
+  /** Release even the board changes omitted from the bounded summary.
+   * Later beats still need their hidden arrivals and captured departures. */
+  release(beats: readonly StackBeat[]) {
+    for (const run of this.runs) run.stop();
+    for (const beat of beats) for (const landing of beat.lands) {
+      if (landing.kind === 'appear') this.show(landing.id);
+      if (landing.kind === 'left') this.captured.delete(landing.id);
+    }
   }
 
   /** To now: every held object shows, and every flight ends unless it may `finish` by itself. */

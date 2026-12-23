@@ -3,7 +3,7 @@ use mtg_contracts::kir::PhaseKind;
 use std::num::NonZeroU32;
 pub mod order;
 pub(in crate::engine) mod transition;
-pub use order::{ExtraTurn, ExtraTurnId, NewSkip, Skip, TurnAdvance, TurnOrder, TurnState};
+pub use order::{ExtraTurn, ExtraTurnId, NewSkip, TurnAdvance, TurnOrder, TurnState};
 
 impl RulesTxn {
     #[inline]

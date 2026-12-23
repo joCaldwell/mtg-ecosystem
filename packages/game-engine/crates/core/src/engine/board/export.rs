@@ -232,6 +232,8 @@ impl Export<'_> {
             extra: _,
             // Nobody has priority while the turn is ending.
             ending: _,
+            // A loaded board's turn starts with nothing skipped.
+            skipped: _,
         } = &**turn;
 
         let mut permanents: Vec<_> = objects

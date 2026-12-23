@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { Observation, SeatResume, StreamPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
 
@@ -18,9 +18,21 @@ const presentationSha = createHash('sha256').update(presentation).digest('hex');
 const shots = process.env.LOG_SHOTS;
 type View = Observation['view'];
 type VisibleObject = View['objects'][number];
-type Step = { observation: Observation; events: { kind: 'drawn'; player: number; count: string }[] };
+type Step = { observation: Observation; events: VisibleTableEvent[] };
 
-/** The opening, then a game: each step is one committed view and core's drawn events. */
+/** Look up a visible fixture object by its current handle. */
+const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
+/** A card leaves its zone and arrives as a new object (CR 400.7). */
+const move = (view: View, handle: string, to: string, zone: VisibleObject['zone']) => { const o = find(view, handle); o.handle = to; o.zone = zone; };
+/** Put the fixture spell on an empty stack. */
+const cast = (view: View, handle: string, to: string, controller: number) => {
+  move(view, handle, to, { zone: 'stack' });
+  view.stack = [{ spell: to, controller, cast_complete: true, targets: [], handle: null }];
+};
+/** Resolve the only spell onto the battlefield. */
+const resolve = (view: View, handle: string, to: string) => { view.stack = []; move(view, handle, to, { zone: 'battlefield' }); };
+
+/** The opening, then a game: each step is one committed view and its visible events. */
 function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   const views: Step[] = [];
   let events: Step['events'] = [];
@@ -35,20 +47,12 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
     views.push({ observation: next, events });
     current = next;
   };
-  const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
-  /** A card leaves its zone and arrives as a new object (CR 400.7). */
-  const move = (view: View, handle: string, to: string, zone: VisibleObject['zone']) => { const o = find(view, handle); o.handle = to; o.zone = zone; };
   const turn = (view: View, number: number, player: number, round: number) => {
     view.turn = { number, round, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } };
     view.active = view.turn_owner = view.priority = player;
     view.combat = [];
   };
   const draw = (view: View, player: number) => { view.players[player]!.hand_count += 1; view.players[player]!.library_count -= 1; events.push({ kind: 'drawn', player, count: '1' }); };
-  const cast = (view: View, handle: string, to: string, controller: number) => {
-    move(view, handle, to, { zone: 'stack' });
-    view.stack = [{ spell: to, controller, cast_complete: true, targets: [], handle: null }];
-  };
-  const resolve = (view: View, handle: string, to: string) => { view.stack = []; move(view, handle, to, { zone: 'battlefield' }); };
   const plains = (view: View) => find(view, 'v0-o1');
   step((v) => { for (const p of v.setup!.players) p.kept = p.player !== 1; v.setup!.players[1]!.mulligans_taken = 1; });
   step((v) => { v.setup!.players[1]!.kept = true; v.setup!.phase = 'bottom'; });
@@ -204,7 +208,7 @@ test('another seat\'s extra turn and its 2nd combat show their whole label', asy
   await says("Seat 3's extra turn, 2nd combat", 'Seat 3', "'s 2nd combat");
 });
 
-test('the hand holds still from the start of an opponent\'s combat as attackers land', async ({ page }) => {
+test("an opponent's combat holds the hand steady and lands damage before the next spell", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const { publish, last } = await host(page);
   const width = () => page.getByRole('group', { name: /^Hand, / }).locator('[data-play-card]').first().evaluate((card) => (card as HTMLElement).offsetWidth);
@@ -213,6 +217,7 @@ test('the hand holds still from the start of an opponent\'s combat as attackers 
     next.view.active = next.view.turn_owner = 1;
     next.view.turn.step = step;
     next.view.combat = attackers.map((attacker) => ({ attacker, defender: 0, blocked: false, blockers: [] }));
+    if (attackers.length) next.combat_forecast = [{ player: 0, blocks: false, result: { damage: '3', life: '37', poison_added: '0', poison: '0' } }];
     publish(next);
   };
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
@@ -223,4 +228,25 @@ test('the hand holds still from the start of an opponent\'s combat as attackers 
   show('declare_attackers', ['g-y2']);
   await expect(page.getByRole('group', { name: /^Attacking you/ })).toBeVisible();
   expect(await width()).toBe(held);
+
+  // One host page after no blocks. A later spell changes the same seat's life.
+  const hit = structuredClone(last().observation);
+  hit.view.turn.step = 'combat_damage';
+  hit.combat_forecast = [];
+  hit.view.players[0]!.life = '37';
+  publish(hit, [{ kind: 'batch', cause: { kind: 'combat' } }, { kind: 'life_changed', player: 0, previous: '40', current: '37' }]);
+  const spell = structuredClone(hit);
+  spell.view.combat = [];
+  spell.view.turn.step = 'postcombat_main';
+  cast(spell.view, 'g-j2', 'heal', 1);
+  publish(spell, [{ kind: 'pushed', handle: 'heal', controller: 1, spell: 'heal' }]);
+  const done = structuredClone(spell);
+  resolve(done.view, 'heal', 'healed');
+  done.view.players[0]!.life = '39';
+  publish(done, [{ kind: 'resolving', handle: 'heal', passed: [1, 2, 3, 0] },
+    { kind: 'life_changed', player: 0, previous: '37', current: '39' },
+    { kind: 'departed', handle: 'heal', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'healed' }]);
+  await expect(page.getByRole('button', { name: /^You life 37\b/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^You life 39\b/ })).toBeVisible();
 });

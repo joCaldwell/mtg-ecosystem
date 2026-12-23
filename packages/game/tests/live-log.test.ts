@@ -288,6 +288,8 @@ test('a seat chip reads its hand size and life from before each beat until that 
     { kind: 'moved', from: hand(1), to: yard(1), successor: 'g1' }, { kind: 'life_changed', player: 1, previous: '40', current: '37' },
     { kind: 'counters_changed', counter: '+1/+1', holder: { entity: 'object', object: 'b1' }, previous: '1', current: '0' },
     { kind: 'moved', from: field, to: yard(1), previous: 'b1', successor: 'g2' },
+    { kind: 'token_created', creator: 1, object: 't1' },
+    { kind: 'moved', from: field, to: yard(1), previous: 't1' },
     { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard(1) }]);
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
@@ -521,6 +523,9 @@ test('triggers about different players or creatures read apart, each naming what
   const died = { ...attacked('t5', 'b2'), event_reads: [{ kind: 'object' as const, label: 'Became', object: 'b2', role: 'zone_change_successor' }] };
   const trigger = { ...died, triggered: { ...died.triggered!, source: { announced: 'b1', current: null } } };
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field, 0, { copied_oracle_id: 'alpha', names: ['Alpha'] })] }), view({ objects: [card('b2', 'bear', yard())], stack: [trigger] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered']);
+  // CR 400.7: a creature and the card it became are one thing that died.
+  const both = { ...attacked('t6', 'b1'), event_reads: ['died', 'zone_change_successor'].map((role, i) => ({ kind: 'object' as const, label: 'Died', object: `b${i + 1}`, role })) };
+  assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', yard())], stack: [both] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Died: [Bear]']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {

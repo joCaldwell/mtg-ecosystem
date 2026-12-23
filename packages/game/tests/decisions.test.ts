@@ -74,6 +74,8 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.deepEqual([0, 1].map((i) => candidateOption(replacement, labels, { ...words, candidates: [twin(1), twin(2)] }, i).detail), ['Defending player: Seat 2 · Trigger', 'Defending player: Seat 3 · Trigger']);
   // What a trigger saw starts its line with a capital.
   assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }] }] } as never, 0).detail, 'Saw Same label enter: Trigger');
+  const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['died', 'zone_change_successor'][i] }));
+  assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: died }] } as never, 0).detail, 'Saw Same label die: Trigger');
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };

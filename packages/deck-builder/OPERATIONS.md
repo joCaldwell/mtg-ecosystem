@@ -13,6 +13,7 @@ Run from `packages/deck-builder` unless marked repo root, using pinned Node (`sh
 
 - `npm run refresh [-- --force]` refreshes oracle cards and prices. Stale `meta['job:lock']` reclaims after 2 h; wait for expiry after a kill and never delete a live lock.
 - `npm run backup` runs an online SQLite backup (keeps 14 local copies). Off-volume upload requires all four `BACKUP_S3_*` variables (`backups/<name>`, keeps 14 daily + 6 monthly; never touches `archive/`).
+- `npm run reports` lists every sent "Report a problem", read-only: time, match folder, `--before` number and the two build IDs for [`mtg-server case`](../../docs/game-engine-server.md#exact-recovery-and-history-costs), note. The `mtg-server` to run is the one whose `native-info` prints both IDs; each GitHub release's notes name them. Close the match first. Notes are private: never commit or quote them.
 
 ### Card images
 

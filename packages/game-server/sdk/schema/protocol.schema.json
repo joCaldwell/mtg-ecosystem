@@ -10490,6 +10490,89 @@
         }
       ]
     },
+    "Skip": {
+      "additionalProperties": false,
+      "description": "The parts of the game an effect tells a player to go past (CR 614.10).",
+      "properties": {
+        "during": {
+          "$ref": "#/$defs/SkipDuring"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "times": {
+          "$ref": "#/$defs/SkipTimes"
+        },
+        "what": {
+          "$ref": "#/$defs/TurnPart"
+        }
+      },
+      "required": [
+        "player",
+        "what",
+        "times",
+        "during"
+      ],
+      "type": "object"
+    },
+    "SkipDuring": {
+      "description": "Which occurrences a skip waits for.",
+      "oneOf": [
+        {
+          "enum": [
+            "any",
+            "this_turn"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "next_turn",
+          "description": "The player's next turn that begins.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkipTimes": {
+      "description": "How many occurrences a skip takes.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Slot": {
       "additionalProperties": false,
       "properties": {
@@ -15983,8 +16066,22 @@
         "schedule": {
           "$ref": "#/$defs/PhaseSchedule"
         },
+        "skips": {
+          "description": "The one-time skips not used up yet. One for this turn only is not\namong them: `without` has what it skips.",
+          "items": {
+            "$ref": "#/$defs/Skip"
+          },
+          "type": "array"
+        },
         "step": {
           "$ref": "#/$defs/TurnStep"
+        },
+        "without": {
+          "description": "What this turn goes without as things stand now: skipped or to be\nskipped, and no other one of it began or would begin. In turn order.",
+          "items": {
+            "$ref": "#/$defs/TurnPart"
+          },
+          "type": "array"
         }
       },
       "required": [

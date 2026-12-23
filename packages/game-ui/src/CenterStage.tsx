@@ -4,6 +4,7 @@ import { PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { stackLine, StackRow } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';
+import { writing } from './play-dismiss.ts';
 import type { PlayCard } from './play-model.ts';
 import { TableBarIcon } from './TableBar.tsx';
 import { TableMenu, useTableMenu } from './TableMenu.tsx';
@@ -209,7 +210,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const refocus = useRef<string | null>(null);
 
   // Opening puts focus on the first card, one it may take if any, so the keys work at once.
-  useEffect(() => { (box.current?.querySelector<HTMLElement>('[data-stage-card]:not([data-off]) [data-face]') ?? box.current?.querySelector<HTMLElement>('[data-face]'))?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (!writing(box.current?.ownerDocument)) (box.current?.querySelector<HTMLElement>('[data-stage-card]:not([data-off]) [data-face]') ?? box.current?.querySelector<HTMLElement>('[data-face]'))?.focus({ preventScroll: true }); }, []);
   // Before paint, and before the slides below read where cards stand. A drag
   // changes no words.
   const squeeze = useRef<Squeeze | null>(null), pickEm = useRef(0);

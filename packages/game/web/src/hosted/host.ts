@@ -42,6 +42,8 @@ export interface GameBrowserHost {
     endGame(id: string): Promise<{ game: GameRecord }>;
     /** The owner removes an ended game, its host's copy included. */
     removeGame(id: string): Promise<{ removed: true }>;
+    /** Opens the report `requestId` names, or with a note, sends it. */
+    reportGame(id: string, requestId: string, note?: string): Promise<{ sent: boolean }>;
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
   gameHref(id: string): string;

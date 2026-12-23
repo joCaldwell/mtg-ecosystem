@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -152,6 +153,24 @@ pub struct VisibleTurn {
     /// just go around the table from its owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coming: Vec<ComingTurn>,
+    /// The one-time skips not used up yet. One for this turn only is not
+    /// among them: `without` has what it skips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skips: Vec<Skip>,
+    /// What this turn goes without as things stand now: skipped or to be
+    /// skipped, and no other one of it began or would begin. In turn order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<TurnPart>,
+}
+
+/// The parts of the game an effect tells a player to go past (CR 614.10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Skip {
+    pub player: PlayerId,
+    pub what: TurnPart,
+    pub times: SkipTimes,
+    pub during: SkipDuring,
 }
 
 /// A turn that hasn't begun.

@@ -174,10 +174,25 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
 
+type EventReads = NonNullable<View['stack'][number]['event_reads']>;
+
+/** CR 400.7: an object that moved and the card it became read alike ("Died")
+ * and are one thing to a player: of the two, those `named` for this seat stay. */
+export function oncePerMove(reads: EventReads | undefined, named: (handle: string) => boolean): EventReads {
+  const became = (read: EventReads[number]) => read.kind === 'object' && read.role === 'zone_change_successor';
+  return (reads ?? []).filter((read, _, all) => {
+    if (read.kind !== 'object') return true;
+    const alike = all.flatMap((other) => other.kind === 'object' && other.label === read.label ? [other] : []);
+    const shown = (after: boolean) => alike.filter((other) => became(other) === after && !other.gone && named(other.object)).length;
+    const twins = alike.some(became) && !alike.every(became);
+    return !twins || became(read) === shown(true) > shown(false);
+  });
+}
+
 /** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
   stackRead: (stack: string) => string | null, name: (seat: number) => string): string[] {
-  return (entry.event_reads ?? []).map((read) => {
+  return oncePerMove(entry.event_reads, (handle) => objectName(handle) !== null).map((read) => {
     switch (read.kind) {
       case 'object': return `${read.label}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
       case 'player': return `${read.label}: ${name(read.player)}`;

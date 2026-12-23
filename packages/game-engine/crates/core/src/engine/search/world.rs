@@ -186,6 +186,10 @@ impl SampleBuildWork {
                 ..PhaseSchedule::printed_at(view.turn.step)
             },
             extra: view.turn.extra.then_some(ExtraTurnId(0)),
+            // A root is before its turn's only combat, so that is still to come.
+            skipped: (view.turn.without.iter().copied())
+                .filter(|what| *what != mtg_contracts::kir::TurnPart::Combat)
+                .collect(),
             ..TurnState::new(view.turn.number, view.turn.round, view.turn.step)
         });
         game.rules_mut().priority = view.viewer;
