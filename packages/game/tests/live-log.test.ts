@@ -167,8 +167,9 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
   const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
   assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha])\u00a0· X = 3']);
-  const kicked = [{ label: 'Multikicker', times: 2, mana: { generic: '2', colored: [] } }, { label: 'Pay 4 life', times: 1 }];
-  assert.deepEqual(lines(read(grave, pending, view({ objects: pending.objects, stack: [spell('s', 0, { declared: kicked })] }))), ['You: Cast [Zap] from the graveyard\u00a0· Multikicker ×2']);
+  const kicked = [{ label: 'Multikicker', times: 2, mana: { generic: '2', colored: [] } }, { label: 'Pay 4 life', times: 1 },
+    { label: 'Bargain — Sacrifice an artifact, enchantment, or token', times: 1 }, { label: 'Gift a Food', times: 1, player: 1 }];
+  assert.deepEqual(lines(read(grave, pending, view({ objects: pending.objects, stack: [spell('s', 0, { declared: kicked })] }))), ['You: Cast [Zap] from the graveyard\u00a0· Multikicker ×2\u00a0· Bargain\u00a0· promised Seat 2 a Food']);
   // Another player's cast from their library (their hand held steady) reads as the owner's, with no card put into hand.
   const top = view({ objects: [card('s3', 'bear', stack, 1)], stack: [spell('s3', 1, { permission_oracle_id: 'alpha' })], players: [seat(0), seat(1, { library_count: 79 })] });
   assert.deepEqual(lines(read(view(), top)), ['Seat 2: Cast [Bear] from the library ([Alpha])']);
@@ -412,6 +413,20 @@ test('a move the host names reads where it went, even a token\'s that ceased to 
   const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1', { reason: 'finality' }), moved('b2', 'e2', { reason: 'effect', source: 'r1' }), { kind: 'moved', from: field, to: exile, previous: 't1', successor: 't2' }, { kind: 'moved', from: field, to: { zone: 'hand', owner: 0 }, previous: 't3', successor: 't4' }] }]);
   assert.deepEqual(lines(log), ['You: [Bear] was exiled instead of going to the graveyard (finality counter)',
     'You: [Alpha] was exiled instead of going to the graveyard ([Relic])', 'You: [Bravo] was exiled', 'You: Returned [Gem] to hand']);
+});
+test('off the battlefield a two-faced card goes by its front, and a copy by the side it copied', () => {
+  const sides = (name: string, side: string) => ({ ...faces(name)[0]!, image_url: `https://img/${side}.jpg` });
+  const dfc = { cards: [...metadata.cards, { oracle_id: 'age', faces: [sides('The Age', 'front'), sides('Glider', 'back')] }] } as typeof metadata;
+  const told = (log: LiveLog) => liveLogPanel(log, log.view!, dfc).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) => run.lines.map((line) => line.parts.map(text).join(''))));
+  const age = (handle: string, zone: Zone, active_face: 'front' | 'back' = 'front') => card(handle, 'age', zone, 0,
+    { names: [active_face === 'back' ? 'Glider' : 'The Age'], faces: { layout: 'transforming', front_name: 'The Age', back_name: 'Glider', active_face } });
+  const exile: Zone = { zone: 'exile' }, moved = (from: Zone, to: Zone, previous: string, successor: string) => ({ kind: 'moved' as const, from, to, previous, successor });
+  const [first, turned, gone] = steps(view({ objects: [age('a', field)] }), view({ objects: [age('c', field, 'back')] }), view());
+  assert.deepEqual(told(observeLog(null, 'match', [first!, { ...turned!, events: [moved(field, exile, 'a', 'b'), moved(exile, field, 'b', 'c')] },
+    { ...gone!, events: [{ kind: 'moved', from: field, to: hand(), previous: 'c', successor: null }] }])),
+  ['[The Age] was exiled', 'Put [The Age] onto the battlefield from exile as [Glider]', 'Returned [The Age] to hand']);
+  assert.deepEqual(told(read(view({ objects: [card('g', 'relic', yard())] }), view({ objects: [card('r', 'relic', field, 0, { copied_oracle_id: 'age', names: ['Glider'] })] }))),
+    ['Put [Relic] onto the battlefield from the graveyard as a copy of [Glider]']);
 });
 test('cards put onto the battlefield read by whose graveyard each left, and after their exile when they went through it; a new controller reads by whom it came from', () => {
   const back = ['bear', 'elf', 'bear'].map((oracle, i) => ({ oracle, i, owner: i ? 1 : 0 })), exile: Zone = { zone: 'exile' };

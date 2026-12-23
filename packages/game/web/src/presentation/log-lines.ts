@@ -7,7 +7,9 @@ import type { View } from './live-printings.ts';
 
 export type VisibleObject = View['objects'][number];
 /** A card on a line: an object, or one core named as it went out of sight, by Oracle identity alone. */
-export type Card = VisibleObject | { readonly oracle_id: string };
+export type Card = VisibleObject | { readonly oracle_id: string; readonly shows?: Shows };
+/** Which face of a two-faced card named by Oracle identity alone: its front, or the ones with these names. All are named without it. */
+export type Shows = 'front' | readonly string[];
 export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
 /** Words, a card as the line's view showed it (a Room's door by its printed
@@ -15,7 +17,7 @@ export const seen = (card: Card): card is VisibleObject => 'handle' in card;
  * Oracle identity alone (a card revealed from another player's hand; `lead`
  * comes before it and goes with it when the card has no printed name), a word
  * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
-export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string; readonly lead?: string } | { readonly word: string; readonly player: number }
+export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string; readonly lead?: string; readonly shows?: Shows } | { readonly word: string; readonly player: number }
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 export type ScheduleChange = Extract<VisibleTableEvent, { kind: 'schedule_changed' }>['change'];
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
@@ -119,7 +121,11 @@ export const cardKey = (o: VisibleObject) => o.face_down || o.merged?.length ? `
 export const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !seen(a) && !seen(b) && a.oracle_id === b.oracle_id : !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
   && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness
     && a.characteristics?.colors?.join() === b.characteristics?.colors?.join()));
-export const cardPart = (card: Card): LogPart => (seen(card) ? { object: card } : { oracle_id: card.oracle_id });
+export const cardPart = (card: Card): LogPart => (seen(card) ? { object: card } : card);
+/** Whether a two-faced card's back is up on the battlefield. */
+export const backUp = (o: VisibleObject) => !o.token && !o.copied_oracle_id && !o.face_down && o.faces?.active_face === 'back';
+/** CR 712.8a: off the battlefield and the stack a two-faced card is only its front, whatever side it showed. */
+export const frontOf = (o: VisibleObject): VisibleObject => (backUp(o) ? { ...o, names: [o.faces!.front_name], faces: { ...o.faces!, active_face: 'front' }, characteristics: null } : o);
 /** Cards by name, a card's copies once with a count ("Grizzly Bears ×2"), then how many more, `rest` unnamed ones included. */
 export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
   const runs: { readonly object: Card; n: number }[] = [];

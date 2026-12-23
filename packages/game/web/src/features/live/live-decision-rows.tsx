@@ -1,9 +1,9 @@
 import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { PlayArrowText, PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
+import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, noneLabel, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -108,6 +108,8 @@ export interface Row {
   readonly content?: ReactNode;
   /** The options open in the tray from the start. */
   readonly trayed?: boolean;
+  /** The tray waits for a click on its toggle. */
+  readonly shut?: boolean;
   /** The tray's toggle, such as the slot's name: "Modes". */
   readonly trayLabel?: string;
   /** A find field before the options, filtering a long list of them; `start` puts the cursor in it. */
@@ -446,10 +448,16 @@ export function useDecisionRow({
     const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
     const named = (option: TableOption): TableOption => {
       const said = explanation.candidates?.[option.index]?.text, held = option.handle ? cardAt(option.handle) : undefined, card = held && (seenFaceDown(held) ?? held.face).name;
-      const says = (name?: string) => !!name && said!.includes(name);
-      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
+      const says = (name?: string) => !!name && said!.includes(name), c = asked.candidates[option.index];
+      // Core sends no price with an X in it: a cast from the graveyard shows the printed one, as the card does.
+      const front = c?.candidate === 'action' && (c.action.action === 'cast' || (c.action.action === 'cast_granted' && c.action.face === 'front'));
+      const { mana, terms } = explanation.candidates?.[option.index] ?? {};
+      const price = front && said?.startsWith('Cast ') && !mana && !terms?.length && held?.face.manaCost?.includes('{X}')
+        && view.objects.find((o) => o.handle === option.handle)?.zone.zone === 'graveyard' ? ` ${held.face.manaCost}` : '';
+      const priced = price ? { ...option, label: option.label + price } : option;
+      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return priced;
       const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
-      return { ...option, label: label + option.label.slice(said.length) };
+      return { ...option, label: label + priced.label.slice(said.length) };
     };
     // Core numbers a choice's twins, but not two permanents' alike actions at priority.
     const apart = (list: readonly TableOption[]) => {
@@ -497,9 +505,10 @@ export function useDecisionRow({
         const said = explanation.candidates?.[option.index];
         const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
         const was = replaced(option), short = quiet.includes(option.index);
-        const cost = said?.mana || was ? <>{was && <s aria-hidden="true"><PlayManaText text={was} /></s>}{said?.mana && <PlayManaText text={costText(said.mana)} />}</> : null;
+        const price = said?.mana && costText(said.mana);
+        const cost = price || was ? <>{price && <PlayManaText text={price} />}{was && <PlayReplacedCost cost={was} />}</> : null;
         const text = lineOf(option) ?? option.bare ?? said?.text ?? option.label;
-        return <TableChoiceRow key={option.index} label={short ? `${text}: not enough mana` : text} cost={cost} short={short} disabled={!current}
+        return <TableChoiceRow key={option.index} label={short ? `${[text, price].filter(Boolean).join(' ')}${was ? ` instead of ${was}` : ''}: not enough mana` : text} cost={cost} short={short} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
             : slot && takenSlot(asked, slot) ? { locked: true }
@@ -536,14 +545,15 @@ export function useDecisionRow({
     const kept = state.picks.flat().length;
     const confirmLabel = lone ? explanation.submit ?? null : staying ? `Keep ${kept} tapped` : plays ? !plays.length ? null : plays.some((action) => action.startsWith('play_land')) ? 'Play' : 'Cast'
       : (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
+    const none = noneLabel(asked, explanation, pick);
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
       ...(yours ? [{ id: 'all', label: 'Choose all yours', disabled: !current || state.picks[0]?.length === yours[0]!.length, onSelect: () => draftStep({ picks: yours, focus: null, armed: null }) }] : []),
-      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
+      ...(none ? [{ id: 'none', label: none, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
-      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || (!lone && (!complete || (!!explanation.empty && empty))), onSelect: () => lone ? take([lone]) : send(state.picks) }] : []),
+      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || (!lone && (!complete || (!!none && empty))), onSelect: () => lone ? take([lone]) : send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
@@ -551,6 +561,8 @@ export function useDecisionRow({
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),
+      // At priority the list only repeats what the piles mark, and it would lie over the viewer's lands.
+      ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
   })();
