@@ -1035,7 +1035,10 @@ impl Verb {
     /// created for this member reads the producing step at its own ordinal.
     pub fn member_result_step(&self) -> Option<u32> {
         match self {
-            Self::Continuous { what, .. }
+            Self::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                ..
+            })
             | Self::SetCombatRules {
                 affects: CombatScope::Target { target: what },
                 ..
@@ -1326,7 +1329,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
-                Verb::SetCombatRules { .. } | Verb::Continuous { .. } =>
+                Verb::SetCombatRules { .. } | Verb::Continuous(_) =>
                     verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
                         matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.
@@ -1468,7 +1471,7 @@ fn settled_player_quantity(amount: &Amount) -> bool {
 /// one object lost.
 pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
     match verb {
-        Verb::Continuous { .. } => Some(&CONTINUOUS),
+        Verb::Continuous(_) => Some(&CONTINUOUS),
         Verb::RemoveCounters {
             from: SetExpr::One { .. },
             counter: Some(_),
@@ -1798,14 +1801,17 @@ pub fn optional_feasible(node: &Node) -> bool {
         // offers it only while a recipient (and a copy's original) remains.
         // A creature-type addition alone is not offered: core gives it only
         // to a recipient that lacks one (CR 701.47a, amass).
-        Node::Do(Verb::Continuous {
-            what:
-                SetExpr::One {
-                    object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+        Node::Do(Verb::Continuous(Lasting {
+            hold:
+                Fixed {
+                    what:
+                        SetExpr::One {
+                            object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+                        },
+                    ..
                 },
             changes,
-            ..
-        }) => {
+        })) => {
             !matches!(
                 changes.as_slice(),
                 [Change::Subtypes {

@@ -106,19 +106,21 @@ fn own_color_protection(
             filter.0.push(kir::Atom::Color { color });
             Ok(ability(
                 FunctioningZone::Battlefield,
-                StaticEffect::Continuous {
-                    affects: Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: kir::ZoneExpr::Battlefield,
+                StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: Scope::Matching {
+                            filter,
+                            member: None,
+                            zone: kir::ZoneExpr::Battlefield,
+                        },
+                        condition: condition.clone(),
                     },
                     changes: vec![Change::ColorProtection {
                         colors: kir::ColorsValue::Listed {
                             colors: vec![color],
                         },
                     }],
-                    condition: condition.clone(),
-                },
+                }),
             ))
         })
         .collect()
@@ -378,7 +380,7 @@ pub(super) fn modify(
             )
         };
         if !out.iter().all(|s| match &s.effect {
-            StaticEffect::Continuous { changes, .. } => changes.iter().all(additive),
+            StaticEffect::Continuous(kir::Lasting { changes, .. }) => changes.iter().all(additive),
             _ => false,
         }) {
             return Err(gap("scope:class-alternatives"));
@@ -461,11 +463,13 @@ pub(super) fn modify(
                 }
                 every_type.push(ability(
                     FunctioningZone::Battlefield,
-                    StaticEffect::Continuous {
-                        affects,
+                    StaticEffect::Continuous(kir::Lasting {
+                        hold: kir::Open {
+                            scope: affects,
+                            condition: None,
+                        },
                         changes: vec![Change::AllCreatureTypes],
-                        condition: None,
-                    },
+                    }),
                 ));
                 continue;
             }
@@ -571,11 +575,13 @@ pub(super) fn modify(
             0,
             ability(
                 FunctioningZone::Battlefield,
-                StaticEffect::Continuous {
-                    affects,
+                StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: affects,
+                        condition,
+                    },
                     changes,
-                    condition,
-                },
+                }),
             ),
         );
     }

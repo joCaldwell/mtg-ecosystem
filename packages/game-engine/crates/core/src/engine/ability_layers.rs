@@ -31,7 +31,7 @@ use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
     Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
-    Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
+    Lasting, Layer, Open, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
 };
 
 pub(in crate::engine) use crate::query::GrantedRef;
@@ -306,7 +306,7 @@ pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
 pub(super) fn graveyard_grantor(definition: &Definition) -> bool {
     definition.static_abilities.iter().any(|a| {
         a.functioning_zone == FunctioningZone::Graveyard
-            && matches!(a.effect, StaticEffect::Continuous { .. })
+            && matches!(a.effect, StaticEffect::Continuous(_))
     })
 }
 
@@ -544,7 +544,7 @@ fn any_static_change(
     sources: Option<&[CardId]>,
     pred: impl Fn(&Change) -> bool,
 ) -> bool {
-    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous { changes, .. } if changes.iter().any(&pred));
+    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous(Lasting { changes, .. }) if changes.iter().any(&pred));
     // An unreadable emblem may change anything; its reader reports it.
     txn.indexed_statics(sources, true)
         .any(|(_, _, e)| changes(e))
@@ -654,11 +654,13 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
     let mut unresolved = false;
     let mut record_effect = |effect: &StaticEffect| match effect {
-        StaticEffect::Continuous {
-            affects,
+        StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } => {
+        }) => {
             if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
                 s.zoned_continuous = true;
             }
@@ -795,14 +797,16 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     if !matches!(
                         effect,
                         StaticEffect::Rule { .. }
-                            | StaticEffect::Continuous {
-                                affects: Scope::Matching {
-                                    zone: mtg_contracts::kir::ZoneExpr::Battlefield,
-                                    ..
+                            | StaticEffect::Continuous(Lasting {
+                                hold: Open {
+                                    scope: Scope::Matching {
+                                        zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                                        ..
+                                    },
+                                    condition: None
                                 },
-                                condition: None,
                                 ..
-                            }
+                            })
                     ) {
                         unresolved = true;
                     }
@@ -877,9 +881,10 @@ fn alive_removals<'a>(
     let mut alive = vec![];
     let mut pending = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
-        let StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        let StaticEffect::Continuous(Lasting {
+            hold: Open { scope: affects, .. },
+            changes,
+        }) = effect
         else {
             continue;
         };
@@ -1385,14 +1390,15 @@ fn static_granted_triggered(
     change: u32,
 ) -> Option<&mtg_contracts::TriggeredAbility> {
     match &static_ability.effect {
-        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-            match changes.get(change as usize) {
-                Some(Change::GrantAbility {
-                    ability: GrantedAbility::Triggered(ability),
-                }) => Some(ability),
-                _ => None,
-            }
-        }
+        mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+            changes,
+            ..
+        }) => match changes.get(change as usize) {
+            Some(Change::GrantAbility {
+                ability: GrantedAbility::Triggered(ability),
+            }) => Some(ability),
+            _ => None,
+        },
         mtg_contracts::kir::StaticEffect::Rule {
             rule: StaticRule::SpellAbility(grant),
             ..

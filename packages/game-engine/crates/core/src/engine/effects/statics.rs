@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction, TurnPart,
-    UntapStepRule,
+    ActivationBan, ActivationProhibition, CastOrigin, Lasting, Open, PlayerAction,
+    PlayerRestriction, TurnPart, UntapStepRule,
 };
 
 impl RulesTxn {
@@ -1568,7 +1568,9 @@ fn battlefield_statics_keyed<'a>(
     for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
         if screen {
             let first = match effect {
-                StaticEffect::Continuous { changes, .. } => changes.iter().map(Change::layer).min(),
+                StaticEffect::Continuous(Lasting { changes, .. }) => {
+                    changes.iter().map(Change::layer).min()
+                }
                 _ => None,
             };
             if !txn.static_exists(source, key, first, &alive, setters)? {
@@ -1723,11 +1725,13 @@ fn static_changes_bound<'a>(
     let mut type_layer = None;
     let mut matching = Vec::new();
     for (source, key, effect) in txn.indexed_statics(sources, layer == Layer::Ability) {
-        let StaticEffect::Continuous {
-            affects,
+        let StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } = effect
+        }) = effect
         else {
             continue;
         };
@@ -1802,16 +1806,19 @@ fn static_changes_bound<'a>(
         if matches!(effect, StaticEffect::Rule { .. }) {
             continue;
         }
-        let StaticEffect::Continuous {
-            affects:
-                affects @ Scope::Matching {
-                    filter,
-                    zone: ZoneExpr::Battlefield,
-                    ..
+        let StaticEffect::Continuous(Lasting {
+            hold:
+                Open {
+                    scope:
+                        affects @ Scope::Matching {
+                            filter,
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                    condition: None,
                 },
             changes,
-            condition: None,
-        } = effect
+        }) = effect
         else {
             return Err("emblem static outside its admitted form".into());
         };

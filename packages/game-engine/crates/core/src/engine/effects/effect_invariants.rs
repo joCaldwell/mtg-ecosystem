@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, CombatSays, Lasts, PlayerExpr, ReplacedEvent, ReplacementUses,
-    Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, CombatSays, Fixed, Lasting, Lasts, PlayerExpr, ReplacedEvent,
+    ReplacementUses, Stat, ValueDomain,
 };
 
 impl RulesTxn {
@@ -234,11 +234,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             )
                     }
                     (
-                        Node::Do(Verb::Continuous {
-                            what,
+                        Node::Do(Verb::Continuous(Lasting {
+                            hold: Fixed { what, until },
                             changes,
-                            until,
-                        }),
+                        })),
                         ResolvedEffectKind::Continuous {
                             targets,
                             changes: saved,
@@ -470,11 +469,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     // incarnation it captured, dropped as that one leaves;
                     // its saved values name a printed face (CR 707.2b).
                     (
-                        Node::Do(Verb::Continuous {
-                            what,
+                        Node::Do(Verb::Continuous(Lasting {
+                            hold: Fixed { what, until },
                             changes,
-                            until,
-                        }),
+                        })),
                         ResolvedEffectKind::Copy { target, values },
                     ) => {
                         once && *until == e.duration.until
@@ -991,7 +989,7 @@ fn valid_resolved_changes(
                     .is_ok_and(|face| {
                         matches!(
                             face.grant_steps().get(*step as usize),
-                            Some((_, Verb::Continuous { changes: own, .. })) if own == changes
+                            Some((_, Verb::Continuous(Lasting { changes: own, .. }))) if own == changes
                         )
                     }),
                 (change, saved) => RulesTxn::fixed_resolved_change(change, targets.len())

@@ -1480,9 +1480,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     .filter_map(|face| definition.face(face))
                     .flat_map(|face| &face.static_abilities)
                     .filter_map(|ability| match &ability.effect {
-                        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-                            Some(changes)
-                        }
+                        mtg_contracts::kir::StaticEffect::Continuous(
+                            mtg_contracts::kir::Lasting { changes, .. },
+                        ) => Some(changes),
                         _ => None,
                     })
                     .flatten()

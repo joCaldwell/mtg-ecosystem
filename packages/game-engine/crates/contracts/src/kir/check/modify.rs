@@ -76,7 +76,10 @@ impl VerbDesc for Modify {
                     }
                 }
             }
-            Verb::Continuous { what, changes, .. } => {
+            Verb::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                changes,
+            }) => {
                 // CR 109.2b: a change can name a spell or permanent; the
                 // audit admits which changes may reach the stack.
                 if let SetExpr::One {
@@ -132,11 +135,10 @@ impl VerbDesc for Modify {
         _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match verb {
-            Verb::Continuous {
-                what,
+            Verb::Continuous(Lasting {
+                hold: Fixed { what, until },
                 changes,
-                until,
-            } => return walk.audit_continuous(what, changes, until),
+            }) => return walk.audit_continuous(what, changes, until),
             Verb::SetCombatRules {
                 affects,
                 rules,
@@ -173,13 +175,17 @@ impl VerbDesc for Modify {
 
     fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::Continuous {
-                what:
-                    SetExpr::Pool {
-                        pool: Ref::BoundVar { .. },
+            Verb::Continuous(Lasting {
+                hold:
+                    Fixed {
+                        what:
+                            SetExpr::Pool {
+                                pool: Ref::BoundVar { .. },
+                            },
+                        ..
                     },
                 ..
-            } => Ok(()),
+            }) => Ok(()),
             // CR 611.2c: one restriction for each chosen object, which it
             // saves, so its origin needs no binding.
             Verb::SetCombatRules {
@@ -194,7 +200,7 @@ impl VerbDesc for Modify {
             } if !walk.iterated => Ok(()),
             // CR 701.3a: an attachment completes as it is performed.
             Verb::Attach { .. } => Ok(()),
-            Verb::Continuous { .. }
+            Verb::Continuous(_)
             | Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. } => {
@@ -203,21 +209,25 @@ impl VerbDesc for Modify {
                     // CR 115.1d: the direct executor retains announced slot
                     // order in the effect capture. The nested executor
                     // normalizes a set.
-                    Verb::Continuous {
-                        what: SetExpr::Targets { slots },
+                    Verb::Continuous(Lasting {
+                        hold:
+                            Fixed {
+                                what: SetExpr::Targets { slots },
+                                ..
+                            },
                         ..
-                    } if slots.len() > 1 => {
+                    }) if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
                     }
                     // CR 608.2h: a settled step amount is already fixed.
-                    Verb::Continuous { changes, .. }
+                    Verb::Continuous(Lasting { changes, .. })
                         if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
                             if [power, toughness].iter().all(|delta| delta.as_fixed().is_some()
                                 || matches!(delta, Amount::Var { of: Ref::StepResult { role: StepRole::Amount, .. } }))) =>
                     {
                         Ok(())
                     }
-                    Verb::Continuous { changes, .. }
+                    Verb::Continuous(Lasting { changes, .. })
                         if !changes.iter().all(Change::fixed_amounts) =>
                     {
                         unaudited("nested continuous effect needs fixed amounts")
@@ -247,11 +257,10 @@ impl VerbDesc for Modify {
                     out.extend(node_capabilities(body));
                 }
             }
-            Verb::Continuous {
-                what,
+            Verb::Continuous(Lasting {
+                hold: Fixed { what, until },
                 changes,
-                until,
-            } => capabilities(what, changes, until, out),
+            }) => capabilities(what, changes, until, out),
             Verb::SetCombatRules { .. } => {
                 out.insert(Capability::TemporaryCombatProhibitionV1);
             }

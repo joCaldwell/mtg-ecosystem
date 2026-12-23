@@ -13,7 +13,9 @@
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;
-use mtg_contracts::kir::{Change, ChangeOp, Cond, Layer, Scope, SubtypeFamily, ZoneExpr};
+use mtg_contracts::kir::{
+    Change, ChangeOp, Cond, Lasting, Layer, Open, Scope, SubtypeFamily, ZoneExpr,
+};
 use std::borrow::Cow;
 
 /// The layer-4 result of one object.
@@ -443,9 +445,10 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     // CR 114.4, 613.7a: independent command-zone effects participate in
     // the same timestamp and dependency order as other type changes.
     for (emblem, key, effect) in txn.emblem_statics()? {
-        if let mtg_contracts::kir::StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        if let mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+            hold: mtg_contracts::kir::Open { scope: affects, .. },
+            changes,
+        }) = effect
             && first_layer(changes) == Some(Layer::Type)
         {
             effects.push(Eff {
@@ -461,11 +464,13 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     }
     let mut zoned = false;
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects,
+        let StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } = effect
+        }) = effect
         else {
             continue;
         };
@@ -550,11 +555,13 @@ fn off_battlefield_types(
 ) -> Result<Option<Entry>, String> {
     let mut effects: Vec<Eff<'_>> = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects,
+        let StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } = effect
+        }) = effect
         else {
             continue;
         };

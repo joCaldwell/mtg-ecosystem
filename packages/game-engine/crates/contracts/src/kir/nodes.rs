@@ -841,7 +841,10 @@ impl Node {
         };
         !nodes.is_empty()
             && nodes.iter().all(|node| match node.verb() {
-                Some(Verb::Continuous { what, .. }) => *what == pool,
+                Some(Verb::Continuous(Lasting {
+                    hold: Fixed { what, .. },
+                    ..
+                })) => *what == pool,
                 Some(verb) => verb.sole_counter_part().is_some_and(|part| part.on == pool),
                 None => false,
             })

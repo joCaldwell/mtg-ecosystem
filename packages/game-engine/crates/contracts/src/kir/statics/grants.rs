@@ -196,16 +196,19 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
         && match &a.effect {
             // Core reads these on battlefield permanents in layers 6 and
             // 7c with the owner as "you" and no card source.
-            StaticEffect::Continuous {
-                affects:
-                    Scope::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                        ..
+            StaticEffect::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope:
+                            Scope::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                filter,
+                                ..
+                            },
+                        condition: None,
                     },
                 changes,
-                condition: None,
-            } => {
+            }) => {
                 let to = Holders::resolved(Holder::FromEmblem);
                 // CR 613.6: no card carries a layer-4 set to later layers,
                 // so a type change is the effect's only layer.

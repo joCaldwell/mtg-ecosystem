@@ -74,7 +74,7 @@ pub use check::*;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
 pub use events::*;
 pub use history::*;
-pub use lasting::{CombatHold, Lasts};
+pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
 pub use pred::*;
 pub use refs::*;

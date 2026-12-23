@@ -6,11 +6,10 @@ use kir::{Change, ChangeOp, CopyException, SubtypeFamily, Until};
 /// CR 611.2c, 613.1: one resolving continuous effect of `changes` on the
 /// objects `what` captures, lasting `until`.
 pub(super) fn effect(what: SetExpr, changes: Vec<Change>, until: Until) -> Verb {
-    Verb::Continuous {
-        what,
+    Verb::Continuous(kir::Lasting {
+        hold: kir::Fixed { what, until },
         changes,
-        until,
-    }
+    })
 }
 
 /// CR 611.2a-b, 514.2: how long a resolving continuous effect lasts. No
@@ -616,16 +615,19 @@ pub(super) fn on_entry(
     let gap = || step("modify-characteristics", "entry_result");
     let Instruction::Kernel {
         node:
-            kir::Node::Do(Verb::Continuous {
-                what:
-                    SetExpr::LiveResult {
-                        step: 0,
-                        zone: kir::ResultZone::Battlefield,
-                        ..
+            kir::Node::Do(Verb::Continuous(kir::Lasting {
+                hold:
+                    kir::Fixed {
+                        what:
+                            SetExpr::LiveResult {
+                                step: 0,
+                                zone: kir::ResultZone::Battlefield,
+                                ..
+                            },
+                        until: Until::Indefinite,
                     },
                 changes,
-                until: Until::Indefinite,
-            }),
+            })),
         source_block,
     } = instruction
     else {

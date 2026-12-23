@@ -149,12 +149,7 @@ pub enum StaticEffect {
     EntersWithAnnouncedXCounters {
         kind: CounterKind,
     },
-    Continuous {
-        affects: Scope,
-        changes: Vec<Change>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        condition: Option<Cond>,
-    },
+    Continuous(Lasting<Open>),
     Rule {
         rule: StaticRule,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,11 +538,13 @@ impl StaticEffect {
     }
 
     pub fn continuous(affects: Scope, changes: Vec<Change>) -> Self {
-        Self::Continuous {
-            affects,
+        Self::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition: None,
+            },
             changes,
-            condition: None,
-        }
+        })
     }
 
     /// CR 614.1c–d, 614.12: only replaces the source's own entry. A scope
@@ -577,7 +574,7 @@ impl StaticEffect {
                     }
                 }
             ),
-            Self::Continuous { .. } | Self::DefinePowerToughness { .. } => false,
+            Self::Continuous(_) | Self::DefinePowerToughness { .. } => false,
         }
     }
 
@@ -640,7 +637,7 @@ impl StaticEffect {
             } if kind == CardKind::Creature && *rules == [CombatRule::cant(CombatAct::Block)] => {
                 Capability::SacrificeV1
             }
-            Self::Continuous { changes, .. }
+            Self::Continuous(Lasting { changes, .. })
                 if changes.iter().any(|c| {
                     matches!(
                         c,
@@ -653,23 +650,26 @@ impl StaticEffect {
             {
                 Capability::GrantedActivatedAbilitiesV1
             }
-            Self::Continuous { changes, .. }
+            Self::Continuous(Lasting { changes, .. })
                 if changes
                     .iter()
                     .any(|c| matches!(c, Change::GrantAbility { .. })) =>
             {
                 Capability::GrantedManaAbilitiesV1
             }
-            Self::Continuous {
-                affects:
-                    Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: ZoneExpr::Battlefield,
+            Self::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope:
+                            Scope::Matching {
+                                filter,
+                                member: None,
+                                zone: ZoneExpr::Battlefield,
+                            },
+                        condition: None,
                     },
                 changes,
-                condition: None,
-            } if matches!(kind, CardKind::Creature | CardKind::Enchantment)
+            }) if matches!(kind, CardKind::Creature | CardKind::Enchantment)
                 && *filter == controlled_creatures() =>
             {
                 if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
@@ -692,7 +692,7 @@ impl StaticEffect {
                     Capability::ContinuousStaticsV1
                 }
             }
-            Self::Continuous { .. } => Capability::ContinuousStaticsV1,
+            Self::Continuous(_) => Capability::ContinuousStaticsV1,
             Self::Rule {
                 rule: StaticRule::Replacement { replacement },
                 ..
@@ -771,11 +771,14 @@ impl crate::StaticAbility {
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }
-            StaticEffect::Continuous {
-                affects,
+            StaticEffect::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope: affects,
+                        condition,
+                    },
                 changes,
-                condition,
-            } => validate_continuous(
+            }) => validate_continuous(
                 self.functioning_zone,
                 affects,
                 changes,

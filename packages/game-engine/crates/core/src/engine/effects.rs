@@ -77,8 +77,9 @@ pub struct VisiblePtDelta {
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
-    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
-    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
+    Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
+    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until,
+    Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 
@@ -356,7 +357,7 @@ impl ResolvedEffectKind {
             {
                 true
             }
-            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
+            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous(_)),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
@@ -622,7 +623,10 @@ fn instruction_until(instruction: &Instruction) -> Until {
         Instruction::Kernel {
             node:
                 Node::Do(
-                    Verb::Continuous { until, .. }
+                    Verb::Continuous(Lasting {
+                        hold: Fixed { until, .. },
+                        ..
+                    })
                     | Verb::InstallReplacement { until, .. }
                     | Verb::InstallRule { until, .. }
                     | Verb::SetCombatRules { until, .. }

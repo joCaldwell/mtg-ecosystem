@@ -3,9 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, ChangeOp, Cond, EventChange, EventPattern,
-    GrantedAbility, Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent,
-    Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily,
-    ZoneExpr,
+    GrantedAbility, Lasting, Measure, Open, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref,
+    ReplacedEvent, Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule,
+    SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
@@ -57,11 +57,13 @@ pub(crate) fn static_interference(
     };
     let own = holder != Holder::Stays;
     Some(match effect {
-        StaticEffect::Continuous {
-            affects,
+        StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } => {
+        }) => {
             charge(changes.len())?;
             // CR 611.3a: a static keeps testing its recipients. A fixed
             // bonus on a group whose membership survives taps is already
@@ -256,29 +258,31 @@ pub(crate) fn static_interference(
 /// summoning sickness (CR 302.6) may read them; a grant only adds.
 pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
     match effect {
-        StaticEffect::Continuous { changes, .. } => changes.iter().any(|change| match change {
-            Change::RemoveAllAbilities
-            | Change::Subtypes { .. }
-            | Change::Colors { .. }
-            | Change::AddTypes { .. }
-            | Change::AddSupertype { .. }
-            | Change::SetCardTypes { .. }
-            | Change::RemoveCardTypes { .. }
-            | Change::AllCreatureTypes
-            | Change::Copy { .. } => true,
-            Change::Controller { player } => !player.is_you(),
-            Change::PowerToughness { .. }
-            | Change::SwitchPowerToughness
-            | Change::SetPowerToughness { .. } => reads_pt,
-            Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
-                keywords.contains(&KeywordAbility::Haste)
-            }
-            Change::GrantAbility { .. }
-            | Change::AbilitiesOf { .. }
-            | Change::AddKeywords { .. }
-            | Change::ColorProtection { .. }
-            | Change::QualityProtection { .. } => false,
-        }),
+        StaticEffect::Continuous(Lasting { changes, .. }) => {
+            changes.iter().any(|change| match change {
+                Change::RemoveAllAbilities
+                | Change::Subtypes { .. }
+                | Change::Colors { .. }
+                | Change::AddTypes { .. }
+                | Change::AddSupertype { .. }
+                | Change::SetCardTypes { .. }
+                | Change::RemoveCardTypes { .. }
+                | Change::AllCreatureTypes
+                | Change::Copy { .. } => true,
+                Change::Controller { player } => !player.is_you(),
+                Change::PowerToughness { .. }
+                | Change::SwitchPowerToughness
+                | Change::SetPowerToughness { .. } => reads_pt,
+                Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
+                    keywords.contains(&KeywordAbility::Haste)
+                }
+                Change::GrantAbility { .. }
+                | Change::AbilitiesOf { .. }
+                | Change::AddKeywords { .. }
+                | Change::ColorProtection { .. }
+                | Change::QualityProtection { .. } => false,
+            })
+        }
         StaticEffect::Rule { rule, .. } => match rule {
             StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
                 let own = |atom: &Atom| match atom {
@@ -526,7 +530,7 @@ pub(crate) fn token_mana_text(definition: &Definition) -> Option<TokenManaText> 
         || (own_casts.chain(statics().filter_map(given_to_spells))).any(reads_colors_spent)
         || statics().any(|effect| {
             damage_moves_counters(effect)
-                || matches!(effect, StaticEffect::Continuous { changes, .. }
+                || matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })
                     if text_loss(changes).is_some())
         })
     {

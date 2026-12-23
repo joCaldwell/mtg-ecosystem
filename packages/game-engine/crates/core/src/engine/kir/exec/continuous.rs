@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
+use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, Stat};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -210,7 +210,11 @@ fn continuous_kind(
     frame: &Resolving,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    let Verb::Continuous { what, changes, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { what, .. },
+        changes,
+    }) = verb
+    else {
         return Err("unexpected continuous effect".into());
     };
     let entry = txn.entry(frame.stack_id)?;
@@ -461,7 +465,11 @@ fn kernel_continuous(
     verb: &Verb,
     source_block: u32,
 ) -> Result<(), String> {
-    let Verb::Continuous { until, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { until, .. },
+        ..
+    }) = verb
+    else {
         return Err("unexpected continuous effect verb".into());
     };
     let Some(kind) = txn.continuous_kind(&frame, verb)? else {

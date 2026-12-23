@@ -515,7 +515,7 @@ fn battlefield_result_if(
     };
     // A search run consumes the printed move and emits its own shuffle;
     // a move or token creation is followed by nothing.
-    let lasting = |node: &kir::Node| matches!(node.verb(), Some(Verb::Continuous { .. }));
+    let lasting = |node: &kir::Node| matches!(node.verb(), Some(Verb::Continuous(_)));
     if !(producer.later.iter()).all(|node| past_lasting && lasting(node))
         || !accepts(verb)
         || !kir::battlefield_producer(verb, producer.earlier)
@@ -756,13 +756,16 @@ pub(super) fn linked_capture(
         && producer.source_block() < cx.source_block
         && matches!(
             producer.verb(),
-            Some(Verb::Continuous {
-                what: SetExpr::Matching {
-                    zone: kir::ZoneExpr::Battlefield,
+            Some(Verb::Continuous(kir::Lasting {
+                hold: kir::Fixed {
+                    what: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    },
                     ..
                 },
                 ..
-            })
+            }))
         ))
     .then_some(SetExpr::Pool {
         pool: Ref::StepResult {
@@ -934,7 +937,7 @@ pub(super) fn continuous_result(
 ) -> Result<Option<SetExpr>, Failure> {
     if !matches!(
         cx.program.instructions.last().and_then(Instruction::verb),
-        Some(Verb::Continuous { .. })
+        Some(Verb::Continuous(_))
     ) {
         return Ok(None);
     }
@@ -1080,14 +1083,18 @@ impl Produced {
             }
             // CR 608.2c, 611.2c: the battlefield permanents a continuous
             // effect captured, which are the ones it selected.
-            Verb::Continuous {
-                what:
-                    SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield,
+            Verb::Continuous(kir::Lasting {
+                hold:
+                    kir::Fixed {
+                        what:
+                            SetExpr::Matching {
+                                zone: kir::ZoneExpr::Battlefield,
+                                ..
+                            },
                         ..
                     },
                 ..
-            } => {
+            }) => {
                 return Some(Self {
                     read: Read::Recorded,
                     single: false,

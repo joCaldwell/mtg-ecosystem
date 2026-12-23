@@ -304,17 +304,17 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     *once_each_turn = true;
     let limited = Node::Seq(vec![
         k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
-        Node::Do(Verb::Continuous {
-            what: SetExpr::LiveResult {
+        Node::Do(Verb::continuous(
+            SetExpr::LiveResult {
                 step: 0,
                 zone: ResultZone::Exile,
                 filter: Pred::default(),
             },
-            changes: vec![Change::GrantAbility {
+            Until::Indefinite,
+            vec![Change::GrantAbility {
                 ability: GrantedAbility::Triggered(a),
             }],
-            until: Until::Indefinite,
-        }),
+        )),
     ]);
     assert!(matches!(
         check(&limited, &spell(&ct)),
@@ -330,7 +330,8 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         r#"[{"change":"controller","player":$YT}]"#,
         r#"[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}]"#,
     ] {
-        let tpl = r#"{"do":{"verb":"continuous","what":$W,"changes":$X,"until":"end_of_turn"}}"#;
+        let tpl =
+            r#"{"do":{"verb":"continuous","hold":{"what":$W,"until":"end_of_turn"},"changes":$X}}"#;
         let src: Node = k(&tpl.replace("$W", "$SRC").replace("$X", chg));
         assert!(
             matches!(check(&src, &env), Err(KirError::Unaudited(_))) && check(&src, &bf).is_ok()
@@ -338,20 +339,20 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         check(&k(&tpl.replace("$W", "$T0").replace("$X", chg)), &env).unwrap();
     }
     run_table(
-        r#"ua|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":[]}],"until":"end_of_turn"}}"#,
+        r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_turn"},"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":[]}]}}"#,
         &spell(&ct),
     );
     let pt = target(TargetDomain::BattlefieldPermanent, false);
     let ab = trig(&pt, None);
     run_table(
         r#"
-ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}
-ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"controller_next_turn"}}
-keyword grant bound reads its recipient|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"target","slot":0}}]}}}}}}
+ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
+ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"controller_next_turn"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
+keyword grant bound reads its recipient|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"target","slot":0}}]}}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
 ua|{"do":{"verb":"install_rule","rule":{"rule":"damage_cant_be_prevented","event":{"kind":"all"}},"until":"controller_next_turn"}}
-keyword grant duration|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":"end_of_combat"}}
-pump duration|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}
-end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"end_of_combat"}}
+keyword grant duration|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_combat"},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
+pump duration|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
+end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_combat"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
 "#,
         &ab,
     );
@@ -364,7 +365,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         ..ab
     };
     run_table(
-        r#"ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"end_of_combat"}}"#,
+        r#"ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_combat"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}"#,
         &combat,
     );
 
@@ -546,11 +547,11 @@ err|open|{"cond":"all","conditions":[]}
         }
     }
     run_table(
-        r#"ua|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"controller","player":$YS}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YS}]}}}}}"#,
+        r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YS}]}}}},"changes":[{"change":"controller","player":$YS}]}}"#,
         &spell(&pt),
     );
     run_table(
-        r#"ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"controller","player":$YT}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}"#,
+        r#"ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"controller","player":$YT}]}}"#,
         &ab,
     );
 

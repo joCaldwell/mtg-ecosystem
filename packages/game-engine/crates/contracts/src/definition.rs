@@ -401,7 +401,7 @@ impl Definition {
     fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities.iter().flat_map(|s| {
             let (changes, exceptions): (&[_], &[_]) = match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => (changes, &[]),
+                kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => (changes, &[]),
                 kir::StaticEffect::EnterAsCopy { exceptions, .. } => (&[], exceptions),
                 _ => (&[], &[]),
             };

@@ -726,7 +726,10 @@ fn over_occurrence(leaf: Instruction) -> Option<Instruction> {
     };
     // CR 611.2c: a combat restriction restricts each member alone.
     let what = match verb {
-        Verb::Continuous { what, .. }
+        Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed { what, .. },
+            ..
+        })
         | Verb::SetCombatRules {
             affects: kir::CombatScope::Target { target: what },
             ..
@@ -1059,13 +1062,16 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             _ => None,
         },
         // CR 611.2c, 613.7b: one continuous effect over the legal members.
-        verb @ Verb::Continuous { changes, until, .. } if verb.uniform_continuous().is_some() => {
-            Some(Verb::Continuous {
+        verb @ Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed { until, .. },
+            changes,
+        }) if verb.uniform_continuous().is_some() => Some(Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed {
                 what: what(),
-                changes: changes.clone(),
                 until: until.clone(),
-            })
-        }
+            },
+            changes: changes.clone(),
+        })),
         Verb::SetCombatRules {
             affects: kir::CombatScope::Target { .. },
             rules,

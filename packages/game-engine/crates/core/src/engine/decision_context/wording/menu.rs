@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
+    EventChange, FaceChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
+    PlayerResult, Ref, SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -378,7 +378,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
-        Verb::Continuous { what, changes, .. } => {
+        Verb::Continuous(Lasting {
+            hold: Fixed { what, .. },
+            changes,
+        }) => {
             // CR 707.2: the source itself takes the copied values.
             if let (
                 SetExpr::One {

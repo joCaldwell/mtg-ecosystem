@@ -2574,13 +2574,17 @@ fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObject
                 .instructions
                 .iter()
                 .filter_map(|instruction| match instruction.verb() {
-                    Some(kir::Verb::Continuous {
-                        what:
-                            kir::SetExpr::One {
-                                object: Ref::EventObject { role },
+                    Some(kir::Verb::Continuous(kir::Lasting {
+                        hold:
+                            kir::Fixed {
+                                what:
+                                    kir::SetExpr::One {
+                                        object: Ref::EventObject { role },
+                                    },
+                                ..
                             },
                         ..
-                    }) => Some(*role),
+                    })) => Some(*role),
                     _ => None,
                 })
         })

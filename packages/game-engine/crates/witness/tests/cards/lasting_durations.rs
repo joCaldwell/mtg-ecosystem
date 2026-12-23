@@ -44,13 +44,13 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
         .instructions
         .push(Instruction::Kernel {
             source_block,
-            node: Node::Do(Verb::Continuous {
-                what: SetExpr::source(),
-                changes: vec![Change::Controller {
+            node: Node::Do(Verb::continuous(
+                SetExpr::source(),
+                Until::Indefinite,
+                vec![Change::Controller {
                     player: PlayerExpr::you(Context::Triggered),
                 }],
-                until: Until::Indefinite,
-            }),
+            )),
         });
     angel.capabilities = angel.requirements();
     assert_eq!(definition_tiers(&angel).unwrap(), Tiers::EXECUTES);

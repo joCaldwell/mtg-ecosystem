@@ -5,7 +5,7 @@ use super::*;
 /// Whether `verb` is a continuous effect one of whose changes sets the
 /// colors bound to `var`.
 fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
-    matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
+    matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
         change,
         Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
         | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } } if *read == var
@@ -17,7 +17,7 @@ fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
 /// is fixed, so nothing it reads later depends on an enclosing choice.
 fn locks_its_reads(verb: &Verb) -> bool {
     let fixed = |amount: &Amount| amount.as_fixed().is_some();
-    matches!(verb, Verb::Continuous { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, changes, .. }
+    matches!(verb, Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, .. }, changes })
     if changes.iter().all(|change| match change {
         Change::PowerToughness { power, toughness } => fixed(power) && fixed(toughness),
         Change::SetPowerToughness { power, toughness } => {
@@ -212,15 +212,23 @@ impl Walk<'_, '_> {
                 && index == 0
                 && matches!(
                     node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
+                    Node::Do(Verb::Continuous(Lasting {
+                        hold: Fixed {
+                            what: SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            },
                             ..
                         },
                         ..
-                    })
+                    }))
                 );
-            if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
+            if own_effect
+                && let Node::Do(Verb::Continuous(Lasting {
+                    hold: Fixed { until, .. },
+                    ..
+                })) = node
+            {
                 own_until = Some(until);
             }
             // CR 608.2c, 611.2c: a later member may be a continuous
@@ -231,16 +239,12 @@ impl Walk<'_, '_> {
                 && index > 0
                 && matches!(
                     node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Pool {
+                    Node::Do(Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Pool {
                             pool: Ref::StepResult {
                                 step: 0,
                                 role: StepRole::Objects,
                             },
-                        },
-                        until,
-                        ..
-                    }) if own_until == Some(until)
+                        }, until }, .. })) if own_until == Some(until)
                 );
             // CR 110.2a, 608.2f: the owner return still moves its whole set
             // in one event, and that set may be an earlier step's result.

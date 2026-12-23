@@ -56,7 +56,7 @@ pub(crate) fn validate_body(
         Node::Delayed { .. } | Node::Reflexive { .. } => true,
         Node::Do(verb) => matches!(
             verb,
-            Verb::Continuous { .. }
+            Verb::Continuous(_)
                 | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
@@ -601,7 +601,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     // CR 113.10a, 605.3a: each granted mana ability is checked and the
     // activation executor may offer a selection on the recipient.
     for s in &d.static_abilities {
-        if let StaticEffect::Continuous { changes, .. } = &s.effect {
+        if let StaticEffect::Continuous(Lasting { changes, .. }) = &s.effect {
             for change in changes {
                 if let Change::GrantAbility {
                     ability: GrantedAbility::Mana(a),

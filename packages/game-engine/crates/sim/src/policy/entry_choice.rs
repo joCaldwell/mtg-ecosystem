@@ -13,11 +13,14 @@ use std::cmp::Reverse;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom]> {
     source.static_abilities.iter().find_map(|ability| {
-        let StaticEffect::Continuous {
-            affects: affects @ Scope::Matching { filter, .. },
+        let StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+            hold:
+                mtg_contracts::kir::Open {
+                    scope: affects @ Scope::Matching { filter, .. },
+                    condition: None,
+                },
             changes,
-            condition: None,
-        } = &ability.effect
+        }) = &ability.effect
         else {
             return None;
         };

@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::Lasting;
 
 impl RulesTxn {
     #[inline]
@@ -147,7 +148,7 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
         .flat_map(|d| d.static_abilities.iter().chain(d.emblem_statics()))
         .chain(ring)
         .filter_map(|a| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => Some(changes),
+            StaticEffect::Continuous(Lasting { changes, .. }) => Some(changes),
             _ => None,
         })
         .flatten()
@@ -156,7 +157,7 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
 fn resolved_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
     txn.catalog_verbs()
         .filter_map(|verb| match verb {
-            Verb::Continuous { changes, .. } => Some(changes.as_slice()),
+            Verb::Continuous(Lasting { changes, .. }) => Some(changes.as_slice()),
             _ => verb.entry_changes(),
         })
         .flatten()
@@ -214,7 +215,7 @@ fn historical_grant(txn: &RulesTxn, grants: impl Fn(&Change) -> bool + Copy) -> 
         || catalog_programs(txn).flat_map(|p| &p.instructions).any(
             |Instruction::Kernel { node, .. }| {
                 node.any_verb(&mut |verb| match verb {
-                    Verb::Continuous { changes, .. } => changes.iter().any(grants),
+                    Verb::Continuous(Lasting { changes, .. }) => changes.iter().any(grants),
                     _ => verb
                         .entry_changes()
                         .is_some_and(|changes| changes.iter().any(grants)),

@@ -286,11 +286,14 @@ impl Walk<'_, '_> {
                 what: SetExpr::Captured {},
                 ..
             }) => true,
-            Node::Do(Verb::Continuous {
-                what: SetExpr::Captured {},
+            Node::Do(Verb::Continuous(Lasting {
+                hold:
+                    Fixed {
+                        what: SetExpr::Captured {},
+                        ..
+                    },
                 changes,
-                ..
-            }) => matches!(changes.as_slice(), [Change::Controller { .. }]),
+            })) => matches!(changes.as_slice(), [Change::Controller { .. }]),
             // CR 120.1, 603.7c: the single bound incarnation is
             // the recipient of the directed damage instruction.
             Node::ForEach {

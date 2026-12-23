@@ -1754,7 +1754,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }
-        Node::Do(verb @ Verb::Continuous { .. }) => {
+        Node::Do(verb @ Verb::Continuous(_)) => {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
         }
@@ -1963,7 +1963,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         }
         // CR 608.2b/d: use execution's target capture without installing
         // the grant or allocating a timestamp before the choice.
-        Node::Do(verb @ Verb::Continuous { .. }) if mtg_contracts::kir::optional_feasible(node) => {
+        Node::Do(verb @ Verb::Continuous(_)) if mtg_contracts::kir::optional_feasible(node) => {
             txn.nested_continuous_kind(task, verb)?.is_some()
         }
         Node::Do(Verb::SetCombatRules { affects, rules, .. }) => !txn

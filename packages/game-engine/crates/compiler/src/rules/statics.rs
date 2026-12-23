@@ -203,7 +203,11 @@ fn lower_conditional(
             }
             let mut abilities = modify(modification, site)?;
             for ability in &mut abilities {
-                let StaticEffect::Continuous { condition, .. } = &mut ability.effect else {
+                let StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open { condition, .. },
+                    ..
+                }) = &mut ability.effect
+                else {
                     return Err(gap("conditional:graveyard-grant"));
                 };
                 ability.functioning_zone = FunctioningZone::Graveyard;
@@ -245,7 +249,7 @@ fn lower_conditional(
         let condition = match &mut a.effect {
             // CR 613.8: a condition on a layer-4 creature-type change
             // would need dependency ordering.
-            StaticEffect::Continuous { changes, .. }
+            StaticEffect::Continuous(kir::Lasting { changes, .. })
                 if changes.contains(&Change::AllCreatureTypes) =>
             {
                 return Err(gap("modifier:all-creature-types:condition"));
@@ -256,9 +260,11 @@ fn lower_conditional(
                 rule: StaticRule::SpellAbility(_),
                 ..
             } => return Err(gap("spell-grant:condition")),
-            StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. } => {
-                condition
-            }
+            StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open { condition, .. },
+                ..
+            })
+            | StaticEffect::Rule { condition, .. } => condition,
             StaticEffect::EntersTapped {
                 condition: Some(_), ..
             } => {
@@ -471,13 +477,15 @@ pub(crate) fn lower_static(
             }
             ability(
                 Battlefield,
-                StaticEffect::Continuous {
-                    affects,
+                StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: affects,
+                        condition: None,
+                    },
                     changes: vec![Change::Controller {
                         player: PlayerExpr::static_controller(),
                     }],
-                    condition: None,
-                },
+                }),
             )
         }
         S::LinkedCreatureCharacteristics(_) => {

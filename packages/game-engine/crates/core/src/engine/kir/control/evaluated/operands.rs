@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Fixed, Lasting};
 
 impl RulesTxn {
     #[inline]
@@ -1273,7 +1274,11 @@ fn nested_continuous_kind(
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
     use mtg_contracts::kir::{Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily};
-    let Verb::Continuous { what, changes, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { what, .. },
+        changes,
+    }) = verb
+    else {
         return Err("unexpected nested continuous effect".into());
     };
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
@@ -1424,7 +1429,11 @@ fn nested_continuous(
     let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     };
-    let Verb::Continuous { until, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { until, .. },
+        ..
+    }) = verb
+    else {
         return Err("unexpected nested continuous effect".into());
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect

@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
 use crate::engine::kir::exchanged;
-use mtg_contracts::kir::{CounterKind, Lasts};
+use mtg_contracts::kir::{CounterKind, Fixed, Lasting, Lasts};
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -679,11 +679,10 @@ fn apply_effect_event(
                     Instruction::Kernel {
                         node:
                             Node::Do(
-                                verb @ Verb::Continuous {
-                                    what,
+                                verb @ Verb::Continuous(Lasting {
+                                    hold: Fixed { what, until },
                                     changes,
-                                    until,
-                                },
+                                }),
                             ),
                         source_block,
                     },
@@ -705,11 +704,10 @@ fn apply_effect_event(
                     Instruction::Kernel {
                         node:
                             Node::Do(
-                                verb @ Verb::Continuous {
-                                    what,
+                                verb @ Verb::Continuous(Lasting {
+                                    hold: Fixed { what, until },
                                     changes,
-                                    until,
-                                },
+                                }),
                             ),
                         source_block,
                     },

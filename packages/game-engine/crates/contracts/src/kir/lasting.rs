@@ -8,6 +8,34 @@ use super::statics::{
 };
 use super::*;
 
+/// CR 611.1: one continuous effect. Each change applies in its own layer,
+/// in printed order where one layer holds several.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Lasting<H> {
+    pub hold: H,
+    pub changes: Vec<Change>,
+}
+
+/// CR 611.3a: a static ability's effect is never locked in. It applies to
+/// whatever its scope takes while its condition holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Open {
+    pub scope: Scope,
+    #[serde(default, rename = "while", skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Cond>,
+}
+
+/// CR 611.2a, 611.2c: a resolving effect holds the objects it captured as
+/// it began, for the stated duration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Fixed {
+    pub what: SetExpr,
+    pub until: Until,
+}
+
 /// What has a change (CR 611.2c, 611.3a): the reach of a static, by its
 /// scope and the zone its source works from, or the objects a resolving
 /// effect captured.

@@ -12,8 +12,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement, Scope,
-    StaticEffect, StaticRule, Verb, ZoneExpr,
+    Atom, EventChange, EventPattern, Lasting, Open, Pred, ProducedType, Ref, ReplacedEvent,
+    Replacement, Scope, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
@@ -468,9 +468,13 @@ pub fn starves_taps(
 /// Whether a static of the permanent's own may start or stop changing it.
 fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
     let changes = |effect: &StaticEffect| match effect {
-        StaticEffect::Continuous {
-            affects, condition, ..
-        } => *affects == Scope::Source && condition.is_some(),
+        StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
+            ..
+        }) => *affects == Scope::Source && condition.is_some(),
         _ => false,
     };
     !no_mana_text(object)
@@ -2163,8 +2167,11 @@ fn rows_interfere(
     };
     for ability in rows.statics {
         work.charge(1)?;
-        if let StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. } =
-            &ability.effect
+        if let StaticEffect::Continuous(Lasting {
+            hold: Open { condition, .. },
+            ..
+        })
+        | StaticEffect::Rule { condition, .. } = &ability.effect
             && condition.is_some()
         {
             work.charge(taps_for_mana.departing.len())?;

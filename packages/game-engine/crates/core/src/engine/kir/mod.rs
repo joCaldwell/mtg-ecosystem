@@ -309,7 +309,7 @@ fn execute_kernel(
     {
         return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
-    if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
+    if let Node::Do(verb @ Verb::Continuous(_)) = &node {
         return txn.kernel_continuous(frame, verb, source_block);
     }
     let Node::Do(verb) = node else {
