@@ -1272,8 +1272,16 @@ fn validate_result(
             | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
+    // CR 701.26a: a tap counts only those whose status it changed.
+    let named = Quantity::from(result.objects.len() as i64);
+    let counted = match (verb, &result.amount) {
+        (EvaluatedVerb::TapStatus, Some(changed)) => {
+            *changed <= named && *changed >= Quantity::from(0)
+        }
+        (_, amount) => *amount == Some(named),
+    };
     if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Designate)
-        && (result.amount != Some(Quantity::from(result.objects.len() as i64))
+        && (!counted
             || !result
                 .objects
                 .windows(2)

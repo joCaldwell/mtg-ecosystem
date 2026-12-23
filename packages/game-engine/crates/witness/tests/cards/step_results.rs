@@ -126,8 +126,8 @@ fn later_steps_act_on_an_earlier_steps_result() {
         (
             "breaching leviathan holds nonblue creatures through one untap step",
             &[record!("7d249b16-33ef-463e-9e5d-0b84d434f093")],
-            "any; 0H Breaching Leviathan; 0B Island*9; 1B Grizzly Bears; 1B Storm Crow; libs Island*6",
-            "cast 0; pay 1..=9; settle; chk tap 10=y; chk tap 11=n; to_main 1; chk tap 10=y; recover; to_main 0; to_main 1",
+            "any; 0H Breaching Leviathan; 0B Island*9; 1B Grizzly Bears; 1B Storm Crow; 0B Llanowar Elves; libs Island*6",
+            "mana 12; cast 0; pay 1..=8; settle; chk tap 10=y; chk tap 11=n; to_main 1; chk tap 10=y; recover; to_main 0; chk tap 12=y; to_main 1",
             "tap 10=n",
         ),
         (

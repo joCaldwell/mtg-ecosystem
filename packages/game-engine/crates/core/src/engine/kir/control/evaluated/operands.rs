@@ -2592,12 +2592,15 @@ fn kernel_tap_objects(
     source_block: u32,
 ) -> Result<(), String> {
     let mut occurrences = Vec::new();
-    let mut seen = BTreeSet::new();
-    for object in objects.into_iter().filter(|id| seen.insert(*id)) {
+    let mut named = BTreeSet::new();
+    for object in objects {
         let Ok(current) = txn.current(object) else {
             continue;
         };
-        if current.present_on_battlefield() && current.tapped != tap {
+        if !current.present_on_battlefield() || !named.insert(object) {
+            continue;
+        }
+        if current.tapped != tap {
             occurrences.push(if tap {
                 ProposedEvent::Tap { object }
             } else {
@@ -2605,21 +2608,22 @@ fn kernel_tap_objects(
             });
         }
     }
-    let mut changed = vec![];
+    let mut changed = 0i64;
     if !occurrences.is_empty() {
         let batch = txn.commit_batch(
             txn.instruction_cause(txn.kernel_root()?, source_block)?,
             EventGroup::Simultaneous { occurrences },
         )?;
-        // CR 701.26a-b: project committed status changes, never the offered pool.
+        // CR 701.26a-b: count committed status changes, never the offered pool.
         for receipt in batch.occurrences {
-            if receipt.actual.tapped == Some(tap) {
-                changed.push(receipt.actual.object.ok_or("missing tap object")?);
-            }
+            changed += i64::from(receipt.actual.tapped == Some(tap));
         }
     }
-    changed.sort_unstable();
-    let result = battlefield_result(txn, &changed)?;
+    // CR 608.2c: "those creatures" are all the step named, also one whose
+    // status was already so.
+    let named: Vec<ObjectId> = named.into_iter().collect();
+    let mut result = battlefield_result(txn, &named)?;
+    result.amount = Some(Quantity::from(changed));
     txn.complete_evaluated(
         task,
         Some(result),

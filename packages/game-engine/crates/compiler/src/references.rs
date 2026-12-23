@@ -252,7 +252,15 @@ pub(crate) struct Installed<'a> {
 impl Drop for Installed<'_> {
     fn drop(&mut self) {
         let previous = self.previous.take();
-        BLOCK.with(|block| *block.borrow_mut() = previous);
+        BLOCK.with(|block| {
+            // A second program of the same block has read for both.
+            let second = std::mem::replace(&mut *block.borrow_mut(), previous);
+            if let (Some(first), Some(second)) = (block.borrow().as_ref(), second) {
+                for (path, _) in second.exclusions.take().iter().filter(|(_, read)| **read) {
+                    first.excluded(path);
+                }
+            }
+        });
     }
 }
 
