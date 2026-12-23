@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -236,8 +236,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const faces = object.faces;
     const commander = commanderOf(object);
     const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
-    // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
-    const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
+    // A foretold, plotted or warped card may be cast from the turn after (CR 702.143a, 702.170d, 702.185b); every seat sees the mark.
+    const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
     const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
@@ -326,7 +326,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
         ...(exerted ? [exerted] : []),
-        ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
+        ...(aside ? [aside] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
         ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),

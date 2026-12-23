@@ -133,6 +133,16 @@ impl Walk<'_, '_> {
             }
             SetExpr::LiveResult { step, zone, filter } => {
                 self.pred(filter)?;
+                // CR 400.7j: the card a hand choice exiled is public there,
+                // so the step's successor is read directly.
+                if !self.scan && *zone == ResultZone::Exile {
+                    let producer = self.step_projection(*step, StepRole::Objects)?;
+                    if producer.result_zone == Some(*zone)
+                        && (producer.signature).is_some_and(|s| s.verb == EvaluatedVerb::Search)
+                    {
+                        return Ok(());
+                    }
+                }
                 self.expect(
                     &Ref::StepResult {
                         step: *step,
@@ -338,6 +348,13 @@ impl Walk<'_, '_> {
             } => Ok(()),
             SetExpr::Captured {} if self.capture => Ok(()),
             SetExpr::Revealed { .. } => Ok(()),
+            // CR 608.2d: the card an earlier step exiled, already proved
+            // public by the ordinary set audit.
+            SetExpr::LiveResult {
+                zone: ResultZone::Exile,
+                filter,
+                ..
+            } if filter.is_empty() => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if !matches!(

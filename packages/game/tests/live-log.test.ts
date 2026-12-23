@@ -538,11 +538,11 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its pu
     ended('k', { destination: null })] }])), ['Seat 2: [Relic] ability resolved · 3 artifacts went to the graveyard', "  Seat 3's [Gem] ×2 went to the graveyard", '  [Gem] went to the graveyard']);
 });
 test("core's designations: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
-  const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field), card('r2', 'relic', field, 0, { copied_oracle_id: 'room' })];
+  const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field), card('r2', 'relic', field, 0, { copied_oracle_id: 'room' }), card('e1', 'elf', { zone: 'exile' })];
   const [p, q] = steps(view({ objects }), view({ objects }));
   const designated = (object: string, designation: unknown) => ({ kind: 'object_designated', player: 0, object, designation }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } })] }])),
-    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2']);
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } }), designated('e1', { exiled: { designation: 'plotted' } })] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2', 'You: [Elf] became plotted']);
 });
 test('turning face up and transforming read once, a transformed card by both its faces, never a name this seat was not sent', () => {
   const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));

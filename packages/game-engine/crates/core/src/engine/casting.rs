@@ -1355,8 +1355,9 @@ pub(super) fn designates(definition: &Definition, designation: ExileDesignation)
             .is_some_and(|action| action.designation() == Some(designation)),
         // CR 702.170c-d: any card can be plotted.
         ExileDesignation::Plotted => true,
-        ExileDesignation::Warped => (definition.cast_options.iter())
-            .any(|option| option.keyword == Some(CastKeyword::Warp)),
+        ExileDesignation::Warped => {
+            (definition.cast_options.iter()).any(|option| option.keyword == Some(CastKeyword::Warp))
+        }
     }
 }
 fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {

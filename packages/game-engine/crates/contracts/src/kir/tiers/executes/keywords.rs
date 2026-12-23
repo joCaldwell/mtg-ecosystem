@@ -489,7 +489,8 @@ fn alternative(
         && (option.opens.is_empty() || option.keyword == Some(Disturb))
         && (option.becomes.is_none()
             || matches!(option.keyword, Some(Disturb | Mutate | Overload)))
-        && (option.completion.is_none() || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
+        && (option.completion.is_none()
+            || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
         && read
         && (option.timing == Some(CastTiming::DeclareBlockers)) == (option.keyword == Some(Sneak))
         && option.timing != Some(CastTiming::Flash)

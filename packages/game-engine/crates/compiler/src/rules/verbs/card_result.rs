@@ -1035,10 +1035,12 @@ pub(super) fn exiled_card(
     let Some(producer) = result_producer(cx, &result.step, result.role) else {
         return Ok(None);
     };
-    let Some(Verb::Move { to, .. }) = producer.node.verb() else {
-        return Ok(None);
-    };
-    if kir::move_result_zone(to) != Some(kir::ResultZone::Exile) {
+    let zone = producer.node.verb().and_then(|verb| match verb {
+        Verb::Move { to, .. } => kir::move_result_zone(to),
+        Verb::Search { search, .. } => search.result_zone(),
+        _ => None,
+    });
+    if zone != Some(kir::ResultZone::Exile) {
         return Ok(None);
     }
     let (index, step) = (producer.index, producer.step()?);

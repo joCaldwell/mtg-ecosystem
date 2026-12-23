@@ -41,6 +41,8 @@ const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const FIRESINGER: &str = record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
+const DJINN: &str = record!("7dbb540f-ee96-4115-b6ef-28ffc73da8b7");
+const TIGER: &str = record!("94c9aea7-564d-4fc8-ae14-7b22cba18b95");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 const TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
 const ANGER: &str = record!("eaabd151-2160-4bff-82c0-3fa88659be98");
@@ -431,6 +433,26 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
             format!("chk pt #2=4/6; chk can_cast #0=y; chk can_cast #1={castable}; chk can_face_up #5=y; chk can_face_up_cost #6=y; chk pt #7=2/2; chk can_face_up_cost #7=n; mana #3; req; chk mana 2=B:1,G:5,U:2; face_up #4; finish; settle_stack; chk tok 2=4; to_turn 2; chk can_cast #1=y"),
             |script, (at, name)| script.replace(&format!("#{at}"), &id(&g, &cards, 2, name).to_string()),
         );
+        exec(&mut g, &script);
+        g.checked_recoverable();
+    }
+}
+
+/// CR 702.170d, 702.185b: a plotted and a warped card keep the turn they wait for.
+#[test]
+fn a_card_exiled_to_be_cast_plays_on() {
+    let places = "2E Djinn of Fool's Fall; 2E Red Tiger Mechan; 2B Mountain*4; libs Island*2";
+    let (cards, mut board) = on_board(&[DJINN, TIGER], places);
+    for (this_turn, castable) in [(false, "y"), (true, "n")] {
+        let exile = &mut player(&mut board, 2).exile;
+        exile[0].exiled = Some(BoardExile::Plotted { this_turn });
+        exile[1].exiled = Some(BoardExile::Warped { this_turn });
+        let mut g = start(&cards, &board);
+        assert_eq!(exported(&g).board, board);
+        let [djinn, tiger] =
+            ["Djinn of Fool's Fall", "Red Tiger Mechan"].map(|name| id(&g, &cards, 2, name));
+        let script =
+            format!("req; chk can_cast {djinn}={castable}; chk can_cast {tiger}={castable}");
         exec(&mut g, &script);
         g.checked_recoverable();
     }

@@ -178,8 +178,8 @@ impl VerbDesc for Counters {
                     // CR 702.170c, 702.185a: the cards an earlier step exiled.
                     (
                         ObjectDesignation::Exiled {
-                            designation: crate::ExileDesignation::Plotted
-                                | crate::ExileDesignation::Warped,
+                            designation:
+                                crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
                         },
                         SetExpr::LiveResult {
                             zone: ResultZone::Exile,

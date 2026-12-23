@@ -402,6 +402,30 @@ impl Site<'_> {
         siblings: Option<&[Node]>,
         uses_result: &std::cell::Cell<bool>,
     ) -> Result<Cond, Failure> {
+        // CR 608.2d: "you may exile a card from your hand" is the one choice
+        // of a card, so "if you do" asks whether that step exiled one.
+        if let (None, ast::PlayerFilterPrecedingAction::Performed) = (who, outcome)
+            && path == top
+            && let Some((Node::Do(kir::Verb::Search { player, search }), before)) =
+                siblings.and_then(<[Node]>::split_last)
+            && search.optional
+            && *player == PlayerExpr::you(self.context)
+            && let Some(zone @ kir::ResultZone::Exile) = search.result_zone()
+        {
+            uses_result.set(true);
+            return Ok(Cond::Compare {
+                left: kir::Amount::Count {
+                    set: SetExpr::LiveResult {
+                        step: u32::try_from(before.len())
+                            .map_err(|_| invalid("compose.control", "step index overflow"))?,
+                        zone,
+                        filter: Pred::default(),
+                    },
+                },
+                cmp: Cmp::AtLeast,
+                right: kir::Amount::fixed(1),
+            });
+        }
         let (step, conditional) = (path == top)
             .then(|| siblings.and_then(decision_step))
             .flatten()

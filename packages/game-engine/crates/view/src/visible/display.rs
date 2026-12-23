@@ -954,9 +954,13 @@ pub enum VisibleObjectDesignation {
     Monstrous,
     Goaded,
     RingBearer,
-    Unlocked { half: DoorHalf },
+    Unlocked {
+        half: DoorHalf,
+    },
     /// CR 702.170c: an exiled card.
-    Exiled { designation: VisibleExileDesignation },
+    Exiled {
+        designation: VisibleExileDesignation,
+    },
 }
 
 impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {

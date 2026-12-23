@@ -1355,6 +1355,50 @@
             "foretold"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.170a.",
+          "properties": {
+            "plotted": {
+              "additionalProperties": false,
+              "properties": {
+                "this_turn": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "this_turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "plotted"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.185b.",
+          "properties": {
+            "warped": {
+              "additionalProperties": false,
+              "properties": {
+                "this_turn": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "this_turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "warped"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -12990,11 +13034,25 @@
     },
     "VisibleExileDesignation": {
       "description": "CR 702.143c, 716.3d: public exile play-permission designation.",
-      "enum": [
-        "adventure",
-        "foretold"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "adventure",
+            "foretold"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "plotted",
+          "description": "CR 702.170c.",
+          "type": "string"
+        },
+        {
+          "const": "warped",
+          "description": "CR 702.185b.",
+          "type": "string"
+        }
+      ]
     },
     "VisibleExilePermission": {
       "additionalProperties": false,
@@ -13557,6 +13615,28 @@
           },
           "required": [
             "unlocked"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.170c: an exiled card.",
+          "properties": {
+            "exiled": {
+              "additionalProperties": false,
+              "properties": {
+                "designation": {
+                  "$ref": "#/$defs/VisibleExileDesignation"
+                }
+              },
+              "required": [
+                "designation"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "exiled"
           ],
           "type": "object"
         }

@@ -861,7 +861,7 @@ fn settle_found_cards(
     } else {
         found.iter().map(|o| (*o, None)).collect()
     };
-    let mut result = search.battlefield_result().then(|| StepResult {
+    let mut result = search.result_zone().map(|_| StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     });
@@ -970,7 +970,8 @@ fn settle_found_cards(
     record_entered(txn, &mut result, &batch, found, Some(player));
     txn.complete_evaluated(task, result, [InstructionOutcome::SetMoved { movements }])
 }
-/// CR 400.7j, 401.2, 614.6: only the chosen cards that actually entered,
+/// CR 400.7j, 401.2, 614.6: only the chosen cards that actually arrived in
+/// a public zone,
 /// each under `searcher` or, for a group search, its owner (CR 110.2a).
 /// No pre-move facts or other cards from the library.
 fn record_entered(
@@ -985,7 +986,7 @@ fn record_entered(
     };
     for occurrence in &batch.occurrences {
         if let Some(movement) = &occurrence.actual.movement
-            && movement.destination == Zone::Battlefield
+            && matches!(movement.destination, Zone::Battlefield | Zone::Exile)
             && found.contains(&movement.previous)
         {
             let player =
@@ -1028,7 +1029,7 @@ fn settle_group(
         paid.extend_from_slice(&answers.paid);
         revealed.extend_from_slice(&answers.revealed);
     }
-    let mut result = search.battlefield_result().then(|| StepResult {
+    let mut result = search.result_zone().map(|_| StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     });
