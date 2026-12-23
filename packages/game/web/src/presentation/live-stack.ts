@@ -214,9 +214,10 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
 
 /** The asking trigger's name with what its event named, as its stack row says
  * it: "Stalking Vengeance · Died: Runeclaw Bear (2/2)". The topmost entry of
- * its line asks: it is being put on the stack or resolving (CR 603.3d, 608.2). */
+ * its line asks: it is being put on the stack or resolving (CR 603.3d, 608.2).
+ * An emblem's or a face-down card's row names no source card. */
 export function askedBy(name: string, source: { kind: string; oracle_id?: string | null; text: string } | null | undefined, view: Pick<View, 'stack'>, cards: readonly PlayCard[]): string {
-  const entry = source?.kind === 'triggered' && view.stack.findLast(({ triggered }) => triggered?.text === source.text && (triggered.oracle_id ?? null) === (source.oracle_id ?? null));
+  const entry = source?.kind === 'triggered' && view.stack.findLast(({ triggered }) => triggered?.text === source.text && (!triggered.oracle_id || triggered.oracle_id === source.oracle_id));
   return [name, ...entry && cards.find((card) => card.id === entry.handle)?.onStack?.saw || []].join(' · ');
 }
 

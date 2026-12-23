@@ -205,7 +205,8 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
   // What comes or goes under a still pointer leaves another card its focus and preview.
   const yields = useCallback((element: HTMLElement) => {
     const active = element.ownerDocument.activeElement, slot = active?.closest('[data-play-slot]');
-    return !!still.current && !!slot && !!root.current?.contains(slot) && !slot.contains(element);
+    // An attached card's slot lies inside its host's, and is another card.
+    return !!still.current && target.current?.element !== element && !!slot && !!root.current?.contains(slot) && slot !== element.closest('[data-play-slot]');
   }, []);
   // One card looks active at a time: when the pointer moves to another card
   // or zone, focus leaves the card it rested on.

@@ -304,17 +304,21 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const choices = pileCandidates([pile], play.adapter);
   const lit = pileLit(pile, play.lit);
   // The top card is the pointer's card, as any card on the table is: again
-  // when another takes its place under a resting pointer, and after a drop
-  // once the pointer moves on (a drop brings no enter here).
+  // when another takes its place under a resting pointer (not while the
+  // keyboard is on a card), and once the pointer moves on after a drop or
+  // over a pile that was empty (neither brings an enter here).
   const button = useRef<HTMLButtonElement>(null);
   // Set while a mouse or pen is over the pile: a tap leaves `:hover` behind.
   const pointer = useRef<{ heard?: string } | null>(null);
   const enter = (element: HTMLElement) => {
-    if (!top || !pointer.current || dragQuiet(element)) return;
+    if (!top || !pointer.current || dragQuiet(element) || play.yields(element)) return;
     pointer.current.heard = top.id;
     play.hover(top, element);
   };
-  useLayoutEffect(() => { if (button.current?.matches(':hover')) enter(button.current); }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const element = button.current;
+    if (pointer.current?.heard && element?.matches(':hover') && !element.ownerDocument.activeElement?.closest('[data-play-slot]')) enter(element);
+  }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The menu by right-click or key: the pile's own, else its top card's. */
   const openMenu = (element: HTMLElement, x: number, y: number) => {
     if (hasMenu) play.openPileMenu(pile.id, x, y, element);
@@ -344,7 +348,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
       }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') { pointer.current = {}; enter(e.currentTarget); } }}
       onPointerMove={(e) => { if (e.pointerType !== 'touch' && (pointer.current ??= {}).heard !== top?.id) enter(e.currentTarget); }}
-      onPointerLeave={() => { pointer.current = null; if (top) play.hover(null, null); }}>
+      onPointerLeave={(e) => { pointer.current = null; if (top && !play.yields(e.currentTarget)) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />
