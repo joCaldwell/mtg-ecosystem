@@ -11,6 +11,20 @@ pub struct ChosenOption {
     pub option: OptionRef,
     #[serde(default = "once", skip_serializing_if = "is_once")]
     pub times: u32,
+    /// CR 601.2b: the objects of an "any number" cost. They are picked with
+    /// the option, since how many there are can change the price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<EarlyPick>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EarlyPick {
+    /// Private to the caster until they are paid; ascending.
+    pub(super) objects: Vec<ObjectId>,
+    /// CR 601.2f: what they take off the generic mana.
+    #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+    pub(super) less: Quantity,
 }
 
 fn once() -> u32 {
@@ -66,6 +80,15 @@ impl ChosenOption {
         Self {
             option: OptionRef::Printed(key),
             times: 1,
+            picked: None,
+        }
+    }
+
+    /// The choice alone, as a copy or the history of the game keeps it.
+    pub(super) fn without_picks(&self) -> Self {
+        Self {
+            picked: None,
+            ..self.clone()
         }
     }
 }

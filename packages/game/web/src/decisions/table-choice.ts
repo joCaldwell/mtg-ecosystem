@@ -393,6 +393,9 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
   const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
+  // A required choice between costs always has one answer: another takes its place.
+  const instead = held || request.reason.reason !== 'additional_costs' ? undefined : options.find((option) => shape.slots[option.slot]!.min === 1 && shape.slots[option.slot]!.max === 1);
+  if (instead) return all.map((picks, i) => i === instead.slot ? [instead.index] : picks);
   if (!held) return moveTablePick(request, all, options);
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }

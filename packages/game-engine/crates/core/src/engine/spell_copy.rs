@@ -301,10 +301,12 @@ pub fn freeze_spell_announcement(
 ) -> Result<SpellAnnouncement, String> {
     let program = txn.program_for(entry)?;
     let targets = freeze_target_tuple(entry, program)?;
+    let options = entry.declaration.options.as_ref();
     Ok(SpellAnnouncement {
         declaration: cast::Declaration {
             // CR 707.10: a copy refers to the object the original paid.
             paid: txn.copied_payment(entry)?,
+            options: options.map(|rows| rows.iter().map(ChosenOption::without_picks).collect()),
             ..entry.declaration.clone()
         },
         targets,

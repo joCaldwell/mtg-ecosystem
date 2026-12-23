@@ -97,6 +97,70 @@ impl SpellPayer {
         }
     }
 
+    /// CR 601.2b, 601.2h: the objects any number of which can pay `cost`, the
+    /// announced option at `row`, and the rules that leave enough of them for
+    /// the spell's other costs; none when not even one can.
+    pub(in crate::engine) fn any_number(
+        &self,
+        txn: &RulesTxn,
+        entry: &StackInstance,
+        (row, cost): (usize, &ChosenObjectCost),
+    ) -> Result<Option<(Vec<ObjectId>, Vec<JointRule>)>, String> {
+        let mut own = self.eligible(txn, cost)?;
+        let mut beside = vec![];
+        for rival in self.owed.iter().filter(|rival| rivals(cost, rival)) {
+            beside.push((self.eligible(txn, rival)?, rival.least_count()));
+        }
+        let definition = txn.stack_definition(entry)?;
+        for (index, other) in entry.declaration.chosen().iter().enumerate() {
+            let option = (other.option.resolve(definition)).ok_or("foreign additional cost")?;
+            let Some(rival) = option.chosen_object().filter(|rival| rivals(cost, rival)) else {
+                continue;
+            };
+            if index != row {
+                beside.push(match &other.picked {
+                    Some(picked) => (picked.objects.clone(), picked.objects.len()),
+                    None => {
+                        let count = rival.least_count() * other.times as usize;
+                        (self.eligible(txn, rival)?, count)
+                    }
+                });
+            }
+        }
+        // By Hall's theorem, as in `coverable`: no set of the other costs may
+        // be left fewer objects than it needs.
+        let mut shared = vec![];
+        for set in 1_u32..1 << beside.len() {
+            let members = (0..)
+                .zip(&beside)
+                .filter(|(index, _)| set & (1 << index) != 0);
+            let mut needs = 0;
+            let mut takes = BTreeSet::new();
+            for (_, (eligible, count)) in members {
+                needs += count;
+                takes.extend(eligible.iter().copied());
+            }
+            let Some(spare) = takes.len().checked_sub(needs) else {
+                return Ok(None);
+            };
+            if spare == 0 {
+                own.retain(|id| !takes.contains(id));
+            } else {
+                shared.push((takes, spare));
+            }
+        }
+        let rules = (shared.iter())
+            .filter(|(takes, spare)| own.iter().filter(|id| takes.contains(id)).count() > *spare)
+            .map(|(takes, spare)| JointRule::WeightAtLeast {
+                weights: (own.iter())
+                    .map(|id| Quantity::from(-i64::from(takes.contains(id))))
+                    .collect(),
+                min: Quantity::from(-(*spare as i64)),
+            })
+            .collect();
+        Ok((!own.is_empty()).then_some((own, rules)))
+    }
+
     /// CR 601.2a: the spell is on the stack as it is paid for, so it is never
     /// its own chosen object.
     fn eligible(&self, txn: &RulesTxn, cost: &ChosenObjectCost) -> Result<Vec<ObjectId>, String> {

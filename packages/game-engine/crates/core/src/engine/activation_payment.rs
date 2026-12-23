@@ -5,6 +5,7 @@ use activation_life::{ActivationLife, LifeQuote};
 use history_query::{HistoryId, HistoryLedger};
 use mtg_contracts::kir::CounterKind;
 use payments::{AnnouncementCompleted, AnnouncementPayment};
+use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
 impl RulesTxn {
@@ -260,6 +261,16 @@ impl PaymentBinding {
 pub struct PaymentOrder {
     binding: PaymentBinding,
     order: Option<Vec<u8>>,
+    /// The draw under way for a random cost, once the order is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draw: Option<SeatSampleProgress>,
+}
+
+impl PaymentOrder {
+    /// The open stream its draw reads.
+    pub(super) fn random_stream(&self) -> Option<u64> {
+        self.draw.as_ref().map(|draw| draw.stream)
+    }
 }
 
 const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
@@ -415,6 +426,11 @@ impl BoundCostTerm {
             EventGroup::Occurrence { proposed } => Ok(proposed),
             _ => Err("cost term proposes several events".into()),
         }
+    }
+
+    /// CR 601.2h: a cost with a random element is paid after all others.
+    fn random(&self) -> bool {
+        (self.term.chosen_object()).is_some_and(|cost| cost.random)
     }
 
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
@@ -634,6 +650,8 @@ impl BoundPayment {
             .occurrences)
     }
 
+    /// The orders that differ, each with the random costs last. Those are
+    /// left out of the comparison: what they take is not known yet.
     pub(super) fn orders(&self, txn: &RulesTxn) -> Vec<Vec<u8>> {
         fn permutations(prefix: &mut Vec<u8>, remaining: u8, out: &mut Vec<Vec<u8>>) {
             if remaining == 0 {
@@ -648,18 +666,18 @@ impl BoundPayment {
                 }
             }
         }
-        // A cast admits at most one spell term and one graveyard term.
-        // Activations admit at most six nonmana terms (three with energy). A Phyrexian
-        // payment combines its symbols into at most one additional term.
+        let (random, ordered): (Vec<_>, Vec<_>) =
+            (0..self.terms.len() as u8).partition(|index| self.terms[*index as usize].random());
         debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];
-        permutations(
-            &mut vec![],
-            (1 << self.terms.len()) - 1,
-            &mut permutations_in_order,
-        );
+        let free = ordered.iter().fold(0, |free, index| free | 1 << index);
+        permutations(&mut vec![], free, &mut permutations_in_order);
+        let with_random = |mut order: Vec<u8>| {
+            order.extend(&random);
+            order
+        };
         if permutations_in_order.len() == 1 {
-            return permutations_in_order;
+            return permutations_in_order.into_iter().map(with_random).collect();
         }
 
         let mut representatives = vec![];
@@ -728,7 +746,7 @@ impl BoundPayment {
                 // for a choice or a capacity bound prevents us checking it.
                 Err(_) => {}
             }
-            representatives.push(order);
+            representatives.push(with_random(order));
         }
         representatives
     }
@@ -1221,6 +1239,17 @@ fn start_stack_payment(
         let orders = payment.orders(txn);
         match orders.as_slice() {
             [] => AnnouncementPayment::Unpayable,
+            [order] if undrawn(txn, binding)?.is_some() => {
+                txn.rules_mut().frame = Frame::Payment {
+                    cast,
+                    order: Some(PaymentOrder {
+                        binding: binding.clone(),
+                        order: Some(order.clone()),
+                        draw: None,
+                    }),
+                };
+                return Ok(());
+            }
             [order] => txn.complete_stack_payment(&cast, &payment, order)?,
             _ => {
                 txn.rules_mut().frame = Frame::Payment {
@@ -1228,6 +1257,7 @@ fn start_stack_payment(
                     order: Some(PaymentOrder {
                         binding: binding.clone(),
                         order: None,
+                        draw: None,
                     }),
                 };
                 return Ok(());
@@ -1238,6 +1268,27 @@ fn start_stack_payment(
     };
     txn.finish_announcement_payment(cast, result)
 }
+/// The random cost of the payment under way that has no objects yet, by its
+/// group, with what it is drawn from and how many it takes.
+fn undrawn(
+    txn: &RulesTxn,
+    binding: &PaymentBinding,
+) -> Result<Option<(usize, Vec<ObjectId>, Quantity)>, String> {
+    let entry = txn.top()?;
+    let terms = txn.choosing_terms(entry)?;
+    for (index, (term, picked)) in terms.iter().zip(&binding.selected).enumerate() {
+        if let Some(cost) = term.chosen_object()
+            && cost.random
+            && picked.len() < cost.locked_count()? as usize
+        {
+            let pool = chosen_cost::random_pool(txn, entry, &terms, &binding.selected, index)?;
+            let count = Quantity::from(i64::from(cost.locked_count()?));
+            return Ok(Some((index, pool, count)));
+        }
+    }
+    Ok(None)
+}
+
 fn stack_payment(
     txn: &RulesTxn,
     cast: &Casting,
@@ -1273,6 +1324,14 @@ fn validate_payment_order(
     let payment = txn
         .stack_payment(cast, &selection.binding)?
         .ok_or("unpayable snapshot payment order")?;
+    let open = undrawn(txn, &selection.binding)?;
+    match (&selection.draw, open) {
+        (None, _) => {}
+        (Some(draw), Some((_, pool, count))) if selection.order.is_some() => {
+            txn.validate_seat_sample(txn.top()?.controller, &pool, &count, draw)?;
+        }
+        _ => return Err("random cost draw invariant".into()),
+    }
     validate_order_representative(&payment.orders(txn), selection.order.as_deref())
 }
 fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> {
@@ -1290,6 +1349,11 @@ fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> 
         .map_or_else(Vec::new, |payment| payment.orders(txn));
     let cast = cast.clone();
     if orders.is_empty() {
+        if selection.draw.is_some()
+            && let Some(state) = &mut txn.rules_mut().match_state
+        {
+            state.random.open = None;
+        }
         let undo = cast.undo_mana;
         return txn.reverse_cast(cast, "departure made costs unpayable", undo);
     }
@@ -1312,6 +1376,21 @@ fn payment_order_step(
     let payment = txn
         .stack_payment(&cast, &selection.binding)?
         .ok_or("unpayable ordered payment")?;
+    if selection.order.is_some()
+        && let Some((index, pool, count)) = undrawn(txn, &selection.binding)?
+    {
+        // CR 701.9b: one word a step. The cards are saved before they are
+        // discarded, so a replacement choice repeats the same payment.
+        let player = txn.top()?.controller;
+        if let Some(drawn) = txn.advance_seat_sample(player, pool, &count, &mut selection.draw)? {
+            selection.binding.selected[index] = drawn;
+        }
+        txn.rules_mut().frame = Frame::Payment {
+            cast,
+            order: Some(selection),
+        };
+        return Ok(());
+    }
     if let Some(order) = &selection.order {
         let completed = txn.complete_stack_payment(&cast, &payment, order)?;
         return txn.finish_announcement_payment(cast, completed);

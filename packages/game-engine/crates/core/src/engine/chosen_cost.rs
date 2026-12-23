@@ -431,7 +431,25 @@ pub(super) fn counter_term_choices<A>(
         .collect()
 }
 
+/// A cost that takes chosen objects, with the objects when nobody is asked
+/// for them as it is paid: those picked while the spell was announced (CR
+/// 601.2b), or none yet for a random cost, drawn after the others are paid.
+type ChoosingTerm = (CostTerm, Option<Vec<ObjectId>>);
+
 fn choosing_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
+    let terms = choosing(txn, entry)?.into_iter();
+    Ok(terms.map(|(term, _)| term).collect())
+}
+
+fn random_cost(term: &CostTerm) -> Option<&ChosenObjectCost> {
+    term.chosen_object().filter(|cost| cost.random)
+}
+
+fn choosing(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>, String> {
+    let settled = |term: CostTerm| {
+        let none = random_cost(&term).map(|_| vec![]);
+        (term, none)
+    };
     if let StackKind::Activated { .. } = entry.kind {
         // The counter term pays no life, so its life map never runs.
         let terms = &txn.entry_activated(entry)?.cost.0;
@@ -441,16 +459,115 @@ fn choosing_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>
             .map(|term| term.map_life(|_| Quantity::zero()));
         let objects = || Ok::<_, String>(txn.locked_activation_chosen(entry)?.map(chosen_term));
         return Ok(match counters {
-            Some(term) => vec![term],
-            None => objects()?.into_iter().collect(),
+            Some(term) => vec![settled(term)],
+            None => objects()?.into_iter().map(settled).collect(),
         });
     }
     if !entry.kind.is_spell() || txn.is_spell_copy(entry) {
         return Ok(vec![]);
     }
-    let mut terms = txn.spell_cost_terms(entry)?;
-    terms.retain(|term| term.chosen_object().is_some() || term.chosen_counter_subject().is_some());
-    Ok(terms)
+    Ok((spell_terms(txn, entry)?.into_iter())
+        .filter(|(term, _)| {
+            term.chosen_object().is_some() || term.chosen_counter_subject().is_some()
+        })
+        .map(|(term, picked)| {
+            if picked.is_some() {
+                (term, picked)
+            } else {
+                settled(term)
+            }
+        })
+        .collect())
+}
+
+/// Whether paying for `entry` still asks which objects pay.
+pub(super) fn asks_objects(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    Ok(choosing(txn, entry)?
+        .iter()
+        .any(|(_, picked)| picked.is_none()))
+}
+
+/// The groups of the costs at the front that nobody is asked for, from
+/// `picks.len()` on.
+fn add_settled(picks: &mut Vec<Vec<ObjectId>>, terms: &[ChoosingTerm]) {
+    let settled = terms[picks.len()..]
+        .iter()
+        .map_while(|(_, picked)| picked.clone());
+    picks.extend(settled.collect::<Vec<_>>());
+}
+
+/// CR 601.2h: ask which objects pay the next cost, or pay all of them once
+/// each has its own.
+pub(super) fn pay_chosen_costs(
+    txn: &mut RulesTxn,
+    mut cast: Casting,
+    counter: Option<CounterKind>,
+) -> Result<(), String> {
+    let entry = txn.top()?;
+    let terms = choosing(txn, entry)?;
+    add_settled(&mut cast.picks, &terms);
+    if cast.picks.len() == terms.len() {
+        let selected = std::mem::take(&mut cast.picks);
+        return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
+    }
+    let asked: Vec<_> = (terms.into_iter().take(cast.picks.len()))
+        .map(|(term, _)| term)
+        .collect();
+    if !picks_payable(txn, entry, &asked, &cast.picks, None)? {
+        return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
+    }
+    txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
+    Ok(())
+}
+
+/// The objects known before any is asked for. Without the others, a payment
+/// that needs them fails.
+pub(super) fn settled_binding(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<PaymentBinding, String> {
+    let mut selected = vec![];
+    add_settled(&mut selected, &choosing(txn, entry)?);
+    Ok(PaymentBinding {
+        selected,
+        counter: None,
+    })
+}
+
+/// Every object picked while the spell was announced, ascending.
+pub(super) fn early_picks(entry: &StackInstance) -> Option<Vec<ObjectId>> {
+    let picked = (entry.declaration.chosen().iter()).filter_map(|row| row.picked.as_ref());
+    let mut objects: Vec<_> = picked
+        .flat_map(|pick| pick.objects.iter().copied())
+        .collect();
+    objects.sort_unstable();
+    (!objects.is_empty()).then_some(objects)
+}
+
+/// CR 601.2h, 800.4a: whether each object picked while the spell was
+/// announced can still pay for it.
+pub(super) fn early_picks_payable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    for row in entry.declaration.chosen() {
+        let Some(picked) = &row.picked else { continue };
+        let option = row.option.resolve(txn.stack_definition(entry)?);
+        let cost = (option.and_then(CastOption::chosen_object)).ok_or("missing picked cost")?;
+        let source = entry.source_id()?;
+        let eligible = txn.eligible_cost_objects(entry.controller, source, cost, false, true)?;
+        if !valid_selection(&picked.objects, &eligible) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The question that asks for the objects of a cost.
+pub(super) fn pick_reason(action: ChosenCostAction) -> Reason<Rules> {
+    match action {
+        Sacrifice => Reason::SacrificeCost,
+        action => Reason::ChosenObjectCost {
+            action: action.into(),
+        },
+    }
 }
 
 fn chosen_term<M, A>(cost: ChosenObjectCost) -> CostTerm<M, A> {
@@ -460,6 +577,11 @@ fn chosen_term<M, A>(cost: ChosenObjectCost) -> CostTerm<M, A> {
 }
 
 fn asked_term(txn: &RulesTxn) -> Result<CostTerm, String> {
+    if let Frame::AdditionalCosts { .. } = &txn.state.rules.frame {
+        let (_, option) = optional_costs::open_pick(txn, txn.top()?)?.ok_or("no open pick")?;
+        let cost = option.chosen_object().ok_or("missing picked cost")?;
+        return Ok(chosen_term(cost.clone()));
+    }
     let Frame::ChosenObjectCost { cast, .. } = &txn.state.rules.frame else {
         return Err("no chosen-object cost is being paid".into());
     };
@@ -493,6 +615,12 @@ fn stack_cost_terms<'txn>(
     Some(&txn.entry_activated(entry).ok()?.cost)
 }
 fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
+    let terms = spell_terms(txn, entry)?.into_iter();
+    Ok(terms.map(|(term, _)| term).collect())
+}
+
+/// Each term a spell owes, with the objects already picked for it.
+fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>, String> {
     // CR 601.2f, 118.5: a required term's X locks to the announced X; paying
     // 0 life is no action.
     let mut terms = vec![];
@@ -502,6 +630,7 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
             |term| !matches!(term, CostTerm::PayLife { amount } if *amount == Quantity::zero()),
         ));
     }
+    let mut terms: Vec<_> = terms.into_iter().map(|term| (term, None)).collect();
     let is_copy = txn.is_spell_copy(entry);
     if !is_copy && let Some(selected) = &entry.declaration.options {
         for (key, cost) in txn.optional_cost_declarations(entry)? {
@@ -509,16 +638,29 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
                 continue;
             };
             // CR 601.2f, 702.157a: each announced payment is owed in full.
-            for term in cost.fixed_terms() {
-                terms.push(term.times(row.times).ok_or("optional cost payments")?);
+            for mut term in cost.fixed_terms() {
+                if let Some(picked) = &row.picked
+                    && let CostTerm::Object {
+                        cost: ObjectCost::Chosen(cost),
+                    } = &mut term
+                {
+                    let count = u32::try_from(picked.objects.len()).map_err(|_| "cost picks")?;
+                    cost.count = CostQuantity::fixed(count);
+                    terms.push((term, Some(picked.objects.clone())));
+                    continue;
+                }
+                let term = term.times(row.times).ok_or("optional cost payments")?;
+                terms.push((term, None));
             }
         }
     }
     if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.declaration.modes) {
-        terms.extend(modal.selected_cost_terms(mask, is_copy)?);
+        let owed = modal.selected_cost_terms(mask, is_copy)?.into_iter();
+        terms.extend(owed.map(|term| (term, None)));
     }
     if matches!(entry.cast_zone(), Some(Zone::Graveyard { .. })) {
-        terms.extend_from_slice(&txn.graveyard_route_terms(definition, entry.permission()));
+        let route = txn.graveyard_route_terms(definition, entry.permission());
+        terms.extend(route.iter().map(|term| (term.clone(), None)));
     }
     Ok(terms)
 }
@@ -809,17 +951,19 @@ pub(super) fn coverable(groups: &[(Vec<ObjectId>, usize)]) -> bool {
 fn open_choices(
     txn: &RulesTxn,
     entry: &StackInstance,
-    terms: &[CostTerm],
+    terms: &[ChoosingTerm],
     picks: &[Vec<ObjectId>],
 ) -> Result<Vec<ObjectId>, String> {
-    let cost = (terms.get(picks.len()).and_then(CostTerm::chosen_object))
-        .ok_or("missing chosen-object cost")?;
+    let cost = (terms
+        .get(picks.len())
+        .and_then(|(term, _)| term.chosen_object()))
+    .ok_or("missing chosen-object cost")?;
     let reserved = txn.chosen_tap_reservation(entry);
     let source = entry.source_id()?;
     let eligible = |cost: &ChosenObjectCost| {
         let mut eligible =
             txn.eligible_cost_objects(entry.controller, source, cost, reserved, true)?;
-        for (term, picked) in terms.iter().zip(picks) {
+        for ((term, _), picked) in terms.iter().zip(picks) {
             if term
                 .chosen_object()
                 .is_some_and(|prior| rivals(prior, cost))
@@ -831,12 +975,15 @@ fn open_choices(
     };
     let mut choices = eligible(cost)?;
     let mut later = vec![];
-    for rival in terms[picks.len() + 1..]
-        .iter()
-        .filter_map(CostTerm::chosen_object)
-        .filter(|later| rivals(cost, later))
-    {
-        later.push((eligible(rival)?, rival.least_count()));
+    for (index, (term, settled)) in terms.iter().enumerate() {
+        let Some(rival) = term.chosen_object().filter(|later| rivals(cost, later)) else {
+            continue;
+        };
+        match settled {
+            _ if index < picks.len() && !rival.random || index == picks.len() => {}
+            Some(picked) if !picked.is_empty() => later.push((picked.clone(), picked.len())),
+            _ => later.push((eligible(rival)?, rival.least_count())),
+        }
     }
     if !later.is_empty() {
         let own = choices.clone();
@@ -860,20 +1007,15 @@ fn chosen_cost_request(
     };
     let entry = txn.top()?;
     let player = entry.controller;
-    let terms = txn.choosing_terms(entry)?;
-    let term = terms
+    let terms = choosing(txn, entry)?;
+    let (term, _) = terms
         .get(cast.picks.len())
         .ok_or("missing chosen-object cost")?;
     let Some(cost) = term.chosen_object() else {
         return counter_cost_request(txn, player, term, counter_source);
     };
     let eligible = open_choices(txn, entry, &terms, &cast.picks)?;
-    let reason = match cost.action {
-        Sacrifice => Reason::SacrificeCost,
-        action => Reason::ChosenObjectCost {
-            action: action.into(),
-        },
-    };
+    let reason = pick_reason(cost.action);
     if let Some(minimum) = cost.minimum_power {
         let choices = total_power_choices(txn, &eligible, minimum, activation_label(txn)?)?;
         if choices.is_empty() {
@@ -961,12 +1103,7 @@ fn chosen_cost_step(
         };
         cast.picks.push(vec![object]);
     }
-    if cast.picks.len() < terms.len() {
-        txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
-        return Ok(());
-    }
-    let selected = std::mem::take(&mut cast.picks);
-    txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter })
+    pay_chosen_costs(txn, cast, counter)
 }
 
 /// CR 601.2h: whether `selected` pays `terms`, one group for each, with no
@@ -985,6 +1122,11 @@ pub(super) fn picks_payable(
     let reserved = txn.chosen_tap_reservation(entry);
     for (index, (term, picked)) in terms.iter().zip(selected).enumerate() {
         let payable = match term.chosen_object() {
+            // CR 601.2h: a random cost is drawn from what the others leave.
+            Some(cost) if cost.random && picked.is_empty() => {
+                let pool = random_pool(txn, entry, terms, selected, index)?;
+                pool.len() >= cost.locked_count()? as usize
+            }
             Some(cost) => {
                 txn.chosen_cost_payable(player, source, cost, reserved, picked)?
                     && !(terms.iter().zip(&selected[..index])).any(|(prior, taken)| {
@@ -1003,7 +1145,28 @@ pub(super) fn picks_payable(
     Ok(true)
 }
 
-fn reverse_unpayable_choice(txn: &mut RulesTxn, cast: Casting, reason: &str) -> Result<(), String> {
+/// CR 601.2h, 701.9b: what the random cost at `index` is drawn from: every
+/// object that can pay it and pays no other cost. Ascending.
+pub(super) fn random_pool(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    terms: &[CostTerm],
+    selected: &[Vec<ObjectId>],
+    index: usize,
+) -> Result<Vec<ObjectId>, String> {
+    let cost = (terms.get(index).and_then(random_cost)).ok_or("missing random cost")?;
+    let (player, source) = (entry.controller, entry.source_id()?);
+    let mut pool = txn.eligible_cost_objects(player, source, cost, false, true)?;
+    pool.retain(|id| !selected.iter().any(|picked| picked.contains(id)));
+    pool.sort_unstable();
+    Ok(pool)
+}
+
+pub(super) fn reverse_unpayable_choice(
+    txn: &mut RulesTxn,
+    cast: Casting,
+    reason: &str,
+) -> Result<(), String> {
     let undo = cast.undo_mana;
     let resumes = cast.resume.is_some();
     txn.reverse_cast(cast, reason, undo)?;
@@ -1295,11 +1458,13 @@ fn revalidate_chosen_cost_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
     // CR 800.4a: an object already picked may have left with its owner.
     let terms = txn.choosing_terms(entry)?;
+    let mut settled = vec![];
+    add_settled(&mut settled, &choosing(txn, entry)?);
     let picked = picks_payable(txn, entry, &terms[..cast.picks.len()], &cast.picks, None)?;
     if !picked || counter_source.is_some() && txn.chosen_cost_request(*counter_source)?.is_none() {
         let mut cast = cast.clone();
         if !picked {
-            cast.picks.clear();
+            cast.picks = settled;
         }
         let rules = txn.rules_mut();
         rules.frame = RulesTxn::chosen_cost_frame(cast);

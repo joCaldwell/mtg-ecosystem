@@ -297,6 +297,10 @@ fn cast_short(
         return None;
     }
     let def = txn.proposal_definition(source, cast.face_down).ok()?;
+    // CR 601.2b, 601.2f: so can one that counts what a cost option takes.
+    if (def.keyed_cast_options()).any(|(_, option)| option.less.is_some()) {
+        return None;
+    }
     let supply = ceiling.for_use(|| {
         let object = txn.current(cast.original_object)?;
         let printed = &def.characteristics;

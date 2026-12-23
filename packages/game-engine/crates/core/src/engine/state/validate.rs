@@ -922,7 +922,7 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 && cast.spending.is_some()
                 && (cast.origin.is_spell()
                     || top.payment.total != zero_mana_cost()
-                    || txn.locked_activation_chosen(top)?.is_some())
+                    || chosen_cost::asks_objects(txn, top)?)
             {
                 return Err("snapshot payment lacks its bound order".into());
             }

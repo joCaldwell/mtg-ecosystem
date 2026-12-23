@@ -271,7 +271,8 @@ impl PaymentBudget {
             action,
             ChosenCostAction::Sacrifice
                 | ChosenCostAction::ReturnToHand
-                | ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                | ChosenCostAction::Discard
+                | ChosenCostAction::Exile { .. }
         ) || (self.needs_untapped && action == ChosenCostAction::Tap))
             && self.eligible.binary_search(&id).is_ok()
     }
@@ -318,6 +319,10 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
             budget.needs_untapped = cost.action == ChosenCostAction::Tap;
             budget.eligible = eligible;
             budget.required = cost.least_count();
+        } else if let Some(picked) = chosen_cost::early_picks(entry) {
+            // CR 601.2b: those objects and no others pay for the spell.
+            budget.required = picked.len();
+            budget.eligible = picked;
         } else if budget.staged.is_empty() {
             return Ok(None);
         }
@@ -538,12 +543,7 @@ fn mana_cost_request(
     else {
         return Ok(None);
     };
-    let reason = match cost.action {
-        ChosenCostAction::Sacrifice => Reason::SacrificeCost,
-        action => Reason::ChosenObjectCost {
-            action: action.into(),
-        },
-    };
+    let reason = chosen_cost::pick_reason(cost.action);
     let count = cost.locked_count()? as usize;
     let mut decision = txn.pick_objects(a.player, reason, objects, count);
     if let Shape::Pick { rules, .. } = &mut decision.shape {

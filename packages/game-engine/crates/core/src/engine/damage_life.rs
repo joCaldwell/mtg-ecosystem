@@ -488,7 +488,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
         txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
     } else {
         cast.spending = Some(BTreeMap::new());
-        if !txn.choosing_terms(entry)?.is_empty() {
+        if chosen_cost::asks_objects(txn, entry)? {
             txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         } else {
             txn.rules_mut().frame = Frame::Payment { cast, order: None };

@@ -124,6 +124,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;
+            if entry.declaration.options.is_some() {
+                return optional_costs::open_pick_decision(txn, entry);
+            }
             let all = txn.optional_cost_declarations(entry)?;
             let declarations = txn.offered_optional_costs(entry)?;
             let candidates: Vec<_> = declarations
@@ -133,7 +136,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .zip(&all)
                         .find_map(|(id, (own, _))| (own == key).then_some(id))
                         .unwrap_or_default(),
-                    label: decision_context::cost_name(option)
+                    label: decision_context::option_offer(option)
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: option.mana.clone(),
                     instead: option.alternative(),

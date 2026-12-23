@@ -378,6 +378,113 @@ fn optional_cost_declarations<'a>(
     };
     proposals::options_for(txn, definition, cast.from, cast.permission.as_ref(), holds)
 }
+/// CR 601.2b: the announced option, by its row, whose "any number" of objects
+/// is still to be picked. A copy picks none (CR 707.10).
+pub(super) fn open_pick<'t>(
+    txn: &'t RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<(usize, &'t CastOption)>, String> {
+    if entry.declaration.chosen().is_empty() || txn.is_spell_copy(entry) {
+        return Ok(None);
+    }
+    let definition = txn.stack_definition(entry)?;
+    let mut open = (entry.declaration.chosen().iter().enumerate())
+        .filter(|(_, row)| row.picked.is_none())
+        .filter_map(|(index, row)| {
+            let OptionRef::Printed(key) = &row.option;
+            Some((index, definition.cast_option(*key)?))
+        });
+    Ok(open.find(|(_, option)| picks_early(option)))
+}
+
+fn picks_early(option: &CastOption) -> bool {
+    (option.chosen_object()).is_some_and(ChosenObjectCost::any_number)
+}
+
+/// CR 601.2b, 601.2h: the pick that is open, among objects that leave the
+/// spell's other costs payable; none when there is no such object.
+pub(super) fn open_pick_decision(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Decision<Rules>>, String> {
+    let (row, option) = open_pick(txn, entry)?.ok_or("no cost is being picked")?;
+    let cost = option.chosen_object().ok_or("missing picked cost")?;
+    let Some((objects, rules)) = SpellPayer::of(txn, entry)?.any_number(txn, entry, (row, cost))?
+    else {
+        return Ok(None);
+    };
+    let count = objects.len();
+    let mut decision = txn.pick_objects(
+        entry.controller,
+        chosen_cost::pick_reason(cost.action),
+        objects,
+        count,
+    );
+    if let Shape::Pick { slots, rules: own } = &mut decision.shape {
+        slots[0].min = 1;
+        *own = rules;
+    }
+    Ok(Some(decision))
+}
+
+/// CR 601.2f: what `objects`, picked for `option`, take off the price.
+fn picked_reduction(option: &CastOption, objects: &[ObjectId]) -> Quantity {
+    match option.less {
+        Some(PaidReduction::Each(less)) => {
+            let mut total = Quantity::from(objects.len() as i64);
+            total.multiply(&Quantity::from(i64::from(less)));
+            total
+        }
+        None => Quantity::zero(),
+    }
+}
+
+fn bind_open_pick(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    let Some(input) = txn.rules_mut().pending.take() else {
+        return chosen_cost::reverse_unpayable_choice(txn, cast, "additional cost not payable");
+    };
+    let mut objects = input.objects()?;
+    objects.sort_unstable();
+    let (row, option) = open_pick(txn, txn.top()?)?.ok_or("no cost is being picked")?;
+    let less = picked_reduction(option, &objects);
+    (txn.rules_mut().stack.last_mut())
+        .and_then(|entry| entry.declaration.options.as_mut()?.get_mut(row))
+        .ok_or("missing picked cost")?
+        .picked = Some(cast::EarlyPick { objects, less });
+    txn.rules_mut().frame = txn.spell_announcement_frame(cast)?;
+    Ok(())
+}
+
+/// CR 601.2b: each announced "any number" has its objects, and no other
+/// option does.
+fn validate_picks(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let definition = txn.stack_definition(entry)?;
+    for row in entry.declaration.chosen() {
+        let option = (row.option.resolve(definition)).ok_or("foreign optional cost selection")?;
+        let valid = row.picked.as_ref().is_none_or(|picked| {
+            picks_early(option)
+                && !txn.is_spell_copy(entry)
+                && !picked.objects.is_empty()
+                && picked.objects.windows(2).all(|pair| pair[0] < pair[1])
+                && picked.less == picked_reduction(option, &picked.objects)
+        });
+        if !valid {
+            return Err("optional cost pick invariant".into());
+        }
+    }
+    let picking = matches!(&txn.state.rules.frame,
+        Frame::AdditionalCosts { cast } if cast.stack_id == entry.id);
+    let stopped = entry.payment.paid.is_none()
+        && matches!(
+            txn.state.rules.frame,
+            Frame::Fault { .. } | Frame::Finished { .. }
+        );
+    if open_pick(txn, entry)?.is_some() != picking && !stopped {
+        return Err("optional cost pick is missing".into());
+    }
+    Ok(())
+}
+
 fn validate_additional_cost_selection(
     txn: &RulesTxn,
     player: PlayerId,
@@ -408,6 +515,9 @@ fn validate_additional_cost_selection(
     validate_announced_options(offered, selected)
 }
 fn bind_additional_costs(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    if txn.top()?.declaration.options.is_some() {
+        return bind_open_pick(txn, cast);
+    }
     let input = txn
         .rules_mut()
         .pending
@@ -487,5 +597,6 @@ fn validate_additional_cost_entry(txn: &RulesTxn, entry: &StackInstance) -> Resu
     if !entry.kind.is_spell() {
         return Err("optional cost declaration/selection/locked total invariant".into());
     }
+    validate_picks(txn, entry)?;
     validate_announced_options(declarations, selected)
 }

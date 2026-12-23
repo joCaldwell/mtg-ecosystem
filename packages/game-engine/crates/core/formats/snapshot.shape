@@ -750,7 +750,6 @@ $.state.frame.batch.occurrences[].object.incarnation: number
 $.state.frame.batch.occurrences[].proposal: string
 $.state.frame.cast {delve,mana_activations,original_object,pile_slot,prior_passes,stack_id,undo_mana}
 $.state.frame.cast {look_tops,mana_activations,original_object,pile_slot,prior_passes,stack_id,undo_mana}
-$.state.frame.cast {mana_activations,origin,original_object,pile_slot,prior_passes,sacrifices,spending,stack_id,undo_mana}
 $.state.frame.cast {mana_activations,origin,original_object,pile_slot,prior_passes,spending,stack_id,undo_mana}
 $.state.frame.cast {mana_activations,origin,original_object,pile_slot,prior_passes,stack_id,undo_mana}
 $.state.frame.cast {mana_activations,original_object,pile_slot,prior_passes,stack_id,tap_payment,undo_mana}
@@ -900,9 +899,6 @@ $.state.frame.cast.original_object.card: number
 $.state.frame.cast.original_object.incarnation: number
 $.state.frame.cast.pile_slot: null
 $.state.frame.cast.prior_passes: []
-$.state.frame.cast.sacrifices[] {card,incarnation}
-$.state.frame.cast.sacrifices[].card: number
-$.state.frame.cast.sacrifices[].incarnation: number
 $.state.frame.cast.spending {}
 $.state.frame.cast.stack_id: number
 $.state.frame.cast.tap_payment[][] {card,incarnation}
@@ -1353,7 +1349,9 @@ $.state.frame.order.answers[].request.shown {card,incarnation}
 $.state.frame.order.answers[].request.shown.card: number
 $.state.frame.order.answers[].request.shown.incarnation: number
 $.state.frame.order.binding {selected}
-$.state.frame.order.binding.selected: []
+$.state.frame.order.binding.selected[][] {card,incarnation}
+$.state.frame.order.binding.selected[][].card: number
+$.state.frame.order.binding.selected[][].incarnation: number
 $.state.frame.order.order: null
 $.state.frame.order.request {choice,chooser,holder,shown}
 $.state.frame.order.request {choice,chooser,holder}
@@ -1770,8 +1768,8 @@ $.state.frames[].activation.source {card,incarnation}
 $.state.frames[].activation.source.card: number
 $.state.frames[].activation.source.incarnation: number
 $.state.frames[].activation.stage: string
-$.state.frames[].cast {before,mana_activations,original_object,pile_slot,prior_passes,sacrifices,spending,stack_id,undo_mana}
-$.state.frames[].cast {mana_activations,origin,original_object,pile_slot,prior_passes,sacrifices,spending,stack_id,undo_mana}
+$.state.frames[].cast {before,mana_activations,original_object,pile_slot,prior_passes,spending,stack_id,undo_mana}
+$.state.frames[].cast {mana_activations,origin,original_object,pile_slot,prior_passes,spending,stack_id,undo_mana}
 $.state.frames[].cast {mana_activations,original_object,pile_slot,prior_passes,stack_id,undo_mana}
 $.state.frames[].cast.before {object}
 $.state.frames[].cast.before.object {attack_ready,controller,default_controller,id,marked_damage,tapped,zone}
@@ -1872,9 +1870,6 @@ $.state.frames[].cast.original_object.incarnation: number
 $.state.frames[].cast.pile_slot: null
 $.state.frames[].cast.pile_slot: number
 $.state.frames[].cast.prior_passes: []
-$.state.frames[].cast.sacrifices[] {card,incarnation}
-$.state.frames[].cast.sacrifices[].card: number
-$.state.frames[].cast.sacrifices[].incarnation: number
 $.state.frames[].cast.spending {U}
 $.state.frames[].cast.spending {}
 $.state.frames[].cast.spending.U: string
@@ -1977,7 +1972,9 @@ $.state.frames[].frame.target_facts[].power: string
 $.state.frames[].frame.target_facts[].toughness: string
 $.state.frames[].order {binding,order}
 $.state.frames[].order.binding {selected}
-$.state.frames[].order.binding.selected: []
+$.state.frames[].order.binding.selected[][] {card,incarnation}
+$.state.frames[].order.binding.selected[][].card: number
+$.state.frames[].order.binding.selected[][].incarnation: number
 $.state.frames[].order.order[]: number
 $.state.frames[].stage: string
 $.state.frames[].task {bindings,iterations,path,resume,stage}

@@ -1487,7 +1487,9 @@ fn record_cast_history(
 /// CR 702.33d, 702.138b: the options announced for the spell, then its own
 /// option that opened the zone it was cast from.
 pub(super) fn paid_options(txn: &RulesTxn, entry: &StackInstance) -> Vec<ChosenOption> {
-    let mut paid = entry.declaration.chosen().to_vec();
+    let mut paid: Vec<_> = (entry.declaration.chosen().iter())
+        .map(ChosenOption::without_picks)
+        .collect();
     if let Some(cast) = &entry.cast
         && let (Ok(source), Ok(definition)) = (entry.source_id(), txn.stack_definition(entry))
         && let Ok(Some((key, _))) = costs::opening_option(

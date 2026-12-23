@@ -552,7 +552,7 @@ pub(super) fn chosen<C: PartialEq>(
     let frame = &txn.state.rules.frame;
     let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
-        Frame::ChosenObjectCost { .. } => {
+        Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
             (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
         }
         Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
@@ -572,16 +572,13 @@ pub(super) fn chosen<C: PartialEq>(
             }
             return (object_cost_name(&cost), "Tap", None);
         }
-        let count = if matches!(
-            frame,
-            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. }
-        ) {
-            cost.locked_count().unwrap_or(1)
-        } else {
-            1
+        let count = match frame {
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. } => cost.fixed_count(),
+            Frame::AdditionalCosts { .. } => None,
+            _ => Some(1),
         };
-        let (verb, _, _) = object_terms(&cost, count == 1);
-        let mut prompt = object_cost_words(&cost, Some(count));
+        let (verb, _, _) = object_terms(&cost, count == Some(1));
+        let mut prompt = object_cost_words(&cost, count);
         prompt.push_str(match action {
             ReturnToHand => " to hand",
             Exile {
@@ -856,6 +853,33 @@ pub(in crate::engine) fn cost_name(option: &CastOption) -> Option<String> {
     Some(words.join(", "))
 }
 
+/// CR 601.2b, 601.2f: `cost_name`, with what the option takes off the price.
+pub(in crate::engine) fn option_offer(option: &CastOption) -> Option<String> {
+    let name = cost_name(option)?;
+    Some(match option.less.map(less_words) {
+        Some(less) => format!("{name} ({less})"),
+        None => name,
+    })
+}
+
+/// `prompt`, with what the objects it asks for take off the price.
+pub(super) fn with_less(txn: &RulesTxn, prompt: String) -> String {
+    let less = || {
+        let (_, option) = optional_costs::open_pick(txn, txn.top().ok()?).ok()??;
+        option.less.map(less_words)
+    };
+    match less() {
+        Some(less) => format!("{prompt} ({less})"),
+        None => prompt,
+    }
+}
+
+fn less_words(less: mtg_contracts::PaidReduction) -> String {
+    match less {
+        mtg_contracts::PaidReduction::Each(amount) => format!("{{{amount}}} less for each"),
+    }
+}
+
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
 pub(in crate::engine::decision_context) fn term_words(terms: &[CostTerm]) -> Option<Vec<String>> {
     use mtg_contracts::ObjectCost;
@@ -1013,7 +1037,7 @@ fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
 /// CR 601.2h: a chosen cost's verb and objects with every condition
 /// ("Exile a blue card"), or its plain noun when a condition has no words.
 /// A count is `None` until X is announced (CR 107.3a).
-fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+pub(super) fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
     let words = Detail::ALL.map(|detail| object_cost_detail(cost, count, detail));
     let fits = |words: &&String| words.chars().count() <= PROMPT_LIMIT;
     words.iter().find(fits).unwrap_or(&words[0]).clone()
@@ -1041,7 +1065,15 @@ fn object_cost_detail(cost: &ChosenObjectCost, count: Option<u32>, detail: Detai
     };
     let words = |filter: &Pred, item: &str| {
         let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
-        format!("{verb} {}", noun.counted(count, cost.another))
+        let what = match count {
+            None if cost.any_number() => {
+                let other = if cost.another { "other " } else { "" };
+                format!("any number of {other}{}", noun.plural())
+            }
+            _ => noun.counted(count, cost.another),
+        };
+        let at_random = if cost.random { " at random" } else { "" };
+        format!("{verb} {what}{at_random}")
     };
     if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
         return words(&cost.filter, &item);

@@ -756,14 +756,6 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     cast.spending_restricted = resolved;
     enter_spent_stage(txn, cast)
 }
-/// The cost stage after the mana spend is chosen.
-fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
-    Ok(if !txn.choosing_terms(txn.top()?)?.is_empty() {
-        RulesTxn::chosen_cost_frame(cast)
-    } else {
-        Frame::Payment { cast, order: None }
-    })
-}
 /// CR 601.2g-h: a {0} total with no card alternatives has nothing to
 /// produce or spend, so its mana window offers no decision.
 fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
@@ -780,17 +772,13 @@ fn spend_free_mana(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     cast.spending = Some(BTreeMap::new());
     enter_spent_stage(txn, cast)
 }
+/// The cost stage after the mana spend is chosen.
 fn enter_spent_stage(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    match spent_frame(txn, cast)? {
-        Frame::Payment { cast, order: None } => txn.payment_step(cast),
-        frame => {
-            txn.rules_mut().frame = frame;
-            Ok(())
-        }
-    }
+    chosen_cost::pay_chosen_costs(txn, cast, None)
 }
 fn payment_step(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    txn.payment_step_with_objects(cast, &PaymentBinding::default())
+    let binding = chosen_cost::settled_binding(txn, txn.top()?)?;
+    txn.payment_step_with_objects(cast, &binding)
 }
 fn payment_step_with_objects(
     txn: &mut RulesTxn,

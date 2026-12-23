@@ -16,7 +16,7 @@ pub use declaration::refusal_reason;
 pub(super) use offers::{
     activation, anchor_word, arranged_card, cast_route, mode, offered_terms, payment_order,
 };
-pub(in crate::engine) use offers::{answer_words, cost_name};
+pub(in crate::engine) use offers::{answer_words, cost_name, option_offer};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -881,11 +881,13 @@ pub(super) fn describe(
         }
         Sacrifice | ForcedSacrifice | SacrificeCost => {
             let asked = match frame {
-                Frame::ChosenObjectCost { .. } => txn.asked_term().ok(),
+                Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
+                    txn.asked_term().ok()
+                }
                 _ => None,
             };
             let cost = match (frame, node) {
-                (Frame::ChosenObjectCost { .. }, _) => {
+                (Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. }, _) => {
                     asked.as_ref().and_then(CostTerm::chosen_object)
                 }
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
@@ -908,7 +910,11 @@ pub(super) fn describe(
             };
             commit = Some("Sacrifice");
             name = offers::entering(txn, viewer, frame).or(name);
-            ("Sacrifice", offers::sacrifice(n, filter, another))
+            let asked = match cost {
+                Some(cost) if cost.any_number() => offers::object_cost_words(cost, None),
+                _ => offers::sacrifice(n, filter, another),
+            };
+            ("Sacrifice", asked)
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
             commit = Some("Set targets");
@@ -1258,6 +1264,10 @@ pub(super) fn describe(
     if let Some(limit) = offers::outer_payment_limit(txn, frame, &d.shape) {
         ctx.detail = Some(limit);
     }
+    let prompt = match frame {
+        Frame::AdditionalCosts { .. } => offers::with_less(txn, prompt),
+        _ => prompt,
+    };
     ctx.name = name.unwrap_or_else(|| heading.into());
     ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt

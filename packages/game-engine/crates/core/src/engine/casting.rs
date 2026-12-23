@@ -773,6 +773,10 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         optional_costs::declare_options(txn, selected)?;
         return txn.spell_announcement_frame(cast);
     }
+    // CR 601.2b, 601.2f: how many objects are picked can change the price.
+    if optional_costs::open_pick(txn, stack)?.is_some() {
+        return Ok(Frame::AdditionalCosts { cast });
+    }
     if modes_pending {
         return Ok(Frame::ChooseModes { cast });
     }

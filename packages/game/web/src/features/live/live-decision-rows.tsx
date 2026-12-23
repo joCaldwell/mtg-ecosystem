@@ -495,7 +495,7 @@ export function useDecisionRow({
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
             : slot && takenSlot(asked, slot) ? { locked: true }
             : { pressed: held > 0, onToggle: () => take([option]),
-              ...(!held && !pick.single && !admitsTablePick(asked, state.picks, option) ? { disabled: true } : {}) })}>
+              ...(takes([option]) ? {} : { disabled: true }) })}>
           <PlayManaText text={text} />
         </TableChoiceRow>;
       })}

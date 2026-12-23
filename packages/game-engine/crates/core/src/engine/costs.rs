@@ -46,6 +46,8 @@ pub(super) struct Price {
     pub terms: Vec<ManaCost>,
     /// The mana each chosen option adds, for every time it was chosen.
     pub options: Vec<(cast::OptionRef, ManaCost)>,
+    /// What the objects picked for its options take off its generic mana.
+    pub less: Quantity,
 }
 
 impl Price {
@@ -55,6 +57,7 @@ impl Price {
             base,
             terms: vec![],
             options: vec![],
+            less: Quantity::zero(),
         }
     }
 
@@ -73,6 +76,8 @@ impl Price {
             total.generic.add(&lock.increases);
             apply_static_cost_changes(&mut total, &lock.static_changes)?;
         }
+        total.generic.subtract(&self.less);
+        total.generic = std::mem::take(&mut total.generic).max(Quantity::zero());
         Ok(total)
     }
 }
@@ -784,6 +789,9 @@ fn spell_price(
             .option
             .resolve(definition)
             .ok_or("foreign additional cost")?;
+        if let Some(picked) = &row.picked {
+            price.less.add(&picked.less);
+        }
         if let Some(mana) = option.mana.as_ref().filter(|_| option.announced_extra()) {
             let mut owed = zero_mana_cost();
             for _ in 0..row.times {
@@ -836,7 +844,9 @@ fn quote_declared(txn: &RulesTxn, mut quoted: StackInstance) -> Result<(ManaCost
     let cast = quoted.cast.as_mut().ok_or("missing quoted cast")?;
     cast.base = base;
     let from = cast.from;
-    let reducible = txn.cost_reduced_by_targets(quoted.source_id()?, quoted.controller, from)?;
+    let reducible = txn.cost_reduced_by_targets(quoted.source_id()?, quoted.controller, from)?
+        || optional_costs::open_pick(txn, &quoted)?
+            .is_some_and(|(_, option)| option.less.is_some());
     Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
 }
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
@@ -1028,8 +1038,9 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     // announced in order, and the cost locks (CR 601.2f) only after all of
     // them. A game that ends mid-announcement keeps that prefix.
     let definition = txn.stack_definition(entry)?;
-    let additional_pending =
-        !txn.optional_cost_declarations(entry)?.is_empty() && entry.declaration.options.is_none();
+    let additional_pending = !txn.optional_cost_declarations(entry)?.is_empty()
+        && entry.declaration.options.is_none()
+        || optional_costs::open_pick(txn, entry)?.is_some();
     let hybrid_pending = needs_choice && entry.declaration.hybrid.is_empty();
     let x_pending = definition.cost_announces_x() && entry.declaration.x.is_none();
     if (!entry.declaration.hybrid.is_empty() && additional_pending)

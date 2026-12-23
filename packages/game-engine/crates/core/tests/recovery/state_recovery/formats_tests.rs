@@ -1633,6 +1633,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         selected: vec![ChosenOption {
             option: OptionRef::Printed(mtg_contracts::CastOptionKey::Printed(0)),
             times: 2,
+            picked: None,
         }],
     });
     facts.insert("completion_costs".into(), receipt.clone());
