@@ -72,7 +72,7 @@ export function useTableLayout({ root, overlay, onOverlayDismiss, opening, promp
 }
 
 /** Seat band, roll anchor/announcements, card fit sizing and seat-row style. */
-export function useTableSeats({ model, view, adapter, settings, access, cards, selected, focusId, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom }: {
+export function useTableSeats({ model, view, adapter, settings, access, cards, selected, focusId, visibleSeats, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom }: {
   model: PlayTableModel;
   view: { readOnly: (seat: string) => boolean };
   adapter: PlayAdapter;
@@ -81,6 +81,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   cards: ReadonlyMap<string, PlayCard>;
   selected: ReadonlySet<string>;
   focusId: string | null;
+  visibleSeats: readonly string[] | undefined;
   opening: boolean;
   lighting: Pick<PlayEffect, 'cards' | 'seats' | 'source'> | null | undefined;
   rollNotice: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
@@ -98,7 +99,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
   const seats = useMemo(() => bandSeats(model, shownSeat?.seat.id, opening).map((entry) => ({ ...entry, readOnly: view.readOnly(entry.seat.id) })),
     [model, shownSeat, opening, view]);
-  const litSeats = useMemo(() => litSeatsOf(lighting, model, shownSeat?.seat.id), [lighting, model, shownSeat]);
+  const litSeats = useMemo(() => litSeatsOf(lighting, model, shownSeat?.seat.id, visibleSeats), [lighting, model, shownSeat, visibleSeats]);
   // The cards attached to players, less what is phased out (CR 702.26b).
   const attached = useMemo(() => playerAttachments(model).filter(({ card }) => !card.phasedOut), [model]);
   // So do the players selected cards are attached to.
@@ -107,7 +108,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   const sourceCard = rollNotice?.outcome.source?.card;
   const sourceBoard = useMemo(() => sourceCard ? boardSeats(model).get(sourceCard) : undefined, [model, sourceCard]);
   const rollSeat = sourceBoard ?? rollNotice?.outcome.seat;
-  const rollAnchor = sourceCard && !opening && (sourceBoard === rollBoard || model.stack?.cards.some((card) => card.id === sourceCard))
+  const rollAnchor = sourceCard && !opening && (sourceBoard === rollBoard || (sourceBoard && visibleSeats?.includes(sourceBoard)) || model.stack?.cards.some((card) => card.id === sourceCard))
     ? sourceCard : null;
   const [landedDiceId, setLandedDiceId] = useState<number | null>(null);
   const [rollAnnouncement, setRollAnnouncement] = useState<{ id: number | string; message: string } | null>(null);
@@ -132,7 +133,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
-    return [seat.id, offer?.short ?? offer?.label ?? '', seat.forecast === null || seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
+    return [seat.id, offer?.short ?? offer?.label ?? '', seat.forecast === null || seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : (visibleSeats?.includes(seat.id) ? 0 : candidateCount(seat.cards, adapter)) + pileCandidates(seat.piles, adapter)].join(':');
   }).join());
   const sizing = {
     ...fit ? { '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px` } : {},
@@ -171,14 +172,14 @@ export function useStackDrawer({ listed, listedRef, setListOpen }: {
 
 /** The chips an effect lights: its players', and each board or pile not
  * shown that holds its source or a card it applies to. */
-function litSeatsOf(lighting: Pick<PlayEffect, 'cards' | 'seats' | 'source'> | null | undefined, model: PlayTableModel, shownSeatId: string | undefined): Set<string> | null {
+function litSeatsOf(lighting: Pick<PlayEffect, 'cards' | 'seats' | 'source'> | null | undefined, model: PlayTableModel, shownSeatId: string | undefined, visibleSeats?: readonly string[]): Set<string> | null {
   if (!lighting) return null;
   const boards = boardSeats(model), showing = shownSeatId ?? model.player.id ?? 'player';
   const seats = new Set(lighting.seats ?? []);
   const ids = [...(lighting.cards ?? []), ...(lighting.source.id ? [lighting.source.id] : [])];
   for (const id of ids) {
     const board = boards.get(id);
-    if (board !== undefined && board !== showing) seats.add(board);
+    if (board !== undefined && board !== showing && !visibleSeats?.includes(board)) seats.add(board);
   }
   // So do a seat's closed piles and command zone holding one of them.
   for (const seat of [{ id: model.player.id ?? 'player', piles: model.piles, zones: model.player.zones }, ...model.opponents ?? []]) {

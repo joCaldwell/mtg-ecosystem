@@ -415,6 +415,9 @@ function boardBox(layout: ParentNode, id: string): DOMRect | null {
     element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
   }
   const box = element?.getBoundingClientRect();
+  // A scrolled-out card must not point into a neighbouring mat.
+  const mat = element?.closest('[data-play-mat]')?.getBoundingClientRect();
+  if (box && mat && (box.right <= mat.left || box.left >= mat.right || box.bottom <= mat.top || box.top >= mat.bottom)) return null;
   return box && box.width > 0 ? box : null;
 }
 

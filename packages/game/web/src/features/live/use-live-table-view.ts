@@ -12,6 +12,7 @@ import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withMov
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
+  readonly visibleSeats: readonly string[] | undefined;
   readonly own: string;
   readonly model: LiveTableModel;
   readonly ordered: PlayTableModel;
@@ -52,14 +53,14 @@ export interface LiveTableViewInput {
 /** Builds the display table model (attackers row, drafted pairs/marks/taps,
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
-  own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
+  visibleSeats, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
   request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, move, payment,
   acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
   const costed = asked && (current || inFlight) ? asked : null;
-  const fronted = useMemo(() => withAttackers(costed ? withCosts(ordered, castCosts(costed, explanation)) : ordered, view, cards), [ordered, view, cards, costed, explanation]);
+  const fronted = useMemo(() => withAttackers(costed ? withCosts(ordered, castCosts(costed, explanation)) : ordered, view, cards, visibleSeats), [ordered, view, cards, costed, explanation, visibleSeats]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;

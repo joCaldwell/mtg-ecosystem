@@ -26,7 +26,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Cards.** Image-first (text fallback + setting). Tapped rotates 90°; hover/focus
   shows live preview; Shift shows the other face.
 - **Gestures.** Click = primary action; Ctrl/Cmd+click or drag-box selects;
-  right-click/long-press opens card menu (on empty table space, the table's ⋯
+  right-click/long-press opens card menu (on empty table space, the table's game actions
   menu); drag moves zones. Hotkeys act on hovered
   card else selection (Moxfield keys: T, F, G, E, H, B, C, L, Shift+L, X); shuffle
   and new game need a modifier; `?` lists keys.
@@ -57,8 +57,12 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
   its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
-  a public pile in the Gallery). Creatures attacking you show as a front row on your
-  board; blockers drop on them. Centred reorderable battlefield
+  a public pile in the Gallery). Live play starts focused. V or the layout button
+  toggles Panorama, with your board and rail below up to three opponents. Changing
+  views keeps the decision and assigned seats. A choice confined to a hidden
+  battlefield borrows a mat until answered, undone or manually replaced.
+  Blockers drop on attackers where
+  shown, with off-screen attackers against you on your front row. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
   when three rows would hold unreadably small cards). Identical permanents group
@@ -118,7 +122,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    scroll. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (a press cycles the stop: white dot your turn, orange others'; Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees

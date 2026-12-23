@@ -255,9 +255,11 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
  * seat: only core's offers act on them. The hand leaves room for that row
  * through the whole of another player's combat, whoever is attacked, so its
  * cards never move as attackers come and go. */
-export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>): PlayTableModel {
+export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[]): PlayTableModel {
+  // An attacker already on a visible battlefield is its own block target.
   const attackers = view.combat.filter((attack) => attack.defender === view.viewer).flatMap((attack) => {
     const card = cards.get(attack.attacker);
+    if (card?.seat && visibleSeats?.includes(card.seat)) return [];
     return card ? [card] : [];
   });
   const combat = view.turn_owner !== view.viewer && (COMBAT_STEPS as readonly string[]).includes(view.turn.step);

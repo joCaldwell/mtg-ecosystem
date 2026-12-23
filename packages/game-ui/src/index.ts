@@ -46,7 +46,7 @@ export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';
 export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './TableOpening.tsx';
 export { FloatPanel, float } from './FloatPanel.tsx';
-export { TableMenu, useTableMenu } from './TableMenu.tsx';
+export { TableMenu, TableSettingsMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';
 export { useDismiss, useOverlayDismiss } from './play-dismiss.ts';
 export { defaultLook, felts, sleeveNames, TableLookContext, Playmat, TableSleeve, type TableLook } from './TableLook.tsx';

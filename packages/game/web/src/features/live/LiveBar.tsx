@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   PlayArrowText, TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
-  TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
+  TableMenu, TableSettingsMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, NEXT_STOP, STOP_STEPS, cycleStop, presetName, stepName, stopConditionOf, stopState, yieldLabel,
@@ -17,8 +17,7 @@ import type { BeatSpeed } from '../../presentation/live-beats.ts';
 /** The board a stopped game kept for its playtest, as "your turn 11" and "first main phase". */
 export interface KeptMoment { readonly turn: string; readonly phase: string }
 
-/** The way out of the game: a link where the host has one, and the same
- * place as a command for the ⋯ menu. `end` asks to end the game for good. A
+/** The way out of the game. `end` asks to end the game for good. A
  * game begun from a playtest also has the way back there: `rulesOff` asks
  * first, as it ends the game; `keepBoard` asks too, and takes this board
  * along, unless `notNow` has a reason against it; `kept` reads what a game
@@ -181,17 +180,16 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
       <TableBarButton icon="sparkle" label="Effects: 0" title="Effects" disabled />
       <TableBarRule />
       <TableBarButton icon="gear" label="Settings" disabled />
-      <TableBarButton icon="more" label="Game" disabled />
     </>} />;
 }
 
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, whose dots mark the stops on your turn and on
  * others', a press going to the next state, and Combat ▾ with combat's; the
- * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
+ * primary command with what was passed; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
+  back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -235,6 +233,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** Ends Full control this turn: the chip is then its button. */
   readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
+  readonly layout?: { active: boolean; toggle: () => void; limit: number; mats: number; onMatsChange: (count: number) => void } | undefined;
   /** Receives the stack button's room, for PlayTable to fill. */
   readonly stackSlot: (element: HTMLElement | null) => void;
   /** The Log and Effects drawers share the table's side panel. */
@@ -247,7 +246,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** Battlefield rows: auto, or always 2 or 3. */
   readonly rows?: PlayRows | undefined;
   readonly onRowsChange?: ((rows: PlayRows) => void) | undefined;
-  /** Set to open the Game menu at a point, as a right-click on the table does. */
+  /** Set to open Settings at a point, as a right-click on the table does. */
   readonly menuAt?: RefObject<((x: number, y: number) => void) | null> | undefined;
   /** Card marks, such as marked damage, on table cards. */
   readonly cardMarks?: boolean | undefined;
@@ -264,10 +263,8 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** How the stack's resolutions play: Instant, Normal or Slow. */
   readonly speed?: BeatSpeed | undefined;
   readonly onSpeedChange?: ((speed: BeatSpeed) => void) | undefined;
-  /** The host's session commands for ⋯, such as Release seat. */
+  /** The host's session details and actions. */
   readonly menu: readonly TableMenuItem[];
-  /** A line above them, such as the connection. */
-  readonly menuNote?: ReactNode;
 }) {
   const side = own ? 'own' as const : 'others' as const;
   const at = setup ? -1 : TURN.indexOf(step);
@@ -278,14 +275,13 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const steps = buildTurnSteps(stops, { at, combat, combatLabel, combatMenu: combatStops.trigger, firstStrike, toCome, without });
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(cycleStop(stops, id as StopStep)); };
   const settings = useTableMenu();
-  const more = useTableMenu();
   // The dialog stays open while the game goes on: it reads the round when it reads the board.
   const roundNow = useRef(round);
   roundNow.current = round;
-  // The ⋯ menu opening again takes the thanks away.
-  const report = back?.report, thanked = report?.form?.state === 'sent' && more.trigger['aria-expanded'];
+  // The settings menu opening again takes the thanks away.
+  const report = back?.report, thanked = report?.form?.state === 'sent' && settings.open;
   useEffect(() => { if (thanked) report!.close(); }, [thanked]); // eslint-disable-line react-hooks/exhaustive-deps
-  const keepBoard = back?.keepBoard, asksKeep = !!keepBoard && more.trigger['aria-expanded'], notNow = useRef(keepBoard?.notNow);
+  const keepBoard = back?.keepBoard, asksKeep = !!keepBoard && settings.open, notNow = useRef(keepBoard?.notNow);
   notNow.current = keepBoard?.notNow;
   // The engine says each time the menu opens; undefined until it has.
   const [refused, setRefused] = useState<string | null>();
@@ -295,12 +291,6 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
     void notNow.current?.().then((reason) => { if (open) setRefused(reason); });
     return () => { open = false; setRefused(undefined); };
   }, [asksKeep]);
-  const { openAt } = more;
-  useEffect(() => {
-    if (!menuAt) return;
-    menuAt.current = (x, y) => openAt(x, y, document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    return () => { menuAt.current = null; };
-  }, [menuAt, openAt]);
   const passedMenu = useTableMenu();
   // The chip flashes once each time the host passes again for the viewer.
   const [flash, setFlash] = useState(0);
@@ -386,7 +376,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   </> : null;
   return <>
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
-      start={back && <LiveBackControl back={back} />}
+      start={<>{back && <LiveBackControl back={back} />}
+        {layout && <TableBarButton icon="panorama" label={layout.active ? 'Switch to focused view (V)' : 'Switch to panoramic view (V)'}
+          aria-keyshortcuts="V" onClick={layout.toggle} />}</>}
       lead={<>
         {full && (onCancelFull
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
@@ -419,9 +411,46 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         <TableBarButton icon="sparkle" label={`Effects: ${effects.count}`} title="Effects" badge={effects.count || undefined}
           aria-expanded={effects.open} aria-controls={effects.open ? effects.id : undefined} onClick={effects.onToggle} />
         <TableBarRule />
-        <TableBarButton icon="gear" label="Settings" {...settings.trigger} />
-        <TableBarButton icon="more" label="Game" {...more.trigger} />
-        {more.point}
+        <TableSettingsMenu control={settings} menuAt={menuAt}
+          table={[
+            ...(onTextCardsChange ? [{ kind: 'radio', id: 'cards', label: 'Cards', value: textCards ? 'text' : 'images',
+              options: [{ value: 'images', label: 'Images' }, { value: 'text', label: 'Text' }],
+              onChange: (value: string) => onTextCardsChange(value === 'text') } as const] : []),
+            ...(layout ? [{ kind: 'radio', id: 'mats', label: 'Panorama mats', value: String(Math.min(layout.mats, layout.limit)),
+              options: [2, 3, 4].filter(n => n <= layout.limit).map(n => ({ value: String(n), label: n })),
+              onChange: (value: string) => layout.onMatsChange(Number(value)) } as const] : []),
+            ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Battlefield rows', value: String(rows),
+              options: [{ value: 'auto', label: 'Auto' }, { value: '2', label: '2' }, { value: '3', label: '3' }],
+              onChange: (value: string) => onRowsChange(value === '2' ? 2 : value === '3' ? 3 : 'auto') } as const] : []),
+            ...(onCardMarksChange ? [{ kind: 'switch', id: 'card-marks', label: 'Card marks', checked: cardMarks,
+              onToggle: () => onCardMarksChange(!cardMarks) } as const] : []),
+            ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
+              onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
+          ]}
+          gameplay={[
+            { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, onToggle: () => onManaWarningChange(!manaWarning) },
+            { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
+            ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
+              onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
+            ...(onSpeedChange ? [{ kind: 'radio', id: 'speed', label: 'Resolution speed', value: speed ?? 'normal',
+              options: [{ value: 'instant', label: 'Instant' }, { value: 'normal', label: 'Normal' }, { value: 'slow', label: 'Slow' }],
+              onChange: (value: string) => onSpeedChange(value === 'instant' || value === 'slow' ? value : 'normal') } as const] : []),
+            { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
+          ]}
+          shortcuts={[
+            ...(onKeys ? [{ kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
+            ...(report ? [{ kind: 'action', id: 'report', label: 'Report a problem…', onSelect: report.open } as const] : []),
+          ]}
+          game={[
+            ...menu,
+            ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End without result…', onSelect: back.end } as const] : []),
+            ...(back?.rulesOff ? [{ kind: 'disclosure', id: 'rules-off', label: 'Return to playtest', items: [
+              ...(keepBoard ? [{ kind: 'action', id: 'keep-board', label: 'Keep this board…', disabled: refused !== null,
+                sub: refused ?? 'The game ends. You edit this board by hand.', onSelect: () => keepBoard.ask(() => roundNow.current) } as const] : []),
+              { kind: 'action', id: 'original', label: 'Restore original board…', sub: 'Ends the game and restores your playtest.', onSelect: back.rulesOff },
+            ] } as const] : []),
+          ]}
+        />
       </>} />
     <TableMenu label="Combat stops" {...combatStops.menu} align="start" items={[
       { kind: 'heading', id: 'combat', label: 'Combat stops' },
@@ -436,39 +465,6 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         ? [{ kind: 'text', id: 'no-attacks', label: 'No attacks on your turn', sub: 'Set a stop to declare attackers' } as const] : []),
       { kind: 'separator', id: 'rule' },
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
-    ]} />
-    <TableMenu label="Settings" {...settings.menu} variant="settings" items={[
-      { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, onToggle: () => onManaWarningChange(!manaWarning) },
-      ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
-        onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
-      ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Rows', value: String(rows),
-        options: [{ value: 'auto', label: 'Auto' }, { value: '2', label: '2' }, { value: '3', label: '3' }],
-        onChange: (value: string) => onRowsChange(value === '2' ? 2 : value === '3' ? 3 : 'auto') } as const] : []),
-      ...(onCardMarksChange ? [{ kind: 'switch', id: 'card-marks', label: 'Card marks', checked: cardMarks,
-        onToggle: () => onCardMarksChange(!cardMarks) } as const] : []),
-      ...(onTextCardsChange ? [{ kind: 'radio', id: 'cards', label: 'Cards', value: textCards ? 'text' : 'images',
-        options: [{ value: 'images', label: 'Images' }, { value: 'text', label: 'Text' }],
-        onChange: (value: string) => onTextCardsChange(value === 'text') } as const] : []),
-      { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
-      ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
-        onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
-      ...(onSpeedChange ? [{ kind: 'radio', id: 'speed', label: 'Resolution speed', value: speed ?? 'normal',
-        options: [{ value: 'instant', label: 'Instant' }, { value: 'normal', label: 'Normal' }, { value: 'slow', label: 'Slow' }],
-        onChange: (value: string) => onSpeedChange(value === 'instant' || value === 'slow' ? value : 'normal') } as const] : []),
-      { kind: 'separator', id: 'rule' },
-      { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
-      ...(onKeys ? [{ kind: 'separator', id: 'keys-rule' } as const, { kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
-    ]} />
-    <TableMenu label="Game" {...more.menu} note={menuNote} items={[
-      ...(report ? [{ kind: 'action', id: 'report', label: 'Report a problem…', onSelect: report.open } as const, { kind: 'separator', id: 'report-rule' } as const] : []),
-      ...menu,
-      ...(back ? [{ kind: 'action', id: 'leave', label: 'Leave game', onSelect: back.go } as const] : []),
-      ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End game…', onSelect: back.end } as const] : []),
-      ...(back?.rulesOff ? [{ kind: 'separator', id: 'rules-off-rule' } as const,
-        ...(keepBoard ? [{ kind: 'action', id: 'keep-board', label: 'Switch rules off, keep this board', disabled: refused !== null,
-          sub: refused ?? 'The game ends. You edit this board by hand.', onSelect: () => keepBoard.ask(() => roundNow.current) } as const] : []),
-        { kind: 'action', id: 'rules-off', label: 'Switch rules off, go back',
-        sub: 'Returns to the board you started from.', onSelect: back.rulesOff } as const] : []),
     ]} />
     {report && <div className={styles.corner}><ReportForm report={report} /></div>}
     {editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
