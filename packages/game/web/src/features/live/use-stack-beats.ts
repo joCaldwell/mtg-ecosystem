@@ -164,6 +164,12 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   if (!pending) deadline.current = null;
   else if (onStackIdle && until !== undefined) deadline.current = until;
   useLayoutEffect(() => { if (!pending) onStackIdle?.(); }, [pending, onStackIdle]);
+  // Skipped while its beats still play: they go to now too.
+  const held = useRef({ last, stack: !!onStackIdle });
+  useLayoutEffect(() => {
+    if (held.current.stack && !onStackIdle && held.current.last === last && pending) toNow(true);
+    held.current = { last, stack: !!onStackIdle };
+  }, [last, onStackIdle]);
   // The phase already waiting ends now; the rest is paced to the deadline.
   useEffect(() => { if (yours && deadline.current !== null) fx.current!.hurry(); }, [yours]);
   const playing = now.queue[0]?.key;

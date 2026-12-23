@@ -277,7 +277,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       ? observeCoins(feed, coinScope, displayed.view.random_outcomes ?? [], frame ? null : coinPrompt)
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [displayed, coinScope, coinPrompt, frame]);
-  useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, playback.trail)); }, [playback.trail.at(-1), coinScope]);
+  useEffect(() => {
+    const { trail } = snapshot, at = frame ? trail.findIndex((step) => step.cursor === frame.cursor) : trail.length - 1;
+    if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, trail.slice(0, at + 1)));
+  }, [snapshot.trail, frame?.cursor, coinScope]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';

@@ -38,18 +38,24 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   }), [key]);
   const skip = useCallback(() => setState(s => live(s.seen)), []);
   useSkipBeats(!!head, skip);
-  const waits = !!head && (question === 'viewer' || question === 'unjudged');
+  // A press belongs to what was on screen when it began, also if that ends before the release.
+  const waits = useRef(false), pressed = useRef(false);
+  waits.current = !!head && (question === 'viewer' || question === 'unjudged');
   useEffect(() => {
-    if (!waits) return;
+    const skips = (e: Event) => waits.current && !(e.target as Element).closest?.(CONTROLS);
+    const press = (e: PointerEvent) => { pressed.current = skips(e); };
     const click = (e: MouseEvent) => {
-      if ((e.target as Element).closest?.(CONTROLS)) return;
+      const took = pressed.current || skips(e);
+      pressed.current = false;
+      if (!took) return;
       e.preventDefault();
       e.stopPropagation();
       skip();
     };
+    window.addEventListener('pointerdown', press, true);
     window.addEventListener('click', click, true);
-    return () => window.removeEventListener('click', click, true);
-  }, [waits, skip]);
+    return () => { window.removeEventListener('pointerdown', press, true); window.removeEventListener('click', click, true); };
+  }, [skip]);
 
   // All pictures load together; only an attack's own are waited for, and
   // failed ones still get the normal text fallback.

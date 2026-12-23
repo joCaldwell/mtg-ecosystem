@@ -50,8 +50,8 @@ const from = (path: readonly LogStep[], step: LogStep) => path.slice(Math.max(0,
 export function advance(state: Playback, trail: readonly LogStep[], pacing: Pacing): Playback {
   const seen = trail.at(-1), at = state.seen ? trail.indexOf(state.seen) : -1;
   if (!seen || at < 0 || !seen.events) return live(seen);
-  // Out of the game, the viewer sees what put them out, then the table as it is.
-  if (left(state.seen!)) return state.moments.length ? { ...state, seen } : live(seen);
+  // Out of the game, the viewer sees what put them out, then follows the live table.
+  if (left(state.seen!)) return state.moments.length ? { ...state, seen } : live(seen, trail.slice(at));
   const pace = scale(pacing.speed), moments = [...state.moments];
   let added = false;
   for (let i = at + 1; i < trail.length && !left(trail[i - 1]!); i++) {
@@ -113,10 +113,10 @@ function settle(state: Playback, { now, speed }: Pacing): Playback {
     if (head.kept || ms || !head.ms) return { ...state, moments, path, until: state.since + ms };
     path = from(path, head.step);
   }
-  // The viewer's own turn still plays from its start, such as its draw.
+  // What is left of the viewer's own turn still plays, such as its draw.
   const { seen } = state, view = seen?.observation.view;
-  const own = view?.turn_owner === view?.viewer ? path.findLastIndex(s => s.observation.view.turn.number !== view?.turn.number) : -1;
-  return live(seen, own < 0 ? undefined : path.slice(own));
+  if (view?.turn_owner !== view?.viewer) return live(seen);
+  return live(seen, path.slice(Math.max(0, path.findLastIndex(s => s.observation.view.turn.number !== view?.turn.number))));
 }
 
 /** Time for each moment within `budget`. Resolutions give way before
