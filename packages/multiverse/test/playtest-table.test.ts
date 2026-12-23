@@ -1061,7 +1061,7 @@ test("a permanent whose text can leave an effect running loads once the player s
   const row = fixRow(view, NO_CHOICES, { at: { card: "thief" }, code: "remembers_effect" }), no = row.fixes[0]!.choose!(NO_CHOICES);
   const sent = (choices = no) => boardStart(view.session, {}, choices).battlefield[0]!.no_effect_running ?? false;
   assert.deepEqual([row.fixes.map((x) => x.label), fixAll(view, [row]).rows], [["No", "Leave it out of this game"], 0], "only the player knows");
-  assert.deepEqual([sent(NO_CHOICES), sent(), sent(settled(view, no)[0]!.undo(no)), sent(recalled(f, toRemember(f, no, undefined), {}))], [false, true, false, false], "it can be undone and isn't saved");
+  assert.deepEqual([NO_CHOICES, no, settled(view, no)[0]!.undo(no), recalled(f, toRemember(f, no, undefined), {})].map((x) => sent(x)), [false, true, false, false], "it can be undone and isn't saved");
   f.turn += 1;
   assert.deepEqual([sent(), settled(view, no)], [false, []]);
 });

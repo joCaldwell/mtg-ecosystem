@@ -1339,36 +1339,28 @@ fn what_a_permanent_exiled_is_asked_for() {
     assert_eq!(refused(&cards, &board), both);
 }
 
-/// CR 702.84a: a Zombie nobody unearthed.
+/// CR 611.2b, 702.84a: nobody unearthed the Zombie, and a board keeps who
+/// controls what the Thief took, not why.
 #[test]
 fn a_permanent_with_no_effect_running_plays_on() {
-    let places = "2B Dregscape Zombie; 2B Sol Ring; libs Island*1";
-    let (cards, mut board) = on_board(&[DREGSCAPE_ZOMBIE], places);
+    let places = "2B Dregscape Zombie; 0B Sol Ring; 2H Master Thief; libs Island*2";
+    let (cards, mut board) = on_board(&[DREGSCAPE_ZOMBIE, MASTER_THIEF], places);
+    player(&mut board, 2).mana = [(Color::U, 4.into())].into();
     board.battlefield[1].no_effect_running = true;
     let expected = [(card("0"), RemembersEffect), (card("1"), BadValue)];
     assert_eq!(refused(&cards, &board), expected);
-    (
-        board.battlefield[0].no_effect_running,
-        board.battlefield[1].no_effect_running,
-    ) = (true, false);
-    loaded_as_sent(&cards, &board);
-}
-
-/// CR 611.2b: the board keeps who controls what the Thief took, not why.
-#[test]
-fn an_exported_thief_loads_without_its_effect() {
-    let places = "2H Master Thief; 0B Sol Ring; libs Island*2";
-    let (cards, mut board) = on_board(&[MASTER_THIEF], places);
-    player(&mut board, 2).mana = [(Color::U, 4.into())].into();
-    let mut g = start(&cards, &board);
-    let script =
-        "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack; chk ctrl [Sol Ring]=2";
+    (board.battlefield.iter_mut()).for_each(|row| row.no_effect_running ^= true);
+    let mut g = loaded_as_sent(&cards, &board);
+    let script = "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack";
     run(&mut g, &cards, script);
-    let out = exported(&g);
-    let source = Some(oracle_id(&cards, "Master Thief"));
-    let lost = dropped(card("1"), source, DropKind::LastingEffect);
-    assert_eq!(out.dropped, [lost]);
-    loaded_as_sent(&cards, &out.board);
+    let (out, thief) = (exported(&g), oracle_id(&cards, "Master Thief"));
+    let taken = dropped(card("1"), Some(thief), DropKind::LastingEffect);
+    assert_eq!(out.dropped, [taken]);
+    run(
+        &mut loaded_as_sent(&cards, &out.board),
+        &cards,
+        "chk ctrl [Sol Ring]=2",
+    );
 }
 
 /// CR 603.8, 610.3, 707.2, 723.3c: no card these tokens copy is in the game.
