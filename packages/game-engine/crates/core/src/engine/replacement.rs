@@ -23,7 +23,7 @@ use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
     CounterKind, EntryChoiceSpec, EventChange, EventPlayerRole, ReplacedEvent, ReplacedKind,
-    ReplacementOrigin, ReplacementUses,
+    ReplacementOrigin, ReplacementUses, Scope,
 };
 pub mod body;
 mod bound;
@@ -596,10 +596,41 @@ fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<ActiveReplacement<'_>>, Str
         ],
     )
 }
-/// The live effects a saved order may offer.
-fn live_order_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
+/// The live effects the saved order `request` may offer.
+fn live_order_keys(txn: &RulesTxn, request: &OrderRequest) -> Result<Vec<ReplacementKey>, String> {
     let mut keys = tokens::live_token_keys(txn)?;
     keys.extend(txn.live_quantity_rules()?.iter().map(|rule| rule.key));
+    keys.extend(live_giver_keys(txn, request)?);
+    Ok(keys)
+}
+/// CR 614.1d, 614.12: the live givers an order of a permanent's counters may
+/// offer: its controller's, of that counter. No other order offers one.
+fn live_giver_keys(txn: &RulesTxn, request: &OrderRequest) -> Result<Vec<ReplacementKey>, String> {
+    let mut keys = vec![];
+    let (
+        TargetEntity::Object { .. },
+        ReplacementChoice::Order {
+            detail: QuantityOrder::Counters { counter, .. },
+            ..
+        },
+    ) = (request.holder, &request.choice)
+    else {
+        return Ok(keys);
+    };
+    for source in txn.battlefield_static_sources(None) {
+        if source.controller != request.chooser || txn.printed_abilities_lost(source.id)? {
+            continue;
+        }
+        let abilities = &txn.copiable_definition(source.id)?.static_abilities;
+        for (index, ability) in abilities.iter().enumerate() {
+            if let StaticEffect::EntersWithCounters { affects, kind, .. } = &ability.effect
+                && !matches!(affects, Scope::Source)
+                && kind == counter
+            {
+                keys.push(ReplacementKey::static_ability(source.id, index as u32));
+            }
+        }
+    }
     Ok(keys)
 }
 fn has_counter_rules(txn: &RulesTxn) -> Result<bool, String> {
@@ -612,14 +643,7 @@ pub(super) fn replace_quantity(
     produced_by_effect: bool,
     givers: &[&EntryGiver],
 ) -> Result<QuantityApplication, RuleError> {
-    let mut given = Quantity::zero();
-    for giver in givers {
-        given.add(&giver.amount);
-    }
-    let mut total = original.clone();
-    total.add(&given);
-    let addition = (!givers.is_empty()).then_some(&given);
-    let settled = settle_quantity(txn, member, &total, produced_by_effect, addition)?;
+    let settled = settle_quantity(txn, member, original, produced_by_effect, givers)?;
     match settled.body {
         None => Ok(settled.application),
         Some(_) => Err("this event cannot be replaced by instructions".into()),
@@ -648,12 +672,131 @@ fn free_choice(member: &QuantityMember<'_>, eligible: &[&ActiveReplacement<'_>])
     eligible.iter().all(commute).then_some(0)
 }
 
+/// One effect that can still change a counted event (CR 616.1).
+#[derive(Clone, Copy)]
+enum Pending<'a> {
+    /// CR 614.1d: applies even where no counter would be put yet.
+    Giver(&'a EntryGiver),
+    Rule(&'a ActiveReplacement<'a>),
+}
+
+impl Pending<'_> {
+    fn key(self) -> ReplacementKey {
+        match self {
+            Self::Giver(giver) => giver.key,
+            Self::Rule(rule) => rule.key,
+        }
+    }
+
+    fn step(self) -> Result<Step, String> {
+        let change = match self {
+            Self::Giver(giver) => Some(QuantityModification::Add {
+                amount: giver.amount.clone(),
+            }),
+            Self::Rule(rule) => quantity_change(rule)
+                .ok_or("a counted event changes its count")?
+                .cloned(),
+        };
+        Ok(Step {
+            change,
+            from_zero: matches!(self, Self::Giver(_)),
+        })
+    }
+}
+
+/// What a [`Pending`] effect does to the count; without a change, it leaves
+/// nothing.
+#[derive(PartialEq)]
+struct Step {
+    change: Option<QuantityModification>,
+    from_zero: bool,
+}
+
+impl Step {
+    fn apply(&self, amount: &Quantity) -> Quantity {
+        (self.change.as_ref()).map_or_else(Quantity::zero, |change| change.apply(amount))
+    }
+}
+
+/// CR 616.1f, 616.2: every total that some order of `left`, how many of each
+/// step remain, makes of `amount`. None if there are too many ways to follow.
+fn reachable_totals(
+    steps: &[Step],
+    amount: Quantity,
+    left: Vec<usize>,
+) -> Option<BTreeSet<Quantity>> {
+    const MOST: usize = 2_000;
+    let mut totals = BTreeSet::new();
+    let mut followed = 0;
+    // Each round applies one more effect, so equal ways meet in one round.
+    let mut round = BTreeSet::from([(amount, left)]);
+    while !round.is_empty() {
+        followed += round.len();
+        if followed > MOST {
+            return None;
+        }
+        let mut next = BTreeSet::new();
+        for (amount, left) in round {
+            let mut settled = true;
+            for (index, step) in steps.iter().enumerate() {
+                if left[index] > 0 && (step.from_zero || amount > Quantity::zero()) {
+                    let mut left = left.clone();
+                    left[index] -= 1;
+                    next.insert((step.apply(&amount), left));
+                    settled = false;
+                }
+            }
+            if settled {
+                totals.insert(amount);
+            }
+        }
+        round = next;
+    }
+    Some(totals)
+}
+
+/// Whether the same totals can follow whichever of the first `eligible` of
+/// `pending` applies to `amount` next, so that nobody needs to choose. Too
+/// many ways to follow leave the choice to the player (CR 616.1).
+fn choice_is_idle(
+    amount: &Quantity,
+    pending: &[Pending<'_>],
+    eligible: usize,
+) -> Result<bool, String> {
+    let mut steps: Vec<Step> = vec![];
+    let mut left: Vec<usize> = vec![];
+    let mut first = vec![];
+    for (index, effect) in pending.iter().enumerate() {
+        let step = effect.step()?;
+        match steps.iter().position(|other| *other == step) {
+            Some(known) => left[known] += 1,
+            None => {
+                if index < eligible {
+                    first.push(steps.len());
+                }
+                steps.push(step);
+                left.push(1);
+            }
+        }
+    }
+    if first.len() < 2 {
+        return Ok(true);
+    }
+    let mut after = first.into_iter().map(|index| {
+        let mut left = left.clone();
+        left[index] -= 1;
+        reachable_totals(&steps, steps[index].apply(amount), left)
+    });
+    let one = after.next().flatten();
+    Ok(one.is_some() && after.all(|other| other == one))
+}
+
 /// CR 616.1: who chooses among the effects on `member`, now of `amount`.
 fn order_request(
     member: &QuantityMember<'_>,
     amount: &Quantity,
     applied: Vec<ReplacementKey>,
-    eligible: &[&ActiveReplacement<'_>],
+    eligible: &[Pending<'_>],
 ) -> Result<OrderRequest, String> {
     let (chooser, holder, shown, detail) = match *member {
         QuantityMember::Counters {
@@ -715,8 +858,9 @@ fn order_request(
         choice: ReplacementChoice::Order {
             detail,
             applied,
-            offered: eligible.iter().map(|rule| rule.key).collect(),
-            optional: eligible.iter().all(|rule| rule.replacement.optional),
+            offered: eligible.iter().map(|effect| effect.key()).collect(),
+            optional: (eligible.iter())
+                .all(|effect| matches!(effect, Pending::Rule(rule) if rule.replacement.optional)),
         },
     })
 }
@@ -726,7 +870,7 @@ fn settle_quantity(
     member: QuantityMember<'_>,
     original: &Quantity,
     produced_by_effect: bool,
-    entry_addition: Option<&Quantity>,
+    givers: &[&EntryGiver],
 ) -> Result<QuantitySettlement, RuleError> {
     let mut amount = original.clone();
     let mut body = None;
@@ -735,77 +879,82 @@ fn settle_quantity(
         _ => &[],
     };
     let mut applied: Vec<ReplacementKey> = vec![];
-    if *original > Quantity::zero() {
+    if *original > Quantity::zero() || !givers.is_empty() {
         let rules = txn.live_quantity_rules()?;
-        // CR 616.1e: the placement already includes the external addition.
-        // Refuse a real order choice until it can participate in the offer.
-        if let Some(amount) = entry_addition {
-            let add = QuantityModification::Add {
-                amount: amount.clone(),
-            };
-            for rule in &rules {
-                if applies(txn, rule, &member, produced_by_effect)?
-                    && !matches!(quantity_change(rule), Some(Some(change)) if change.commutes_with(&add))
-                {
-                    return Err("entry counter addition requires replacement ordering".into());
-                }
-            }
-        }
         loop {
             // CR 614.16: an effect-only rule can apply after another
             // replacement puts counters, even if the original event wasn't an effect.
             let effect = produced_by_effect || !applied.is_empty();
             // CR 614.5: what already changed this event or the one it is part of.
             let spent = || (body::lineage(txn).iter()).chain(inherited).chain(&applied);
-            let mut eligible: Vec<&ActiveReplacement<'_>> = vec![];
+            let unspent = |key| spent().all(|other| *other != key);
+            let mut changing: Vec<&ActiveReplacement<'_>> = vec![];
             for rule in &rules {
-                if spent().all(|key| *key != rule.key)
-                    && !eligible.iter().any(|other| rule.interchangeable(other))
+                if unspent(rule.key)
+                    && !changing.iter().any(|other| rule.interchangeable(other))
                     && applies(txn, rule, &member, effect)?
                 {
-                    eligible.push(rule);
+                    changing.push(rule);
                 }
             }
+            // Givers come first: a chooser with no preference adds before
+            // it multiplies.
+            let mut pending: Vec<Pending<'_>> = (givers.iter())
+                .filter(|giver| unspent(giver.key))
+                .map(|giver| Pending::Giver(giver))
+                .collect();
+            let given = pending.len();
+            pending.extend(changing.iter().map(|rule| Pending::Rule(rule)));
+            // CR 616.2: the others need a count to change.
+            let eligible = if amount > Quantity::zero() {
+                &pending[..]
+            } else {
+                &pending[..given]
+            };
             if eligible.is_empty() {
                 break;
             }
-            let chosen = match free_choice(&member, &eligible) {
+            let free = if given == 0 {
+                free_choice(&member, &changing)
+            } else {
+                choice_is_idle(&amount, &pending, eligible.len())?.then_some(0)
+            };
+            let chosen = match free {
                 Some(index) => eligible[index],
                 None => {
                     let request =
-                        order_request(&member, &amount, spent().copied().collect(), &eligible)?;
+                        order_request(&member, &amount, spent().copied().collect(), eligible)?;
                     let ReplacementAnswer::Order { key } = txn.replacement_answer(request)? else {
                         return Err("expected a replacement order answer".into());
                     };
                     let Some(key) = key else {
                         break;
                     };
-                    (eligible.iter().find(|rule| rule.key == key))
+                    *(eligible.iter().find(|effect| effect.key() == key))
                         .ok_or("replacement answer outside its offer")?
                 }
             };
-            let before: Vec<_> = inherited.iter().chain(&applied).copied().collect();
-            body = body::of_effect(txn, &chosen.key, body::descent(txn, &before), |_| {
-                let (player, amount) = match member {
-                    QuantityMember::DrawCard { player, .. } => {
-                        ((EventPlayerRole::DrawingPlayer, player), None)
-                    }
-                    QuantityMember::GainLife { player, .. } => (
-                        (EventPlayerRole::GainingPlayer, player),
-                        Some(amount.clone()),
-                    ),
-                    _ => return Err("this event has no instructions instead".into()),
-                };
-                Ok(triggers::EventBinding::replaced(Some(player), [], amount))
-            })?;
-            amount = match quantity_change(chosen).ok_or("a counted event changes its count")? {
-                Some(change) => change.apply(&amount),
-                None => Quantity::zero(),
-            };
-            applied.push(chosen.key);
+            if let Pending::Rule(rule) = chosen {
+                let before: Vec<_> = inherited.iter().chain(&applied).copied().collect();
+                body = body::of_effect(txn, &rule.key, body::descent(txn, &before), |_| {
+                    let (player, amount) = match member {
+                        QuantityMember::DrawCard { player, .. } => {
+                            ((EventPlayerRole::DrawingPlayer, player), None)
+                        }
+                        QuantityMember::GainLife { player, .. } => (
+                            (EventPlayerRole::GainingPlayer, player),
+                            Some(amount.clone()),
+                        ),
+                        _ => return Err("this event has no instructions instead".into()),
+                    };
+                    Ok(triggers::EventBinding::replaced(Some(player), [], amount))
+                })?;
+            }
+            amount = chosen.step()?.apply(&amount);
+            applied.push(chosen.key());
             // CR 121.6b: the next event is a child draw, with its
             // own library and history, never a multiplied instruction.
-            if amount == Quantity::zero() || matches!(member, QuantityMember::DrawCard { .. }) {
+            if matches!(member, QuantityMember::DrawCard { .. }) {
                 break;
             }
         }
@@ -850,7 +999,7 @@ pub(super) fn replace_draw(
             && !rules.history.drew_in_step(player),
         inherited,
     };
-    settle_quantity(txn, member, &Quantity::from(1), false, None)
+    settle_quantity(txn, member, &Quantity::from(1), false, &[])
 }
 fn replace_life_gain(
     txn: &RulesTxn,
@@ -875,7 +1024,7 @@ fn replace_life_gain(
         });
     }
     let member = QuantityMember::GainLife { player, source };
-    settle_quantity(txn, member, amount, false, None)
+    settle_quantity(txn, member, amount, false, &[])
 }
 fn apply_life_gain(
     txn: &mut RulesTxn,
@@ -1397,8 +1546,10 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
             .answers
             .push(RulesTxn::order_answer(&request, &input)?);
     }
-    let rules = live_order_keys(txn)?;
+    let live = (order.answers.iter()).map(|answer| live_order_keys(txn, &answer.request));
+    let mut live = live.collect::<Result<Vec<_>, _>>()?.into_iter();
     order.answers.retain_mut(|answer| {
+        let rules = live.next().unwrap_or_default();
         let request = &mut answer.request;
         let holder = request.object();
         txn.is_live(request.chooser)
@@ -1560,6 +1711,7 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                         amount,
                         damage_source,
                     },
+                offered,
                 ..
             } => {
                 let damaged = match request.holder {
@@ -1570,7 +1722,12 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                     }
                     TargetEntity::Object { .. } => *counter == CounterKind::MinusOneMinusOne,
                 };
-                *amount > Quantity::zero() && (damage_source.is_none() || damaged)
+                // CR 616.2: only givers can apply before there is a counter.
+                let counted = *amount > Quantity::zero() || {
+                    let givers = live_giver_keys(txn, request)?;
+                    offered.iter().all(|key| givers.contains(key))
+                };
+                counted && (damage_source.is_none() || damaged)
             }
             ReplacementChoice::Order { detail, .. } => {
                 request.holder
@@ -1619,7 +1776,7 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
             ..
         } = &request.choice
         {
-            let rules = live_order_keys(txn)?;
+            let rules = live_order_keys(txn, request)?;
             let distinct = offered.iter().collect::<BTreeSet<_>>().len() == offered.len();
             if !distinct
                 || offered.len() + usize::from(*optional) < 2
