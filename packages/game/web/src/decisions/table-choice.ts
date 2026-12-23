@@ -364,6 +364,13 @@ function onlyCosts(rule: WeightRule): boolean {
   return rule.weights.every((weight) => BigInt(weight) <= 0n);
 }
 
+/** The candidates of which core takes this one only along with some: a joint rule it breaks alone and they make room for (conspire with bestow alone). */
+export function tiedTo({ shape }: Decision, index: number): readonly number[] {
+  if (shape.shape !== 'pick') return [];
+  const tie = shape.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && BigInt(rule.min) <= 0n && BigInt(rule.weights[index] ?? 0) < BigInt(rule.min));
+  return tie?.weights.flatMap((weight, i) => (BigInt(weight) > 0n ? [i] : [])) ?? [];
+}
+
 /** Whether adding the option keeps within its slot's room and repeat policy
  * and core's joint rules or a declaration's maximums. A minimum never blocks
  * adding; confirming checks it. */

@@ -161,8 +161,10 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
  * taken and fixed; with `count`, − n + for a choice taken more than once
  * (a repeatable mode, multikicker), each step allowed only when the host
  * says (`up`/`down`). The host supplies every bound. */
-export function TableChoiceRow({ label, pressed, locked, count, cost, short, disabled, onToggle, children }: {
+export function TableChoiceRow({ label, note, pressed, locked, count, cost, short, disabled, onToggle, children }: {
   label: string;
+  /** What else has to be chosen with it, under its words. */
+  note?: string | undefined;
   pressed?: boolean | undefined;
   locked?: boolean | undefined;
   count?: { readonly value: number; readonly up: boolean; readonly down: boolean; readonly onChange: (value: number) => void } | undefined;
@@ -177,7 +179,7 @@ export function TableChoiceRow({ label, pressed, locked, count, cost, short, dis
   // A step held back stays focusable (aria-disabled), so focus never drops to the page.
   const step = (allowed: boolean, by: 1 | -1) => ({ 'aria-disabled': disabled || !allowed || undefined,
     onClick: () => { if (!disabled && allowed && count) count.onChange(count.value + by); } });
-  const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
+  const body = <><span className={styles.choiceText}>{children}{note && <small className={styles.choiceWith}> {note}</small>}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
   if (count) return <span className={styles.choice} role="group" aria-label={spoken} data-pressed={count.value > 0 || undefined} data-short={short || undefined}>
     <span className={styles.choiceCount}>
       <button type="button" aria-label={`Fewer: ${spoken}`} {...step(count.down, -1)}>−</button>
@@ -185,7 +187,7 @@ export function TableChoiceRow({ label, pressed, locked, count, cost, short, dis
       <button type="button" aria-label={`More: ${spoken}`} {...step(count.up, 1)}>+</button>
     </span>{body}
   </span>;
-  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined} data-short={short || undefined} aria-label={short ? spoken : undefined}
+  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined} data-short={short || undefined} aria-label={short ? [spoken, note].filter(Boolean).join(', ') : undefined}
     title={locked ? 'Required' : short ? 'Not enough mana' : undefined} onClick={onToggle}>
     <span className={styles.choiceBox} aria-hidden="true">{locked ? <PlayIcon name="lock" />
       : <svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></svg>}</span>{body}
