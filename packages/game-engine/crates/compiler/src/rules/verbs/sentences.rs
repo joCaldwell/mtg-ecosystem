@@ -65,7 +65,7 @@ fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount
     let targets = cx.program.targets.len();
     let mut lower = |amount: &ast::Amount| {
         let lowered = pilot_amount(cx, amount)?;
-        if cx.result_from.is_some() {
+        if kir::amount_reads_past(&lowered) {
             return Err(operand("payment_x", "linked_result_lifetime"));
         }
         if contains_x(&lowered) || cx.program.targets.len() != targets {
@@ -194,13 +194,13 @@ fn push_step_instruction(
     program: &mut SpellProgram,
     s: &ast::Effect,
     instruction: Instruction,
-    result_from: Option<usize>,
     context: Context,
 ) -> Result<(), Failure> {
-    if let Some(from) = result_from
+    let Instruction::Kernel { node, .. } = &instruction;
+    if kir::reads_past(node)
         && matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some())
     {
-        continuous::on_entry(program, from, instruction, context)?;
+        continuous::on_entry(program, instruction, context)?;
     } else {
         program.instructions.push(instruction);
         crate::references::lowered(s, program.instructions.len() - 1);
@@ -450,15 +450,14 @@ fn lower_sentence_steps<'a>(
                     let targets = cx.program.targets.len();
                     match pilot_amount(&mut cx, value) {
                         Ok(amount)
-                            if cx.result_from.is_some()
+                            if kir::amount_reads_past(&amount)
                                 && !contains_x(&amount)
                                 && cx.program.targets.len() == targets =>
                         {
                             Some(amount)
                         }
                         Err(_)
-                            if cx.result_from.is_none()
-                                && cx.program.targets.len() == targets
+                            if cx.program.targets.len() == targets
                                 && let Some((named, amount)) = own_target_stat(&cx, s, value) =>
                         {
                             target_x = Some((named, targets));
@@ -542,13 +541,22 @@ fn lower_sentence_steps<'a>(
         {
             return Err(original.clone());
         }
-        let result_from = cx.result_from;
-        push_step_instruction(program, s, instruction, result_from, context)?;
+        let Instruction::Kernel { node, .. } = &instruction;
+        let read = kir::past_reads(node).unwrap_or_default();
+        push_step_instruction(program, s, instruction, context)?;
         if let Some((range, _)) = &member_sequence
             && at == *range.end()
         {
             let (players, member, start) = members.take().expect("started member sequence");
-            if result_from != Some(start) {
+            // Its amount is what this member did, no earlier step's.
+            let made: Vec<_> = (program.instructions[start..].iter())
+                .filter_map(|Instruction::Kernel { node, .. }| node.kept())
+                .collect();
+            if read.is_empty()
+                || !read
+                    .iter()
+                    .all(|of| of.kept_id().is_some_and(|id| made.contains(&id)))
+            {
                 return Err(operand("amount", "quantity_member_scope"));
             }
             let nodes = (program.instructions.drain(start..))

@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Context, EventObjectRole, Node, Past, PlayerCounterKind, PlayerDesignation, PlayerExpr,
-    Pred, Ref, SetExpr, Verb,
+    Amount, Atom, Context, EventObjectRole, Node, Past, PlayerCounterKind, PlayerDesignation,
+    PlayerExpr, Pred, Ref, SetExpr, Verb,
 };
 use std::sync::LazyLock;
 

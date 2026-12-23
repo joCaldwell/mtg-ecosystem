@@ -136,6 +136,7 @@ fn repeated_modes() {
     let armor = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
     let righteous = record!("ee28937b-7ead-45ad-8448-35c51a09fb32");
     let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+    let eldrazi = record!("01160cb5-6d83-4317-9522-74083b3a83bb");
     let white = "any; 0H Righteous Confluence; 0B Plains*5";
     let summon = "req; chk offer_slot 0=3..3; chk offer_modes=4; mode 0,0,2; pay 1..=5";
     let knights = "tok 0:Knight Token=2; life 0=45";
@@ -150,6 +151,14 @@ fn repeated_modes() {
             "dmg 5=1; life 1=38; life 2=36",
         ),
         ([righteous, twincast], white, summon, [0, 0, 2], knights),
+        // CR 608.2c: each "it" is what its own mode's exile left there.
+        (
+            [eldrazi, twincast],
+            "any; 0H Eldrazi Confluence; 0B Sol Ring*3; 1B Glorious Anthem",
+            "mode 1,1,2; t 3 | 4; pay 1..=2",
+            [1, 1, 2],
+            "tap 3=y; tap 4=y; ctrl 3=0; ctrl 4=1; tok 0=1",
+        ),
         // CR 707.10c, 608.2b: the copy changes one target. Both targets
         // of the original are now illegal, so only the copy gains life.
         (

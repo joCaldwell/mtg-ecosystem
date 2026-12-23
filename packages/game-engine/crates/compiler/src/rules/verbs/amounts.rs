@@ -439,9 +439,6 @@ pub(super) fn pilot_x_binding(
         && let ast::Amount::TimesCast(cast) = &*binding.value
         && binding.as_of.is_none()
     {
-        if cx.result_from.is_some() {
-            return Err(operand("bindings", "linked_result_lifetime"));
-        }
         return event_spell_command_casts(cx, cast).map(Some);
     }
     if !sentence.steps.iter().all(|step| {
@@ -484,7 +481,7 @@ pub(super) fn pilot_x_binding(
             pilot_player(cx, who)?;
         }
         let value = pilot_count(cx, &count.of, None)?;
-        if cx.result_from.is_some() {
+        if kir::amount_reads_past(&value) {
             return Err(operand("bindings", "linked_result_lifetime"));
         }
         return Ok(Some(value));
@@ -505,7 +502,7 @@ pub(super) fn pilot_x_binding(
     let Some(amount) = amount else {
         return Err(original);
     };
-    if cx.result_from.is_some() {
+    if kir::amount_reads_past(&amount) {
         return Err(operand("bindings", "linked_result_lifetime"));
     }
     if contains_x(&amount) || cx.program.targets.len() != target_count {

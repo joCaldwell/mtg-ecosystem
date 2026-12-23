@@ -88,10 +88,16 @@ pub(in super::super) fn capture_scope(
     });
     let guarded = matches!(
         instructions,
-        [_, Instruction::Kernel {
-            node: Node::If { otherwise: None, .. },
-            ..
-        }]
+        [
+            _,
+            Instruction::Kernel {
+                node: Node::If {
+                    otherwise: None,
+                    ..
+                },
+                ..
+            }
+        ]
     );
     if captures && (base != 1 || !guarded) {
         return reject("capture_scope");

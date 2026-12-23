@@ -457,8 +457,7 @@ fn performed_step(
         return Err(reject("producer"));
     };
     let Instruction::Kernel { node, source_block } = &instructions[from];
-    if from < cx.floor.instructions || *source_block != cx.source_block || cx.result_from.is_some()
-    {
+    if from < cx.floor.instructions || *source_block != cx.source_block {
         return Err(reject("producer"));
     }
     kir::performed_producer(node.unnamed()).map_err(|rejection| {
@@ -468,7 +467,7 @@ fn performed_step(
             kir::PerformedRejection::Actor => "actor",
         })
     })?;
-    let id = crate::rules::card_result::keep(cx, from).ok_or_else(|| reject("producer"))?;
+    let id = crate::rules::card_result::keep(cx, from);
     Ok(kir::Past::Kept { id })
 }
 

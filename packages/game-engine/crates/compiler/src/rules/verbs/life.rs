@@ -168,8 +168,7 @@ fn linked_change(
     {
         return Err(operand("amount", "no dominating life-change projection"));
     }
-    let id = card_result::keep(cx, cx.program.instructions.len() - 1)
-        .ok_or_else(|| operand("amount", "no dominating life-change projection"))?;
+    let id = card_result::keep(cx, cx.program.instructions.len() - 1);
     let amount = Amount::Var {
         of: kir::Ref::kept(id, kir::StepRole::Amount),
     };

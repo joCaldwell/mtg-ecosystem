@@ -198,8 +198,10 @@ impl Walk<'_, '_> {
         // CR 400.7: the accepted action moves the very cards the first step
         // took, so it was performed only if that step moved one.
         let acts_on_taken = |node: &Node| match node {
-            Node::Optional { node, .. } => matches!(node.unnamed(), Node::Do(Verb::Move { what, to })
-                if taken.is_some() && what.kept_id() == taken && !library(to)),
+            Node::Optional { node, .. } => {
+                matches!(node.unnamed(), Node::Do(Verb::Move { what, to })
+                if taken.is_some() && what.kept_id() == taken && !library(to))
+            }
             _ => false,
         };
         let continues_on_taken = matches!(again, Cond::Past {

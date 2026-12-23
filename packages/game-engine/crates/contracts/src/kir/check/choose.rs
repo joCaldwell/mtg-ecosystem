@@ -908,10 +908,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     ..
                 }
-                | SetExpr::Past {
-                    reached: None,
-                    ..
-                }
+                | SetExpr::Past { reached: None, .. }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {

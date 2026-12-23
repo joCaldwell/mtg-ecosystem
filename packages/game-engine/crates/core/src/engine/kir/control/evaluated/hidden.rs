@@ -244,7 +244,9 @@ fn result_cards(
     let Some(result) = txn.kept_result(task, id)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
-    let verb = txn.kept_verb(task, id)?.ok_or("numeric step has no result set")?;
+    let verb = txn
+        .kept_verb(task, id)?
+        .ok_or("numeric step has no result set")?;
     // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
     // they last existed, and so does a move's whose filter names their
     // controller, which a card in its new zone no longer has. Any other

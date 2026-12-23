@@ -582,9 +582,10 @@ pub(super) fn modify(
     changes.extend(quoted);
     changes.extend(base);
     let instruction = setter(cx, what, changes, duration)?;
+    let Instruction::Kernel { node, .. } = &instruction;
     if stated_as.is_some()
         && crate::references::objects_step(what).is_some()
-        && (cx.result_from.is_none() || chosen.is_some() || duration.is_some())
+        && (!kir::reads_past(node) || chosen.is_some() || duration.is_some())
     {
         return Err(step("modify-characteristics", "entry_timing"));
     }
@@ -609,7 +610,6 @@ pub(super) fn modify(
 /// successor. Keep its instruction address and produce no later setter.
 pub(super) fn on_entry(
     program: &mut SpellProgram,
-    from: usize,
     instruction: Instruction,
     context: Context,
 ) -> Result<(), Failure> {
@@ -619,6 +619,7 @@ pub(super) fn on_entry(
             kir::Node::Do(Verb::Continuous {
                 what:
                     SetExpr::Past {
+                        of: kir::Past::Kept { id },
                         reached: Some(kir::ZoneExpr::Battlefield),
                         ..
                     },
@@ -630,12 +631,11 @@ pub(super) fn on_entry(
     else {
         return Err(gap());
     };
-    let [
-        Instruction::Kernel {
-            node: moved,
-            source_block: block,
-        },
-    ] = &mut program.instructions[from..]
+    let Some(Instruction::Kernel {
+        node: moved,
+        source_block: block,
+    }) = (program.instructions.last_mut())
+        .filter(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
     else {
         return Err(gap());
     };

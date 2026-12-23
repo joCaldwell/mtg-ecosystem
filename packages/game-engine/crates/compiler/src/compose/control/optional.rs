@@ -239,8 +239,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
         chooser: kir::ChoiceBy::Decision { player },
         domain:
             kir::ChoiceDomain::Objects {
-                set:
-                    set @ SetExpr::Past { reached: None, .. },
+                set: set @ SetExpr::Past { reached: None, .. },
                 maximum,
                 ..
             },

@@ -1177,7 +1177,8 @@ impl Node {
         if self.kept() == Some(id) {
             return Some((vec![], self));
         }
-        (0..).map_while(|index| self.written_child(index).map(|child| (index, child)))
+        (0..)
+            .map_while(|index| self.written_child(index).map(|child| (index, child)))
             .find_map(|(index, child)| {
                 let (mut path, named) = child.find_kept(id)?;
                 path.insert(0, index);

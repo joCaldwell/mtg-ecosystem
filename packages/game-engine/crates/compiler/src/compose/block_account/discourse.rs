@@ -578,8 +578,10 @@ impl Walker<'_> {
             && let Some(entry) = self.group_or_earlier_target(anaphor)?
         {
             self.live(path, &entry)?;
+            super::super::meanings::note(|| self.meaning(anaphor, &entry, None, vec![]));
             return Ok((entry, None));
         }
+        let places: Vec<String> = candidates.iter().map(|c| c.at.clone()).collect();
         let pick = self.salient(anaphor, candidates, &agreement)?;
         if restated.is_some_and(|base| !within(&format!("{base}/instead"), &pick.at)) {
             return Err(no("ref:evaluated"));
@@ -600,7 +602,55 @@ impl Walker<'_> {
             entry = source();
         }
         self.live(path, &entry)?;
+        super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&pick.at), places));
         Ok((entry, Some(pick.at)))
+    }
+
+    /// The dump's line for `anaphor` ([`super::super::meanings`]).
+    fn meaning(
+        &self,
+        anaphor: &Anaphor<'_>,
+        entry: &ResolvedRef,
+        at: Option<&str>,
+        candidates: Vec<String>,
+    ) -> super::super::meanings::Meaning {
+        let path = anaphor.path;
+        let (scope, _) = instruction_scope(path);
+        let nearest = (self.named.iter())
+            .filter(|(named, other)| {
+                let (mode, _) = instruction_scope(other);
+                order(other) < order(path)
+                    && (mode.is_empty() || mode == scope)
+                    && !path.starts_with(&format!("{other}/"))
+                    && self.agrees(anaphor, named, other, self.trigger)
+            })
+            .max_by_key(|(_, other)| order(other))
+            .map(|(_, other)| other.clone());
+        let noun = match (anaphor.cls, anaphor.types) {
+            (_, types @ [_, ..]) => types.join(" "),
+            (Some(cls), []) => format!("{cls:?}"),
+            (None, []) => String::new(),
+        };
+        let word = match (anaphor.it, anaphor.one) {
+            (true, _) => "it".to_owned(),
+            (false, true) => format!("that {noun}"),
+            (false, false) if anaphor.described => format!("those {noun}"),
+            (false, false) => "them".to_owned(),
+        };
+        super::super::meanings::Meaning {
+            face: 0,
+            block: None,
+            path: path.to_owned(),
+            word,
+            answer: entry.clone(),
+            at: at.map(str::to_owned),
+            step: at
+                .and_then(mode_step)
+                .and_then(|step| self.paths.effect(step))
+                .map(crate::operands::variant),
+            nearest,
+            candidates,
+        }
     }
 
     /// Recency within a noun class: of `Acted` candidates printed in

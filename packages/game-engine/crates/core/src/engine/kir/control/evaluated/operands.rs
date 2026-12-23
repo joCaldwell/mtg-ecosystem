@@ -290,9 +290,8 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, id: u32) -> Result<()
         let event = (result.events.first().cloned()).ok_or("performed step without an event")?;
         return txn.collect_reflexive_performed(event, None);
     };
-    let to = result_zone(
-        &kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
-    )?;
+    let to =
+        result_zone(&kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?)?;
     let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
         return Err("reflexive move requires one moved object".into());
     };
@@ -769,7 +768,10 @@ fn measured_member(
     // hidden in its origin and destination and never revealed has
     // no public information, so nothing is read (cf. CR 701.9c).
     // A public-origin member without it stays an error.
-    let known = member.last_known.as_deref().or(member.public_card.as_deref());
+    let known = member
+        .last_known
+        .as_deref()
+        .or(member.public_card.as_deref());
     match known {
         Some(known) => Ok(Some(known.clone())),
         None if member.destination.is_some_and(hidden_zone) => Ok(None),
@@ -913,9 +915,9 @@ fn evaluated_objects(
             reached,
             filter,
         } => return txn.live_result(task, *id, reached.as_ref(), filter),
-        SetExpr::Past {
-            of: Past::Cost, ..
-        } => return Err("the paid objects have no evaluated set".into()),
+        SetExpr::Past { of: Past::Cost, .. } => {
+            return Err("the paid objects have no evaluated set".into());
+        }
         SetExpr::Revealed {
             var,
             filter,
@@ -2277,7 +2279,10 @@ fn stat_of(txn: &RulesTxn, facts: &ObjectBefore, stat: mtg_contracts::kir::Stat)
 }
 
 /// CR 608.2h: retain the exact battlefield incarnations and their settled count.
-pub(super) fn battlefield_result(txn: &RulesTxn, targets: &[ObjectId]) -> Result<StepResult, String> {
+pub(super) fn battlefield_result(
+    txn: &RulesTxn,
+    targets: &[ObjectId],
+) -> Result<StepResult, String> {
     let mut result = StepResult {
         amount: Some(Quantity::from(targets.len() as i64)),
         ..StepResult::default()

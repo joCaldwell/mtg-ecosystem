@@ -114,7 +114,7 @@ pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option
         .filter(|found| found.node.tap_choice().is_some())
         .ok_or_else(|| operand("tap", "x_scope"))?;
     let index = found.index;
-    let id = card_result::keep(cx, index).ok_or_else(|| operand("tap", "multiple_results"))?;
+    let id = card_result::keep(cx, index);
     Ok(Some(Amount::Var {
         of: Ref::kept(id, kir::StepRole::Amount),
     }))

@@ -417,11 +417,8 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
                     && (matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
-                        || if let Some(step) = txn
-                            .node_at(task)?
-                            .0
-                            .verb()
-                            .and_then(Verb::member_result)
+                        || if let Some(step) =
+                            txn.node_at(task)?.0.verb().and_then(Verb::member_result)
                         {
                             !txn.kept_objects(task, step)?.is_empty()
                         } else {
@@ -1031,7 +1028,9 @@ fn validate_battlefield_result(
             }
             _ => return Ok(()),
         },
-        Verb::Continuous { until, .. } => return validate_captured_result(txn, task, until, result),
+        Verb::Continuous { until, .. } => {
+            return validate_captured_result(txn, task, until, result);
+        }
         _ => return Ok(()),
     }
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {

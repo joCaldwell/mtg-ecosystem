@@ -343,13 +343,18 @@ impl RulesTxn {
     /// The same rules with `frame`'s program suspended at its instruction
     /// `cursor`, whose addresses and operands are then read as that
     /// instruction reads them.
+    #[inline]
     pub(in crate::engine) fn resolving_at(&self, frame: &Resolving, cursor: u32) -> PreEvent {
-        let mut at = pre_event(self);
-        let mut frame = frame.clone();
-        frame.cursor = cursor;
-        at.0.rules_mut().frames = vec![Frame::Resolve { frame }];
-        at
+        resolving_at(self, frame, cursor)
     }
+}
+
+fn resolving_at(txn: &RulesTxn, frame: &Resolving, cursor: u32) -> PreEvent {
+    let mut at = pre_event(txn);
+    let mut frame = frame.clone();
+    frame.cursor = cursor;
+    at.0.rules_mut().frames = vec![Frame::Resolve { frame }];
+    at
 }
 
 fn pre_event(txn: &RulesTxn) -> PreEvent {

@@ -472,7 +472,12 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         once && *until == e.duration.until
                             && verb.continuous_admits_until() == Some(true)
                             && matches!(changes.as_slice(), [Change::Copy { .. }])
-                            && txn.valid_continuous_capture(e, program, what, std::slice::from_ref(target))
+                            && txn.valid_continuous_capture(
+                                e,
+                                program,
+                                what,
+                                std::slice::from_ref(target),
+                            )
                             && txn
                                 .current(*target)
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -1143,8 +1148,9 @@ fn acted_on_by_step(
 ) -> bool {
     match NamedStep::find(program, effect.origin.cursor, id).and_then(NamedStep::producer) {
         Some((Verb::Continuous { .. }, step)) => captured_by_step(txn, effect, &step, targets),
-        Some((verb, step)) if matches!(verb, Verb::CreateTokens { .. }) => (targets.iter())
-            .all(|&target| created_by_step(txn, effect, &step, target)),
+        Some((verb, step)) if matches!(verb, Verb::CreateTokens { .. }) => {
+            (targets.iter()).all(|&target| created_by_step(txn, effect, &step, target))
+        }
         Some(_) => true,
         None => false,
     }
@@ -1195,9 +1201,8 @@ fn battlefield_capture(
     };
     let mass_return = kir::mass_return(producer);
     if !(mass_return || kir::battlefield_producer(producer, &exiled_one))
-        || !(program.instructions.get(cursor as usize)).is_some_and(
-            |Instruction::Kernel { node, .. }| node.performed_once_at(&path).is_some(),
-        )
+        || !(program.instructions.get(cursor as usize))
+            .is_some_and(|Instruction::Kernel { node, .. }| node.performed_once_at(&path).is_some())
     {
         return false;
     }

@@ -69,9 +69,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
             filter, reached, ..
         } => {
             pred_names(filter, named)
-                || reached
-                    .as_ref()
-                    .is_some_and(|zone| zone_names(zone, named))
+                || reached.as_ref().is_some_and(|zone| zone_names(zone, named))
         }
         SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.

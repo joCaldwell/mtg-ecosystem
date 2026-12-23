@@ -24,7 +24,8 @@ mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{
-    KeptSteps, NamedStep, Shown, nothing_kept, places_own_choice, result_zone, unfinished_temptations,
+    KeptSteps, NamedStep, Shown, nothing_kept, places_own_choice, result_zone,
+    unfinished_temptations,
 };
 pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};

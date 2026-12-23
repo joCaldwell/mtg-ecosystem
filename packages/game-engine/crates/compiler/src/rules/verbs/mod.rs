@@ -122,7 +122,6 @@ pub(crate) struct StepCx<'a> {
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
-    pub result_from: Option<usize>,
     pub captured_result: Option<u32>,
     pub captured_event_object: Option<kir::EventObjectRole>,
     /// CR 603.7c: the account slot of the creator's captured target.
@@ -160,7 +159,6 @@ impl<'a> StepCx<'a> {
             source_block,
             x: None,
             x_consumed: false,
-            result_from: None,
             captured_result: scope.captured_result,
             captured_event_object: scope.captured_event_object,
             captured_target: scope.captured_target,

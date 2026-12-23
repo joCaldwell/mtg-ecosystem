@@ -354,7 +354,9 @@ fn validate_performed(
     let moved = (outcome.moves())
         .map(|movement| (movement.previous, movement.successor))
         .collect::<BTreeSet<_>>();
-    let entry = frame.kept_step(&[], id).and_then(|entry| entry.result.as_ref());
+    let entry = frame
+        .kept_step(&[], id)
+        .and_then(|entry| entry.result.as_ref());
     let kept = (entry.into_iter().flat_map(|result| &result.objects))
         .flat_map(ResultObject::arrivals)
         .map(|part| (part.previous, part.successor))

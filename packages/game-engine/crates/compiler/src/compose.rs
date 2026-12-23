@@ -35,6 +35,7 @@ mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
+pub(crate) mod meanings;
 mod modal;
 pub(crate) mod names;
 mod opening_hand;

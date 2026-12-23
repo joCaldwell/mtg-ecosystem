@@ -245,8 +245,7 @@ impl Site<'_> {
                     }
                     let mut steps = vec![pay(Box::new(Node::Seq(vec![])))];
                     let paid = Siblings::new(&steps, self.vars);
-                    let condition =
-                        self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
+                    let condition = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
                     let named = paid.named();
                     give(&mut steps, named);
                     steps.push(Node::If {

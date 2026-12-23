@@ -79,8 +79,8 @@ pub struct VisiblePtDelta {
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
-    HandSizeChange, Layer, Node, Past, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
-    SetExpr, SpellCostChange, StaticRule, SubtypeFamily, Until, Verb, ZoneExpr,
+    HandSizeChange, Layer, Node, Past, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent,
+    Scope, SetExpr, SpellCostChange, StaticRule, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 

@@ -390,6 +390,39 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
     Ok(gaps)
 }
 
+/// The account's answer for each referring word of one card that lowers.
+#[derive(serde::Serialize)]
+pub struct CardMeanings {
+    pub name: String,
+    pub oracle_text: String,
+    pub meanings: Vec<crate::compose::meanings::Meaning>,
+}
+
+/// Diagnostic only: what the account answered for the words of every card
+/// that lowers, one card at a time.
+pub fn meanings(archive: &Path, mut each: impl FnMut(CardMeanings)) -> Result<(), CoverageError> {
+    let bytes = fs::read(archive).map_err(io)?;
+    let (text, accepted, _) = pinned_archive(&bytes)?;
+    verified_rows(accepted, text, |_, row| {
+        if exclusion(row).is_some() {
+            return Ok(());
+        }
+        let (result, meanings) =
+            crate::compose::meanings::recorded(|| compose::lower(accepted, row));
+        if result.is_ok() && !meanings.is_empty() {
+            each(CardMeanings {
+                name: row.source["name"].as_str().unwrap_or_default().to_owned(),
+                oracle_text: row.source["oracle_text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                meanings,
+            });
+        }
+        Ok(())
+    })
+}
+
 /// One block blocker per failed line, by the parse construct that failed
 /// there; the first is the record's reported location.
 fn unparsed_blockers(row: &VerifiedRow) -> Vec<Blocker> {

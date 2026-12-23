@@ -397,8 +397,7 @@ pub(super) fn damaged_members(
     residual.damage_history = None;
     let mut members = crate::operands::lower_declaration_filter(&residual)?;
     let damage = cx.program.instructions.len() - 1;
-    let id = card_result::keep(cx, damage)
-        .ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = card_result::keep(cx, damage);
     members.0.insert(
         0,
         Atom::Is {

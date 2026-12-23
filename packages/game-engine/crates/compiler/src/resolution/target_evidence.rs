@@ -479,9 +479,7 @@ impl<'a> Paths<'a> {
             return false;
         }
         let mention: fn(&ast::ObjectRef) -> Option<bool> = match self.effect(&result.step) {
-            Some(ast::Effect::Exile(_)) => {
-                |object| movement_mention(object, &kir::ZoneExpr::Exile)
-            }
+            Some(ast::Effect::Exile(_)) => |object| movement_mention(object, &kir::ZoneExpr::Exile),
             Some(ast::Effect::MoveZone(producer)) if producer.to.zone == ast::Zone::Battlefield => {
                 |object| {
                     movement_mention(object, &kir::ZoneExpr::Battlefield)

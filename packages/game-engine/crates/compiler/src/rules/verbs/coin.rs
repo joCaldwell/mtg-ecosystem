@@ -138,7 +138,7 @@ pub(super) fn wins(
     {
         return Err(reject("win_scope"));
     }
-    let id = card_result::keep(cx, from).ok_or_else(|| reject("win_scope"))?;
+    let id = card_result::keep(cx, from);
     Ok(Amount::Var {
         of: Ref::kept(id, kir::StepRole::Amount),
     })

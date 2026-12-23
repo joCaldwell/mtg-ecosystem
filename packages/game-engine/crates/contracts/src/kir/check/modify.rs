@@ -62,7 +62,9 @@ impl VerbDesc for Modify {
                         .expect(object, &[RefKind::Object], "restricted creature")
                         .map(drop),
                     CombatScope::Target {
-                        target: set @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
+                        target:
+                            set
+                            @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
                     } => walk.set(set),
                     CombatScope::Target { .. } => unaudited("restricted creature set"),
                     // Its filter binds only "you" (`audit_combat_rules`).

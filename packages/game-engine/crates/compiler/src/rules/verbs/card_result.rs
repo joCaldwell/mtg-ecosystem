@@ -187,20 +187,9 @@ fn producer_past<'a>(
     })
 }
 
-/// CR 608.2c: name the instruction at `index`, whose result the step now
-/// lowering reads. `None` when the step already reads one outside its
-/// [`run`].
-pub(crate) fn keep(cx: &mut StepCx<'_>, index: usize) -> Option<u32> {
-    let from = run(cx, index).start;
-    if cx.result_from.is_some_and(|prior| prior != from) {
-        return None;
-    }
-    cx.result_from = Some(from);
-    Some(name(cx, index))
-}
-
-/// The name of the instruction at `index`, given now if it has none.
-fn name(cx: &mut StepCx<'_>, index: usize) -> u32 {
+/// CR 608.2c: the name of the instruction at `index`, whose result the step
+/// now lowering reads: given now if it has none.
+pub(crate) fn keep(cx: &mut StepCx<'_>, index: usize) -> u32 {
     let free = cx.free_name();
     let Instruction::Kernel { node, .. } = &mut cx.program.instructions[index];
     node.kept().unwrap_or_else(|| {
@@ -293,7 +282,7 @@ pub(super) fn step_result(
     if single == plural {
         return Err(operand("result", "movement_cardinality"));
     }
-    let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, index);
     let set = match produced.read {
         Read::Live(zone) => reached(id, zone),
         Read::Recorded => SetExpr::kept(id),
@@ -437,7 +426,7 @@ pub(super) fn uncast_exiled(
         cx.program.instructions[exile].verb(),
         Some(Verb::ExileLibraryTop { player, .. }) if player.is_you()
     );
-    let id = keep(cx, exile).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, exile);
     Ok(Some((reached(id, kir::ZoneExpr::Exile), own)))
 }
 
@@ -474,7 +463,6 @@ pub(super) fn exiled_by_each(
     let index = exile_producer(cx)?;
     let id = crate::references::each_player_performs(index)
         .then(|| keep(cx, index))
-        .flatten()
         .ok_or_else(|| operand("result", "qualified_event_result"))?;
     Ok(Some(reached(id, kir::ZoneExpr::Exile)))
 }
@@ -585,7 +573,7 @@ fn battlefield_result_if(
     if single == plural {
         return Err(operand("result", "movement_cardinality"));
     }
-    let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, index);
     Ok(Some(reached(id, kir::ZoneExpr::Battlefield)))
 }
 
@@ -627,7 +615,7 @@ fn acted_result(
     }
     let last = run(cx, index).end == cx.program.instructions.len();
     if node.unnamed().tap_choice().is_some() && last && result.step.ends_with("/what") {
-        let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+        let id = keep(cx, index);
         return Ok(Some(SetExpr::kept(id)));
     }
     let Some(verb) = node.verb() else {
@@ -657,7 +645,7 @@ fn acted_result(
     if !last {
         return Err(operand("result", "selection_scope"));
     }
-    let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, index);
     Ok(Some(SetExpr::kept(id)))
 }
 
@@ -692,9 +680,7 @@ pub(super) fn read_token(
         return Err(operand("result", "movement_cardinality"));
     }
     let index = producer.index;
-    keep(cx, index)
-        .ok_or_else(|| operand("result", "multiple_projections"))
-        .map(Some)
+    Ok(Some(keep(cx, index)))
 }
 
 /// What a step reads that reads only the named instruction at `index`.
@@ -751,7 +737,7 @@ pub(super) fn linked_capture(
                 ..
             })
         );
-    captured.then(|| SetExpr::kept(name(cx, 0)))
+    captured.then(|| SetExpr::kept(keep(cx, 0)))
 }
 
 /// CR 611.2c, 608.2c: a grant's "they" ("They gain haste until end of
@@ -844,7 +830,7 @@ fn acted_recipient(
                 return Ok(None);
             }
             let index = producer.index;
-            let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+            let id = keep(cx, index);
             Ok(Some(reached(id, zone)))
         }
         _ => Ok(None),
@@ -889,7 +875,7 @@ fn recorded_result(
         return Ok(None);
     }
     let index = producer.index;
-    let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, index);
     Ok(Some((id, produced.single)))
 }
 
@@ -990,7 +976,7 @@ pub(super) fn measured_result(
         kir::Side::Was
     };
     let index = producer.index;
-    let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, index);
     Ok(Some(Ref::Past {
         of: kir::Past::Kept { id },
         role: kir::StepRole::Objects,
@@ -1119,7 +1105,7 @@ pub(super) fn copy_result(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Optio
         return None;
     }
     let index = producer.index;
-    keep(cx, index).map(SetExpr::kept)
+    Some(SetExpr::kept(keep(cx, index)))
 }
 
 fn names_result(cx: &StepCx<'_>, object: &ast::ObjectRef, index: usize, selected: bool) -> bool {
@@ -1432,12 +1418,11 @@ pub(super) fn greatest_discarded(
         },
     ))));
     let Some(Amount::Count {
-        set:
-            SetExpr::Past {
-                of,
-                reached,
-                mut filter,
-            },
+        set: SetExpr::Past {
+            of,
+            reached,
+            mut filter,
+        },
     }) = linked_count(cx, &of)?
     else {
         return Err(operand("amount", "per_player_extremum:result"));
@@ -1527,7 +1512,7 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
         return Err(operand("amount", "quantity_per_member"));
     }
     let from = found.index;
-    let id = keep(cx, from).ok_or_else(|| operand("amount", "quantity_ambiguous"))?;
+    let id = keep(cx, from);
     Ok(Amount::Var {
         of: Ref::kept(id, kir::StepRole::Amount),
     })
@@ -1654,7 +1639,7 @@ fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<(usize, u32), Failu
             family,
         )?;
     let index = unread(cx, index)?;
-    let id = keep(cx, index).ok_or_else(|| operand("result", "multiple_projections"))?;
+    let id = keep(cx, index);
     Ok((index, id))
 }
 
@@ -1774,7 +1759,7 @@ pub(super) fn reported_players(
     {
         return Err(unproved());
     }
-    let id = keep(cx, from).ok_or_else(unproved)?;
+    let id = keep(cx, from);
     let actual = PlayerExpr::Is {
         who: Ref::kept(id, kir::StepRole::Player),
     };

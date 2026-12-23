@@ -250,7 +250,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
             return Err(step(verb, "unlowered"));
         }
     }
-    if reads_pair || (!placed && !scope.read()) || cx.result_from.is_some() {
+    if reads_pair || (!placed && !scope.read()) {
         return Err(step(verb, "unlowered"));
     }
     drop(scope);
@@ -266,16 +266,19 @@ pub(super) fn try_lower_resolution_choice<'a>(
         Ok([node]) => node,
         Err(members) => kir::Node::Seq(members),
     };
+    let node = kir::Node::Choose {
+        var,
+        chooser,
+        domain,
+        body: Box::new(body),
+    };
+    // An earlier step's result is proved against the program, which does
+    // not hold this body's own steps yet.
+    if kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+        return Err(step(verb, "unlowered"));
+    }
     let source_block = cx.source_block;
-    cx.program.instructions.push(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser,
-            domain,
-            body: Box::new(body),
-        },
-        source_block,
-    });
+    (cx.program.instructions).push(Instruction::Kernel { node, source_block });
     Ok(taken)
 }
 
@@ -300,8 +303,7 @@ pub(super) fn instruction_choice(
     let mut options = Vec::with_capacity(e.options.len());
     for option in &e.options {
         let Instruction::Kernel { node, .. } = lower_step(cx, option)?;
-        if !matches!(&node, kir::Node::Do(verb) if verb.is_evaluated()) || cx.result_from.is_some()
-        {
+        if !matches!(&node, kir::Node::Do(verb) if verb.is_evaluated()) || kir::reads_past(&node) {
             return Err(reject("option"));
         }
         options.push(node);

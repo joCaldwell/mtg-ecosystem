@@ -136,6 +136,15 @@ pub fn reads_past(node: &Node) -> bool {
     past_reads(node).is_some_and(|reads| reads.iter().any(|of| of.kept_id().is_some()))
 }
 
+/// CR 608.2c: whether an amount reads an entry an earlier step saved. One
+/// the scan could not inspect counts as reading.
+pub fn amount_reads_past(amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    Walk::amount(&mut walk, amount).is_err()
+        || (walk.past_reads.iter()).any(|of| of.kept_id().is_some())
+}
+
 /// The bound variables a node reads, nested ones included, whether or not
 /// the node binds them. `None` when the scan could not inspect an operand.
 pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
@@ -296,9 +305,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         Node::Keep { node, .. }
         | Node::Optional { node, .. }
         | Node::UnlessPays { node, .. }
-        | Node::IfPays { node, .. } => {
-            visit_verbs_in(node, enter_triggers, visit)
-        }
+        | Node::IfPays { node, .. } => visit_verbs_in(node, enter_triggers, visit),
         Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             body,

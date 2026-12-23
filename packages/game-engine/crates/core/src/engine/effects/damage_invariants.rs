@@ -125,10 +125,20 @@ fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::Spel
         })
 }
 
+/// Every action of the catalog's programs, also one under a condition, a
+/// choice or a loop.
 fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
     catalog_programs(txn)
         .flat_map(|p| &p.instructions)
-        .filter_map(Instruction::verb)
+        .flat_map(|Instruction::Kernel { node, .. }| {
+            let mut verbs = Vec::new();
+            node.each_node(&mut |node| {
+                if let Node::Do(verb) = node {
+                    verbs.push(verb);
+                }
+            });
+            verbs
+        })
 }
 
 fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {

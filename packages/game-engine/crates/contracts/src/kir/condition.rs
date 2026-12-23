@@ -51,9 +51,9 @@ pub trait ResolutionScope {
     fn set(&self, set: &SetExpr) -> Result<(), KirError>;
     /// Whether the frame reads `filter` on the object `object` names.
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
-    /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
-    /// decision step whose record the resolving frame keeps; `Ok(true)` when
-    /// an `If` guards that decision ([`super::decided_step`]).
+    /// CR 118.12: whether `of` is an earlier step whose decision the
+    /// resolving frame keeps; `Ok(true)` when an `If` guards that decision
+    /// ([`super::decided_step`]).
     fn decision(&self, of: Past) -> Result<bool, KirError>;
     /// Whether the frame can read both sides of a player membership test.
     fn membership(

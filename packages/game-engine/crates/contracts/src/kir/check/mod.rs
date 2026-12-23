@@ -42,9 +42,9 @@ use amount::{counts_distinct, counts_hidden_characteristics, public_event_object
 pub(crate) use counters::counter_capabilities;
 use filter::{Controllers, candidate_move, candidate_move_check, without_attachment_host};
 pub use filter::{cost_characteristic_predicate, excludes_source};
+pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 pub use kept::{Names, check_next};
 use kept::{StepFacts, StepProducer};
-pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
     mana_production_supported,
@@ -52,8 +52,8 @@ pub(crate) use mana::{
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 use queries::scan_env;
 pub use queries::{
-    bound_reads, member_amount, needs_target, node_capabilities, reads_capture,
-    past_reads, reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
+    amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,
+    reads_capture, reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
     reads_linked_cards, requires_target, source_free_condition, target_free_condition,
