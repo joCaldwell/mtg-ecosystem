@@ -1,5 +1,5 @@
 import type { View } from './live-printings.ts';
-import { cardPart, changeWords, isType, lower, plural, sameCard, seatWords, seen, type Card, type Did, type LogEntry, type LogPart } from './log-lines.ts';
+import { cardPart, changeWords, isType, lower, plural, sameCard, seatWords, seen, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
 export type Phrase = readonly LogPart[];
 /** Phrases as one line. Past three it names two and counts the rest, so nothing goes missing unsaid. */
@@ -15,6 +15,15 @@ export const led = ([first, ...rest]: readonly LogPart[], n: number, each: boole
 /** What several cards are, in one word. */
 function noun(cards: readonly Card[], fallback: string): string {
   return ['creature', 'land', 'artifact', 'enchantment', 'planeswalker'].find((type) => cards.length && cards.every((c) => seen(c) && isType(c, type))) ?? fallback;
+}
+
+/** Several cards in a few words: whose they all are when that is every one there ("creatures Seat 2 controls"), else how many. */
+export function all(cards: readonly VisibleObject[], view: View): string {
+  if (cards.some((o) => o.zone.zone !== 'battlefield')) return plural(cards.length, 'card');
+  const kind = noun(cards, 'permanent'), there = view.objects.filter((o) => o.zone.zone === 'battlefield' && !o.phased_out && (kind === 'permanent' || isType(o, kind)));
+  const owner = cards[0]!.controller, whole = (some: typeof there) => some.length === cards.length && some.every((o) => cards.some((c) => c.handle === o.handle));
+  if (whole(there)) return `all ${kind}s`;
+  return whole(there.filter((o) => o.controller === owner)) ? `${kind}s ${owner === view.viewer ? 'you control' : `${seatWords(view, owner)} controls`}` : plural(cards.length, kind);
 }
 
 /** Damage by who took it ("4 to Seat 2", "2 damage each to 3 players"), creatures after players; `brief`: all players in one phrase. */
@@ -38,7 +47,7 @@ const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'ac
 export function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.phrase?.join('') ?? e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'scheduled' ? `scheduled ${changeWords(e.did.change!, 1)}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' || e.did.what === 'gained' ? e.key : e.did.what === 'life' ? `life ${e.did.phrase?.join('') ?? e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'scheduled' ? `scheduled ${changeWords(e.did.change!, 1)}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
@@ -164,7 +173,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
   switch (did.what) {
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'counters': return countersPhrase(group, did, cards, n, acted);
-    case 'day_night': return did.phrase!;
+    case 'day_night': case 'gained': return did.phrase!;
     case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;

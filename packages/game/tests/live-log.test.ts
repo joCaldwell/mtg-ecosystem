@@ -506,7 +506,14 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const shrink = { ...rule('shrink'), kind: 'continuous', players: [], player_rule: null, cards: ['e1'], text: '−4/−4', duration: { duration: 'end_of_turn', turn: view().turn.number } };
   const [aimed, shrunk] = steps(view({ ...zap, objects: [...zap.objects, bears[2]!], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'e1', current: 'e1', legal: true }] })] }),
     view({ objects: [...left, bears[2]!], effects: [shrink] as unknown as NonNullable<View['effects']> }));
-  assert.equal(lines(observeLog(null, 'match', [aimed!, { ...shrunk!, events: [begun, by('resolution'), done] }]))[0], 'You: [Zap] resolved · your Elf: −4/−4 this turn');
+  assert.equal(lines(observeLog(null, 'match', [aimed!, { ...shrunk!, events: [begun, by('resolution'), done] }]))[0], 'You: [Zap] resolved · Elf got −4/−4 this turn');
+  // One phrase for all that the same creatures got, beside what else it did; two abilities of one source that resolved in one step share what they gave.
+  const both = [{ ...shrink, cards: ['b1', 'b2'], text: '+1/+0' }, { ...shrink, handle: 'g', cards: ['b2', 'b1'], text: 'Gain menace' }];
+  const row = (handle: string) => spell('', 0, { handle, spell: null, ability: { source: { announced: 's' } } } as unknown as Partial<View['stack'][number]>);
+  const [two, given2] = steps(view({ objects: bears, stack: [row('k'), row('l')] }), view({ objects: bears, players, effects: [...both, ...both.map((e) => ({ ...e, handle: `${e.handle}2` }))] as unknown as NonNullable<View['effects']> }));
+  const gave = 'creatures Seat 2 controls got +1/+0 and gained menace this turn';
+  assert.deepEqual(lines(observeLog(null, 'match', [two!, { ...given2!, events: [begun, by('resolution'), hurt, done, { ...begun, handle: 'l' }, by('resolution', 'l'), ended('l')] }])).map((l) => l.replace(/^You: .*? · /, '· ')),
+    [`· ${gave}, Seat 2 lost 2 life`, '  [Bear] ×2 got +1/+0 and gained menace this turn', '  Seat 2 lost 2 life (38)', `· ${gave}`, '  [Bear] ×2 got +1/+0 and gained menace this turn']);
   // A permanent that enters is a change, and a spell pushed in an earlier view keeps its own line.
   const [paying, cast, entered] = steps(view({ ...zap, stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), view(zap), view({ objects: [card('g', 'bolt', field)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [paying!, { ...cast!, events: [begun] }, { ...entered!, events: [ended('k', { destination: field, successor: 'g' })] }])),

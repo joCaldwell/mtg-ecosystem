@@ -3,7 +3,7 @@ import { effectDuration, playerRules, type EffectNames, type VisibleEffect } fro
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
-import { hitPhrases, led, outcome, phrases } from './live-log-digest.ts';
+import { all, hitPhrases, led, outcome, phrases } from './live-log-digest.ts';
 
 /* One line per action: what a resolution caused nests under its "resolved"
  * line, what a cost took under its "Cast" line and one round of combat damage
@@ -170,23 +170,21 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     const own = targets.filter((t) => t.modes.includes(i));
     return told(`m${i}`, [`Mode: ${label}`, ...(own.length ? [' → ', ...listed(own)] : [])], cardsOf(own));
   })];
-  const made = row ? madeBy(before, view, row) : [], given = rules(made, view);
-  const details = [...set, ...given.map((parts, i) => told(`g${i}`, parts)), ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
-  if (!details.length) return line;
+  const made = row ? madeBy(before, step, row) : [], given = [...gained(made, line.player, view), ...rules(made, view)];
+  const gave = given.map(({ parts, ...did }, i): LogEntry => ({ ...told(`g${i}`, parts), did: { what: 'gained', ...did } }));
+  // One thing it gave, alone and named in full, reads on its own line and opens to nothing more.
+  const said = gave.length === 1 && !caused.length && !gave[0]!.did!.brief;
+  const details = [...set, ...(said ? [] : gave), ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
+  if (!details.length && !said) return line;
   // A card its own effect names is what dealt the damage: the line says so already.
   const own = line.parts[0], mine = (p: LogPart | undefined) => typeof p === 'object' && typeof own === 'object' && idOf(p) !== null && idOf(p) === idOf(own);
   const trimmed = details.map((e) => (e.did?.hits && mine(e.parts[0]) && e.parts[1] === ' dealt' ? { ...e, parts: ['Dealt', ...e.parts.slice(2)] } : e));
-  const digest = outcome(caused, line.player, view);
+  const digest = outcome([...gave, ...caused], line.player, view);
   // CR 608.2b: with every target gone, that is why it did nothing.
   if (fizzled && !digest.length && targets.length && targets.every((t) => t.gone)) {
     const names = targets.flatMap((t) => (t.gone!.length ? [t.gone!] : []));
     return { ...line, details: trimmed, digest: [`its ${targets.length === 1 ? 'target' : 'targets'}`,
       ...(names.length === targets.length ? [', ', ...names.flatMap((name, i): LogPart[] => [...(i ? [i === names.length - 1 ? ' and ' : ', '] : []), ...name]), ','] : []), targets.length === 1 ? ' is gone' : ' are gone'] };
-  }
-  // What it gave players, alone, reads on its own line and opens to nothing more.
-  if (!digest.length && given[0]) {
-    const [who, ...does] = given[0], said = [typeof who === 'string' ? lower(who) : who!, ...does];
-    return details.length === 1 ? { ...line, digest: said } : { ...line, details: trimmed.filter((e) => e.key !== `${line.key}.g0`), digest: said };
   }
   // A mutating spell merges with its target, whose handle stays (CR 702.140c), or enters by itself once that is illegal
   // (CR 702.140b); any other permanent spell is new, or fizzles.
@@ -201,15 +199,25 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     }
     if (alone) return { ...line, details: aimed.length ? trimmed : trimmed.filter((e) => e.key !== `${line.key}.t`), digest: [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
   }
-  const change = aimed.length === targets.length ? changes(made, aimed, view) : '';
   // Its own line already says that it became day or night.
   const rest = trimmed.filter((e) => e.did?.what !== 'day_night' || !e.did.phrase!.every((p) => digest.includes(p)));
-  return { ...line, ...(rest.length ? { details: rest } : {}), digest: digest.length ? digest : change ? [...aims, `: ${change}`] : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
+  return { ...line, ...(rest.length ? { details: rest } : {}), digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
-/** The effects this stack object made, as core lists them once it resolved. */
-function madeBy(before: View, view: View, row: StackRow): VisibleEffect[] {
-  const own = row.spell ?? (row.ability ?? row.triggered)?.source?.announced, had = new Set((before.effects ?? []).map((e) => e.handle));
-  return (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
+/** Items alike by `key`, in the order their first came. */
+function grouped<T>(items: readonly T[], key: (item: T) => unknown): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const item of items) { const k = JSON.stringify(key(item)), group = groups.get(k); if (group) group.push(item); else groups.set(k, [item]); }
+  return [...groups.values()];
+}
+const sourceOf = (row: StackRow) => row.spell ?? (row.ability ?? row.triggered)?.source?.announced;
+/** The effects this stack object made, as core lists them once it resolved. Of two from one source
+ * that resolved in one step, each made its share of what they made alike; the rest is neither's for sure. */
+function madeBy(before: View, { view, events }: LogStepViews, row: StackRow): VisibleEffect[] {
+  const own = sourceOf(row), had = new Set((before.effects ?? []).map((e) => e.handle));
+  const made = (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
+  const twins = events.filter((e) => e.kind === 'departed' && e.outcome.result === 'resolved' && before.stack.some((r) => r.handle === e.handle && sourceOf(r) === own)).length;
+  if (twins < 2) return made;
+  return grouped(made, (e) => [e.text, e.cards, e.players, e.duration]).flatMap((same) => (same.length % twins ? [] : same.slice(0, same.length / twins)));
 }
 /** The names an effect's words need here. */
 function effectNames(view: View): EffectNames {
@@ -217,20 +225,41 @@ function effectNames(view: View): EffectNames {
   return { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
     player: (p) => (p === view.viewer ? 'You' : seatWords(view, p)), source: () => ({ name: '' }) };
 }
-/** What these effects do to every one of its targets, for how long ("−4/−4 this turn"). */
-function changes(made: readonly VisibleEffect[], aimed: readonly VisibleObject[], view: View): string {
-  return made.filter((e) => e.kind === 'continuous' && aimed.length > 0 && aimed.every((o) => e.cards?.includes(o.handle)))
-    .map((e) => (e.duration.duration === 'indefinite' ? e.text : `${e.text} ${effectDuration(e, effectNames(view)).inline}`)).join(', ');
+/** One thing effects gave: as its own line, and as the digest's phrase, `brief` when that names no card. */
+interface Given { readonly parts: LogPart[]; readonly phrase: LogPart[]; readonly cards?: readonly VisibleObject[]; readonly brief?: boolean }
+/** Core's words for a change, as what happened ("Gains haste" → "gained haste"); null for words that say what is so. */
+function happened(text: string): string | null {
+  const PAST: Record<string, string> = { gain: 'gained', lose: 'lost', become: 'became' };
+  const said = lower(text).replace(/^([+\u2212-]\d)/, 'got $1').replace(/(^|, )(gain|lose|become)s? (?![^\u201c]*\u201d)/g, (_, at: string, verb: string) => `${at}${PAST[verb]} `);
+  return said === lower(text) ? null : said;
+}
+/** What these effects did to permanents, for how long: one phrase for all that the same cards got
+ * ("creatures you control got +3/+3 and gained trample this turn"). A new controller is core's own event. */
+function gained(made: readonly VisibleEffect[], by: number, view: View): Given[] {
+  const changed = made.filter((e) => e.kind === 'continuous' && e.mark.icon !== 'link' && e.cards?.length);
+  return grouped(changed, (e) => [[...e.cards!].sort(), e.duration]).flatMap((same): Given[] => {
+    const cards = view.objects.filter((o) => same[0]!.cards!.includes(o.handle)), only = cards.length === 1 ? cards[0]! : null;
+    if (!cards.length) return [];
+    const past = same.map((e) => happened(e.text)), lasts = same[0]!.duration.duration === 'indefinite' ? '' : ` ${effectDuration(same[0]!, effectNames(view)).inline}`;
+    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => lower(e.text)).join(', ')}`}${lasts}`;
+    const names: LogPart[] = only ? [...(holder(only) === by ? [] : whoseIs(view, holder(only))), { object: only }] : list(cards);
+    const parts = [...names, does];
+    return [only ? { parts, phrase: parts, cards } : { parts, phrase: [all(cards, view), does], cards, brief: true }];
+  });
 }
 /** What these effects give or forbid players, for how long ("You have hexproof this turn"). */
-function rules(made: readonly VisibleEffect[], view: View): LogPart[][] {
+function rules(made: readonly VisibleEffect[], view: View): Given[] {
   const names = effectNames(view);
-  return playerRules(made, names).map(({ players: whom, every, does, lasts }) => [
-    ...(every ? ['Players'] : whom.flatMap((p, i): LogPart[] => [...(i ? [i === whom.length - 1 ? ' and ' : ', '] : []), p === view.viewer ? names.player(p) : { word: names.player(p), player: p }])),
-    ` ${does} ${lasts}`]);
+  return playerRules(made, names).map(({ players: whom, every, does, lasts }) => {
+    const parts: LogPart[] = [...(every ? ['Players'] : whom.flatMap((p, i): LogPart[] => [...(i ? [i === whom.length - 1 ? ' and ' : ', '] : []), p === view.viewer ? names.player(p) : { word: names.player(p), player: p }])),
+      ` ${does} ${lasts}`];
+    return { parts, phrase: parts.map((p, i) => (!i && typeof p === 'string' ? lower(p) : p)) };
+  });
 }
 const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.object.oracle_id ?? null : 'oracle_id' in p ? p.oracle_id : null);
 
+/** Whose a card is: who controls it on the battlefield, else its owner. */
+const holder = (o: VisibleObject) => (o.zone.zone === 'battlefield' ? o.controller : o.owner);
 const whoseIs = (view: View, player: number): LogPart[] => (player === view.viewer ? ['your '] : [{ word: seatOwns(view, player), player }, ' ']);
 /** What these rows' targets are in this view, or were when `last` seen. */
 export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews['name'], last: Aimed): Aimed {
@@ -242,7 +271,7 @@ export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews
   for (const row of rows) {
     for (const t of [...row.targets, ...(row.entity_targets ?? []).flatMap((e) => (e.entity === 'player' ? [] : [e.object]))]) {
       const o = t.current ? view.objects.find((x) => x.handle === t.current) : undefined;
-      keep(t, o && [whoseIs(view, o.zone.zone === 'battlefield' ? o.controller : o.owner), { object: o }]);
+      keep(t, o && [whoseIs(view, holder(o)), { object: o }]);
     }
     for (const t of row.stack_targets ?? []) {
       const at = t.current ? view.stack.find((r) => r.handle === t.current) : undefined;
@@ -265,7 +294,7 @@ function targeted(row: StackRow, { name, aimed, view }: LogStepViews, before: Vi
   const object = (t: StackRow['targets'][number]) => {
     const o = t.current ? before.objects.find((x) => x.handle === t.current) : undefined;
     if (!o || (fizzled && !view.objects.some((x) => x.handle === o.handle))) return left(t, 'a target that is gone');
-    return { parts: [...whoseIs(before, o.zone.zone === 'battlefield' ? o.controller : o.owner), { object: o }, ...note(t)], object: o };
+    return { parts: [...whoseIs(before, holder(o)), { object: o }, ...note(t)], object: o };
   };
   const player = (p: number) => ({ parts: [seatWords(before, p)] });
   const onStack = (t: StackRow['targets'][number]) => {
