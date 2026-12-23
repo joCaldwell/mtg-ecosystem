@@ -20,8 +20,7 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, Past, ResolutionCost,
-    Resolved, StepDecision, ValueDomain, ValueKind,
+    ChoiceBy, ChoiceDomain, ChosenValue, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
