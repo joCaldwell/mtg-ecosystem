@@ -42,17 +42,18 @@ const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile",
 const unavailable = () => new Error("Native lifecycle unavailable");
 // Node 26.11 renamed the class (DEP0210).
 const Database = (sqlite as { Database?: typeof sqlite.DatabaseSync }).Database ?? sqlite.DatabaseSync;
-/** The newest record's number (`game-server` storage `head.sequence`), read
- * beside the game's own writer, leaving its file and log as they are: through
- * the shared log index while there is one, else from the file at rest, which
- * has no log (https://sqlite.org/uri.html: `immutable`;
+/** The number of answers saved, every seat's, as `mtg-server case --before`
+ * counts them (`game-server` `worker/case.rs`): what the game does by itself is
+ * a record too, but no answer. Read beside the game's own writer, leaving its
+ * file and log as they are: through the shared log index while there is one,
+ * else from the file at rest, which has no log (https://sqlite.org/uri.html: `immutable`;
  * https://sqlite.org/wal.html#read_only_databases). */
 function lastAnswer(path: string): number {
   const logged = () => existsSync(`${path}-shm`);
   const read = (access: string): number => {
     const url = pathToFileURL(path); url.search = access;
     const db = new Database(url, { readOnly: true, timeout: 1000 });
-    try { return (db.prepare("SELECT sequence FROM head WHERE singleton=1").get() as { sequence: number }).sequence; }
+    try { return (db.prepare("SELECT COUNT(*) AS n FROM records WHERE json_extract(body,'$.record.action.operation.operation') IN ('decision','concede','go_on')").get() as { n: number }).n; }
     finally { db.close(); }
   };
   let answer = logged() ? undefined : read("mode=ro&immutable=1");

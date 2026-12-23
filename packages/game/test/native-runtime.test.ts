@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -136,7 +136,7 @@ process.stdin.setEncoding("utf8").on("data", chunk => {
     await rm(dir, { recursive: true, force: true });
   }
 });
-test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail", async () => {
+test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail; its saved answers still count", async () => {
   const fixture = await admissionFixture(`process.stdin.resume();console.error('GET http://127.0.0.1:9/v1?token=x\\nError: "native resume(0) failed: Busy" at 0123456789abcdef0123456789abcdef');process.exit(3)`);
   const events: GameDiagnosticEvent[] = [], directory = await mkdtemp(join(tmpdir(), "native-exit-"));
   const adapter = createNativeLifecycle({ executable: fixture.executable, identity, directory, humanOrigin: "http://127.0.0.1:8787", diagnostic: event => { events.push(event); } });
