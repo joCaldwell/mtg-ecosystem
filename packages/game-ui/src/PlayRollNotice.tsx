@@ -8,6 +8,7 @@ import { focusBoardChoice } from './PlayTableZones.tsx';
 import styles from './PlayRollNotice.module.css';
 
 export interface PlayRollOutcome extends ThrowResult {
+  readonly instant?: boolean;
   readonly seat?: string;
   readonly player?: string;
   readonly source?: { readonly card: string | null; readonly name: string | null; readonly image: string | null };
@@ -66,6 +67,12 @@ export function PlayRollNotice({
     if (early) setExpired(true);
   }, [early]);
 
+  // Release dependent effects only once this result is on screen, including
+  // when the notice clears for a choice or the canvas misses its last frame.
+  useLayoutEffect(() => {
+    if (landed) onLand?.(id);
+  }, [landed, id]);
+
   useEffect(() => {
     if (!landed) return;
     announce(id, message);
@@ -97,11 +104,8 @@ export function PlayRollNotice({
   return (
     <>
       {!dice && <TableThrow
-        result={outcome}
-        onFinish={() => {
-          setFlipped(true);
-          onLand?.(id);
-        }}
+        result={outcome} instant={!!outcome.instant}
+        onFinish={() => setFlipped(true)}
         fading={fading}
       />}
       <section
