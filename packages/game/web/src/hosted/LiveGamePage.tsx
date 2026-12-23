@@ -6,7 +6,7 @@ import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../.
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
-type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
+type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
 type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
 function savedStatus(game: GameRecord): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
@@ -160,7 +160,7 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
         // No blob URL, storage, broadcast or download: the public session performs
         // generated-schema and logical-origin/match/build checks on this File.
         const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
-        setGrant({ gameId, attempt, file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
+        setGrant({ gameId, attempt, deckId: result.deck_id, file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
       } catch (error) {
         if (!current || revoked) return;
         const refused = error instanceof ApiError && error.status >= 500;
@@ -248,7 +248,7 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
   const final = kept && !current?.file && game?.state === "completed";
-  return <TableAppearance deckId={game?.deck.deck_id}><div className={styles.page}>
+  return <TableAppearance deckId={game?.deck.deck_id ?? current?.deckId}><div className={styles.page}>
     {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}

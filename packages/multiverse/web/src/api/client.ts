@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -191,7 +191,7 @@ const accountApi = {
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
-  humanGameSeat: (id: string, signal?: AbortSignal) => request<HumanSeatResult>("POST", `/api/games/${id}/seat`, {}, signal),
+  humanGameSeat: (id: string, signal?: AbortSignal) => request<HostedHumanSeat>("POST", `/api/games/${id}/seat`, {}, signal),
   /** The board of a game begun from a playtest, as it stands, and what it leaves out; the game goes on. */
   gameBoard: (id: string) => request<{ board: GameBoard }>("GET", `/api/games/${id}/board`),
   /** Why that board can't be read at this moment, or null. */
