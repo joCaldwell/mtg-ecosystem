@@ -128,6 +128,9 @@
 /* The board reads as one surface: a lane shows only during a drag. */
 .lane {
   position: relative;
+  /* A stack's turned part has a square slot that hangs below the row: with
+     this it is no room to scroll to, which hid the row above's tops. */
+  contain: layout;
   display: flex;
   flex-wrap: wrap; /* lines centre as a block (align-content) */
   /* Cards centre in the lane; a line wider than the lane starts at its left edge. */

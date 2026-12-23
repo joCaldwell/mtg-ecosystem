@@ -38,6 +38,10 @@ test('liveEffect projects flat engine effects, durations, itself, unmet keywords
   const self = liveEffect(base({ origin: { source: { announced: 'a', current: 'a' }, oracle_id: 'o1', controller: 1 }, unmet: 'No hexproof now', unmet_on: [{ object: 'a', text: 'No hexproof now' }] }), names);
   assert.deepEqual([self.affects, self.by, self.unmet, self.unmetOn], ['itself', 'Seat 2', 'No hexproof now', { a: 'No hexproof now' }]);
 
+  // A turned token reads by the side that is up, though core's words keep its first name (CR 111.10i).
+  objects.t = { name: 'Phyrexian', zone: 'battlefield' };
+  assert.equal(liveEffect(base({ affects: 'Incubator Token', cards: ['t'] }), { ...names, twoFaced: () => 'Incubator Token' }).affects, 'Phyrexian');
+
   const delayed = liveEffect(base({ kind: 'delayed_trigger', text: 'Sacrifice it at the beginning of the next end step', duration: { duration: 'indefinite' }, mark: { icon: 'more', tone: 'neutral' } }), names);
   assert.deepEqual([delayed.pending, delayed.ends, delayed.endsLabel, delayed.duration, 'seats' in delayed], [true, 'until', 'When it triggers', 'when it triggers', false]);
 

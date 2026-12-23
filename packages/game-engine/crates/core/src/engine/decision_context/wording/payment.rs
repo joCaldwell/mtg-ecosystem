@@ -447,6 +447,7 @@ pub(in crate::engine::decision_context) fn payment_order(
             CostTerm::Object { cost } => {
                 let (action, objects) = match cost {
                     ObjectCost::Source { action } => (*action, source()),
+                    ObjectCost::Chosen(cost) if cost.takes_all() => (cost.action, all_words(cost)),
                     ObjectCost::Chosen(cost) => (cost.action, chosen()),
                 };
                 format!("{} {objects}", object_action(action).0)
@@ -535,12 +536,29 @@ impl Detail {
     const ALL: [Self; 3] = [Self::Controlled, Self::Untapped, Self::Bare];
 }
 
+/// CR 118.3: "your hand", "all creatures you control".
+fn all_words(cost: &ChosenObjectCost) -> String {
+    if cost.action == ChosenCostAction::Discard && cost.filter.is_empty() {
+        return "your hand".into();
+    }
+    let (base, whose) = if cost.action.takes_permanents() {
+        ("permanent", "you control")
+    } else {
+        ("card", "in your hand")
+    };
+    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(base));
+    format!("all {} {whose}", noun.plural())
+}
+
 pub(super) fn object_cost_detail(
     cost: &ChosenObjectCost,
     count: Option<u32>,
     detail: Detail,
 ) -> String {
     let (verb, _, item) = object_terms(cost, count == Some(1));
+    if cost.takes_all() {
+        return format!("{verb} {}", all_words(cost));
+    }
     let base = if cost.action.takes_permanents() {
         "permanent"
     } else {
