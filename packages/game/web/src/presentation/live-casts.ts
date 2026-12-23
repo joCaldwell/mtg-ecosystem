@@ -101,8 +101,7 @@ export function castsAt(feed: CastFeed, at: string | null, row: CastRow | null, 
     return [...all.values()];
   };
   const listed = entries(feed.casts.filter((c) => by(c.step.cursor, at) && !inRow(c.step.cursor)));
-  const groups = [...new Set(listed.map((e) => e.player))].map((player) => ({ ...seat(player),
-    triggers: happened.filter((t) => t.entry.controller === player && !inRow(t.step.cursor)).length, casts: listed.filter((e) => e.player === player) }));
+  const groups = [...new Set(listed.map((e) => e.player))].map((player) => ({ ...seat(player), casts: listed.filter((e) => e.player === player) }));
   const lined = row ? feed.casts.filter((c) => inRow(c.step.cursor) && by(c.step.cursor, row.to)) : [];
   if (!row || !lined.length) return { row: null, groups };
   const { turn_owner } = lined[0]!.step.observation.view, casters = new Set(lined.map((c) => c.entry.controller));

@@ -209,7 +209,7 @@ test('a round of bot spells shows them in a row, then lists them beside the open
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const list = page.getByRole('region', { name: 'What the others cast' });
+  const list = page.getByRole('region', { name: 'Cast since your last choice' });
   // What the game's start listed goes with a click.
   await list.getByRole('button').first().click();
   await expect(list).toHaveCount(0);
