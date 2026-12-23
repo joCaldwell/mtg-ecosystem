@@ -1072,7 +1072,7 @@ mod lifecycle {
         sync::atomic::{AtomicBool, Ordering},
     };
 
-    fn binding() -> Binding {
+    pub(super) fn binding() -> Binding {
         let p = match_profile("commander-foundations-v1").unwrap();
         Binding {
             version: 1,
@@ -2702,6 +2702,29 @@ mod worker {
             recovered.step(now(&recovered), pause_and_resume).unwrap();
         }
         drop(recovered);
+        // The match as test material: the same board, from the start, and nothing in a checkout.
+        let game = &temp.0.0;
+        let saved = game.join("registry/matches/a1");
+        fs::create_dir_all(&saved).unwrap();
+        std::os::unix::fs::symlink(temp.pod(), saved.join("worker")).unwrap();
+        fs::write(saved.join("catalog.json"), canonical(&cards).unwrap()).unwrap();
+        let mut binding = super::lifecycle::binding();
+        binding.id = "a1".into();
+        for (name, body) in [
+            ("owner.lock", ""),
+            ("binding.json", &*canonical(&binding).unwrap()),
+        ] {
+            fs::write(game.join(name), body).unwrap();
+            fs::set_permissions(game.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("board13-case");
+        assert!(case(game, &checkout, usize::MAX).is_err() && !checkout.exists());
+        // Outside the game.
+        let out = super::TempDir::new("mtg-case");
+        case(game, &out.join("out"), usize::MAX).unwrap();
+        let written = fs::read_dir(out.join("out")).unwrap().count();
+        let made = fs::read_to_string(out.join("out/board.json")).ok();
+        assert_eq!((written, &made), (2, &kept));
         let mut worker = open(None).unwrap();
         pick(&mut worker, 99, false);
         worker.forced_fault = Some(worker.state_sha256().unwrap());
