@@ -286,13 +286,15 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const beats = stepBeats('7', at, { view: view({ players: sized(7) }), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '2' },
     { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: hand(1) }, { kind: 'resolving', handle: 'k2', passed: [0, 1] },
     { kind: 'moved', from: hand(1), to: yard(1), successor: 'g1' }, { kind: 'life_changed', player: 1, previous: '40', current: '37' },
+    { kind: 'counters_changed', counter: '+1/+1', holder: { entity: 'object', object: 'b1' }, previous: '1', current: '0' },
+    { kind: 'moved', from: field, to: yard(1), previous: 'b1', successor: 'g2' },
     { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard(1) }]);
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
   // A new decision on another spell or the game ending must not lose
-  // the life change or repeat the draw that already landed.
-  assert.deepEqual(remainingLandings(beats, true), [{ kind: 'life', player: 1, delta: -3 }]);
+  // the death or life change, or repeat the draw that already landed.
+  assert.deepEqual(remainingLandings(beats, true), [{ kind: 'left', id: 'b1', to: yard(1) }, { kind: 'life', player: 1, delta: -3 }]);
   // A later step with no beat (a cast from that hidden hand) lands once the beats queued before it have.
   const cast = enqueue(beats, view({ players: sized(7) }), view({ players: sized(6) }), []);
   const held = (landed: boolean, queue = cast) => heldSeat({ ...chip, counters: [handBadge('6')] }, owedBy(queue, landed)).counters[0]!.value;

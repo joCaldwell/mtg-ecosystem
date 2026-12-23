@@ -204,19 +204,22 @@ export function stackDots(view: Pick<View, 'live_turn_order' | 'active' | 'viewe
     ...(hosted && player === view.viewer && passed.includes(player) ? { hosted } : {}) }));
 }
 
-/** Net visible seat changes still to land when a new decision or game end
+/** Visible board results and net seat changes still to land when a new decision or game end
  * needs the current board immediately. Never replay an already landed beat. */
 export function remainingLandings(queue: readonly StackBeat[], landed: boolean): BeatLanding[] {
   const life = new Map<number, number>(), draws = new Map<number, number>();
   const results = new Map<string, BeatLanding>();
   for (const beat of landed ? queue.slice(1) : queue) {
     for (const item of beat.lands) {
-      // Only the most recent visible change to an object still on the board.
-      if (item.kind === 'appear') results.set(item.id, item);
-      if (item.kind === 'left') results.delete(item.id);
+      // Reinsertion keeps the most recent change last, even for a repeated key.
+      if (item.kind === 'appear' || item.kind === 'left') {
+        results.delete(item.id);
+        results.set(item.id, item);
+      }
       if (item.kind === 'counter') {
         const key = JSON.stringify([item.player, item.object, item.counter]);
         const prior = results.get(key);
+        results.delete(key);
         results.set(key, { ...item, delta: item.delta + (prior?.kind === 'counter' ? prior.delta : 0) });
       }
       if (item.kind === 'life') life.set(item.player, (life.get(item.player) ?? 0) + item.delta);
@@ -226,7 +229,8 @@ export function remainingLandings(queue: readonly StackBeat[], landed: boolean):
   return [
     // Bound board work on a long catch-up. Seat totals always get through.
     ...[...results.values()].filter(item => item.kind === 'counter' && item.player !== null),
-    ...[...results.values()].filter(item => item.kind === 'appear' || (item.kind === 'counter' && item.object !== null)).slice(-6),
+    ...[...results.values()].filter(item => item.kind === 'appear' || item.kind === 'left' ||
+      (item.kind === 'counter' && item.object !== null && results.get(item.object)?.kind !== 'left')).slice(-6),
     ...Array.from(life, ([player, delta]) => ({ kind: 'life' as const, player, delta })),
     ...Array.from(draws, ([player, count]) => ({ kind: 'drawn' as const, player, count })),
   ];
