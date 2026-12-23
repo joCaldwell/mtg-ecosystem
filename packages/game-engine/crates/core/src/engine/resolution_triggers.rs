@@ -2,7 +2,8 @@
 //!
 //! Step watchers consume committed step-beginning occurrences.
 //! Turn watches observe a captured permanent dying or the next matching cast.
-//! Reflexive watchers fire on the invocation's actual payment or move. A permanent
+//! Reflexive watchers fire on the invocation's actual payment or on what the
+//! step just before did. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution. An opening-hand reveal
 //! registers its printed step watcher before the first turn (CR 103.6b).
@@ -975,10 +976,12 @@ fn execute_delayed_trigger(
     frame: Resolving,
     take: &[Take],
 ) -> Result<(), String> {
-    if let Some(entries) = taken::take_entries(txn, &frame, take)? {
+    let (entries, found) = taken::take_entries(txn, &frame, take)?;
+    if found {
         let key = txn.register_resolution_trigger(&frame, entries)?;
         if let Some(row) = txn.resolution_trigger_row(key) {
-            taken::validate_taken(txn, key.creator, row, take)?;
+            let trigger = txn.resolution_trigger_node(row)?;
+            taken::validate_taken(txn, key.creator, row, trigger)?;
         }
     }
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
@@ -1000,7 +1003,8 @@ fn collect_reflexive_payment(
     let paid = PaidResolutionCost::of(controller, occurrence)
         .filter(|paid| paid.pays(payment))
         .ok_or("reflexive trigger requires actual payment")?;
-    let key = txn.register_resolution_trigger(&frame, vec![])?;
+    let entries = taken::take_reflexive(txn, &frame)?;
+    let key = txn.register_resolution_trigger(&frame, entries)?;
     let witness = TriggerEventWitness::ResolutionPaid {
         player: controller,
         payment: paid,
@@ -1027,7 +1031,8 @@ fn collect_reflexive_performed(
     if !txn.is_live(txn.entry(frame.stack_id)?.controller) {
         return Ok(());
     }
-    let key = txn.register_resolution_trigger(&frame, vec![])?;
+    let entries = taken::take_reflexive(txn, &frame)?;
+    let key = txn.register_resolution_trigger(&frame, entries)?;
     let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
@@ -1559,9 +1564,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             return Err("duplicate or invalid resolution trigger firing".into());
         }
         let node = txn.resolution_trigger_node(row)?;
-        if let Node::Delayed { take, .. } = node {
-            taken::validate_taken(txn, creator, row, take)?;
-        }
+        taken::validate_taken(txn, creator, row, node)?;
         match node {
             Node::Delayed { event, .. } if matches!(event.pattern, EventPattern::Cast { .. }) => {
                 validate_cast_watch(txn, row, event)?;
@@ -1607,8 +1610,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .resolution_trigger_root(row)?
                     .reflexive_payment()
                     .ok_or("reflexive trigger without its payment")?;
-                if !row.taken.is_empty()
-                    || !matches!(&row.firing,
+                if !matches!(&row.firing,
                         Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid }, .. })
                         if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
                             && *player == row.controller && paid.pays(payment))
@@ -1640,9 +1642,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                         mtg_contracts::kir::performed_producer(step.node)
                             .map_err(|rejection| rejection.detail())
                     })?;
-                if !row.taken.is_empty()
-                    || event.batch.checked_add(1) != Some(row.first_batch)
-                    || movement.is_some() != matches!(verb, Verb::Move { .. })
+                let reached = mtg_contracts::kir::performed_movement(verb);
+                if event.batch.checked_add(1) != Some(row.first_batch)
+                    || movement.is_some() != reached.is_some()
                 {
                     return Err("reflexive trigger performed evidence invariant".into());
                 }
@@ -1653,13 +1655,13 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 };
                 let Verb::Move {
                     what: SetExpr::One { object },
-                    to,
+                    ..
                 } = verb
                 else {
                     return Err("reflexive movement without its producer".into());
                 };
                 let expected = super::kir::result_zone(
-                    &kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+                    &reached.ok_or("reflexive movement without a result zone")?,
                 )?;
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,

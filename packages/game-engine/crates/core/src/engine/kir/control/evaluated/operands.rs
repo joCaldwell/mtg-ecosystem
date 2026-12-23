@@ -273,8 +273,8 @@ fn complete_evaluated(
 
 /// CR 603.12, 603.12a: the action of the named step `id`, just before the
 /// trigger, was performed when its result amount is positive: tokens created
-/// (CR 111.1), cards milled (CR 701.17b), permanents sacrificed, or objects
-/// moved to exile or the battlefield (`kir::performed_producer`). A declined
+/// (CR 111.1), cards milled (CR 701.17b), counters put, objects moved, and so
+/// on (`kir::performed_producer`). A declined
 /// "may" leaves no result. One instruction is one occurrence, so the trigger
 /// fires once, on the result's first event.
 fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, id: u32) -> Result<(), String> {
@@ -285,13 +285,13 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, id: u32) -> Result<()
         return Ok(());
     }
     // CR 614.6: a keyword action is performed wherever a replacement sent
-    // what it moved, so only a move reads its one movement.
-    let Some(Verb::Move { to, .. }) = txn.kept_verb(task, id)? else {
+    // what it moved, so only a move to a zone where the trigger finds its
+    // object reads its one movement.
+    let Some(to) = txn.kept_verb(task, id)?.and_then(kir::performed_movement) else {
         let event = (result.events.first().cloned()).ok_or("performed step without an event")?;
         return txn.collect_reflexive_performed(event, None);
     };
-    let to =
-        result_zone(&kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?)?;
+    let to = result_zone(&to)?;
     let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
         return Err("reflexive move requires one moved object".into());
     };

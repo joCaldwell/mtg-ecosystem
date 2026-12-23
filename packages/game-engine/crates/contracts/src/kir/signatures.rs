@@ -308,6 +308,7 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
             OperandClass::Target,
             OperandClass::EventObject,
             OperandClass::Bound,
+            OperandClass::StepResult,
         ],
         quantity: None,
         absent: Absent::SkipVerb,
@@ -1504,34 +1505,56 @@ impl PerformedRejection {
 ///
 /// * Created tokens, however many a replacement made (CR 111.1, 614.1).
 /// * Cards milled: as many as possible (CR 701.17b-c).
-/// * Permanents sacrificed, a redirected one included (CR 701.21a, 614.6).
-/// * Objects moved to exile or the battlefield: only those that reached
-///   the verb's destination (CR 608.2c, 614.6).
+/// * Permanents sacrificed or cards discarded, a redirected one included
+///   (CR 701.9a, 701.21a, 614.6).
+/// * Cards drawn (CR 121.2), permanents tapped (CR 701.26a), damage dealt
+///   (CR 120.8), and counters put or removed (CR 122.1).
+/// * Objects moved to exile, the battlefield or their owners' hands: only
+///   those that reached the verb's destination (CR 608.2c, 614.6).
 ///
-/// Any other verb or destination rejects by name until its amount is
-/// checked.
+/// The action may be on objects the controller first chooses. Any other verb
+/// or destination rejects by name until its amount is checked.
 pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
-    let verb = match node.unnamed() {
-        Node::Do(verb) => verb,
-        Node::Optional {
-            chooser,
-            up_to: false,
-            node,
-        } => {
-            let Some(verb) = node.verb() else {
-                return Err(PerformedRejection::Producer);
-            };
-            if !chooser.is_you() {
-                return Err(PerformedRejection::Actor);
-            }
-            verb
+    let mut node = node.unnamed();
+    let verb = loop {
+        let (yours, inner) = match node {
+            Node::Do(verb) => break verb,
+            Node::Optional {
+                chooser,
+                up_to: false,
+                node,
+            } => (chooser.is_you(), node),
+            Node::Choose {
+                chooser,
+                domain: ChoiceDomain::Objects { .. },
+                body,
+                ..
+            } => (
+                matches!(chooser, ChoiceBy::Decision { player } if player.is_you()),
+                body,
+            ),
+            _ => return Err(PerformedRejection::Producer),
+        };
+        if !yours {
+            return Err(PerformedRejection::Actor);
         }
-        _ => return Err(PerformedRejection::Producer),
+        node = inner;
     };
     let own = match verb {
         Verb::CreateTokens { controller, .. } => controller.is_you(),
-        Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
-        // CR 608.2c: the resolving ability's controller moves it.
+        Verb::Mill { player, .. }
+        | Verb::Sacrifice { player, .. }
+        | Verb::Discard { player, .. }
+        | Verb::Draw { player, .. } => player.is_you(),
+        // CR 608.2c: the resolving ability's controller does it.
+        Verb::Tap { .. }
+        | Verb::PutCounters { .. }
+        | Verb::RemoveCounters { .. }
+        | Verb::Damage { .. } => true,
+        Verb::Move {
+            to: Destination::OwnerHand,
+            ..
+        } => true,
         Verb::Move { to, .. } if move_result_zone(to).is_some() => true,
         _ => return Err(PerformedRejection::Verb),
     };
@@ -1539,6 +1562,19 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
         Ok(verb)
     } else {
         Err(PerformedRejection::Actor)
+    }
+}
+
+/// CR 400.7, 608.2c: the zone of the one movement the performed `verb` leaves
+/// with its trigger, when it is a move whose object is found there.
+pub fn performed_movement(verb: &Verb) -> Option<ZoneExpr> {
+    match verb {
+        // An object the player chose is known only by what the move did.
+        Verb::Move {
+            what: SetExpr::One { object },
+            to,
+        } if !matches!(object, Ref::BoundVar { .. }) => move_result_zone(to),
+        _ => None,
     }
 }
 

@@ -704,6 +704,9 @@ pub enum Node {
     /// CR 603.12: create a separate trigger upon performing an action.
     Reflexive {
         when: ReflexiveWhen,
+        /// CR 603.7c: what `program` starts with, besides that action.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        take: Vec<Take>,
         program: Box<SpellProgram>,
     },
     /// CR 608.2c: "repeat this process". Performs the sequence `body`, then
@@ -749,6 +752,16 @@ pub enum TakeFrom {
     /// The object this resolving spell becomes (CR 400.7a, 608.3a).
     #[serde(deserialize_with = "no_operands")]
     Became,
+}
+
+impl Node {
+    /// CR 603.7c: what the trigger this node creates takes.
+    pub fn takes(&self) -> &[Take] {
+        match self {
+            Self::Delayed { take, .. } | Self::Reflexive { take, .. } => take,
+            _ => &[],
+        }
+    }
 }
 
 impl Take {

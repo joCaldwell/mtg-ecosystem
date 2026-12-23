@@ -86,7 +86,7 @@ pub(super) struct StepProducer {
     /// player projection. A guarded leaf can skip the round altogether.
     pub(super) settled_group_movement: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
-    /// it is then a move ([`signatures::performed_producer`]).
+    /// it then leaves one movement ([`signatures::performed_movement`]).
     pub(super) performed: Result<bool, signatures::PerformedRejection>,
 }
 
@@ -175,7 +175,7 @@ impl StepProducer {
             acts_on: verb.acted_set().cloned(),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
-                .map(|verb| matches!(verb, Verb::Move { .. })),
+                .map(|verb| signatures::performed_movement(verb).is_some()),
         })
     }
 
@@ -382,6 +382,20 @@ impl Walk<'_, '_> {
             supply
                 .is_some_and(|supply| supply.permanents() && supply.live(id).as_ref() == Some(what))
         })
+    }
+
+    /// The one permanent an earlier step left, or a created trigger took.
+    pub(super) fn earlier_permanent(&self, object: &Ref) -> bool {
+        let Ref::Past {
+            of: Past::Kept { id },
+            role: StepRole::Objects,
+            ..
+        } = object
+        else {
+            return false;
+        };
+        (self.producer(*id).and_then(|step| step.supply.as_ref()))
+            .is_some_and(|supply| supply.one && supply.permanents())
     }
 
     /// CR 400.7j, 608.2c: "that card", "those cards", "the nonland card": the

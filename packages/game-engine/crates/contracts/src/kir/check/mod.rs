@@ -593,7 +593,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 take,
                 program,
             } => self.delayed_node(event, take, program, in_control),
-            Node::Reflexive { when, program } => self.reflexive_node(when, program, in_control),
+            Node::Reflexive {
+                when,
+                take,
+                program,
+            } => self.reflexive_node(when, take, program, in_control),
         }
     }
 

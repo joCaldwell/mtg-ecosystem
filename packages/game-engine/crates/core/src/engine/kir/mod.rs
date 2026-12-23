@@ -288,8 +288,12 @@ fn execute_kernel(
     if !matches!(node, Node::Do(_)) {
         return txn.begin_kernel_control(frame);
     }
-    // CR 608.2c: only the control route reads what an earlier step did.
-    if frame.cursor > 0 && mtg_contracts::kir::reads_past(&node) {
+    // CR 608.2c: only the control route reads what an earlier step did, but a
+    // fight finds its own fighters.
+    if frame.cursor > 0
+        && !matches!(node, Node::Do(Verb::Fight { .. }))
+        && mtg_contracts::kir::reads_past(&node)
+    {
         return txn.begin_kernel_control(frame);
     }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {

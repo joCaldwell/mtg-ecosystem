@@ -221,6 +221,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen::Paid,
+        take: vec![],
         program: blank(),
     };
     assert!(
@@ -639,12 +640,13 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
         when: ReflexiveWhen::Did {
             of: Past::Kept { id: 0 },
         },
+        take: vec![],
         program: Box::new(rprog),
     };
     for (w, raw) in lines(r#"
 ok|{"optional":{"chooser":$YT,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
 reflexive trigger producer|{"if_pays":{"payer":$YT,"payment":{"term":"mana","cost":{"generic":{"amount":"fixed","value":"1"},"colored":[]}},"required":false,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
-reflexive trigger performed verb|{"do":{"verb":"draw","player":$YT,"amount":{"amount":"fixed","value":"1"}}}
+reflexive trigger performed verb|{"do":{"verb":"gain_life","player":$YT,"amount":{"amount":"fixed","value":"1"}}}
 reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fixed","value":"4"}}}
 "#).map(|l| l.split_once('|').unwrap()) {
         let res = check(&Node::Seq(vec![k::<Node>(raw).keep(0), refl.clone()]), &env);

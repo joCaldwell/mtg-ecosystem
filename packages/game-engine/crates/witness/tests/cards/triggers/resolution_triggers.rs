@@ -78,6 +78,27 @@ fn delayed_and_reflexive_resolution_triggers() {
             "zone 0=H0",
         ),
         (
+            // CR 608.2h: Halana's trigger took the creature that entered.
+            "the entered creature deals its last known power after it died",
+            &[
+                record!("f5aa7385-12ea-4ecb-86eb-e8622ebb6908"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+            ],
+            "any; 0B Halana, Kessig Ranger; 0H Grizzly Bears; 0H Murder; 0B Forest*4; 0B Swamp*3; 1B Yoked Ox; libs Island*6",
+            "play 1 pay=3,4 prio; to_choice; opt y; pay 5,6; recover; t 10; recover; play 2 t=1 pay=7..=9 prio; settle",
+            "zone 1=G0; dmg 10=2",
+        ),
+        (
+            "the creature a spell returned fights when it did",
+            &[
+                record!("670df8be-21cd-49d8-92e3-d7cc38b256d6"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+            ],
+            "any; 0H Back for More; 0G Grizzly Bears; 0B Forest*3; 0B Swamp*3; 1B Yoked Ox; libs Island*6",
+            "cast 0; t 1; pay 2..=7; to_choice; recover; t 8; recover; settle",
+            "zone 1=B; dmg 8=2",
+        ),
+        (
             "falcon declined stays without a trigger; sacrificed, its reflexive return fires",
             &[record!("9f4093a6-83f1-4c1d-8b03-8fe15647fb11")],
             "0B The Falcon, Airship Restored; 0B Grizzly Bears; 0G Grizzly Bears; libs Island*6",

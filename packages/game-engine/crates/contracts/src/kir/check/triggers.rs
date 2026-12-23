@@ -22,8 +22,6 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     if program.resolution != SpellResolution::Instructions
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
-        // A variable occurrence's optional slot is its minimum (CR 115.6).
-        || (program.has_optional_targets() && program.variable_target_count().is_none())
     {
         return unaudited("resolution trigger program shell");
     }
@@ -104,17 +102,7 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            for take in take {
-                match take.from {
-                    TakeFrom::Past { of } => {
-                        self.past_reads.insert(of);
-                    }
-                    TakeFrom::Target { slot } => {
-                        self.reference(&Ref::Target { slot })?;
-                    }
-                    TakeFrom::Event { .. } | TakeFrom::Became => {}
-                }
-            }
+            self.scan_takes(take)?;
             if event.watched_target().is_some() {
                 self.delayed_event(event)?;
             } else if self.event_subject.is_some() {
@@ -149,28 +137,67 @@ impl Walk<'_, '_> {
         {
             return unaudited("delayed cast copy body");
         }
-        let mut taken = Vec::with_capacity(take.len());
-        let mut ids = BTreeSet::new();
-        for &Take { id, from } in take {
-            if !ids.insert(id) {
-                return scope("delayed trigger takes two entries under one name");
-            }
-            if event.this_turn && event.watched_target().is_none() {
-                return unaudited("delayed watch with a prior result");
-            }
-            taken.push(self.taken_entry(id, from)?);
+        if !take.is_empty() && event.this_turn && event.watched_target().is_none() {
+            return unaudited("delayed watch with a prior result");
         }
+        let taken = self.taken_entries(take, None)?;
         let event = condition.as_ref().unwrap_or(&event.pattern);
         self.resolution_trigger_children(program, &children, taken, Some(event))?;
         self.resolution_trigger();
         Ok(())
     }
 
+    /// What a created trigger's takes read of the ability creating it.
+    fn scan_takes(&mut self, take: &[Take]) -> Result<(), KirError> {
+        for take in take {
+            match take.from {
+                TakeFrom::Past { of } => {
+                    self.past_reads.insert(of);
+                }
+                TakeFrom::Target { slot } => {
+                    self.reference(&Ref::Target { slot })?;
+                }
+                TakeFrom::Event { .. } | TakeFrom::Became => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// CR 603.7c: everything a created trigger holds, each under its name.
+    /// `performed`: the step whose movement the trigger holds as its event.
+    pub(super) fn taken_entries(
+        &mut self,
+        take: &[Take],
+        performed: Option<Past>,
+    ) -> Result<Vec<TakenEntry>, KirError> {
+        let mut ids = BTreeSet::new();
+        (take.iter())
+            .map(|&Take { id, from }| {
+                if !ids.insert(id) {
+                    return scope("created trigger takes two entries under one name");
+                }
+                self.taken_entry(id, from, performed)
+            })
+            .collect()
+    }
+
     /// CR 603.7c: what a created trigger holds of `from` under its name `id`.
-    fn taken_entry(&mut self, id: u32, from: TakeFrom) -> Result<TakenEntry, KirError> {
+    fn taken_entry(
+        &mut self,
+        id: u32,
+        from: TakeFrom,
+        performed: Option<Past>,
+    ) -> Result<TakenEntry, KirError> {
         match from {
             TakeFrom::Past { of } => {
-                let Some((one, home)) = of.kept_id().and_then(|of| self.names.provable(of)) else {
+                let proved = of.kept_id().and_then(|id| {
+                    let exiled = || {
+                        let zone = (self.producer(id)?.reaches()).filter(|_| performed == Some(of));
+                        (zone? == &ZoneExpr::Exile).then_some((true, Home::Public))
+                    };
+                    self.names.provable(id).or_else(exiled)
+                });
+                let Some((one, home)) = proved else {
                     return unaudited("delayed trigger takes an unproved step");
                 };
                 Ok(TakenEntry::objects(id, one, home))
@@ -223,6 +250,7 @@ impl Walk<'_, '_> {
     pub(super) fn reflexive_node(
         &mut self,
         when: &ReflexiveWhen,
+        take: &[Take],
         program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
@@ -230,15 +258,16 @@ impl Walk<'_, '_> {
             if let ReflexiveWhen::Did { of } = when {
                 self.past_reads.insert(*of);
             }
+            self.scan_takes(take)?;
             if self.event_subject.is_some() {
                 self.program(program)?;
             }
             return Ok(());
         }
-        if in_control || self.env.context != Context::Triggered {
+        if in_control {
             return unaudited("reflexive trigger control scope");
         }
-        match when {
+        let performed = match when {
             // Admitted only as its payment's body (`IfPays`).
             ReflexiveWhen::Paid => {
                 return unaudited("reflexive trigger outside its payment");
@@ -269,12 +298,14 @@ impl Walk<'_, '_> {
                         filter: Pred::default(),
                     })?;
                 }
+                moves.then_some(*of)
             }
-        }
+        };
         // CR 603.12: like a paid body, each instruction passes the
         // ordinary audit.
         let children = resolution_trigger_instructions(program)?;
-        self.resolution_trigger_children(program, &children, vec![], None)?;
+        let taken = self.taken_entries(take, performed)?;
+        self.resolution_trigger_children(program, &children, taken, None)?;
         self.resolution_trigger();
         Ok(())
     }

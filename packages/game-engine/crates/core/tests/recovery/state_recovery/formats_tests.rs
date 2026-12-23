@@ -665,7 +665,7 @@ fn registered_death_watch() -> Game {
 
 #[test]
 fn delayed_trigger_rejects_a_lost_taken_entry() {
-    let exp = "delayed trigger took other entries";
+    let exp = "created trigger took other entries";
     for g in [registered_death_watch(), registered_move_capture()] {
         let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
             let mut rows = json!(&f.state.rules.resolution_triggers);

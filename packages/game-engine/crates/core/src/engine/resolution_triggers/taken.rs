@@ -1,5 +1,6 @@
-//! CR 603.7c: what a delayed trigger takes from its creator as it is created
-//! ([`kir::Take`]), and the restore proof that it took exactly that.
+//! CR 603.7c, 603.12: what a delayed or reflexive trigger takes from its
+//! creator as it is created ([`kir::Take`]), and the restore proof that it
+//! took exactly that.
 use super::*;
 use crate::engine::kir::{NamedStep, Taken};
 use mtg_contracts::kir::TakeFrom;
@@ -108,13 +109,13 @@ fn step_entry(
     Ok(Some(taken).filter(|taken| !matches!(producer, Producer::Entered) || some(taken)))
 }
 
-/// Everything a trigger created by `frame` now takes, `None` when nothing it
-/// would be about exists (CR 603.7a).
+/// Everything a trigger created by `frame` now takes, and whether anything a
+/// delayed one would be about exists (CR 603.7a).
 pub(super) fn take_entries(
     txn: &RulesTxn,
     frame: &Resolving,
     take: &[Take],
-) -> Result<Option<Vec<Taken>>, String> {
+) -> Result<(Vec<Taken>, bool), String> {
     let mut entries = Vec::with_capacity(take.len());
     let mut found = take.is_empty();
     for &Take { id, from } in take {
@@ -133,7 +134,44 @@ pub(super) fn take_entries(
         found |= taken.is_some();
         entries.push(taken.unwrap_or_else(|| Taken::objects(id, [])));
     }
-    Ok(found.then_some(entries))
+    Ok((entries, found))
+}
+
+/// CR 603.12: everything the reflexive trigger that ends the instruction
+/// `frame` performs takes; an entry with nothing to name stays empty.
+pub(super) fn take_reflexive(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<Taken>, String> {
+    let program = txn.program_for(txn.entry(frame.stack_id)?)?;
+    let Instruction::Kernel { node, .. } = (program.instructions.get(frame.cursor as usize))
+        .ok_or("invalid reflexive trigger creator cursor")?;
+    let (trigger, _) = (node.resolution_followup()).ok_or("missing reflexive trigger")?;
+    Ok(take_entries(txn, frame, trigger.takes())?.0)
+}
+
+/// Whether an entry of `row` may name nothing: a delayed trigger about one
+/// thing alone was not created without it (CR 603.7a).
+fn may_be_empty(row: &ResolutionTrigger, trigger: &Node) -> bool {
+    row.taken.len() > 1 || matches!(trigger, Node::Reflexive { .. })
+}
+
+/// CR 603.12: the movement of the step `of`, when "When you do" is about it.
+fn performed_movement<'a>(
+    row: &'a ResolutionTrigger,
+    trigger: &Node,
+    of: u32,
+) -> Option<&'a MoveOutcome> {
+    let Node::Reflexive {
+        when: kir::ReflexiveWhen::Did { of: performed },
+        ..
+    } = trigger
+    else {
+        return None;
+    };
+    match &row.firing.as_ref()?.witness {
+        TriggerEventWitness::ResolutionPerformed { movement } => movement
+            .as_ref()
+            .filter(|_| performed.kept_id() == Some(of)),
+        _ => None,
+    }
 }
 
 /// CR 400.7j, 603.7c: authenticate membership by the producer's committed
@@ -192,17 +230,21 @@ fn step_holds(
     txn: &RulesTxn,
     creator: StackId,
     row: &ResolutionTrigger,
+    trigger: &Node,
     taken: &Taken,
     of: u32,
 ) -> Result<bool, String> {
     let program = creator_program(txn, row)?;
     let (cursor, producer) = Producer::find(program, row.cursor, of)?;
     let empty = taken.members().next().is_none();
-    if empty && row.taken.len() > 1 {
+    if empty && may_be_empty(row, trigger) {
         return Ok(true);
     }
     if taken.reached() != producer.reached() {
         return Ok(false);
+    }
+    if let Some(movement) = performed_movement(row, trigger, of) {
+        return Ok(taken.members().eq([movement.successor]));
     }
     // A retired row can outlive the ledger's two turns; the accepted-input
     // replay still proves its original committed movement.
@@ -235,10 +277,11 @@ pub(super) fn validate_taken(
     txn: &RulesTxn,
     creator: StackId,
     row: &ResolutionTrigger,
-    take: &[Take],
+    trigger: &Node,
 ) -> Result<(), String> {
+    let take = trigger.takes();
     if !(row.taken.iter().map(Taken::id)).eq(take.iter().map(|take| take.id)) {
-        return Err("delayed trigger took other entries".into());
+        return Err("created trigger took other entries".into());
     }
     let entry = txn.entry(creator).ok();
     for (taken, take) in row.taken.iter().zip(take) {
@@ -268,7 +311,7 @@ pub(super) fn validate_taken(
                 taken.reached().is_none()
                     && members.next().is_none()
                     && (taken.players().len() == usize::from(object.is_none())
-                        || object.is_none() && row.taken.len() > 1)
+                        || object.is_none() && may_be_empty(row, trigger))
                     && object.is_none_or(|object| {
                         entry.is_none_or(|entry| {
                             txn.bound_object_target(entry, slot as usize) == Some(&object)
@@ -293,7 +336,7 @@ pub(super) fn validate_taken(
             }
             TakeFrom::Past { of } => {
                 let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
-                step_holds(txn, creator, row, taken, of)?
+                step_holds(txn, creator, row, trigger, taken, of)?
             }
         };
         if !holds {
@@ -317,10 +360,8 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
         return Ok(());
     };
     for row in rows {
-        let Node::Delayed { take, .. } = txn.resolution_trigger_node(row)? else {
-            continue;
-        };
-        for (taken, take) in row.taken.iter().zip(take) {
+        let trigger = txn.resolution_trigger_node(row)?;
+        for (taken, take) in row.taken.iter().zip(trigger.takes()) {
             let holds = match take.from {
                 TakeFrom::Target { slot } if !taken.players().is_empty() => {
                     stack_target_controller(frame, slot).as_ref() == taken.players().first()
@@ -330,7 +371,7 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
                     let program = creator_program(txn, row)?;
                     match Producer::find(program, row.cursor, of)?.1 {
                         Producer::Created(path, _) if !path.is_empty() => true,
-                        _ if taken.members().next().is_none() && row.taken.len() > 1 => true,
+                        _ if taken.members().next().is_none() && may_be_empty(row, trigger) => true,
                         producer => *taken == Taken::step(take.id, of, producer.reached(), frame),
                     }
                 }

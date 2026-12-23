@@ -342,31 +342,14 @@ pub(super) fn fight(
     a: &ast::ObjectRef,
     b: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let first = if matches!(a, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        // CR 608.2c, 701.14a: the announced creature the pronoun names.
-        let object = match referent::permanent(cx, a) {
-            Ok(object @ kir::Ref::Target { .. }) => object,
-            _ => return Err(step("fight", "ambiguous first participant")),
-        };
-        let previous = cx
-            .program
-            .instructions
-            .last()
-            .filter(|i| i.source_block() == cx.source_block)
-            .and_then(Instruction::verb);
-        let prior = previous.and_then(|verb| match verb.sole_counter_part() {
-            Some(part) => Some(&part.on),
-            None => verb.temporary_modification().map(|(what, _)| what),
-        });
-        if !matches!(prior, Some(SetExpr::One { object: prior }) if *prior == object) {
-            return Err(step(
-                "fight",
-                "first participant has no preceding creature effect",
-            ));
-        }
-        object
-    } else {
-        fighter(cx, a)?
+    let first = match a {
+        // CR 608.2c, 701.14b: a creature named earlier; whether it still is
+        // one is checked as it fights.
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, a)?,
+        _ => match super::filters::attached_host(cx, a, TargetRequirement::Creature)? {
+            Some(host) => host,
+            None => fighter(cx, a)?,
+        },
     };
     let second = fighter(cx, b)?;
     Ok(cx.act(Verb::Fight { first, second }))

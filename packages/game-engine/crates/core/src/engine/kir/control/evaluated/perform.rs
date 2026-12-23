@@ -935,6 +935,19 @@ fn damage_source_facts(
             let controller = facts.controller;
             (facts, controller)
         }
+        // CR 608.2h: the permanent an earlier step left, or as it last was.
+        Ref::Past {
+            of: Past::Kept { .. },
+            role: StepRole::Objects,
+            ..
+        } => {
+            let Some(facts) = super::operands::measured_object(txn, frame, Some(task), source)?
+            else {
+                return Ok(None);
+            };
+            let controller = facts.controller;
+            (facts, controller)
+        }
         _ => return Err("unsupported damage source".into()),
     }))
 }
@@ -1394,12 +1407,9 @@ fn validate_evaluated_damage(
         Ref::Source => (invocation.source, Some(invocation.controller)),
         // CR 608.2h: a departed participant can still deal the damage.
         // Check its original identity through the same read used to deal it.
-        Ref::EventObject { role } => (
-            invocation
-                .kind
-                .event_binding()?
-                .measured_object(txn, *role)?
-                .map(|facts| facts.object),
+        Ref::EventObject { .. } | Ref::Past { .. } => (
+            txn.damage_source_facts(task, source)?
+                .map(|(facts, _)| facts.object),
             None,
         ),
         _ => (

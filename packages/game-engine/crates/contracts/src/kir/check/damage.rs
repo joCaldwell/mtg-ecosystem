@@ -8,7 +8,8 @@ impl VerbDesc for Damage {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Fight { first, second } => {
-                walk.expect(first, &[RefKind::Object], "first fighter")?;
+                walk.sided(first, false)?;
+                walk.expect(first, &[RefKind::Object, RefKind::Pool], "first fighter")?;
                 walk.expect(second, &[RefKind::Object], "second fighter")
                     .map(|_| ())
             }
@@ -16,7 +17,8 @@ impl VerbDesc for Damage {
                 // CR 120.1: a spell can deal damage as its own source. This
                 // attribution does not select the spell as a permanent.
                 if *source != Ref::Source {
-                    walk.expect(source, &[RefKind::Object], "damage source")?;
+                    walk.sided(source, true)?;
+                    walk.expect(source, &[RefKind::Object, RefKind::Pool], "damage source")?;
                 }
                 walk.damage_hits(hits)
             }
@@ -65,7 +67,9 @@ impl Walk<'_, '_> {
         let fighter = |fighter: &Ref| match fighter {
             Ref::Target { slot } => self.creature_target(*slot),
             Ref::Source => Ok(self.env.context != Context::Spell),
-            _ => Ok(false),
+            // CR 701.14b: whether it is a creature is checked as it fights.
+            Ref::AttachedTo | Ref::EventObject { .. } => Ok(true),
+            earlier => Ok(self.earlier_permanent(earlier)),
         };
         if fighter(first)? && fighter(second)? {
             Ok(())
@@ -235,6 +239,7 @@ impl Walk<'_, '_> {
                         | TargetDomain::ControlledBattlefieldPermanent
                 ) => {}
             Ref::EventObject { .. } => {}
+            earlier if self.earlier_permanent(earlier) => {}
             _ => return unaudited("damage source"),
         }
         Ok(())

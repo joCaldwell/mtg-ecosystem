@@ -1,6 +1,6 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
-//! A delayed trigger lowers its text through the shared verb lowerer and takes
-//! what that reads of its creator (`takes`, CR 603.7c).
+//! Each lowers its text through the shared verb lowerer and takes what that
+//! reads of its creator (`takes`, CR 603.7c).
 //! Turn watches follow a targeted permanent dying or the next matching cast.
 //! A reflexive trigger after a resolution payment is that payment's body
 //! (`control::peel`); one after an action reads that action's result.
@@ -66,20 +66,25 @@ pub(crate) fn delayed(
     let creator = (!event.this_turn).then(|| Rc::new(Creator::of(cx)));
     let at = (context, cx.source_block);
     let (program, taken) = delayed_body(effect, &event, at, creator)?;
-    let take = taken.into_iter().map(|(id, from)| kir::Take {
-        id,
-        from: match from {
-            Source::Step(index) => kir::TakeFrom::Past {
-                of: kir::Past::Kept {
-                    id: crate::rules::card_result::keep(cx, index),
-                },
-            },
+    let take = takes(cx, taken);
+    Ok(delayed_node(event, take, program, cx.source_block))
+}
+
+/// The entries a created trigger reads, as its creator names them.
+fn takes(cx: &mut crate::rules::StepCx<'_>, taken: Vec<(u32, Source)>) -> Vec<kir::Take> {
+    let entry = |(id, from)| {
+        let from = match from {
+            Source::Step(index) => {
+                let id = crate::rules::card_result::keep(cx, index);
+                let of = kir::Past::Kept { id };
+                kir::TakeFrom::Past { of }
+            }
             Source::Event(role) => kir::TakeFrom::Event { role },
             Source::Target(slot) => kir::TakeFrom::Target { slot },
-        },
-    });
-    let take = take.collect();
-    Ok(delayed_node(event, take, program, cx.source_block))
+        };
+        kir::Take { id, from }
+    };
+    taken.into_iter().map(entry).collect()
 }
 
 /// CR 103.6b: the delayed trigger an opening-hand reveal creates. It is
@@ -98,8 +103,7 @@ pub(crate) fn opening_hand(
     Ok(delayed_node(event, vec![], program, source_block))
 }
 
-/// The trigger's own text (CR 603.7, 603.12), which may ask `creator` for
-/// more than the entries `known`, and the entries it reads.
+/// A delayed trigger's own text and the entries it takes of `creator`.
 fn delayed_body(
     effect: &ast::EffectCreateDelayedTrigger,
     event: &DelayedEvent,
@@ -119,6 +123,18 @@ fn delayed_body(
     }
     // A death watch takes the target it watches, which its text never reads.
     let watched = event.watched_target().map(Source::Target);
+    created_body(&effect.effects, source_block, scope, watched, creator)
+}
+
+/// A created trigger's own text, an ability with its own targets and names
+/// (CR 603.7, 603.12), and the entries it reads of `creator`.
+fn created_body(
+    effects: &[ast::Sentence],
+    source_block: u32,
+    scope: Scope,
+    watched: Option<Source>,
+    creator: Option<Rc<Creator>>,
+) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
     let mut known = Vec::from_iter(watched);
     // The text is lowered again once its entries are known, so that their
     // names come before its own.
@@ -128,7 +144,7 @@ fn delayed_body(
         crate::references::own_program(|| {
             append_spell_effects(
                 &mut program,
-                &effect.effects,
+                effects,
                 source_block as usize,
                 &mut BTreeMap::new(),
                 scope,
@@ -271,7 +287,7 @@ pub(crate) fn reflexive(
     cx: &mut crate::rules::StepCx<'_>,
     trigger: &ast::EffectCreateReflexiveTrigger,
 ) -> Result<Instruction, Failure> {
-    let you = reflexive_actor(trigger, cx.context)?;
+    let you = reflexive_actor(trigger)?;
     let when = match crate::references::performed_producer(you) {
         Some((_, at)) => kir::ReflexiveWhen::Did {
             of: performed_step(cx, at)?,
@@ -281,49 +297,43 @@ pub(crate) fn reflexive(
     for sentence in &trigger.effects {
         direct_sentence(sentence)?;
     }
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
     // CR 603.12, 608.2h: a paid sacrifice is the body's event; the block
     // account names its permanent only after one, and the checker binds it
     // only under that payment.
-    let mut scope = Scope::default();
+    let mut scope = Scope {
+        spell_source: cx.context == Context::Spell,
+        ..Scope::default()
+    };
     if when == kir::ReflexiveWhen::Paid {
         scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
             player: PlayerExpr::you(cx.context),
             object: kir::Pred::default(),
         });
     }
-    crate::references::own_program(|| {
-        append_spell_effects(
-            &mut program,
-            &trigger.effects,
-            cx.source_block as usize,
-            &mut BTreeMap::new(),
-            scope,
-            Context::Triggered,
-            // CR 603.7, 603.12: the created trigger is its own ability.
-            &VarIds::default(),
-        )
-    })?;
+    let creator = Rc::new(Creator::of(cx));
+    let (program, taken) = created_body(
+        &trigger.effects,
+        cx.source_block,
+        scope,
+        None,
+        Some(creator),
+    )?;
+    let take = takes(cx, taken);
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
             when,
+            take,
             program: Box::new(program),
         },
         source_block: cx.source_block,
     })
 }
 
-/// The "you" whose preceding action a reflexive trigger in `context`
-/// reads, once its source and body are admitted.
-pub(crate) fn reflexive_actor(
+/// The "you" whose preceding action a reflexive trigger reads, once its body
+/// is admitted.
+fn reflexive_actor(
     trigger: &ast::EffectCreateReflexiveTrigger,
-    context: Context,
 ) -> Result<&ast::PlayerRef, Failure> {
-    // CR 603.7d: a spell's reflexive trigger has the spell as its source,
-    // which core's resolution triggers do not prove.
-    if context == Context::Spell {
-        return Err(reject("spell_source"));
-    }
     let ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action) = trigger.event.as_ref()
     else {
         return Err(reject("preceding_action"));
