@@ -152,12 +152,21 @@ fn required_term(term: &SpellCostTerm) -> bool {
         .is_some_and(|cost| !cost.picked_count() && cohort(cost))
 }
 
-/// CR 601.2b, 601.2f-h: an additional cost of every cast: up to two terms
-/// paid together, one of which can announce X (CR 107.3a, 119.4).
+/// CR 601.2b, 601.2f-h: an additional cost of every cast: mana, or up to two
+/// terms paid together, one of which can announce X (CR 107.3a, 119.4).
 fn required_extra(option: &CastOption) -> bool {
     !option.repeats()
-        && option.mana.is_none()
-        && matches!(option.terms.len(), 1 | 2)
+        && match &option.mana {
+            Some(mana) => {
+                option.terms.is_empty()
+                    && if option.x > 0 {
+                        fixed_mana(mana)
+                    } else {
+                        some_mana(mana)
+                    }
+            }
+            None => option.x == 0 && matches!(option.terms.len(), 1 | 2),
+        }
         && option
             .terms
             .iter()
@@ -196,9 +205,15 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
     required + usize::from(branches > 0) <= 1
         && branches != 1
         && optional_cohorts + branch_cohorts.min(1) <= 1
+        // CR 701.67b: only the mana an option adds is told apart from the rest.
+        && d.cast_options.iter().all(|option| {
+            !option.tap_generic
+                || option.mana.is_some() && (option.announced_extra() || option.required())
+        })
         && extras().enumerate().all(|(n, option)| {
             option.usable_from.is_empty()
-                && !option.announces_mana()
+                && option.hybrid.is_empty()
+                && (option.x == 0 || option.required())
                 && option.when.is_none()
                 && (option.becomes.is_none() || program_extra(d, option))
                 && option.completion.is_none()

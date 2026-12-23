@@ -7,7 +7,9 @@ use crate::pay_split::{
     For, Lot, OwnCosts, Reach, Split, free_pool, fund, give_part, pay_own, split, take_part,
 };
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
-use crate::{CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayer, TapPick};
+use crate::{
+    CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayKind, TapPayer, TapPick,
+};
 use mtg_contracts::mana_spend::Kept;
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
 use schemars::JsonSchema;
@@ -469,6 +471,7 @@ impl<'a> Staging<'a> {
                     sources,
                     tap_payers,
                     tapped,
+                    waterbend,
                     ..
                 },
             ..
@@ -476,6 +479,14 @@ impl<'a> Staging<'a> {
         else {
             return None;
         };
+        // CR 701.67b: no more taps than the waterbend cost has mana for.
+        let bent = |taps: &[TapPick]| {
+            let via = |tap: &&TapPick| tap.pay.is_some_and(|pay| pay.via == TapPayKind::Waterbend);
+            taps.iter().filter(via).count()
+        };
+        if bent(taps) > bent(tapped).saturating_add(waterbend.unwrap_or(0) as usize) {
+            return None;
+        }
         let offers = sources
             .iter()
             .filter_map(

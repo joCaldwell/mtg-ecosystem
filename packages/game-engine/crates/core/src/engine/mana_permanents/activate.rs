@@ -341,18 +341,21 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         // CR 601.2g–h, 602.2b: even another mana ability's chosen
         // sacrifice must leave the exact source available for exile.
         // Tapping it for mana is legal unless the outer cost needs {T}.
-        let Some(terms) = txn
+        let mut budget = PaymentBudget::default();
+        if let Some(picks) = &cast.tap_payment {
+            budget.staged.extend(picks.iter().map(|(id, _)| *id));
+        }
+        if let Some(terms) = txn
             .stack_cost_terms(entry)
             .filter(|cost| cost.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
-        else {
+        {
+            budget.needs_untapped = terms.taps_source();
+            budget.eligible = vec![entry.source_id()?];
+            budget.required = 1;
+        } else if budget.staged.is_empty() {
             return Ok(None);
-        };
-        PaymentBudget {
-            needs_untapped: terms.taps_source(),
-            eligible: vec![entry.source_id()?],
-            required: 1,
-            ..Default::default()
         }
+        budget
     };
     // A nested mana payment must also leave the payers already committed
     // to its unfinished parent activations free for those activations.

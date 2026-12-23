@@ -833,7 +833,7 @@ pub(super) fn base_mana(
         cast.permission.as_ref(),
     )?;
     let no_mana_x = symbols.x > 0
-        || definition.required_terms_announce_x()
+        || definition.required_costs_announce_x()
         || (declared.x.as_ref()).is_none_or(|x| *x == Quantity::zero());
     let printed = || definition.characteristics.mana_cost.clone();
     Ok(match &cast.base {
@@ -927,6 +927,15 @@ fn spell_price(
                 _ => None,
             }),
         );
+    }
+    // CR 118.8, 601.2f: the mana every cast of the card adds.
+    for option in definition.cast_options.iter().filter(|o| o.required()) {
+        if let Some(mana) = &option.mana {
+            let mut owed = mana.clone();
+            let x = mtg_contracts::x_part(option.x, declared.x.as_ref());
+            owed.generic.add(&x);
+            price.terms.push(owed);
+        }
     }
     for row in chosen {
         let option = row

@@ -294,6 +294,9 @@ fn printed_term(
                 .map(|s| format!("{{{s}}}"))
                 .collect::<String>()
         }
+        ast::Cost::Waterbend(bend) => {
+            term == format!("Waterbend {}", keywords::printed_mana(&bend.symbols))
+        }
         ast::Cost::Sacrifice(_) => {
             elided || term.starts_with("Sacrifice ") || (joined && term.starts_with("sacrifice "))
         }
@@ -543,6 +546,23 @@ pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost<kir::Amount>, 
             "variable/hybrid/Phyrexian/special mana is not supported",
         )),
     }
+}
+
+/// CR 701.67a: the costs with the mana of a waterbend cost as plain mana, if
+/// there is one. Other costs stay as they are: their references are looked up
+/// by the printed node.
+pub(super) fn waterbend(costs: &[ast::Cost]) -> Option<Vec<ast::Cost>> {
+    let bends = |cost: &ast::Cost| matches!(cost, ast::Cost::Waterbend(_));
+    costs.iter().any(bends).then(|| {
+        let mana = |cost: &ast::Cost| match cost {
+            ast::Cost::Waterbend(bend) => ast::Cost::Mana(Box::new(ast::CostMana {
+                symbols: bend.symbols.clone(),
+                multiplier: None,
+            })),
+            cost => cost.clone(),
+        };
+        costs.iter().map(mana).collect()
+    })
 }
 
 /// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
@@ -849,6 +869,19 @@ pub(super) fn spell_additional(
             match cost {
                 ast::Cost::Mana(mana) if role == CastRole::Branch && option.mana.is_none() => {
                     option.mana = Some(mana_cost(&keywords::printed_mana(unmultiplied(mana)?))?);
+                }
+                // CR 701.67a: "waterbend [cost]" pays that mana.
+                ast::Cost::Waterbend(bend) if option.mana.is_none() => {
+                    let words = format!("waterbend {}", keywords::printed_mana(&bend.symbols));
+                    if !line.contains(&words) {
+                        return Err(unread_additional("printed"));
+                    }
+                    let mana = activation_mana(&bend.symbols, "additional-cost")?;
+                    option.label = "Waterbend".into();
+                    option.mana = Some(mana.base);
+                    option.hybrid = mana.hybrid;
+                    option.x = mana.x;
+                    option.tap_generic = true;
                 }
                 cost => option.terms.push(additional_term(cost, line)?),
             }

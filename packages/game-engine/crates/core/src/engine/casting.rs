@@ -829,7 +829,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     // CR 601.2b: X is announced before the hybrid symbols' payments.
     if definition.cost_announces_x() && stack.declaration.x.is_none() {
         let x = costs::entry_symbols(txn, stack)?.x;
-        if x > 0 || definition.required_terms_announce_x() {
+        if x > 0 || definition.required_costs_announce_x() {
             return Ok(Frame::AnnounceX { cast });
         }
         // CR 107.3b: paying neither a mana cost nor an alternative

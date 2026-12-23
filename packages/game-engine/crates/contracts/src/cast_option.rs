@@ -275,6 +275,10 @@ pub struct CastOption {
     /// CR 107.4e-f: the hybrid and Phyrexian symbols beside `mana`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid: Vec<ColorHybridSymbol>,
+    /// CR 701.67a-b: untapped artifacts and creatures may tap for the
+    /// generic mana of this option, and for no other generic mana.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub tap_generic: bool,
     /// CR 601.2h: what it pays beside `mana`; never a mana term.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<SpellCostTerm>,
@@ -308,6 +312,7 @@ impl CastOption {
             mana: None,
             x: 0,
             hybrid: vec![],
+            tap_generic: false,
             terms: vec![],
             less: None,
             opponent: false,

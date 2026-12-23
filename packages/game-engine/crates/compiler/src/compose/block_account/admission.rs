@@ -550,6 +550,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Sacrifice(_)
             | C::TapObjects(_)
             | C::TapSelf(_)
+            | C::Waterbend(_)
     )
 }
 

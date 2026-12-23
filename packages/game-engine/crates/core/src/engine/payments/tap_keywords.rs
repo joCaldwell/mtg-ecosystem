@@ -1,9 +1,11 @@
 //! The tap keywords a spell has (CR 702.51a convoke, 702.126a improvise):
 //! printed, given by a battlefield static as it is now (CR 611.3a), or
-//! given by a resolved rule (CR 611.2f). The one reader of every payment,
-//! offer and hint.
+//! given by a resolved rule (CR 611.2f); and the waterbend costs of a spell
+//! or an ability (CR 701.67a). The one reader of every payment, offer and
+//! hint.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::ActivatedAbility;
 use mtg_contracts::kir::{SpellRuleGift, TapKeyword};
 use mtg_view::{CostPart, TapPay};
 use spell_gifts::SpellCast;
@@ -12,6 +14,9 @@ use spell_gifts::SpellCast;
 pub(in crate::engine) struct TapKeywords {
     pub convoke: bool,
     pub improvise: bool,
+    /// CR 701.67b: the generic mana of its waterbend costs, all that a tap
+    /// under them can pay.
+    pub waterbend: u32,
 }
 
 impl TapKeywords {
@@ -19,6 +24,7 @@ impl TapKeywords {
         Self {
             convoke: definition.convoke,
             improvise: definition.improvise,
+            waterbend: 0,
         }
     }
 
@@ -30,22 +36,77 @@ impl TapKeywords {
     }
 
     pub(in crate::engine) fn any(self) -> bool {
-        self.convoke || self.improvise
+        self.convoke || self.improvise || self.waterbend > 0
+    }
+
+    /// With the most mana the waterbend costs of `definition` can still have
+    /// once every option and X is announced.
+    fn before_options(self, definition: &Definition) -> Self {
+        let most = (definition.cast_options.iter())
+            .filter(|option| option.tap_generic)
+            .map(|option| match &option.mana {
+                Some(mana) if option.x == 0 && !option.repeats() => {
+                    mana.generic.to_u32().unwrap_or(u32::MAX)
+                }
+                _ => u32::MAX,
+            })
+            .fold(0, u32::saturating_add);
+        Self {
+            waterbend: most,
+            ..self
+        }
     }
 }
 
+/// CR 701.67b: the generic mana of the waterbend costs `entry` has announced:
+/// what reduces the total lowers that generic mana, never this amount.
+fn waterbend_mana(txn: &RulesTxn, entry: &StackInstance) -> Result<u32, String> {
+    let x = |count| mtg_contracts::x_part(count, entry.declaration.x.as_ref());
+    let mut mana = Quantity::zero();
+    if entry.kind.is_spell() {
+        let definition = txn.stack_definition(entry)?;
+        for option in definition.cast_options.iter().filter(|o| o.tap_generic) {
+            if option.required() {
+                mana.add(&x(option.x));
+                mana.add(&option.mana_paid().generic);
+            }
+        }
+        for row in entry.declaration.chosen() {
+            let option = row.option.resolve(definition).filter(|o| o.tap_generic);
+            for _ in 0..option.map_or(0, |_| row.times) {
+                mana.add(&option.map_or_else(Quantity::zero, |o| o.mana_paid().generic));
+            }
+        }
+    } else if entry.kind.activated().is_some() {
+        let ability = txn.entry_activated(entry)?;
+        if ability.tap_generic {
+            mana.add(&x(ability.x_mana));
+            mana.add(&ability.cost.fixed_mana().generic);
+        }
+    }
+    Ok(mana.to_u32().unwrap_or(u32::MAX))
+}
+
 /// CR 702.51a, 702.126a, 611.2f, 611.3a: the tap keywords of a spell on the
-/// stack: printed, matching battlefield grants as it pays, and the `next`
-/// rules it spent as it became cast. A copy is never cast (CR 707.10), so
-/// it has only its printed ones.
-pub(in crate::engine) fn spell_tap_keywords(
+/// stack, or the waterbend cost of an ability there. A spell's are printed,
+/// matching battlefield grants as it pays, and the `next` rules it spent as
+/// it became cast. A copy is never cast (CR 707.10), so it has only its
+/// printed ones.
+pub(in crate::engine) fn entry_tap_keywords(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<TapKeywords, String> {
+    let waterbend = waterbend_mana(txn, entry)?;
     if !entry.kind.is_spell() {
-        return Ok(TapKeywords::default());
+        return Ok(TapKeywords {
+            waterbend,
+            ..TapKeywords::default()
+        });
     }
-    let mut keywords = TapKeywords::printed(txn.stack_definition(entry)?);
+    let mut keywords = TapKeywords {
+        waterbend,
+        ..TapKeywords::printed(txn.stack_definition(entry)?)
+    };
     if any_gift(txn)
         && let Some(cast) = SpellCast::of(txn, entry)?
     {
@@ -54,7 +115,36 @@ pub(in crate::engine) fn spell_tap_keywords(
     Ok(keywords)
 }
 
-/// [`spell_tap_keywords`] before `card` is cast from where it is: its
+/// [`entry_tap_keywords`] with what `entry` can still announce: the most mana
+/// a waterbend cost of it can have.
+pub(in crate::engine) fn open_tap_keywords(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<TapKeywords, String> {
+    let keywords = entry_tap_keywords(txn, entry)?;
+    if entry.kind.is_spell() {
+        return Ok(keywords.before_options(txn.stack_definition(entry)?));
+    }
+    Ok(match entry.kind.activated() {
+        Some(_) => activation_tap_keywords(txn.entry_activated(entry)?),
+        None => keywords,
+    })
+}
+
+/// [`open_tap_keywords`] of an ability not yet activated.
+pub(in crate::engine) fn activation_tap_keywords(ability: &ActivatedAbility) -> TapKeywords {
+    let waterbend = match ability.tap_generic {
+        true if ability.x_mana > 0 => u32::MAX,
+        true => (ability.cost.fixed_mana().generic.to_u32()).unwrap_or(u32::MAX),
+        false => 0,
+    };
+    TapKeywords {
+        waterbend,
+        ..TapKeywords::default()
+    }
+}
+
+/// [`entry_tap_keywords`] before `card` is cast from where it is: its
 /// proposed characteristics, unspent `next` rules and battlefield grants.
 pub(in crate::engine) fn proposed_tap_keywords(
     txn: &RulesTxn,
@@ -62,7 +152,7 @@ pub(in crate::engine) fn proposed_tap_keywords(
     card: ObjectId,
     definition: &Definition,
 ) -> Result<TapKeywords, String> {
-    let mut keywords = TapKeywords::printed(definition);
+    let mut keywords = TapKeywords::printed(definition).before_options(definition);
     if any_gift(txn) {
         let cast = SpellCast {
             caster: player,
@@ -95,11 +185,12 @@ fn granted(txn: &RulesTxn, cast: &SpellCast<'_>, keywords: &mut TapKeywords) -> 
     Ok(())
 }
 
-/// CR 702.51a, 702.126a: each untapped permanent `controller` controls
-/// that may tap for the cost, with every way it pays: a creature under
+/// CR 701.67a, 702.51a, 702.126a: each untapped permanent `controller`
+/// controls that may tap for the cost, with every way it pays: a creature under
 /// convoke for generic or one of its colours, an artifact under improvise
-/// for generic, an artifact creature under both each way. Each is tapped
-/// once; only a convoke tap convokes (CR 702.51c).
+/// for generic, either under waterbend for generic, and each way that fits
+/// when several do, waterbend last. Each is tapped once; only a convoke tap
+/// convokes (CR 702.51c).
 pub(in crate::engine) fn tap_candidates_for(
     txn: &RulesTxn,
     controller: PlayerId,
@@ -134,6 +225,15 @@ pub(in crate::engine) fn tap_candidates_for(
         if keywords.improvise && characteristics.has_type(CardKind::Artifact) {
             pays.push(TapPay {
                 via: mtg_view::TapPayKind::Improvise,
+                symbol: CostPart::Generic,
+            });
+        }
+        if keywords.waterbend > 0
+            && (characteristics.has_type(CardKind::Creature)
+                || characteristics.has_type(CardKind::Artifact))
+        {
+            pays.push(TapPay {
+                via: mtg_view::TapPayKind::Waterbend,
                 symbol: CostPart::Generic,
             });
         }

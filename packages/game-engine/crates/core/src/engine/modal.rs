@@ -306,7 +306,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     // These announcements can still change the mana due. Their own payment
     // window checks the locked cost once those choices are available.
     if costs::entry_symbols(txn, entry)?.x > 0
-        || payments::spell_tap_keywords(txn, entry)?.any()
+        || payments::open_tap_keywords(txn, entry)?.any()
         || definition.delve
         || !txn.entry_hybrid_symbols(entry)?.is_empty()
         || !txn.optional_cost_declarations(entry)?.is_empty()

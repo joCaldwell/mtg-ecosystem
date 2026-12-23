@@ -215,7 +215,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
     }
 }
 
-/// CR 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+/// CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -223,6 +223,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
 pub enum TapPayKind {
     Convoke,
     Improvise,
+    Waterbend,
 }
 
 impl TapPayKind {
@@ -230,6 +231,7 @@ impl TapPayKind {
         match self {
             Self::Convoke => "convoke",
             Self::Improvise => "improvise",
+            Self::Waterbend => "waterbend",
         }
     }
 }
@@ -239,15 +241,6 @@ impl From<mtg_contracts::kir::TapKeyword> for TapPayKind {
         match k {
             mtg_contracts::kir::TapKeyword::Convoke => Self::Convoke,
             mtg_contracts::kir::TapKeyword::Improvise => Self::Improvise,
-        }
-    }
-}
-
-impl From<TapPayKind> for mtg_contracts::kir::TapKeyword {
-    fn from(k: TapPayKind) -> Self {
-        match k {
-            TapPayKind::Convoke => Self::Convoke,
-            TapPayKind::Improvise => Self::Improvise,
         }
     }
 }

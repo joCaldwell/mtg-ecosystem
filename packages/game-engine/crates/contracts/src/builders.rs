@@ -1057,6 +1057,7 @@ impl ActivatedAbility {
             name: None,
             functioning_zone: FunctioningZone::Graveyard,
             x_mana: 0,
+            tap_generic: false,
             hybrid_mana: vec![],
             restriction: None,
             cost,

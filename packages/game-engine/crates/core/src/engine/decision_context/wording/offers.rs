@@ -533,11 +533,12 @@ pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
     let keywords = txn
         .top()
         .ok()
-        .and_then(|e| payments::spell_tap_keywords(txn, e).ok())
+        .and_then(|e| payments::entry_tap_keywords(txn, e).ok())
         .unwrap_or_default();
-    match (keywords.convoke, keywords.improvise) {
-        (true, false) => "Convoke",
-        (false, true) => "Improvise",
+    match (keywords.convoke, keywords.improvise, keywords.waterbend > 0) {
+        (true, false, false) => "Convoke",
+        (false, true, false) => "Improvise",
+        (false, false, true) => "Waterbend",
         _ => "Tap",
     }
 }
@@ -2102,6 +2103,9 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility, tap: Detail) -> St
         }
     }
     mana.push_str(&hybrid_symbols(&ability.hybrid_mana));
+    if ability.tap_generic {
+        mana.insert_str(0, "Waterbend ");
+    }
     if !mana.is_empty() {
         words.insert(0, mana);
     }

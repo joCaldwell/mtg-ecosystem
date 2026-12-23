@@ -252,12 +252,15 @@ fn face_account(
     let entry_choices = entry_choices(&typed);
     let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost, a required "pay X
-    // life" or a required "X [objects]" term.
+    // life", "waterbend {X}" or a required "X [objects]" term.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
             if cost.optional.is_none() && cost.costs.iter().any(|cost| {
-                crate::rules::pays_x_life(cost) || super::costs::counts_x(cost)
+                crate::rules::pays_x_life(cost)
+                    || super::costs::counts_x(cost)
+                    || matches!(cost, ast::Cost::Waterbend(bend)
+                        if bend.symbols.iter().any(|symbol| symbol == "X"))
             }))
         });
     let linked_reads: Vec<_> = (0..typed.len())

@@ -99,7 +99,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
-    insufficient={payment.insufficient} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
+    insufficient={payment.insufficient} waterbend={payment.waterbend} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
       label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
       onSelect: payment.plan.length && !payment.finishing ? payment.pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}

@@ -111,6 +111,10 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("activated", "announced_mana");
     }
+    // CR 701.67a: only mana can be paid by tapping.
+    if a.tap_generic && a.cost.mana().is_none() {
+        return cell("activated", "tap_generic");
+    }
     Ok(())
 }
 

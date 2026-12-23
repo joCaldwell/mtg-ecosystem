@@ -355,6 +355,10 @@ pub struct ActivatedAbility {
     /// its alternatives before targets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    /// CR 701.67a-b: untapped artifacts and creatures may tap for the
+    /// generic mana of this cost.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub tap_generic: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ActivationRestriction>,
     pub cost: ActivationCost<kir::Amount>,

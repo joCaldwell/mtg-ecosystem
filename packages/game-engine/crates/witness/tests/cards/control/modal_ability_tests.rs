@@ -116,6 +116,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         name: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         restriction: None,
         cost: ActivationCost(vec![CostTerm::Mana {

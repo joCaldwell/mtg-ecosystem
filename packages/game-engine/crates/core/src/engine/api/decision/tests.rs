@@ -33,6 +33,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
             }],
             tap_payers: vec![],
             tapped: vec![],
+            waterbend: None,
             equivalent: false,
         },
     };

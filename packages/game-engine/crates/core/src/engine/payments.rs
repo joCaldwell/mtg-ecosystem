@@ -4,7 +4,8 @@ use mtg_contracts::kir::PlayerAction;
 
 mod tap_keywords;
 pub(in crate::engine) use tap_keywords::{
-    TapKeywords, proposed_tap_keywords, spell_tap_keywords, tap_candidates_for,
+    TapKeywords, activation_tap_keywords, entry_tap_keywords, open_tap_keywords,
+    proposed_tap_keywords, tap_candidates_for,
 };
 
 /// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
@@ -487,8 +488,8 @@ fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, 
     Ok(if stack.kind.is_spell() {
         ManaUse::Spell {
             spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
-            // An additional cost with {X} pays no mana.
-            x_cost: costs::entry_symbols(txn, stack)?.x > 0,
+            x_cost: costs::entry_symbols(txn, stack)?.x > 0
+                || txn.stack_definition(stack)?.required_mana_x(),
         }
     } else {
         activation_mana_use(
@@ -588,8 +589,15 @@ fn tap_payment_candidates(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
-    let mut candidates =
-        tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)?;
+    let keywords = entry_tap_keywords(txn, entry)?;
+    let mut candidates = tap_candidates_for(txn, entry.controller, keywords)?;
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    // CR 118.3: the source an activation taps for {T} can't also tap for this.
+    if entry.kind.activated().is_some() && txn.entry_activated(entry)?.cost.taps_source() {
+        candidates.retain(|(id, _)| Some(*id) != entry.source);
+    }
     // CR 601.2h: a creature tapped for another cost can't also tap for this.
     let taps: Vec<ObjectId> = (chosen_cost::early_picks(txn, entry)?.into_iter())
         .filter_map(|(action, id)| (action == ChosenCostAction::Tap).then_some(id))
@@ -603,7 +611,8 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
     let spend = txn.permission_spend(entry.permission());
     Ok(mtg_contracts::mana_spend::payable(&owed, spend))
 }
-/// CR 702.51a, 702.66a, 702.126a: the symbols left after delve and taps.
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the symbols left after delve and
+/// taps.
 fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let mut cost = entry.payment.total.clone();
     if let Some(selected) = &cast.delve {
@@ -620,6 +629,8 @@ fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Ma
     if let Some(selected) = &cast.tap_payment {
         let eligible: BTreeMap<_, _> = txn.tap_payment_candidates(entry)?.into_iter().collect();
         let mut used = BTreeSet::new();
+        // CR 701.67b: only the mana of the waterbend cost.
+        let mut waterbend = entry_tap_keywords(txn, entry)?.waterbend;
         for (object, pay) in selected {
             let pays = eligible
                 .get(object)
@@ -629,6 +640,9 @@ fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Ma
             }
             if !pays.contains(pay) {
                 return Err("invalid tap payment".into());
+            }
+            if pay.via == mtg_view::TapPayKind::Waterbend {
+                waterbend = (waterbend.checked_sub(1)).ok_or("no waterbend mana left")?;
             }
             pay.symbol.deduct(&mut cost)?;
         }
@@ -690,7 +704,7 @@ fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, Str
     let Frame::Mana { cast } = &txn.state.rules.frame else {
         return Ok(false);
     };
-    if !cast.origin.is_spell() || txn.top()?.controller != viewer {
+    if txn.top()?.controller != viewer {
         return Ok(false);
     }
     Ok(matches!(

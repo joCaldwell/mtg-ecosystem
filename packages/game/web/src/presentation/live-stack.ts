@@ -120,9 +120,11 @@ function paidLine(verb: string, names: readonly (string | null)[], unnamed: stri
 }
 
 const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
-  convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
+  convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], waterbend: ['Waterbent with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
   return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
 };
+/** What only pays mana: no cost of its own. */
+const PAYS_MANA = ['convoke', 'improvise', 'waterbend'] as const;
 
 /** CR 601.2h, 602.2b: what an entry's costs did, mana excluded: one line per
  * action with each object once, then counters moved, loyalty and life. */
@@ -204,7 +206,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const bound = entry.bound?.objects.map(({ current }) =>
     current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
-  const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && row.action !== 'convoke' && row.action !== 'improvise');
+  const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && !PAYS_MANA.some((action) => action === row.action));
   const named = (object: VisibleObject | undefined) => object ? faceOf(object, printed, images).name : null;
   const xLine = entry.x != null ? `X = ${entry.x}` : null;
   const did = paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null);
@@ -233,8 +235,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   // X and what a spell's extra costs took; an ability's own costs are not
-  // extra, and convoke or improvise only pays its mana.
-  const extra = entry.spell ? [...did.filter((line) => !line.startsWith(paidVerb.convoke[0]) && !line.startsWith(paidVerb.improvise[0])), boundText] : [];
+  // extra, and convoke, improvise or waterbend only pays its mana.
+  const extra = entry.spell ? [...did.filter((line) => !PAYS_MANA.some((action) => line.startsWith(paidVerb[action][0]))), boundText] : [];
   const paid = [xLine, ...costs, ...extra].flatMap((line) => line !== null && lines.includes(line) ? [lines.indexOf(line)] : []);
   const said = { lines, ...(paid.length ? { paid } : {}) };
   const paired = info.modes?.map((mode) => `${mode.text} → ${mode.targets.map((i) => targetNames[i]).join(', ')}`);

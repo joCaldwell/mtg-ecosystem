@@ -191,6 +191,11 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
         return Err("invalid improvise payment".into());
     }
     last_known::validate_paid(txn, &costs.improvised)?;
+    let taps = u32::try_from(costs.waterbent.len()).map_err(|_| "waterbend taps")?;
+    if taps > payments::entry_tap_keywords(txn, entry)?.waterbend {
+        return Err("invalid waterbend payment".into());
+    }
+    last_known::validate_paid(txn, &costs.waterbent)?;
     let locked = locked_terms(txn, entry)?;
     let mut prior = None;
     for row in &costs.counters {

@@ -86,6 +86,8 @@ pub(super) fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
+    let waterbend = costs::waterbend(costs);
+    let costs = waterbend.as_deref().unwrap_or(costs);
     let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
         Some(cost) => cost,
         None => {
@@ -98,6 +100,7 @@ pub(super) fn activation_header(
         name: None,
         x_mana,
         hybrid_mana,
+        tap_generic: waterbend.is_some(),
         modal: None,
         cost_changes: vec![],
         functioning_zone,

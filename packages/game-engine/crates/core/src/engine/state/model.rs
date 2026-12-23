@@ -549,6 +549,9 @@ pub(in crate::engine) struct StackPaymentReceipt {
     /// CR 702.126a: the artifacts tapped to improvise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub improvised: Vec<PaidPermanent>,
+    /// CR 701.67a: the permanents tapped to waterbend.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waterbent: Vec<PaidPermanent>,
     /// CR 118.3, 614.1: what each counter term moved, in term order. A
     /// replacement can change the count; a term that moved none has no row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -557,7 +560,7 @@ pub(in crate::engine) struct StackPaymentReceipt {
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.improvised.is_empty() && self.counters.is_empty()
+        self.improvised.is_empty() && self.waterbent.is_empty() && self.counters.is_empty()
     }
 }
 

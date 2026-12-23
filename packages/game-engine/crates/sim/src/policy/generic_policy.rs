@@ -1890,7 +1890,7 @@ impl Strategy<'_> {
             })
         };
         let x = if let Some(p) = &d.spell
-            && base.map_or(d.announces_x(), |option| option.x > 0)
+            && (base.map_or(d.announces_x(), |option| option.x > 0) || d.required_mana_x())
         {
             let castable = game.is_none() || own.is_some();
             match castable
@@ -2054,6 +2054,7 @@ impl Strategy<'_> {
             let definition = root.face(face)?;
             let attempt = PaymentAction::Cast(definition.oracle_id.clone(), object.zone, face);
             if definition.announces_x()
+                || definition.required_mana_x()
                 || !definition.characteristics.hybrid_mana.is_empty()
                 || !self.definition_ready(view, definition)
                 || self.memory.payment.failed[usize::from(view.viewer.0)].contains(&attempt)

@@ -254,12 +254,13 @@ impl<O> VisibleEntityTarget<O> {
     }
 }
 
-/// CR 601.2h, 702.51a, 702.126a: how one object paid a cost.
+/// CR 601.2h, 701.67a, 702.51a, 702.126a: how one object paid a cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaidAction {
     Convoke,
     Improvise,
+    Waterbend,
     Discard,
     Exile { from: CostZone },
     Reveal,

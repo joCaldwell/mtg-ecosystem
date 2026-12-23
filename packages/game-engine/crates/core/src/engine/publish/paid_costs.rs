@@ -60,6 +60,12 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
             .flat_map(|costs| &costs.improvised)
             .map(|row| permanent(PaidAction::Improvise, row)),
     );
+    objects.extend(
+        receipt
+            .iter()
+            .flat_map(|costs| &costs.waterbent)
+            .map(|row| permanent(PaidAction::Waterbend, row)),
+    );
     let mut counters = vec![];
     for (index, term) in terms.iter().enumerate() {
         let row = receipt.and_then(|costs| {

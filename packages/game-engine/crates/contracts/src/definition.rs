@@ -169,6 +169,18 @@ impl Definition {
     }
 
     /// CR 107.3a: every cast announces an X for a required additional cost.
+    pub fn required_costs_announce_x(&self) -> bool {
+        self.required_terms_announce_x() || self.required_mana_x()
+    }
+
+    /// CR 107.3a: the mana of a required additional cost has an `{X}`.
+    pub fn required_mana_x(&self) -> bool {
+        self.cast_options
+            .iter()
+            .any(|option| option.required() && option.x > 0)
+    }
+
+    /// CR 107.3a: a required additional cost has an X beside its mana.
     pub fn required_terms_announce_x(&self) -> bool {
         self.required_terms().any(SpellCostTerm::announces_x)
     }

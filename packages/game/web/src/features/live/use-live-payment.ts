@@ -54,6 +54,9 @@ export interface LivePaymentInput {
   readonly onTake: (options: readonly TableOption[]) => void;
 }
 
+/** The button's word for each keyword a permanent taps under. */
+const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Waterbend' } as const;
+
 /** Payment staging, advice reads, auto-pay execution, tap-payer reservations,
  * hybrid-half announcements and source mana choosers. */
 export function useLivePayment({
@@ -125,7 +128,7 @@ export function useLivePayment({
         : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p]) });
   }
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
-  // CR 702.51a, 702.126a: the offered payers include the reserved ones.
+  // CR 701.67a, 702.51a, 702.126a: the offered payers include the reserved ones.
   const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
   const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
@@ -210,11 +213,11 @@ export function useLivePayment({
   const unseen = !laid && creatures.some(id => !manual.some(p => p.plan.source === id) && !tapReserved.has(id));
   const payer = produce?.tap_payers[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
-  // An artifact creature under both convoke and improvise names the keyword
-  // core assigned it; any other payer uses the spell's verb.
+  // A payer under more than one keyword names the one core assigned it; any
+  // other payer uses the spell's verb.
   const tapVerb = (id: string) => {
     const via = tapReserved.get(id)?.pay?.via ?? tapVia.get(id);
-    return via && new Set(tapPayers.get(id)?.pays.map(p => p.via)).size > 1 ? (via === 'convoke' ? 'Convoke' : 'Improvise') : alternative ?? 'Tap';
+    return via && new Set(tapPayers.get(id)?.pays.map(p => p.via)).size > 1 ? TAP_VERB[via] : alternative ?? 'Tap';
   };
   /** By hand each tap keeps the symbol it pays, as core would place it without knowing the mana picks; otherwise core
    * assigns them all anew. The payment is by hand until the last pick is taken back. */
@@ -429,7 +432,7 @@ export function useLivePayment({
     }
   };
   // Keep the secondary route to an output prompt separate from paying a
-  // fully funded plan. An alternative cost (convoke, improvise, delve) holds
+  // fully funded plan. An alternative cost (convoke, improvise, waterbend, delve) holds
   // the same slot from open, never swallowed by a suggested plan: it finishes
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.
@@ -535,7 +538,7 @@ export function useLivePayment({
     sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
   };
 }

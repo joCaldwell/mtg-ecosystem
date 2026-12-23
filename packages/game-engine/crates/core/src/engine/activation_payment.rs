@@ -986,6 +986,11 @@ fn stack_activation_payment(
         spending,
         restricted,
     });
+    // CR 701.67a: what taps for the waterbend cost pays with the mana.
+    let mut fixed: Vec<_> = mana.into_iter().collect();
+    fixed.extend(
+        (cast.tap_payment.iter().flatten()).map(|&(object, _)| ProposedEvent::Tap { object }),
+    );
     Ok(Some(BoundPayment::new(
         &terms.0,
         source,
@@ -997,7 +1002,7 @@ fn stack_activation_payment(
             decision_id: txn.state.rules.revision,
             ability,
         },
-        mana.into_iter().collect(),
+        fixed,
         life,
         binding.clone(),
     )))
@@ -1025,8 +1030,8 @@ fn complete_stack_payment(
         }
         attacks.extend(txn.chosen_cost_attacks(&term.selected));
     }
-    // CR 601.2h, 602.2b, 702.51c, 702.126a. Retain the battlefield
-    // incarnation of each convoking or improvising permanent.
+    // CR 601.2h, 602.2b, 701.67a, 702.51c, 702.126a. Retain the battlefield
+    // incarnation of each permanent tapped for the mana.
     let tapped_via = |keyword| {
         cast.tap_payment
             .iter()
@@ -1037,8 +1042,10 @@ fn complete_stack_payment(
     };
     let convokers = tapped_via(mtg_view::TapPayKind::Convoke);
     let improvisers = tapped_via(mtg_view::TapPayKind::Improvise);
+    let waterbenders = tapped_via(mtg_view::TapPayKind::Waterbend);
     let before = (!convokers.is_empty()
         || !improvisers.is_empty()
+        || !waterbenders.is_empty()
         || payment.terms.iter().any(|bound| {
             matches!(bound.term, CostTerm::Object { .. })
                 || bound.term.chosen_counter_subject().is_some()
@@ -1067,6 +1074,8 @@ fn complete_stack_payment(
                 &mut convoked_by
             } else if improvisers.contains(&object) {
                 &mut receipt.improvised
+            } else if waterbenders.contains(&object) {
+                &mut receipt.waterbent
             } else {
                 continue;
             };

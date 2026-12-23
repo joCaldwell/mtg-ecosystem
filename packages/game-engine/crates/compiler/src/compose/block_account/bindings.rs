@@ -142,12 +142,14 @@ impl Walker<'_> {
             self.refer(path.to_owned(), entry);
         }
         if self.evidence.x_symbols.contains(path) {
-            // CR 107.3a, 107.3m: an activation cost's X is announced with
-            // it; another {X} is the value its sentence's "where X is"
+            // CR 107.3a, 107.3m: an activation cost's or a required
+            // additional cost's X is announced with it; another {X} is the value its sentence's "where X is"
             // defines.
             let entry = match (
                 &self.bound_x,
-                self.kind == "activated" && field == Some("costs"),
+                field == Some("costs")
+                    && (self.kind == "activated"
+                        || self.kind == "additional-cost" && self.x_announced),
             ) {
                 (None, true) => announced_x(),
                 (Some(id), false) => bound_var(id),
@@ -276,12 +278,7 @@ impl Walker<'_> {
         if tree.word(index, "cost").is_some() && !chosen_from {
             if matches!(
                 cost,
-                Some(
-                    ast::Cost::Choice(_)
-                        | ast::Cost::CollectEvidence(_)
-                        | ast::Cost::Forage(_)
-                        | ast::Cost::Waterbend(_)
-                )
+                Some(ast::Cost::Choice(_) | ast::Cost::CollectEvidence(_) | ast::Cost::Forage(_))
             ) {
                 return Err(no("payment:intrinsic"));
             }

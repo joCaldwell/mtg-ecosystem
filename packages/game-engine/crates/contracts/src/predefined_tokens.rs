@@ -838,6 +838,7 @@ fn activated_ability(
         keyword: None,
         name: None,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],

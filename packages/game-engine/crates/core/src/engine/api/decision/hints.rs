@@ -19,12 +19,24 @@ impl Purse {
     fn new(
         txn: &RulesTxn,
         player: PlayerId,
-        (def, keywords): (&Definition, payments::TapKeywords),
+        (delve, keywords): (bool, payments::TapKeywords),
         permission: Option<&casting::PlayPermissionId>,
+        // CR 118.3: the source an activation taps for {T}.
+        tapping: Option<ObjectId>,
         mut mana: Bound,
     ) -> Option<Self> {
-        let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
-        for (_, pays) in &taps {
+        let mut waterbend = keywords.waterbend;
+        for (id, pays) in payments::tap_candidates_for(txn, player, keywords).ok()? {
+            if tapping == Some(id) {
+                continue;
+            }
+            // CR 701.67b: taps with no other way to pay stop at its mana.
+            if pays.iter().all(|pay| pay.via == TapPayKind::Waterbend) {
+                let Some(left) = waterbend.checked_sub(1) else {
+                    continue;
+                };
+                waterbend = left;
+            }
             let colors: Vec<_> = (pays.iter())
                 .filter_map(|pay| match pay.symbol {
                     CostPart::Color(color) => Some(color),
@@ -33,7 +45,7 @@ impl Purse {
                 .collect();
             mana.add(Bound::tap(&colors))?;
         }
-        let grave = if def.delve {
+        let grave = if delve {
             txn.graveyard(player).len()
         } else {
             0
@@ -49,20 +61,19 @@ impl Purse {
     fn announced(txn: &RulesTxn, entry: &StackInstance) -> Option<Self> {
         let ceiling = chosen_cost::mana_ceiling(txn, entry.controller)?;
         let supply = ceiling.for_use(|| txn.announced_mana_use(entry));
-        let taps_source =
-            !entry.kind.is_spell() && txn.entry_activated(entry).ok()?.cost.taps_source();
+        let tapping = tapped_source(txn, entry)?;
         Self::new(
             txn,
             entry.controller,
             (
-                txn.stack_definition(entry).ok()?,
-                payments::spell_tap_keywords(txn, entry).ok()?,
+                txn.stack_definition(entry).ok()?.delve,
+                payments::open_tap_keywords(txn, entry).ok()?,
             ),
             entry.permission(),
-            if taps_source {
-                supply.reserving(entry.source_id().ok()?)
-            } else {
-                supply.all
+            tapping,
+            match tapping {
+                Some(source) => supply.reserving(source),
+                None => supply.all,
             },
         )
     }
@@ -71,6 +82,13 @@ impl Purse {
     fn short(&self, total: &ManaCost) -> Option<bool> {
         bound_short(&payable(total, self.spend), self.mana, self.grave)
     }
+}
+
+/// CR 118.3: the source, for an activation that taps it.
+fn tapped_source(txn: &RulesTxn, entry: &StackInstance) -> Option<Option<ObjectId>> {
+    let taps =
+        entry.kind.activated().is_some() && txn.entry_activated(entry).ok()?.cost.taps_source();
+    Some(entry.source.filter(|_| taps))
 }
 
 /// The greatest number up to the search's end that isn't provably `short`,
@@ -177,9 +195,10 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
     let player = d.player;
     if let Shape::Pay { cost, .. } = &d.shape {
         // CR 605.3a, 608.2g: the payment belongs to the player asked,
-        // even during resolution. Only a spell can use its tap keywords or delve.
-        let spell = match (&d.reason, &txn.state.rules.frame) {
-            (Reason::Mana { source: None }, Frame::Mana { cast }) if cast.origin.is_spell() => {
+        // even during resolution. Only what is being announced can use its
+        // tap keywords, waterbend cost or delve.
+        let announced = match (&d.reason, &txn.state.rules.frame) {
+            (Reason::Mana { source: None }, Frame::Mana { cast }) => {
                 if txn.delve_decision(cast).ok()?.is_some() {
                     return Some(ManaHint::Delve);
                 }
@@ -190,11 +209,13 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         let mana = chosen_cost::mana_ceiling(txn, player)?
             .for_use(|| payments::payment_use(txn))
             .all;
-        let insufficient = if spell {
+        let insufficient = if announced {
             let entry = txn.top().ok()?;
-            let def = txn.stack_definition(entry).ok()?;
-            let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
-            Purse::new(txn, player, (def, keywords), entry.permission(), mana)?.short(cost)?
+            let delve = entry.kind.is_spell() && txn.stack_definition(entry).ok()?.delve;
+            let keywords = payments::entry_tap_keywords(txn, entry).ok()?;
+            let tapping = tapped_source(txn, entry)?;
+            let ways = (delve, keywords);
+            Purse::new(txn, player, ways, entry.permission(), tapping, mana)?.short(cost)?
         } else {
             bound_short(cost, mana, 0)?
         };
@@ -226,12 +247,14 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let supply = ceiling.for_use(|| {
                     payments::activation_mana_use(txn, *object, None, activated.x_mana > 0)
                 });
-                let available = if activated.cost.taps_source() {
-                    supply.reserving(*object)
+                let (tapping, available) = if activated.cost.taps_source() {
+                    (Some(*object), supply.reserving(*object))
                 } else {
-                    supply.all
+                    (None, supply.all)
                 };
-                return bound_short(&cost, available, 0)?.then_some(i as u32);
+                let ways = (false, payments::activation_tap_keywords(activated));
+                let purse = Purse::new(txn, player, ways, None, tapping, available)?;
+                return purse.short(&cost)?.then_some(i as u32);
             }
             // CR 116.2: the quote leaves out hybrid and Phyrexian symbols,
             // so it can only be too low.
@@ -321,8 +344,16 @@ fn cast_short(
             })
         })
     };
-    let purse =
-        |object: &Object| Purse::new(txn, player, (def, keywords), permission, supply(object).all);
+    let purse = |object: &Object| {
+        Purse::new(
+            txn,
+            player,
+            (def.delve, keywords),
+            permission,
+            None,
+            supply(object).all,
+        )
+    };
     let object = txn.current(cast.original_object).ok()?;
     let plain = purse(object)?;
     // CR 106.6, 702.103b: some mana can be for the Aura alone, or not for it.

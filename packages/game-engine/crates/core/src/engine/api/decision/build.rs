@@ -426,6 +426,7 @@ fn public_candidate_order(
                     mut sources,
                     mut tap_payers,
                     mut tapped,
+                    waterbend,
                     equivalent,
                 },
         } => {
@@ -450,6 +451,7 @@ fn public_candidate_order(
                     sources,
                     tap_payers,
                     tapped,
+                    waterbend,
                     equivalent,
                 },
             }
@@ -893,15 +895,14 @@ fn payment_decision(
                 options,
             });
         }
-        // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
+        // CR 701.67a, 702.51a, 702.66a, 702.126a: tapping or exiling for it
         // is another way to pay. Tapping anything but a plain land may
         // matter beyond its mana.
         let mut tap_payers = vec![];
         let mut tapped = vec![];
+        let mut waterbend = None;
         let mut alternatives = !plain;
-        if let Frame::Mana { cast } = &txn.state.rules.frame
-            && cast.origin.is_spell()
-        {
+        if let Frame::Mana { cast } = &txn.state.rules.frame {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
             let entry = txn.top()?;
             let eligible = txn.tap_payment_candidates(entry)?;
@@ -925,7 +926,15 @@ fn payment_decision(
                 });
             }
             let owed = any_mana.as_ref().map_or(&cost, |any| &any.owed);
-            TapPayer::retain_payable(&mut tap_payers, owed, &tapped)?;
+            // CR 701.67b: a reduction can leave less generic mana than that.
+            let cap = payments::entry_tap_keywords(txn, entry)?.waterbend;
+            if cap > 0 {
+                let bent = |&&(_, pay): &&(_, mtg_view::TapPay)| pay.via == TapPayKind::Waterbend;
+                let used = staged.iter().filter(bent).count() as u32;
+                let left = owed.generic.to_u32().unwrap_or(u32::MAX);
+                waterbend = Some(cap.saturating_sub(used).min(left));
+            }
+            TapPayer::retain_payable(&mut tap_payers, owed, waterbend, &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
             let mut candidate = |index: u32| {
@@ -952,6 +961,7 @@ fn payment_decision(
                 sources,
                 tap_payers,
                 tapped,
+                waterbend,
             },
             candidates,
         )

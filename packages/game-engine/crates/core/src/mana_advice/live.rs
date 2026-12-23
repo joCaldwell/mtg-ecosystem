@@ -24,8 +24,8 @@ use mtg_contracts::{
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
     ManaOption, ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
-    PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TokenManaText, Viewer,
-    VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    PermittedView, PlayerId, Reason, Shape, Staging, TapPay, TapPayKind, TapPick, TokenManaText,
+    Viewer, VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -401,6 +401,7 @@ fn plan(
                 sources,
                 tap_payers,
                 tapped,
+                waterbend,
                 ..
             },
         ..
@@ -449,7 +450,7 @@ fn plan(
             work,
         )?);
     }
-    // CR 702.51a-b, 702.126a: the offer already deducts reservations.
+    // CR 701.67a, 702.51a-b, 702.126a: the offer already deducts reservations.
     // An open payer can cover just one offered symbol. C stands for a
     // generic credit only when there is no actual colourless requirement.
     work.charge(tapped.len() + tap_payers.len())?;
@@ -458,6 +459,30 @@ fn plan(
     // CR 609.4b: under `any_mana` every tap is a generic credit, so offer
     // only taps that fit the owed symbols together.
     let joint = decision.shape.joint_taps();
+    // CR 701.67b: only as many taps as the waterbend cost has mana for: first
+    // what makes no mana itself, and of that what is no creature.
+    let mut bending = vec![];
+    if waterbend.is_some() && joint.is_none() {
+        for payer in tap_payers {
+            let only = |pay: &TapPay| pay.via == TapPayKind::Waterbend;
+            let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
+            else {
+                return None;
+            };
+            let (index, _) = *objects.get(&object.0)?;
+            if payer.pays.iter().all(only) && !reserved.contains(&payer.candidate) && !used[index] {
+                let spared = match payer.creature {
+                    None => 0,
+                    Some(CreaturePayer::Own) => 1,
+                    Some(CreaturePayer::Other) => 2,
+                };
+                let makes_mana = offered.sources.contains_key(&object.0);
+                bending.push((makes_mana, spared, payer.candidate));
+            }
+        }
+        bending.sort_unstable();
+        bending.truncate(waterbend.unwrap_or(0) as usize);
+    }
     for payer in tap_payers {
         if reserved.contains(&payer.candidate) {
             continue;
@@ -477,7 +502,11 @@ fn plan(
                 candidate: payer.candidate,
                 pay: Some(*pay),
             };
-            if seen.contains(&pay.symbol) || joint.as_ref().is_some_and(|taps| !taps.contains(&tap))
+            if seen.contains(&pay.symbol)
+                || joint.as_ref().is_some_and(|taps| !taps.contains(&tap))
+                || pay.via == TapPayKind::Waterbend
+                    && joint.is_none()
+                    && !bending.iter().any(|(.., bends)| *bends == payer.candidate)
             {
                 continue;
             }

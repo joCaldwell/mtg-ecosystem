@@ -385,6 +385,10 @@ pub enum PayStep {
         tap_payers: Vec<TapPayer>,
         /// Reservations in answer order with assigned symbols. No tap occurs until payment.
         tapped: Vec<TapPick>,
+        /// CR 701.67b: how many taps beyond `tapped` can still pay under
+        /// waterbend: the generic mana of its cost that is left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waterbend: Option<u32>,
         equivalent: bool,
     },
     Spend {
@@ -407,7 +411,8 @@ pub enum CreaturePayer {
     Other,
 }
 
-/// A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).
+/// A permanent that may tap to pay one of the listed ways (CR 701.67a,
+/// 702.51a, 702.126a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
@@ -429,8 +434,9 @@ pub struct TapPick {
 
 /// One way a tap pays: the keyword it pays under (CR 702.51a convoke: a
 /// creature, for generic or one of its colours; CR 702.126a improvise: an
-/// artifact, for generic) and the symbol it pays. Only a convoke tap
-/// convokes the spell (CR 702.51c).
+/// artifact, for generic; CR 701.67a waterbend: either, for the generic of the
+/// waterbend cost) and the symbol it pays. Only a convoke tap convokes the
+/// spell (CR 702.51c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPay {
