@@ -26,7 +26,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Cards.** Image-first (text fallback + setting). Tapped rotates 90°; hover/focus
   shows live preview; Shift shows the other face.
 - **Gestures.** Click = primary action; Ctrl/Cmd+click or drag-box selects;
-  right-click/long-press opens card menu (on empty table space, the table's ⋯
+  right-click/long-press opens card menu (on empty table space, the table's game actions
   menu); drag moves zones. Hotkeys act on hovered
   card else selection (Moxfield keys: T, F, G, E, H, B, C, L, Shift+L, X); shuffle
   and new game need a modifier; `?` lists keys.
@@ -118,7 +118,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    scroll. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (a press cycles the stop: white dot your turn, orange others'; Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees

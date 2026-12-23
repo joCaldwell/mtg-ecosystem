@@ -481,7 +481,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 
 /* Settings: grouped rows (a heading only where it says something), each control
    at its row's end, and space between groups. Black like the other menus. */
-.menuPanel[data-variant="settings"] { min-width: 300px; padding: 6px 12px 8px; font-size: var(--game-text-body); }
+.menuPanel[data-variant="settings"] { min-width: 320px; max-height: calc(100dvh - 64px); padding: 6px 16px 12px; font-size: var(--game-text-body); }
 .heading {
   margin: 0;
   padding: 8px 0 4px;
@@ -500,6 +500,13 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 }
 [data-variant="settings"] .menuItem .keys { padding-inline-start: 16px; }
 [data-variant="settings"] .seg { background: rgb(255 255 255 / .06); }
+
+[data-variant="settings"] .menuGroup + .menuGroup { margin-block-start: 8px; }
+[data-variant="settings"] .menuItem[data-tall] { height: auto; padding-block: 5px; white-space: normal; }
+.disclosure { margin-inline-start: auto; width: 13px; color: var(--game-muted); }
+[aria-expanded="false"] > .disclosure { rotate: -90deg; }
+.disclosed { display: grid; padding-inline-start: 12px; }
+.disclosed .menuRow[data-text] { max-width: 21rem; white-space: normal; color: var(--game-muted); }
 
 /* Below the mockup's width the track tightens; keys stay on the hotkey sheet. */
 @media (max-width: 87.5rem) {
