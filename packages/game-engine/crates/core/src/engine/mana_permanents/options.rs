@@ -1,12 +1,12 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
-//! describes them, read from each ability's costs, production and riders.
+//! describes them, read from each ability's costs, production and steps.
 use super::*;
 use crate::engine::effects::display::mana_key;
 use crate::engine::payments::ManaUse;
 use crate::engine::triggers::{mana_origin, witness::tap_damage};
-use mtg_contracts::kir::{DamageHit, DamageTo, PlayerCounterKind};
+use mtg_contracts::kir::PlayerCounterKind;
 use mtg_contracts::mana_spend::ManaUnitRule;
-use mtg_view::{ManaEffect, ManaOption};
+use mtg_view::{ManaEffect, ManaOption, ManaSteps};
 
 /// Most outputs one option lists, and most mana in one output; past either
 /// the color is asked as the ability resolves.
@@ -144,6 +144,9 @@ fn mana_option(
                 hybrid: vec![],
                 effects: hurt.into_iter().collect(),
                 reversible: true,
+                taps: true,
+                left: None,
+                then: ManaSteps::None,
             });
         }
         ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
@@ -198,8 +201,9 @@ fn mana_option(
         effects.push(ManaEffect::Other);
     }
     let mut hits = vec![];
-    for rider in &ability.riders {
-        match rider_effect(rider) {
+    let (then, steps) = step_effects(&ability);
+    for step in steps {
+        match step {
             ManaEffect::Damage { amount } => hits.push((source, amount)),
             effect => effects.push(effect),
         }
@@ -222,10 +226,20 @@ fn mana_option(
         cost: txn.mana_ability_quote(player, source, &ability)?,
         hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
-        reversible: costs.life().is_none()
-            && ability.riders.is_empty()
+        reversible: cost_reverses(&ability)
+            && ability.then.is_none()
             && chosen != Some(ChosenCostAction::Sacrifice)
             && !(sacrificed && !txn.current(source)?.merged.is_empty()),
+        taps: ability.taps_source(),
+        left: if ability.taps_source() {
+            txn.mana_uses_left(source, slot, &ability)
+        } else if costs.moves_source() || steps_move_source(&ability) {
+            Some(1)
+        } else {
+            chosen_cost::uses_staying(txn, source, slot, &ability, false)
+                .and_then(|n| u32::try_from(n).ok())
+        },
+        then,
         effects,
     })
 }
@@ -300,22 +314,6 @@ fn mana_outputs(
     )
 }
 
-/// CR 605.1a: an admitted rider (`kir::mana_rider`) deals fixed damage to
-/// its controller or gains them life.
-pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
-    match node {
-        Node::Do(Verb::Damage { hits, .. }) => match hits.as_slice() {
-            [DamageHit { to, amount }] if matches!(to.as_slice(), [DamageTo::Ref { .. }]) => {
-                ManaEffect::Damage {
-                    amount: amount.as_fixed().cloned(),
-                }
-            }
-            _ => ManaEffect::Other,
-        },
-        _ => ManaEffect::Other,
-    }
-}
-
 /// By color, the key the pool will show for the mana `rule` binds as `source`
 /// makes it (CR 106.6, 603.7e).
 fn mana_keys(
@@ -377,7 +375,7 @@ fn dealt_amount(
         return Ok(Some(amount));
     }
     let kind = DamageKind::Noncombat;
-    let mut hit = resolve::mana_rider_damage(txn, player, source, amount, vec![])?;
+    let mut hit = resolve::mana_step_damage(txn, player, source, amount, vec![])?;
     // CR 113.8: a trigger may be another player's.
     hit.controller = txn.current(source)?.controller;
     let unpreventable = txn.damage_unpreventable(kind, &hit)?;

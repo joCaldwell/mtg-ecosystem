@@ -23,9 +23,9 @@ use mtg_contracts::{
 };
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
-    ManaEffect, ManaOption, ManaSource, ManaText, ObjectHandle, Observation, PayAnswer, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPay, TapPayKind,
-    TapPick, Viewer, VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject,
+    ManaEffect, ManaOption, ManaSource, ManaSteps, ManaText, ObjectHandle, Observation, PayAnswer,
+    PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPay,
+    TapPayKind, TapPick, Viewer, VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject,
     VisibleStackEntry, Zone, wanted_colors,
 };
 use std::cell::OnceCell;
@@ -376,13 +376,12 @@ fn count_made(
     let mut counted = BTreeMap::new();
     let mut tapping = vec![];
     for (_, object, offer) in &offers {
-        let always_taps = taps_for_mana.always_taps(object, work)?;
-        if always_taps {
+        if offer.options.iter().all(|option| option.taps) {
             tapping.push((*object, *offer));
         }
         for (option, offered) in (0u32..).zip(&offer.options) {
             work.charge(1 + offered.outputs.len() + offered.effects.len())?;
-            if !certain(always_taps, offered) {
+            if !certain(offered) {
                 continue;
             }
             for (output, symbols) in (0u32..).zip(&offered.outputs) {
@@ -521,7 +520,7 @@ pub fn starves_taps(
     unsteady_sources(&taps_for_mana, &offers, counters, work)?;
     let (mut gone, mut may_fit) = (BTreeSet::new(), BTreeSet::new());
     for (object, option) in picked {
-        if sacrifices_itself(option) || taps_for_mana.always_taps(object, work)? {
+        if sacrifices_itself(option) || option.taps {
             gone.insert(&object.handle);
         }
     }
@@ -616,18 +615,24 @@ fn plan(
         (offered.creatures).extend(offer.creature.map(|creature| (index, creature)));
     }
     let mut used = vec![false; view.objects.len()];
+    let mut converted = BTreeMap::new();
     let mut departed = BTreeSet::new();
     let mut counters_removed = false;
     for step in picked.iter().flat_map(|picked| picked.staging.steps()) {
         let (index, _) = *objects.get(&step.source.0)?;
         let offer = offered.sources.get(&step.source.0)?;
-        let effects = &offer.options.get(step.option as usize)?.effects;
+        let option = offer.options.get(step.option as usize)?;
+        let effects = &option.effects;
         work.charge(1 + effects.len())?;
         // CR 118.3: more than its own tap may take what a cost still due taps.
         if !taps.is_empty() && (step.pays.is_none() || !effects.is_empty()) {
             return None;
         }
-        used[index] = true;
+        if option.converts() {
+            *converted.entry((index, Some(step.option))).or_default() += 1;
+        } else {
+            used[index] = true;
+        }
         if effects.contains(&ManaEffect::Sacrifice { source: true }) {
             departed.insert(index);
         }
@@ -752,6 +757,8 @@ fn plan(
                 hybrid: vec![],
                 harm: false,
                 last: false,
+                steps: false,
+                converts: None,
             });
         }
     }
@@ -781,7 +788,8 @@ fn plan(
         return Some(None);
     }
     // Production that taps can change is no steadier once counters move.
-    let unsteady = unsteady_sources(&taps_for_mana, &offers, counters || counters_removed, work)?;
+    let counters_move = counters || counters_removed || proved.iter().any(|source| source.steps);
+    let unsteady = unsteady_sources(&taps_for_mana, &offers, counters_move, work)?;
     if (offered.picked.iter()).any(|(source, option)| unsteady.contains(&(&source.0, *option))) {
         return None;
     }
@@ -811,6 +819,7 @@ fn plan(
         sources: proved,
         tapped: used.clone(),
         used,
+        converted,
         departed,
         counters_removed,
         pool: floating,
@@ -880,7 +889,12 @@ impl Planned {
             )
             .chain(steps.iter().map(|step| &step.source))
             .collect();
-        self.activations.retain(|row| taken.contains(&row.source));
+        let mut left = steps.clone();
+        self.activations.retain(|row| {
+            let step = mtg_view::PlannedMana::from(row.clone());
+            let at = left.iter().position(|kept| *kept == step);
+            at.map(|at| left.remove(at)).is_some()
+        });
         self.uses.retain(|(object, _)| taken.contains(object));
         self.taps = taps;
         Some(self)
@@ -985,7 +999,7 @@ fn attempt(
     for &chosen in &planner.chosen {
         let source = &planner.sources[chosen];
         let index = source.object_index;
-        let creature = offers.creatures.get(&index);
+        let creature = (offers.creatures.get(&index)).filter(|_| source.converts.is_none());
         let land = (planner.view.objects[index].characteristics.as_ref())
             .is_some_and(|c| c.has_type(CardKind::Land));
         let spent = [
@@ -1564,7 +1578,6 @@ fn source<'a>(
         })
     });
     let held = taps_for_mana.held_by_departing(object, work)?;
-    let always_taps = taps_for_mana.always_taps(object, work)?;
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -1577,7 +1590,16 @@ fn source<'a>(
         let counts_departing = counts_departing && stable_after_departure || held;
         let mut sacrifices = false;
         let mut removes_counters = false;
-        let mut harm = !offered.reversible;
+        if offered.then == ManaSteps::Unknown || offered.left == Some(0) {
+            continue;
+        }
+        let converts = offered.converts();
+        // CR 605.3a: what else gives up neither its source nor its untapped
+        // state is the player's to repeat.
+        if !offered.taps && !converts && offered.effects.iter().all(costs_no_object) {
+            continue;
+        }
+        let mut harm = offered.then == ManaSteps::Costly;
         let mut energy = Quantity::zero();
         for effect in &offered.effects {
             match effect {
@@ -1587,6 +1609,7 @@ fn source<'a>(
                     energy.add(amount);
                 }
                 ManaEffect::Sacrifice { source: true } => sacrifices = true,
+                ManaEffect::Step { .. } => {}
                 ManaEffect::RemoveCounters if spends.counters => removes_counters = true,
                 ManaEffect::Sacrifice { source: false }
                 | ManaEffect::TapOther
@@ -1599,12 +1622,16 @@ fn source<'a>(
         let announcements =
             mtg_contracts::mana_announcements(offered.cost.as_ref(), &offered.hybrid);
         work.charge(announcements.len() * offered.outputs.len())?;
-        let certain = certain(always_taps, offered);
+        let certain = certain(offered);
         for (output, symbols) in (0u32..).zip(&offered.outputs) {
             if symbols.is_empty() {
                 continue;
             }
-            let Made { sure, waits, asks } = taps_for_mana.made(object, symbols, certain, work)?;
+            let Made { sure, waits, asks } = if offered.taps {
+                taps_for_mana.made(object, symbols, certain, work)?
+            } else {
+                Made::plain(symbols)
+            };
             let every = match spends.asked {
                 Some(wanted) => every_naming(sure, wanted),
                 None => vec![sure.symbols],
@@ -1622,7 +1649,7 @@ fn source<'a>(
                     handle: &object.handle,
                     land,
                     creature: offer.creature,
-                    taps: true,
+                    taps: offered.taps,
                     sacrifices,
                     scoped: offered.restricted,
                     payer: None,
@@ -1647,6 +1674,8 @@ fn source<'a>(
                     hybrid: hybrid.clone(),
                     harm: harm || waits,
                     last: asks || energy.is_positive(),
+                    steps: offered.then != ManaSteps::None,
+                    converts: converts.then(|| offered.left.unwrap_or(u32::MAX)),
                 }
             }));
         }
@@ -1722,10 +1751,21 @@ fn sacrifices_itself(option: &ManaOption) -> bool {
     (option.effects).contains(&ManaEffect::Sacrifice { source: true })
 }
 
+/// Whether this effect is neither the source's departure nor counters or energy
+/// that run out.
+fn costs_no_object(effect: &ManaEffect) -> bool {
+    !matches!(
+        effect,
+        ManaEffect::Sacrifice { source: true }
+            | ManaEffect::RemoveCounters
+            | ManaEffect::Energy { .. }
+    )
+}
+
 /// Whether `option` surely taps its source, which stays, for mana anything
-/// may spend. `always_taps`: [`ManaTaps::always_taps`] of the source.
-fn certain(always_taps: bool, option: &ManaOption) -> bool {
-    always_taps && !option.restricted && !sacrifices_itself(option)
+/// may spend.
+fn certain(option: &ManaOption) -> bool {
+    option.taps && !option.restricted && !sacrifices_itself(option)
 }
 
 struct TapTrigger<'a> {
@@ -2007,24 +2047,6 @@ impl<'a> ManaTaps<'a> {
             })
     }
 
-    /// CR 106.12: only an ability with {T} in its cost taps for mana, and an
-    /// option doesn't say which ability it is.
-    fn always_taps(&self, object: &VisibleObject, work: &mut Work) -> Option<bool> {
-        work.charge(object.granted_abilities.len())?;
-        let printed = object_rows(self.catalog, object).and_then(|rows| rows.mana());
-        Some(
-            object.gained_abilities.is_empty()
-                && printed
-                    .is_some_and(|abilities| abilities.iter().all(|ability| ability.taps_source()))
-                && (object.granted_abilities.iter())
-                    .filter(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
-                    .all(|granted| {
-                        matches!(granted_ability(self.catalog, granted),
-                            Some(GrantedRef::Mana(ability)) if ability.taps_source())
-                    }),
-        )
-    }
-
     /// CR 611.2b: whether an effect on `object` may end as another permanent
     /// departs, as control of what it stole does. The view tells what a "for
     /// as long as" reads only in words, so each one counts.
@@ -2135,6 +2157,20 @@ struct Made {
     waits: bool,
     /// Whether a trigger may ask for a color (CR 605.4a).
     asks: bool,
+}
+
+impl Made {
+    /// CR 106.12: mana that nothing was tapped for.
+    fn plain(symbols: &[Color]) -> Self {
+        Self {
+            sure: SureMana {
+                symbols: symbols.to_vec(),
+                asked: vec![],
+            },
+            waits: false,
+            asks: false,
+        }
+    }
 }
 
 impl TapTrigger<'_> {

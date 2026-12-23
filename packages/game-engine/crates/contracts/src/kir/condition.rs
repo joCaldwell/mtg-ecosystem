@@ -770,7 +770,10 @@ impl Checker<'_> {
                 CondSite::Activation { source: true } | CondSite::Rule { source: true },
                 Ref::Source,
             ) => {
-                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                require(
+                    facts_beside_counters(filter, super::pred::counter_test_valid),
+                    "source_filter",
+                )?;
                 Ok(false)
             }
             // CR 608.2b, 608.2h: an object the resolving frame bound; read

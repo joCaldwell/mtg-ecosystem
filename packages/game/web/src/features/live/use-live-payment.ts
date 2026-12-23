@@ -334,11 +334,13 @@ export function useLivePayment({
     if (next.ask) openChooser(p.plan.source, next.p);
     else commit(next.p);
   };
+  // CR 605.3a: core still offers a picked source that can make more of what is owed.
+  const again = (id: string) => answered && !paid?.covered && usesOf(id).some(u => u.pays.length > 0 || u.funds);
   const release = (id: string) => {
     setClicked(null);
     const kind = reserveMana.find(r => r.key === id);
     if (kind) { if (answered) takeReserve(id); return; }
-    if (manual.some(p => p.plan.source === id)) {
+    if (manual.some(p => p.plan.source === id) && !again(id)) {
       stage(handPicks().filter(p => !isFor(p, id)));
       return;
     }

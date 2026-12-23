@@ -266,8 +266,16 @@ pub enum ManaLandController {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaAbility {
+    /// CR 602.5b: how often one object may activate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restriction: Option<ManaActivationRestriction>,
+    pub limit: Option<Limit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<crate::PlayWindow>,
+    /// CR 605.1, 605.3a: none is whenever mana may be paid. `Instant` is
+    /// "Activate only as an instant": only with priority. `MainPhase` is
+    /// "Activate only as a sorcery".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<crate::SpellTiming>,
     /// CR 602.5, 605.3a: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
     /// [`kir::check_cond`] at the activation site.
@@ -282,12 +290,14 @@ pub struct ManaAbility {
     pub production: ManaProduction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_restriction: Option<ManaUnitRule>,
-    /// CR 605.1a, 605.3b: the ability's other printed instructions, Kernel
-    /// nodes performed in order after the mana is added, while the ability
-    /// resolves immediately and without the stack. A mana ability has no
-    /// targets; [`kir::mana_rider`] admits each node.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub riders: Vec<kir::Node>,
+    /// CR 106.4, 500.5: how long unspent mana this adds stays.
+    #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
+    pub until: crate::ManaUntil,
+    /// CR 605.1a, 605.3b, 608.2c: the instructions printed after the mana,
+    /// performed at once and without the stack. None has a target, adds mana
+    /// or moves a card to or from a library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Box<SpellProgram>>,
     pub source_block: u32,
 }
 
@@ -295,7 +305,9 @@ impl ManaAbility {
     /// CR 305.6: "{T}: Add [mana symbol]", as a basic land type gives it.
     pub fn intrinsic(color: Color) -> Self {
         Self {
-            restriction: None,
+            limit: None,
+            window: None,
+            timing: None,
             condition: None,
             costs: ActivationCost(vec![crate::CostTerm::TapSource]),
             hybrid_mana: vec![],
@@ -303,7 +315,8 @@ impl ManaAbility {
                 symbols: vec![color],
             },
             spend_restriction: None,
-            riders: vec![],
+            until: crate::ManaUntil::Step,
+            then: None,
             source_block: 0,
         }
     }
@@ -311,12 +324,27 @@ impl ManaAbility {
     pub fn taps_source(&self) -> bool {
         self.costs.taps_source()
     }
+
+    /// The nodes of [`Self::then`], in printed order.
+    pub fn steps(&self) -> impl Iterator<Item = &kir::Node> {
+        (self.then.iter())
+            .flat_map(|program| &program.instructions)
+            .map(|Instruction::Kernel { node, .. }| node)
+    }
+
+    /// CR 602.5b: how many times each turn one object may activate it.
+    pub fn each_turn_limit(&self) -> Option<u32> {
+        self.limit.map(|Limit::EachTurn { times }| times)
+    }
 }
 
+/// CR 602.5b: "Activate only once each turn", "no more than three times
+/// each turn".
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaActivationRestriction {
-    OnceEachTurn,
+#[serde(tag = "per", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Limit {
+    EachTurn { times: u32 },
 }
 
 /// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack

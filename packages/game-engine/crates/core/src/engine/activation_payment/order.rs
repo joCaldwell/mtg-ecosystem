@@ -326,7 +326,7 @@ impl BoundPayment {
 
     /// CR 601.2h: this payment in `order`, where each cost that takes all of
     /// something takes what the costs before it leave.
-    pub(super) fn bound_in(&self, txn: &RulesTxn, order: &[u8]) -> Result<Self, String> {
+    pub(in crate::engine) fn bound_in(&self, txn: &RulesTxn, order: &[u8]) -> Result<Self, String> {
         let mut bound = self.clone();
         for (position, &index) in order.iter().enumerate() {
             let term = &self.terms[index as usize].term;
@@ -341,9 +341,9 @@ impl BoundPayment {
             let (terms, selected): (Vec<_>, Vec<_>) = (bound.terms.iter())
                 .map(|bound| (bound.term.clone(), bound.selected.clone()))
                 .unzip();
-            let entry = fork.top()?;
+            let payer = (self.player, bound.terms[index as usize].source);
             bound.terms[index as usize].selected =
-                chosen_cost::left_for(&fork, entry, &terms, &selected, index as usize)?;
+                chosen_cost::left_for(&fork, payer, &terms, &selected, index as usize)?;
         }
         Ok(bound)
     }

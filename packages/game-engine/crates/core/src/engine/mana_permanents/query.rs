@@ -64,25 +64,39 @@ impl RulesTxn {
         activation_matches(self, a)
     }
 
-    /// The use row of `source`'s printed ability at `slot` (CR 602.5b).
+    /// The use row the next activation of `source`'s printed ability at
+    /// `slot` writes (CR 602.5b).
     #[inline]
-    pub(in crate::engine) fn mana_use_key(
+    pub(in crate::engine) fn next_mana_use(
         &self,
         source: ObjectId,
         slot: ManaSlot,
     ) -> Result<ManaAbilityUse, String> {
-        mana_use_key(self, source, slot)
+        next_mana_use(self, source, slot)
     }
 
-    /// Whether the source's first printed mana ability was used this turn.
+    /// Whether the source's first printed mana ability has no use left this
+    /// turn.
     #[inline]
     pub(crate) fn mana_ability_used(&self, source: ObjectId) -> bool {
         mana_ability_used(self, source)
     }
 
+    /// CR 602.5b: how often the ability can still be activated this turn;
+    /// `None` when it has no limit.
+    pub(in crate::engine) fn mana_uses_left(
+        &self,
+        source: ObjectId,
+        slot: ManaSlot,
+        ability: &ManaAbility,
+    ) -> Option<u32> {
+        let times = ability.each_turn_limit()?;
+        Some((self.mana_uses(source, slot)).map_or(0, |used| times.saturating_sub(used)))
+    }
+
     #[inline]
-    pub(in crate::engine) fn mana_slot_used(&self, source: ObjectId, slot: ManaSlot) -> bool {
-        mana_slot_used(self, source, slot)
+    pub(super) fn mana_uses(&self, source: ObjectId, slot: ManaSlot) -> Option<u32> {
+        mana_uses(self, source, slot)
     }
 
     #[inline]
@@ -351,20 +365,43 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
         {
             Some(a.ability.clone())
         }
+        // Its steps can change the source, which no longer matters to it.
         (ManaSlot::Printed(_), Some(paid))
-            if paid.chosen_sacrifice.is_some() || txn.current(a.source).is_err() =>
+            if paid.chosen_sacrifice.is_some()
+                || a.stage == ManaStage::Steps
+                || txn.current(a.source).is_err() =>
         {
-            txn.mana_receipt_printed_ability(paid)
+            let chosen = (paid.source.entry_selection.as_ref()).and_then(EntrySelection::color);
+            (txn.mana_receipt_printed_ability(paid)).map(|ability| ManaAbility {
+                production: ability.production.bind_color(chosen),
+                ..ability
+            })
         }
         _ => txn.mana_ability_at(a.source, a.slot()).ok(),
     };
-    Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
+    Ok(ability.as_ref() == Some(&a.ability))
+}
+
+/// CR 113.7a: the face the ability at `slot` of the source `last` describes
+/// is printed on, and its index there.
+pub(super) fn mana_origin(
+    txn: &RulesTxn,
+    last: &ObjectBefore,
+    slot: ManaSlot,
+) -> Result<(copiable_identity::ValuesKey, u32), String> {
+    let index = slot.printed().ok_or("a quoted mana ability has no steps")?;
+    match slot.borrowed_from() {
+        Some(card) => Ok((copiable_identity::ValuesKey::of_card(card), index)),
+        None => txn
+            .copiable_values(last.view())?
+            .origin(copiable_identity::AbilityList::Mana, index),
+    }
 }
 
 /// CR 602.5b, 607.2a: a borrowed ability is keyed by the card it is printed
 /// on, as a copy-gained one is (CR 707.9a), and a merged permanent's by the
-/// component that prints it (CR 702.140e).
-fn mana_use_key(
+/// component that prints it (CR 702.140e). The first of the turn's rows.
+fn first_mana_use(
     txn: &RulesTxn,
     source: ObjectId,
     slot: ManaSlot,
@@ -384,16 +421,43 @@ fn mana_use_key(
         kind: ManaAbilityKind::Mana,
         index,
         turn: txn.state.rules.turn.number,
+        nth: 0,
     })
 }
 
-fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
-    txn.mana_slot_used(source, ManaSlot::Printed(0))
+/// This turn's rows of the same ability as `first`, in order.
+fn use_rows(txn: &RulesTxn, first: ManaAbilityUse) -> impl Iterator<Item = &ManaAbilityUse> {
+    let last = ManaAbilityUse {
+        nth: u32::MAX,
+        ..first
+    };
+    txn.state.rules.mana_ability_uses.range(first..=last)
 }
 
-fn mana_slot_used(txn: &RulesTxn, source: ObjectId, slot: ManaSlot) -> bool {
-    txn.mana_use_key(source, slot)
-        .is_ok_and(|key| txn.state.rules.mana_ability_uses.contains(&key))
+/// A reversed use leaves its number free, which the next one takes.
+fn next_mana_use(
+    txn: &RulesTxn,
+    source: ObjectId,
+    slot: ManaSlot,
+) -> Result<ManaAbilityUse, String> {
+    let first = first_mana_use(txn, source, slot)?;
+    let taken = (use_rows(txn, first).zip(0..)).take_while(|(row, nth)| row.nth == *nth);
+    let nth = u32::try_from(taken.count()).map_err(|_| "mana ability use count")?;
+    Ok(ManaAbilityUse { nth, ..first })
+}
+
+/// CR 602.5b: how often `source`'s ability at `slot` was activated this
+/// turn; none for a quoted one, which no limit counts.
+fn mana_uses(txn: &RulesTxn, source: ObjectId, slot: ManaSlot) -> Option<u32> {
+    let first = first_mana_use(txn, source, slot).ok()?;
+    u32::try_from(use_rows(txn, first).count()).ok()
+}
+
+fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
+    let first = ManaSlot::Printed(0);
+    let limit = txn.mana_ability_at(source, first).ok();
+    (limit.and_then(|ability| ability.each_turn_limit()))
+        .is_some_and(|times| (txn.mana_uses(source, first)).is_some_and(|used| used >= times))
 }
 
 fn mana_receipt_tap_matches(
@@ -401,10 +465,7 @@ fn mana_receipt_tap_matches(
     ability: &ManaAbility,
     receipt: &ManaActivationReceipt,
 ) -> bool {
-    let chosen = ability
-        .costs
-        .chosen()
-        .filter(|cost| cost.action == ChosenCostAction::Tap);
+    let chosen = recorded_choice(ability).filter(|cost| cost.action == ChosenCostAction::Tap);
     let Some(cost) = chosen else {
         return receipt.written_taps.is_empty();
     };
@@ -442,21 +503,24 @@ fn validate_written_taps(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Res
         return Err("invalid written mana tap position".into());
     };
     let batch = first.event.occurrence.batch;
+    // The mana that was paid with them comes first.
+    let mana = usize::from(!receipt.spent.is_empty());
+    let (one, other) = (mana as u32, mana as u32 + 1);
     let expected_term = if let Some(own) = &receipt.own_tap {
         if own.member != 0 || own.occurrence.batch != batch {
             return Err("invalid own tap beside written mana tap".into());
         }
         match own.occurrence.path.as_slice() {
-            [0] => 1,
-            [1] => 0,
+            [at] if *at == one => other,
+            [at] if *at == other => one,
             _ => return Err("invalid own tap beside written mana tap".into()),
         }
     } else {
-        0
+        one
     };
     if *term != expected_term
         || receipt.cost_events.len()
-            != receipt.written_taps.len() + usize::from(receipt.own_tap.is_some())
+            != mana + receipt.written_taps.len() + usize::from(receipt.own_tap.is_some())
         || !receipt
             .written_taps
             .windows(2)
@@ -585,6 +649,10 @@ fn validate_mana_condition_receipt(
         let history_query::HistoryId::Actual(id) = &record.id else {
             return true;
         };
+        // Nothing reads a kept receipt's record to put it back.
+        if receipt.kept {
+            return !receipt.cost_events.contains(id);
+        }
         record.player != receipt.player
             || !receipt.cost_events.contains(id)
             || !match &record.fact {
@@ -711,7 +779,12 @@ fn validate_mana_receipt_conditions(
         {
             return Err("duplicate mana receipt ability use".into());
         }
-        if receipt.cost_events.is_empty() {
+        // CR 118.5: {0} is paid without an event.
+        if receipt.cost_events.is_empty()
+            && !txn
+                .mana_receipt_printed_ability(receipt)
+                .is_some_and(|ability| ability.costs.mana_only().is_some())
+        {
             return Err("mana receipt without a paid cost event".into());
         }
         for event in &receipt.cost_events {
@@ -727,9 +800,6 @@ fn validate_mana_receipt_conditions(
 }
 
 fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
-    if txn.state.rules.mana_ability_uses.len() > txn.state.rules.objects.len() {
-        return Err("mana use capacity invariant".into());
-    }
     for k in &txn.state.rules.mana_ability_uses {
         if k.turn != txn.state.rules.turn.number
             || txn.current(k.source)?.zone != Zone::Battlefield
@@ -737,7 +807,8 @@ fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
                 .face_definition(k.key)?
                 .mana_abilities
                 .get(k.index as usize)
-                .is_none_or(|a| a.restriction.is_none())
+                .and_then(ManaAbility::each_turn_limit)
+                .is_none_or(|times| k.nth >= times)
         {
             return Err("mana ability use invariant".into());
         }
@@ -1056,10 +1127,6 @@ pub(in crate::engine) fn mana_root<'a>(
             Frame::ReplacementOrder { order } => saved(frames, order.resume)?,
             Frame::ManaAbility { activation } => saved(frames, activation.resume)?,
             Frame::ManaTrigger { mana } => saved(frames, mana.resume)?,
-            Frame::SettleBatch { batch } => match &batch.completion {
-                BatchCompletion::Mana { activation } => saved(frames, activation.resume)?,
-                _ => break,
-            },
             Frame::ManaSourceChoice { resume, .. } => saved(frames, *resume)?,
             _ => break,
         };
@@ -1094,10 +1161,8 @@ fn reserves_mana_source(
         }
         f = saved(frames, *resume)?;
     }
+    // CR 605.3c: `validate_permanent_mana_costs` compares the abilities.
     while let Frame::ManaAbility { activation } = f {
-        if activation.source == source {
-            return Ok(true);
-        }
         f = saved(frames, activation.resume)?;
     }
     // CR 601.2g–h, 602.2b: when the source must be exiled, the payment

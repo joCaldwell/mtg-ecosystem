@@ -1,9 +1,27 @@
 use super::cell;
+use super::programs::validate_program;
 use crate::*;
 
 pub(super) fn check_printed_mana(d: &Definition) -> Result<(), String> {
     for a in &d.mana_abilities {
         kir::check_printed_mana(d, a)?;
+        if let Some(p) = &a.then {
+            validate_program(
+                &d.cast_options,
+                p,
+                kir::Context::Activated,
+                FunctioningZone::Battlefield,
+                None,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                kir::statics::entry_choice(d, false),
+                false,
+            )?;
+        }
     }
     Ok(())
 }

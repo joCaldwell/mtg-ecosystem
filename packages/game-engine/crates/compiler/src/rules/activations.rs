@@ -2,29 +2,24 @@
 //!
 //! CR 605.1a: a nonloyalty activated ability that could add mana as it
 //! resolves is a mana ability if it needs no target and moves no cards to
-//! or from a library. Production, costs and riders lower here. Riders are
-//! Kernel nodes that `kir::mana_rider` admits. CR 106.1, 106.7, 118.3, 119.4.
+//! or from a library. Its production, costs and limits lower here; what it does
+//! after its mana lowers as any ability's steps do (`compose/mana_steps.rs`).
+//! CR 106.1, 106.7, 118.3, 119.4.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// CR 605.1a: classify before choosing a stack or immediate route. The
-/// typed walk includes modal control and self-replacement clauses, and
-/// ignores abilities created by the resolving body (CR 113.7a, 603.7).
-pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure> {
+/// CR 605.1a: whether the ability itself adds mana and needs no target. Its
+/// lowered steps then say whether it is a mana ability
+/// ([`kir::immediate_mana_program`]). Ignores abilities created by the
+/// resolving body (CR 113.7a, 603.7).
+pub(crate) fn adds_mana(ability: &ast::Ability) -> Result<bool, Failure> {
     let ast::Ability::Activated(_) = ability else {
         return Ok(false);
     };
     let mut adds = false;
     let mut targets = false;
-    let mut moves_library_card = false;
     let mut modal = false;
     let mut separate_bodies: Vec<String> = vec![];
-    let library_source = |from: Option<&ast::ZoneRef>, object: &ast::ObjectRef| {
-        from.is_some_and(|zone| zone.zone == ast::Zone::Library)
-            || matches!(object, ast::ObjectRef::LibraryCards(_))
-            || matches!(object, ast::ObjectRef::ZoneCards(cards)
-                if cards.zone == ast::ObjectRefZoneCardsZone::Library)
-    };
     ability.visit_operands(|path, node| {
         if separate_bodies.iter().any(|body| {
             path.strip_prefix(body)
@@ -32,7 +27,7 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
         }) {
             return;
         }
-        use ast::{AbilityNode as N, Cost, Effect as E, Zone};
+        use ast::{AbilityNode as N, Effect as E};
         match node {
             N::Effect(E::CreateDelayedTrigger(_) | E::CreateReflexiveTrigger(_)) => {
                 separate_bodies.push(format!("{path}/effects"));
@@ -53,40 +48,8 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
                     }
                 }
             }
-            N::Effect(E::DoubleManaPool(_)) => adds = true,
-            N::Effect(E::LookTopMayRevealForMana(_)) => {
-                adds = true;
-                moves_library_card = true;
-            }
+            N::Effect(E::DoubleManaPool(_) | E::LookTopMayRevealForMana(_)) => adds = true,
             N::Effect(E::Modal(_)) => modal = true,
-            N::Effect(E::Draw(_) | E::Mill(_) | E::ShuffleIntoLibrary(_))
-            | N::Cost(Cost::Mill(_)) => moves_library_card = true,
-            N::Effect(E::Search(search)) => {
-                moves_library_card |= search
-                    .zones
-                    .of
-                    .iter()
-                    .any(|zone| zone.zone == Zone::Library);
-            }
-            N::Effect(E::MoveZone(mv)) => {
-                moves_library_card |=
-                    mv.to.zone == Zone::Library || library_source(mv.from.as_deref(), &mv.what);
-            }
-            N::Effect(E::Exile(exile)) => {
-                moves_library_card |= library_source(exile.from.as_deref(), &exile.what);
-            }
-            N::Effect(E::ReturnToHand(ret)) => {
-                moves_library_card |= library_source(ret.from.as_deref(), &ret.what);
-            }
-            N::Cost(Cost::MoveZone(mv)) => {
-                moves_library_card |= mv.to.zone == Zone::Library || library_source(None, &mv.what);
-            }
-            N::Cost(Cost::Exile(exile)) => {
-                moves_library_card |= library_source(exile.from.as_deref(), &exile.what);
-            }
-            N::Cost(Cost::Return(ret)) => {
-                moves_library_card |= library_source(ret.from.as_deref(), &ret.what);
-            }
             _ => {}
         }
     });
@@ -96,7 +59,7 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
     if modal && adds {
         return Err(unsupported("effects.steps", "verb:modal:mana_ability"));
     }
-    Ok(adds && !targets && !moves_library_card)
+    Ok(adds && !targets)
 }
 
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
@@ -502,78 +465,6 @@ fn resolving_production(
         mana if !repeated => production(mana, None)?,
         _ => return Err(unsupported("mana", "repeated mana requires a fixed bundle")),
     })
-}
-
-/// CR 605.1a, 605.3b: an instruction after the AddMana step. The admitted
-/// rows read only the ability's source and controller: "[this] deals N
-/// damage to you" (CR 120.3a) and "you gain N life" (CR 119.3).
-fn rider(effect: &ast::Effect) -> Result<kir::Node, Failure> {
-    let controller = || kir::Ref::controller(Context::Activated);
-    let node = match effect {
-        ast::Effect::Damage(_) | ast::Effect::Variant99(_) => {
-            if let ast::Effect::Damage(damage) = effect
-                && let ast::EffectDamage {
-                    optional: None,
-                    decided_by: None,
-                    starting_with: None,
-                    for_each: None,
-                    for_each_beyond: None,
-                    for_each_vote: None,
-                    duration: None,
-                    source,
-                    amount,
-                    to,
-                    unpreventable: None,
-                    excess_to: None,
-                    excess_condition: None,
-                } = damage.as_ref()
-                && match source.as_ref() {
-                    ast::ObjectRef::This(_) => crate::references::names_source(source),
-                    ast::ObjectRef::SelfObject(_) => !crate::references::in_quoted(),
-                    _ => false,
-                }
-                && matches!(to.as_ref(), ast::DamageTarget::Player(to) if matches!(to.r#ref.as_ref(), ast::PlayerRef::You(_)))
-            {
-                return Ok(kir::Node::Do(Verb::damage(
-                    kir::Ref::Source,
-                    kir::DamageTo::Ref { who: controller() },
-                    Amount::Fixed {
-                        value: fixed_positive_amount(amount)?,
-                    },
-                )));
-            }
-            let ast::Effect::Variant99(life) = effect else {
-                return Err(unsupported("mana", "unsupported mana ability rider"));
-            };
-            let ast::EffectVariant99 {
-                optional: None,
-                decided_by: None,
-                starting_with: None,
-                for_each: None,
-                for_each_beyond: None,
-                for_each_vote: None,
-                duration: None,
-                effect: ast::ReplacementEventVariant4Event::GainLife,
-                who,
-                amount,
-            } = life.as_ref()
-            else {
-                return Err(unsupported("mana", "unsupported mana ability rider"));
-            };
-            if !matches!(who.as_ref(), ast::PlayerRef::You(_)) {
-                return Err(unsupported("mana", "unsupported mana ability rider"));
-            }
-            kir::Node::Do(Verb::GainLife {
-                player: PlayerExpr::you(Context::Activated),
-                amount: kir::Amount::Fixed {
-                    value: fixed_positive_amount(amount)?,
-                },
-            })
-        }
-        _ => return Err(unsupported("mana", "unsupported mana ability rider")),
-    };
-    kir::mana_rider(&node).map_err(|e| unsupported("mana", format!("mana ability rider: {e}")))?;
-    Ok(node)
 }
 
 /// CR 106.6: prove the permit and spend-time rider for each unit of mana.
@@ -1073,10 +964,21 @@ fn mana_output(
     Ok((production, rule, until))
 }
 
+/// What gates a mana ability beside its costs (CR 602.5, 602.5b).
+#[derive(Default)]
+pub(crate) struct ManaGate {
+    pub limit: Option<Limit>,
+    pub window: Option<PlayWindow>,
+    pub timing: Option<SpellTiming>,
+    pub condition: Option<kir::Cond>,
+}
+
+/// `effects` holds the sentences up to the mana; `then` what follows it.
 pub(crate) fn lower_mana_ability(
     costs: &[ast::Cost],
     effects: &[ast::Sentence],
-    restriction: Option<ManaActivationRestriction>,
+    gate: ManaGate,
+    then: Option<SpellProgram>,
     block: usize,
     trigger: Option<u32>,
 ) -> Result<Option<ManaAbility>, Failure> {
@@ -1118,7 +1020,7 @@ pub(crate) fn lower_mana_ability(
     if chose_color {
         steps.next();
     }
-    // CR 608.2c: the mana is added first, then the riders in printed order.
+    // CR 608.2c: the mana is added first.
     let Some(add @ ast::Effect::AddMana(added)) = steps.next() else {
         return Err(unsupported("mana", "extra mana steps"));
     };
@@ -1171,15 +1073,9 @@ pub(crate) fn lower_mana_ability(
     if !matches!(*added.who, ast::PlayerRef::You(_)) {
         return Err(unsupported("mana", "unsupported mana recipient"));
     }
-    let riders = steps
-        .map(|step| {
-            if matches!(step, ast::Effect::AddMana(_)) {
-                Err(unsupported("mana", "extra mana steps"))
-            } else {
-                rider(step)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    if steps.next().is_some() {
+        return Err(unsupported("mana", "extra mana steps"));
+    }
     let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs)?;
     let costs = crate::compose::costs::printed_life(costs)?;
     if x > 0 {
@@ -1198,7 +1094,6 @@ pub(crate) fn lower_mana_ability(
             .0
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
-    let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
     let (production, spend_restriction, until) = if let Some(output) = ordinary_output {
         output
     } else if let Some(removal) = costs.chosen_counter_removal() {
@@ -1235,26 +1130,27 @@ pub(crate) fn lower_mana_ability(
     if !until.is_step() {
         return Err(unsupported("mana", "mana-ability:kept-until"));
     }
+    let ManaGate {
+        limit,
+        window,
+        timing,
+        condition,
+    } = gate;
     let ability = ManaAbility {
-        restriction,
-        condition: None,
+        limit,
+        window,
+        timing,
+        condition,
         costs,
         hybrid_mana,
         production,
         spend_restriction,
-        riders,
+        until,
+        then: then.map(Box::new),
         source_block: source_block(block)?,
     };
-    // The printed restriction is currently lowered only with a fixed
-    // counter payment without a tap symbol.
-    if !kir::immediate_mana_payment_supported(&ability)
-        || ability.restriction.is_some()
-            && (ability.costs.taps_source() || ability.costs.removed_counters().is_none())
-    {
+    if !kir::immediate_mana_payment_supported(&ability) {
         return Err(unsupported("mana", "unsupported mana cost/restriction"));
-    }
-    if sacrifices && !ability.riders.is_empty() {
-        return Err(unsupported("mana", "rider on a sacrificed mana source"));
     }
     Ok(Some(ability))
 }

@@ -235,7 +235,7 @@ pub(super) fn lower_activated_block(
 ) -> Result<bool, Failure> {
     let idx = block.block;
     let label = block.label;
-    let immediate = is_mana_activation(&face.typed_blocks[idx])?;
+    let adds_mana = adds_mana(&face.typed_blocks[idx])?;
     let printed_costs =
         costs::PrintedCosts::outer(&face.result.lines[idx], &face.typed_blocks[idx])?;
     let ast::AbilityActivated {
@@ -263,14 +263,11 @@ pub(super) fn lower_activated_block(
         .flatten()
         .map(activation_cost_change)
         .collect::<Result<Vec<_>, _>>()?;
-    let (timing, restriction) = activation_restrictions::lower(restriction.as_deref(), &|path| {
+    let printed_restriction = restriction.as_deref();
+    let (timing, restriction) = activation_restrictions::lower(printed_restriction, &|path| {
         face.resolution
             .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
     })?;
-    let mana_restriction = restriction
-        .as_ref()
-        .filter(|r| r.once_each_turn && r.window.is_none())
-        .map(|_| ManaActivationRestriction::OnceEachTurn);
     // CR 602.2b, 700.2: the stack routes choose modes as
     // the ability is activated.
     if modal::declared(effects) {
@@ -318,7 +315,7 @@ pub(super) fn lower_activated_block(
         )?;
         return Ok(true);
     }
-    if immediate
+    if adds_mana
         && let Some(mana) = conditional_mana::lower(effects, costs, idx, &|path| {
             face.resolution
                 .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
@@ -335,71 +332,13 @@ pub(super) fn lower_activated_block(
         definition.mana_abilities.push(mana);
         return Ok(true);
     }
-    let peeled = control::peel(effects)?;
-    // CR 605.1a, 605.3b: mana abilities use the complete
-    // typed cost, production and restriction, without
-    // resolution-time control.
-    let mana = if immediate {
-        if !peeled.is_plain() {
-            return Err(unsupported("mana.activation", "unsupported mana control"));
-        }
-        Some(
-            lower_mana_ability(
-                costs,
-                &peeled.sentences,
-                mana_restriction,
-                idx,
-                Some(definition.triggered.len() as u32),
-            )?
-            .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?,
-        )
-    } else {
-        None
-    };
-    if let Some(mut mana) = mana {
-        if !cost_changes.is_empty() {
-            return Err(unsupported("compose.block", "mana ability cost change"));
-        }
-        if mana.costs.chosen().is_some() {
-            costs::printed(costs, printed_costs)?;
-        }
-        if face.spell_kind
-            || timing != SpellTiming::Instant
-            || restriction
-                .as_ref()
-                .is_some_and(|r| r.window.is_some() || r.times_each_turn.is_some())
-        {
-            return Err(unsupported(
-                "restriction",
-                "timing restriction on a mana ability",
-            ));
-        }
-        // CR 602.5, 605.3a: "Activate only if" gates the
-        // mana ability as its activation begins.
-        mana.condition = restriction.and_then(|r| r.condition);
-        // CR 603.7a: the rider's delayed trigger is carried
-        // on the face at the index the spend rule names.
-        if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
-            let trigger = crate::rules::lower_spend_trigger(rider, idx)?;
-            labels.triggered.push(label);
-            definition.triggered.push(trigger);
-        }
-        labels.mana.push(label);
-        definition.mana_abilities.push(mana);
-    } else {
+    // The whole ability as one that uses the stack.
+    let lower_all = |effects: &[ast::Sentence]| {
+        let peeled = control::peel(effects)?;
         let lower = |sentences: &[ast::Sentence]| {
             activation(costs, sentences, timing, idx, printed_costs, block.vars)
         };
         let mut ability = lower(&peeled.sentences)?;
-        if face.spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
-            return Err(unsupported(
-                "compose.block",
-                "battlefield activation on a spell card",
-            ));
-        }
-        ability.restriction = restriction;
-        ability.name = shown_name(word, ability.functioning_zone);
-        ability.cost_changes = cost_changes;
         let site = control::Site {
             resolution: face.resolution,
             index: idx,
@@ -429,9 +368,64 @@ pub(super) fn lower_activated_block(
         if block.producer {
             linked_exile::mark_producer(&mut ability.program.instructions)?;
         }
-        labels.activated.push(label);
-        definition.activated.push(ability);
+        Ok(ability)
+    };
+    let mana = if adds_mana {
+        mana_steps::split(effects, &lower_all)?
+    } else {
+        mana_steps::Block::Stack(lower_all(effects)?)
+    };
+    let (adding, then) = match &mana {
+        mana_steps::Block::Stack(ability) => {
+            let mut ability = ability.clone();
+            if face.spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
+                return Err(unsupported(
+                    "compose.block",
+                    "battlefield activation on a spell card",
+                ));
+            }
+            ability.restriction = restriction;
+            ability.name = shown_name(word, ability.functioning_zone);
+            ability.cost_changes = cost_changes;
+            labels.activated.push(label);
+            definition.activated.push(ability);
+            return Ok(false);
+        }
+        mana_steps::Block::Plain => (&effects[..], None),
+        mana_steps::Block::Mana(adding, then) => (&adding[..], Some(then.clone())),
+    };
+    // CR 605.1a, 605.3b: a mana ability has its own form.
+    if !cost_changes.is_empty() {
+        return Err(unsupported("compose.block", "mana ability cost change"));
     }
+    if face.spell_kind {
+        return Err(unsupported("restriction", "mana ability on a spell card"));
+    }
+    let peeled = control::peel(adding)?;
+    if !peeled.is_plain() {
+        return Err(unsupported("mana.activation", "unsupported mana control"));
+    }
+    let mana = lower_mana_ability(
+        costs,
+        &peeled.sentences,
+        activation_restrictions::mana_gate(printed_restriction, timing, restriction),
+        then,
+        idx,
+        Some(definition.triggered.len() as u32),
+    )?
+    .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?;
+    if mana.costs.chosen().is_some() {
+        costs::printed(costs, printed_costs)?;
+    }
+    // CR 603.7a: the rider's delayed trigger is carried on the face at the
+    // index the spend rule names.
+    if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
+        let trigger = crate::rules::lower_spend_trigger(rider, idx)?;
+        labels.triggered.push(label);
+        definition.triggered.push(trigger);
+    }
+    labels.mana.push(label);
+    definition.mana_abilities.push(mana);
     Ok(false)
 }
 

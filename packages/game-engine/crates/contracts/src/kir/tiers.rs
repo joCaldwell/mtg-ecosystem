@@ -514,6 +514,23 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
+    for a in &d.mana_abilities {
+        if let Some(p) = &a.then {
+            add(
+                p,
+                Context::Activated,
+                FunctioningZone::Battlefield,
+                None,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                super::statics::entry_choice(d, false),
+            )?;
+        }
+    }
     // CR 113.10a, 201.5a: a granted activated ability checks as its
     // recipient's activation, where `Ref::Grantor` names the grantor.
     let granted: Vec<_> = d.granted_activated().collect();

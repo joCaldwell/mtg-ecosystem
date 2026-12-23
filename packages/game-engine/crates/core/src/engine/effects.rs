@@ -597,9 +597,11 @@ pub enum ResolvedEffectKind {
     /// CR 502.3, 400.7: this captured incarnation doesn't untap during its
     /// controller's untap step (`Verb::InstallRule`). A `next` rule is spent
     /// as that step's untap commits; either ends as the permanent leaves.
+    /// `of`: only in that player's untap step, whoever controls it then.
     UntapSkip {
         target: ObjectId,
         next: bool,
+        of: Option<PlayerId>,
     },
     /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
     /// (`Verb::InstallRule`).

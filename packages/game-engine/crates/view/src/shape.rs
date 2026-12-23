@@ -514,8 +514,41 @@ pub struct ManaOption {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<ManaEffect>,
     /// CR 734.1: a cancelled payment reverses this activation; false when
-    /// it is kept whole (life paid, a rider such as damage).
+    /// it is kept whole (life paid, a further step such as damage).
     pub reversible: bool,
+    /// CR 106.12: activating it taps its source for mana.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taps: bool,
+    /// CR 602.5b: how often it can still be activated, where a limit on each
+    /// turn, its source's counters or, without a tap, its source leaving says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<u32>,
+    /// What its steps after the mana mean to its controller; `effects` lists
+    /// them.
+    #[serde(default, skip_serializing_if = "ManaSteps::is_none")]
+    pub then: ManaSteps,
+}
+
+/// What the steps of a mana ability after its mana mean to the player who
+/// activates it, the best first.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ManaSteps {
+    #[default]
+    None,
+    Harmless,
+    /// They cost the player something.
+    Costly,
+    /// Only the player can judge them.
+    Unknown,
+}
+
+impl ManaSteps {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
 }
 
 impl ManaOption {
@@ -527,6 +560,19 @@ impl ManaOption {
             None if self.restricted => String::new(),
             None => VisibleMana::plain_key(color),
         }
+    }
+
+    /// CR 605.3a: it only turns mana into other mana. Its source neither taps
+    /// nor leaves, so one payment may activate it again.
+    pub fn converts(&self) -> bool {
+        let paid = self
+            .cost
+            .as_ref()
+            .is_some_and(|cost| cost.generic > Quantity::zero() || !cost.colored.is_empty());
+        !self.taps
+            && self.then <= ManaSteps::Harmless
+            && (paid || !self.hybrid.is_empty())
+            && (self.effects.iter()).all(|effect| matches!(effect, ManaEffect::Step { .. }))
     }
 }
 
@@ -555,6 +601,10 @@ pub enum ManaEffect {
     /// CR 107.14: pays energy counters.
     Energy {
         amount: Quantity,
+    },
+    /// A step after the mana that no other effect here names, in words.
+    Step {
+        text: String,
     },
     Other,
 }

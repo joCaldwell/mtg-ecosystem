@@ -48,9 +48,6 @@ pub enum BatchCompletion {
     Fight {
         frame: Box<Resolving>,
     },
-    Mana {
-        activation: Box<ManaActivation>,
-    },
     Evaluated {
         resume: FrameLink,
     },
@@ -108,7 +105,6 @@ impl BatchCompletion {
                     },
                 )?;
             }
-            Self::Mana { activation } => game.resume_mana_riders(*activation)?,
             Self::Evaluated { resume } => game.complete_evaluated_damage(
                 resume,
                 batch.ok_or("missing evaluated damage batch")?,
@@ -291,9 +287,6 @@ impl PendingBatch {
                             second,
                             *source_block,
                         )?;
-                    }
-                    (DamageKind::Noncombat, BatchCompletion::Mana { activation }) => {
-                        game.validate_mana_rider_damage(damage, &self.cause, activation)?;
                     }
                     (DamageKind::Noncombat, BatchCompletion::Evaluated { resume }) => {
                         game.validate_evaluated_damage(damage, &self.cause, *resume)?;

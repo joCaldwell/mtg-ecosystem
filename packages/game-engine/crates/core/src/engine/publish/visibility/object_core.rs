@@ -577,7 +577,7 @@ fn object_core(
         mana_ability_used: definition
             .mana_abilities
             .first()
-            .and_then(|a| a.restriction.map(|_| txn.mana_ability_used(object.id))),
+            .and_then(|a| a.limit.map(|_| txn.mana_ability_used(object.id))),
         characteristics: txn
             .characteristics_with_sources(object.id, static_sources)?
             .into(),

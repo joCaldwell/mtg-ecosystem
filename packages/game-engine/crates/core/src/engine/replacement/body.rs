@@ -1,11 +1,13 @@
 //! CR 614.6, 615.5: what a replacement or prevention effect does besides
-//! changing its event. Its instructions run right after the event, before
+//! changing its event, and CR 605.3b: what a mana ability does after adding
+//! its mana. The instructions run right after the event, before
 //! anything else: they are not on the stack, no player gets priority and no
 //! state-based action is checked until they are done. The work they interrupt
 //! waits in [`BodyLevel`]s, so its own saved frames keep their links.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::matching::{AppliedReplacement, applied_replacement};
 use crate::engine::*;
+use copiable_identity::ValuesKey;
 use mtg_contracts::kir::{
     CounterKind, Destination, EventChange, EventObjectRole, EventPlayerRole, Node, ReplacedEvent,
 };
@@ -99,7 +101,11 @@ pub(in crate::engine) fn lineage(txn: &RulesTxn) -> &[ReplacementKey] {
     let running = txn.state.rules.interrupted.last();
     match running.and_then(|level| txn.entry(level.body).ok()) {
         Some(StackInstance {
-            kind: StackKind::Replacement { applied, .. },
+            kind:
+                StackKind::Body {
+                    by: BodyCause::Replacement { applied },
+                    ..
+                },
             ..
         }) => applied,
         _ => &[],
@@ -132,17 +138,59 @@ pub(in crate::engine) fn of_effect(
     let current = txn.current_source_facts(effect.source).ok();
     let facts = current.or_else(|| effect.source_facts.cloned());
     spent.push(*key);
-    let kind = StackKind::Replacement {
+    let kind = StackKind::Body {
         program: Box::new(SpellProgram::body(Node::clone(then), effect.source_block)),
         binding: bind(&effect)?,
-        applied: spent,
+        by: BodyCause::Replacement { applied: spent },
     };
-    Ok(Some(StackInstance {
+    let values = effect.values;
+    Ok(Some(entry(
+        effect.controller,
+        effect.source,
+        facts,
+        values,
+        kind,
+    )))
+}
+
+fn entry(
+    controller: PlayerId,
+    source: ObjectId,
+    facts: Option<ObjectBefore>,
+    values: Option<ValuesKey>,
+    kind: StackKind,
+) -> StackInstance {
+    StackInstance {
         source_transforms: facts.as_ref().map_or(0, |facts| facts.transforms),
         source_facts: facts,
-        source_key: effect.values,
-        ..StackInstance::ability(StackId(0), effect.controller, Some(effect.source), kind)
-    }))
+        source_key: values,
+        ..StackInstance::ability(StackId(0), controller, Some(source), kind)
+    }
+}
+
+/// CR 605.3b, 608.2c: the steps of the mana ability `index` of the face
+/// `values` names, which `player` activated of `source`. A source its costs
+/// moved is read as `last`, what it last was.
+pub(in crate::engine) fn of_mana_ability(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    (values, index): (ValuesKey, u32),
+    then: &SpellProgram,
+    last: &ObjectBefore,
+) -> Result<StackInstance, String> {
+    let facts = (txn.current_source_facts(source).ok())
+        .or_else(|| last_known::departed(txn, source).cloned())
+        .unwrap_or_else(|| last.clone());
+    let kind = StackKind::Body {
+        program: Box::new(then.clone()),
+        binding: triggers::EventBinding::replaced(None, vec![], None),
+        by: BodyCause::ManaAbility {
+            index,
+            source_handles: txn.capture_trigger_source_handles(source)?,
+        },
+    };
+    Ok(entry(player, source, Some(facts), Some(values), kind))
 }
 
 /// One event a prevention's body reads: the simultaneous hits one effect
@@ -312,7 +360,7 @@ pub(in crate::engine) fn queue_moved(
 ) -> Result<(), String> {
     for body in &mut bodies {
         let facts = txn.object_before(moved.successor)?;
-        if let StackKind::Replacement { binding, .. } = &mut body.kind
+        if let StackKind::Body { binding, .. } = &mut body.kind
             && facts.zone == Zone::Exile
             && facts.exiled_face_down.is_none()
         {
@@ -511,7 +559,7 @@ pub(in crate::engine) fn validate(txn: &RulesTxn) -> Result<(), String> {
     let ids = started.flat_map(|level| std::iter::once(&level.body).chain(&level.waiting));
     for id in ids.chain(&rules.replacement_bodies) {
         let entry = rules.detached.get(id).ok_or("missing replacement body")?;
-        let StackKind::Replacement { binding, .. } = &entry.kind else {
+        let StackKind::Body { binding, .. } = &entry.kind else {
             return Err("snapshot replacement body invariant".into());
         };
         if !named.insert(*id) {
@@ -522,9 +570,9 @@ pub(in crate::engine) fn validate(txn: &RulesTxn) -> Result<(), String> {
         }
     }
     let bodies = (rules.detached.values())
-        .filter(|entry| matches!(entry.kind, StackKind::Replacement { .. }))
+        .filter(|entry| matches!(entry.kind, StackKind::Body { .. }))
         .count();
-    let on_stack = |entry: &StackInstance| matches!(entry.kind, StackKind::Replacement { .. });
+    let on_stack = |entry: &StackInstance| matches!(entry.kind, StackKind::Body { .. });
     if bodies != named.len() || rules.stack.iter().any(on_stack) {
         return Err("snapshot replacement body invariant".into());
     }

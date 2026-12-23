@@ -407,6 +407,13 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "",
         ),
+        // CR 605.3a: a converter without a tap makes each missing colour.
+        (
+            &[record!("3c9535a2-7995-42de-a56f-0a445f2dd697")][..],
+            "any; 0H Infest; 0B Manaforge Cinder; 0B Island*3",
+            "cast 0",
+            "",
+        ),
         (
             &[record!("3adbd963-e85d-4569-963a-4472594f06f9")][..],
             "any; 0H Woe Strider; 0B Swamp*3",
@@ -1695,4 +1702,31 @@ fn one_click_pays_generic_from_a_land_of_two_colors() {
             .collect();
         assert_eq!(clicked, colors, "{name}");
     }
+}
+
+/// CR 119.4, 605.3a: Auto leaves alone what costs life and doesn't tap; the
+/// player picks it again while it still helps.
+#[test]
+fn a_source_that_costs_life_is_picked_by_hand_and_again() {
+    let mut g = setup(
+        &[
+            record!("826d4279-1576-4898-a1c2-26fd547fb0d0"),
+            record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee"),
+        ],
+        "any; 0B Treasonous Ogre; 0H Ash Zealot",
+    );
+    exec(&mut g, "cast 1; req");
+    assert_no_advice(&g, PlayerId(0));
+    let view = read(&mut g, 0);
+    let ogre = PlannedMana {
+        source: g.handle_for(PlayerId(0), g.obj(0)).unwrap(),
+        option: 0,
+        output: Some(0),
+        hybrid: vec![],
+        pays: None,
+    };
+    let once = staged(&g, &view, std::slice::from_ref(&ogre), &[], &[]);
+    assert!(!once.paid.covered && once.uses.iter().any(|open| !open.pays.is_empty()));
+    let twice = staged(&g, &view, &[ogre.clone(), ogre], &[], &[]);
+    assert!(twice.paid.covered);
 }

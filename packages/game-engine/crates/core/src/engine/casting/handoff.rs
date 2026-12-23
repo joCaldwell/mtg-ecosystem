@@ -66,7 +66,6 @@ pub(super) fn activate_selected_intrinsic_mana(
         player: input.player,
         source,
         ability_use: None,
-        previously_used: false,
         condition: None,
         credits: vec![],
         pending_triggers: vec![],

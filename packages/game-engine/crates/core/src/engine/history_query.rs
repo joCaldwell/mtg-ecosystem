@@ -1022,10 +1022,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
         let valid = match (&record.id, &record.fact) {
             (HistoryId::Cast(id), HistoryFact::Cast { cast }) => {
                 txn.validate_history_appearance(&cast.spell, record.turn)?;
-                if let Some(units) = cast.spend_triggers.last() {
-                    if Quantity::from_u64(u64::from(units.end)) > cast.spent.total() {
-                        return Err("snapshot mana trigger units exceed committed payment".into());
-                    }
+                if let Some(units) = cast.spend_triggers.last()
+                    && Quantity::from_u64(u64::from(units.end)) > cast.spent.total()
+                {
+                    return Err("snapshot mana trigger units exceed committed payment".into());
                 }
                 casts.insert(*id, (record.turn, cast.as_ref()));
                 id.0 < rules.next_stack_id

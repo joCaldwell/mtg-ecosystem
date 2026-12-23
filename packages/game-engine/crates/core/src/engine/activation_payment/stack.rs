@@ -477,7 +477,10 @@ fn undrawn(
             && cost.random
             && picked.len() < cost.locked_count()? as usize
         {
-            let pool = chosen_cost::left_for(txn, entry, &terms, &binding.selected, index)?;
+            let pool = {
+                let payer = (entry.controller, entry.source_id()?);
+                chosen_cost::left_for(txn, payer, &terms, &binding.selected, index)?
+            };
             let count = Quantity::from(i64::from(cost.locked_count()?));
             return Ok(Some((index, pool, count)));
         }

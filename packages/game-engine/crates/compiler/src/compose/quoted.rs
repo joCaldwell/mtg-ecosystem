@@ -223,7 +223,7 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     if let ast::Ability::Triggered(triggered) = ability {
         return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
     }
-    let immediate = is_mana_activation(ability)?;
+    let adds_mana = adds_mana(ability)?;
     let ast::Ability::Activated(activated) = ability else {
         return Err(quoted());
     };
@@ -245,46 +245,58 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     if modal::declared(effects) {
         return Err(quoted());
     }
-    if immediate {
-        let peeled = control::peel(effects)?;
-        if restriction.is_some() || !peeled.is_plain() {
-            return Err(quoted());
-        }
-        let mana = lower_mana_ability(costs, &peeled.sentences, None, site.block, None)?
-            .ok_or_else(quoted)?;
-        return Ok(QuotedAbility::Mana(mana));
-    }
     let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
+    let printed_restriction = restriction.is_some();
     let (timing, restriction) =
         activation_restrictions::lower(restriction.as_deref(), &|_| Err(restricted()))?;
     if restriction.is_some() {
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    let peeled = control::peel_at(effects, path)?;
-    let lower = |sentences: &[ast::Sentence]| {
-        let printed = quoted_costs(path, site, costs)?;
-        activation(costs, sentences, timing, site.block, printed, site.vars)
+    let lower_all = |effects: &[ast::Sentence]| {
+        let peeled = control::peel_at(effects, path)?;
+        let lower = |sentences: &[ast::Sentence]| {
+            let printed = quoted_costs(path, site, costs)?;
+            activation(costs, sentences, timing, site.block, printed, site.vars)
+        };
+        let mut lowered = lower(&peeled.sentences)?;
+        control::apply(
+            &peeled,
+            &site.control(Context::Activated, None),
+            (&mut lowered.program.instructions, &lowered.program.targets),
+            0,
+            |prefix| Ok(lower(prefix)?.program.instructions),
+        )?;
+        site.resolution
+            .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+        let mut env = control_env(
+            Context::Activated,
+            lowered.functioning_zone,
+            &lowered.program.targets,
+            None,
+        );
+        env.granted = true;
+        control::admitted(&peeled, &lowered.program.instructions, &env)?;
+        Ok(lowered)
     };
-    let mut lowered = lower(&peeled.sentences)?;
-    control::apply(
-        &peeled,
-        &site.control(Context::Activated, None),
-        (&mut lowered.program.instructions, &lowered.program.targets),
-        0,
-        |prefix| Ok(lower(prefix)?.program.instructions),
-    )?;
-    site.resolution
-        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
-    let ability = lowered;
-    let mut env = control_env(
-        Context::Activated,
-        ability.functioning_zone,
-        &ability.program.targets,
-        None,
-    );
-    env.granted = true;
-    control::admitted(&peeled, &ability.program.instructions, &env)?;
+    let ability = if adds_mana {
+        match mana_steps::split(effects, &lower_all)? {
+            mana_steps::Block::Stack(ability) => ability,
+            mana_steps::Block::Plain if !printed_restriction => {
+                let peeled = control::peel(effects)?;
+                if !peeled.is_plain() {
+                    return Err(quoted());
+                }
+                let gate = ManaGate::default();
+                let mana =
+                    lower_mana_ability(costs, &peeled.sentences, gate, None, site.block, None)?;
+                return mana.map(QuotedAbility::Mana).ok_or_else(quoted);
+            }
+            mana_steps::Block::Plain | mana_steps::Block::Mana(..) => return Err(quoted()),
+        }
+    } else {
+        lower_all(effects)?
+    };
     Ok(QuotedAbility::Activated(ability))
 }
 

@@ -547,6 +547,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             InstallableRule::UntapSkip {
                 affects,
                 next: true,
+                ..
             } => named("Skip the next untap of", affects)
                 .unwrap_or_else(|| "Skip the next untap".into()),
             InstallableRule::SpellRule(rule) if rule.caster.is_you() => match &rule.gives {

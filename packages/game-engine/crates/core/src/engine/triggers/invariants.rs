@@ -2190,10 +2190,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
     let frames = txn.state.rules.all_frames().collect::<Vec<_>>();
     let immediate = frames.iter().copied().flat_map(|frame| match frame {
         Frame::ManaTrigger { mana } => mana.ordered.as_slice(),
-        Frame::SettleBatch { batch } => match &batch.completion {
-            BatchCompletion::Mana { activation } => activation.children.as_slice(),
-            _ => &[],
-        },
+        Frame::ManaAbility { activation } => activation.children.as_slice(),
         _ => &[],
     });
     if txn.state.rules.pending_triggers.len()

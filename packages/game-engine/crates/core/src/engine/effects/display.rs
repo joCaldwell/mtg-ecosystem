@@ -1770,15 +1770,21 @@ where
             }
             affects = recipient_name.clone();
         }
-        ResolvedEffectKind::UntapSkip { target, next } => {
+        ResolvedEffectKind::UntapSkip { target, next, of } => {
             if *next {
                 kind = VisibleEffectKind::UntapSkipNext;
             }
             mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
-            text = format!(
-                "Doesn\u{2019}t untap during its controller\u{2019}s {}untap step",
-                if *next { "next " } else { "" }
-            );
+            let step = if *next {
+                "next untap step"
+            } else {
+                "untap step"
+            };
+            let whose = match of {
+                Some(player) => possessive(viewer, *player),
+                None => "its controller\u{2019}s".into(),
+            };
+            text = format!("Doesn\u{2019}t untap during {whose} {step}");
             (cards, affects) = one_target(*target)?;
         }
         ResolvedEffectKind::Copy { target, values } => {

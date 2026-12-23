@@ -17,7 +17,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn main_phase_action_in_frame(&self, player: PlayerId, frame: &Frame) -> bool {
+    pub(super) fn main_phase_action_in_frame(&self, player: PlayerId, frame: &Frame) -> bool {
         main_phase_action_in_frame(self, player, frame)
     }
 

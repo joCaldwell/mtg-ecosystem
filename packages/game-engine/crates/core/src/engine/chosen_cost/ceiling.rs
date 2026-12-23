@@ -10,8 +10,8 @@ use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_i
 use mana::{BoardProduction, board_interference};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
-    Amount, Atom, EventPattern, Node, PlayerAction, PlayerRestriction, ProducedType, Ref, SetExpr,
-    StaticRule, Verb, ZoneExpr,
+    Amount, Atom, EventPattern, PlayerAction, PlayerRestriction, ProducedType, Ref, SetExpr,
+    StaticRule, ZoneExpr,
 };
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
@@ -307,11 +307,15 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let counters_move = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .any(|(_, ability)| !moves_no_counter(&ability.costs));
-    let mut whole = board_interference(txn, false, counters_move).ok()??;
+    let places = (sources.iter())
+        .flat_map(|(_, abilities)| abilities)
+        .any(|(_, ability)| mana_permanents::steps_place_counters(ability));
+    let mut whole = board_interference(txn, false, counters_move || places).ok()??;
     whole.places_counters |= (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .flat_map(|(_, ability)| &ability.costs.0)
-        .any(|term| matches!(term, CostTerm::PlaceCounters { .. }));
+        .any(|term| matches!(term, CostTerm::PlaceCounters { .. }))
+        || places;
     whole.holding.retain(|object| object.controller == player);
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
@@ -403,12 +407,21 @@ fn source_ceiling_groups(
         let taps_source = ability.taps_source();
         // Tapped, summoning sick or used up: unusable all payment.
         if (taps_source && !tappable)
-            || (ability.restriction.is_some()
-                && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
+            || ability.timing.is_some()
+            || (ability.window.as_ref()).is_some_and(|w| !play_window::open(txn, player, w))
+            || (txn.mana_uses_left(id, slot, &ability)).is_some_and(|left| left == 0)
         {
             continue;
         }
         if !whole.holding.is_empty() && takes_any(txn, player, id, &ability.costs, &whole.holding)?
+        {
+            return None;
+        }
+        // A step may do anything; one that only the player can judge may make
+        // more mana, and any may end what holds the rest back.
+        if ability.then.is_some()
+            && (!whole.holding.is_empty()
+                || mana_permanents::step_effects(&ability).0 == ManaSteps::Unknown)
         {
             return None;
         }
@@ -419,7 +432,7 @@ fn source_ceiling_groups(
             extra = triggered_bound(txn, player, id, output, whole)?;
             output.add(extra)?;
         } else if !ability.costs.has_source_object_cost(Sacrifice) {
-            uses = uses_staying(txn, id, &ability, whole.places_counters)?;
+            uses = uses_staying(txn, id, slot, &ability, whole.places_counters)?;
             output = output.times(uses)?;
         }
         let rule = match &ability.spend_restriction {
@@ -493,7 +506,16 @@ fn takes_any(
         };
         let taken = match cost {
             ObjectCost::Source { .. } => vec![source],
-            ObjectCost::Chosen(cost) if !matches!(cost.action, Sacrifice | ReturnToHand) => {
+            ObjectCost::Chosen(cost)
+                if !matches!(
+                    cost.action,
+                    Sacrifice
+                        | ReturnToHand
+                        | Exile {
+                            from: CostCardZone::Battlefield
+                        }
+                ) =>
+            {
                 continue;
             }
             // CR 611.3a: power may move, and with it what the cost takes.
@@ -550,12 +572,11 @@ pub(in crate::engine) fn life_ceiling(
             continue;
         }
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
-            let gained: Vec<_> = (ability.riders.iter())
-                .filter_map(|rider| match rider {
-                    Node::Do(Verb::GainLife { amount, .. }) if gains => Some(amount.as_fixed()),
-                    _ => None,
-                })
-                .collect();
+            let gained = if gains {
+                mana_permanents::life_gained(&ability)
+            } else {
+                vec![]
+            };
             let frees = banned
                 && takes_any(txn, player, object.id, &ability.costs, &holders).unwrap_or(true);
             if gained.is_empty() && !frees
@@ -565,10 +586,18 @@ pub(in crate::engine) fn life_ceiling(
             }
             banned &= !frees;
             let once = ability.taps_source() || ability.costs.has_source_object_cost(Sacrifice);
+            let uses = if once {
+                Some(1)
+            } else {
+                txn.mana_uses_left(object.id, slot, &ability)
+            };
             for amount in gained {
-                most = match (most, amount) {
-                    (Some(mut most), Some(amount)) if once && !txn.life_gain_replaced()? => {
-                        most.add(amount);
+                most = match (most, amount, uses) {
+                    (Some(mut most), Some(mut amount), Some(uses))
+                        if !txn.life_gain_replaced()? =>
+                    {
+                        amount.multiply(&Quantity::from(i64::from(uses)));
+                        most.add(&amount);
                         Some(most)
                     }
                     _ => None,
@@ -580,15 +609,16 @@ pub(in crate::engine) fn life_ceiling(
 }
 
 /// CR 602.5b, 122.1: how often a payment could use an ability that neither
-/// taps nor sacrifices its source: once if limited to once a turn, else
+/// taps nor sacrifices its source: as often as its limit still allows, and
 /// while the counters it removes last. `None` when nothing bounds it.
-fn uses_staying(
+pub(in crate::engine) fn uses_staying(
     txn: &RulesTxn,
     source: ObjectId,
+    slot: mana_permanents::ManaSlot,
     ability: &ManaAbility,
     places_counters: bool,
 ) -> Option<usize> {
-    let limit = ability.restriction.as_ref().map(|_| 1);
+    let limit = (txn.mana_uses_left(source, slot, ability)).map(|left| left as usize);
     let paid = (ability.costs.removed_counters())
         .filter(|_| !places_counters)
         .and_then(|cost| {

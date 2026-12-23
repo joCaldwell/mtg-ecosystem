@@ -242,10 +242,10 @@ impl Walk<'_, '_> {
     }
 
     /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own triggered
-    /// source's counters of one admitted kind. The executor reads the live
+    /// or activated source's counters of one admitted kind. The executor reads the live
     /// source, or the facts kept when it left or phased out from the
     /// battlefield (`retain_source_lki`), so the read is never absent.
-    /// Only a top-level triggered ability functioning from the battlefield
+    /// Only a top-level ability functioning from the battlefield
     /// keeps those facts; a delayed or reflexive program's are optional.
     /// Unlike the trigger site ([`crate::kir::CondSite::Trigger`]), "any counter"
     /// is refused: no admitted sum over kinds exists. This arm is the
@@ -257,7 +257,7 @@ impl Walk<'_, '_> {
         if *object != Ref::Source {
             return unaudited("condition:counter_object");
         }
-        if self.env.context != Context::Triggered
+        if !matches!(self.env.context, Context::Triggered | Context::Activated)
             || self.env.source_zone != FunctioningZone::Battlefield
             || self.nested_trigger
         {

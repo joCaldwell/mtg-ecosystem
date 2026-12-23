@@ -119,6 +119,11 @@ struct Source<'a> {
     harm: bool,
     /// It asks for a color or spends energy: used after its equals in `harm`.
     last: bool,
+    /// It does more than add mana, but nothing its controller minds.
+    steps: bool,
+    /// How often it can still be activated, when it only turns mana into other
+    /// mana ([`ManaOption::converts`](mtg_view::ManaOption::converts)).
+    converts: Option<u32>,
 }
 /// What one planned activation does to the unrestricted pool.
 struct Flow {
@@ -143,6 +148,8 @@ struct Planner<'a> {
     exclude: Option<&'a ObjectHandle>,
     sources: Vec<Source<'a>>,
     used: Vec<bool>,
+    /// How often the plan activated each source that only converts mana.
+    converted: BTreeMap<(usize, Option<u32>), u32>,
     tapped: Vec<bool>,
     departed: BTreeSet<usize>,
     /// Whether the plan removed counters from a source.
@@ -199,6 +206,7 @@ pub fn repeated_amount(
 struct Saved {
     energy: Quantity,
     used: Vec<bool>,
+    converted: BTreeMap<(usize, Option<u32>), u32>,
     tapped: Vec<bool>,
     departed: BTreeSet<usize>,
     counters_removed: bool,
@@ -245,7 +253,25 @@ impl Source<'_> {
     }
 }
 
+impl Source<'_> {
+    /// Its key in [`Planner::converted`].
+    fn conversion(&self) -> (usize, Option<u32>) {
+        (self.object_index, self.offer.map(|(option, _)| option))
+    }
+}
+
 impl Planner<'_> {
+    /// Whether the plan may still activate `source`.
+    fn open(&self, source: &Source<'_>) -> bool {
+        match source.converts {
+            None => !self.used[source.object_index],
+            Some(left) => {
+                !self.departed.contains(&source.object_index)
+                    && (self.converted.get(&source.conversion())).is_none_or(|used| *used < left)
+            }
+        }
+    }
+
     fn can_use(&self, source: &Source<'_>) -> bool {
         (self.departed.is_empty() || source.stable_after_departure)
             && (!self.counters_removed || source.stable_after_counters)
@@ -415,6 +441,7 @@ impl Planner<'_> {
         Saved {
             energy: self.energy.clone(),
             used: self.used.clone(),
+            converted: self.converted.clone(),
             tapped: self.tapped.clone(),
             departed: self.departed.clone(),
             counters_removed: self.counters_removed,
@@ -431,6 +458,7 @@ impl Planner<'_> {
     fn restore(&mut self, saved: Saved) {
         self.energy = saved.energy;
         self.used = saved.used;
+        self.converted = saved.converted;
         self.tapped = saved.tapped;
         self.departed = saved.departed;
         self.counters_removed = saved.counters_removed;
@@ -589,6 +617,8 @@ impl Planner<'_> {
         // switches picks, which leaves less missing or a color to do so for.
         let mut skipped = vec![false; self.sources.len()];
         let picks = self.chosen.len();
+        let converted = self.converted.values().sum::<u32>();
+        let colored = u32::try_from(cost.colored.len()).ok()?;
         let mut reopened = None;
         loop {
             let before = work.remaining;
@@ -618,7 +648,7 @@ impl Planner<'_> {
             if work.remaining.is_some() {
                 // Account for each surviving source's output probes here.
                 for (index, source) in self.sources.iter().enumerate() {
-                    if !self.used[source.object_index] && !skipped[index] {
+                    if self.open(source) && !skipped[index] {
                         work.charge(source.colors.len())?;
                         if let ManaProduction::Fixed { symbols } = &source.production {
                             work.charge(symbols.len())?;
@@ -643,7 +673,7 @@ impl Planner<'_> {
             let mut after_cost = BTreeMap::new();
             for (index, source) in self.sources.iter().enumerate() {
                 if let Some(cost) = &source.cost
-                    && !self.used[source.object_index]
+                    && self.open(source)
                 {
                     work.charge(1 + required.len())?;
                     if let Some(spent) = spend(cost, &free) {
@@ -658,12 +688,18 @@ impl Planner<'_> {
             // more source paid first.
             if nested
                 && !(self.sources.iter().enumerate())
-                    .any(|(i, s)| !self.used[s.object_index] && !s.scoped && ready(&i, s))
+                    .any(|(i, s)| self.open(s) && !s.scoped && s.converts.is_none() && ready(&i, s))
             {
                 return Some(false);
             }
+            // CR 605.3a: mana is converted at most once for each symbol, and
+            // never to pay for another source.
+            let converts = !nested
+                && deficit.is_some()
+                && self.converted.values().sum::<u32>() < converted + colored;
             let usable = |index: usize, source: &Source<'_>, deficit: Option<Color>| {
-                !self.used[source.object_index]
+                self.open(source)
+                    && (source.converts.is_none() || converts)
                     && !skipped[index]
                     && (!nested || !source.scoped)
                     // CR 702.51a: a coloured tap pays only an outstanding
@@ -698,7 +734,11 @@ impl Planner<'_> {
                         source.removes_counters && spared.contains(&source.object_index),
                         source.sacrifices,
                         (self.careful && source.harm, source.payer.is_some()),
-                        source.cost.is_some(),
+                        (
+                            source.converts.is_some(),
+                            source.steps,
+                            source.cost.is_some(),
+                        ),
                         !ready(index, source),
                         (
                             source.harm,
@@ -742,7 +782,11 @@ impl Planner<'_> {
             let saved = self.save();
             // CR 118.3, 605.3a. Reserve before recursively paying for this source.
             self.energy.subtract(&self.sources[i].energy);
-            self.used[self.sources[i].object_index] = true;
+            if self.sources[i].converts.is_some() {
+                *(self.converted.entry(self.sources[i].conversion())).or_default() += 1;
+            } else {
+                self.used[self.sources[i].object_index] = true;
+            }
             let paid = self.fund_source_cost(i, &required, deficit, nested, work)?;
             let source = &self.sources[i];
             let tap_other = self.tap_helper(source);
@@ -786,7 +830,7 @@ impl Planner<'_> {
             let symbols = output_symbols(source, &color);
             let amount = self.amount(source, color);
             work.charge(symbols.len())?;
-            self.tapped[source.object_index] = source.taps;
+            self.tapped[source.object_index] |= source.taps;
             if let Some(helper) = tap_other {
                 self.tapped[helper] = true;
                 self.used[helper] = true;
@@ -1042,7 +1086,29 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
             .costs
             .removed_counters()
             .is_none_or(|cost| cost.amount.fixed().is_some() && object.can_remove_counters(cost))
-        && !(ability.restriction.is_some() && object.mana_ability_used == Some(true))
+        && !(ability.limit.is_some() && object.mana_ability_used == Some(true))
+        // A window isn't read here, and "only as an instant" needs priority.
+        && ability.window.is_none()
+        && ability.timing.is_none()
+        && ability.costs.0.iter().all(|term| match term {
+            CostTerm::Mana { .. }
+            | CostTerm::TapSource
+            | CostTerm::RemoveSourceCounters { .. }
+            | CostTerm::Object {
+                cost: ObjectCost::Chosen(_),
+            } => true,
+            CostTerm::Object {
+                cost: ObjectCost::Source { action },
+            } => *action == ChosenCostAction::Sacrifice,
+            CostTerm::RemovePlayerCounters { counter, .. } => {
+                *counter == mtg_contracts::kir::PlayerCounterKind::Energy
+            }
+            // Life paid without a tap could be paid again and again.
+            CostTerm::PayLife { .. } => ability.taps_source(),
+            CostTerm::RemoveChosenCounters { .. }
+            | CostTerm::PlaceCounters { .. }
+            | CostTerm::Loyalty { .. } => false,
+        })
 }
 
 /// CR 602.5: whether an "Activate only if" condition provably holds in the
@@ -1841,6 +1907,10 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
             })
 }
 
+fn moves_only_mana(costs: &mtg_contracts::ActivationCost) -> bool {
+    (costs.0.iter()).all(|term| matches!(term, CostTerm::Mana { .. }))
+}
+
 /// CR 602.2b: a tap symbol and the exact-source sacrifice are independent terms.
 fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
     ability.costs.0.iter().all(|term| {
@@ -1854,7 +1924,7 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
                 }
         )
     }) && ability.hybrid_mana.is_empty()
-        && ability.riders.is_empty()
+        && ability.then.is_none()
         && ability.spend_restriction.is_none()
         && matches!(
             ability.production,
@@ -2020,14 +2090,19 @@ fn plan_quote(
                 .as_ref()
                 .is_some_and(|rule| !rule.permits_resolution_payment())
                 || !usable_printed(ability, o, &life)
-                // CR 602.5b: the view says only whether the source's own
-                // ability was used, not a borrowed one.
-                || (ability.restriction.is_some()
-                    && matches!(identity, ManaAbilityIdentity::Granted { .. }))
+                // CR 602.5b: the view says only whether the source's first
+                // printed ability was used up.
+                || (ability.limit.is_some()
+                    && !matches!(identity, ManaAbilityIdentity::Printed { index: 0 }))
                 || !condition_holds(view, o, ability.condition.as_ref())
             {
                 continue;
             }
+            let (then, _) = crate::engine::step_effects(ability);
+            if then == mtg_view::ManaSteps::Unknown {
+                continue;
+            }
+            let leaves = sacrifices || crate::engine::steps_move_source(ability);
             // A departed object might enter another zone or cease to exist.
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.
@@ -2090,7 +2165,7 @@ fn plan_quote(
                         land,
                         creature: None,
                         taps: ability.taps_source(),
-                        sacrifices,
+                        sacrifices: leaves,
                         stable_after_departure,
                         counts_departing: false,
                         removes_counters: false,
@@ -2102,8 +2177,13 @@ fn plan_quote(
                         colors: colors.clone(),
                         cost,
                         hybrid,
-                        harm: !ability.riders.is_empty() || ability.costs.life().is_some(),
+                        harm: then == mtg_view::ManaSteps::Costly || ability.costs.life().is_some(),
                         last: false,
+                        steps: then == mtg_view::ManaSteps::Harmless,
+                        converts: (!ability.taps_source()
+                            && !leaves
+                            && moves_only_mana(&ability.costs))
+                        .then_some(1),
                     });
                 }
             }
@@ -2141,6 +2221,8 @@ fn plan_quote(
                     hybrid: vec![],
                     harm: false,
                     last: false,
+                    steps: false,
+                    converts: None,
                 });
             }
         }
@@ -2156,6 +2238,7 @@ fn plan_quote(
         exclude,
         sources,
         used: vec![false; view.objects.len()],
+        converted: BTreeMap::new(),
         tapped: vec![false; view.objects.len()],
         departed: BTreeSet::new(),
         counters_removed: false,

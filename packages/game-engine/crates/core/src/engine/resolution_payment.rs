@@ -477,8 +477,7 @@ fn revalidate_resolution_payment_departure(txn: &mut RulesTxn) -> Result<(), Str
     }
     match &txn.state.rules.frame {
         Frame::ManaAbility { activation }
-            if activation.stage == mana_permanents::ManaStage::Color
-                && txn.is_live(activation.player) =>
+            if activation.paid_source().is_some() && txn.is_live(activation.player) =>
         {
             return Ok(());
         }

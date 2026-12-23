@@ -815,13 +815,9 @@ fn mana(
     PrintedAbilities {
         mana_abilities: vec![ManaAbility {
             costs: ActivationCost(terms.into()),
-            hybrid_mana: vec![],
             production,
             spend_restriction,
-            riders: vec![],
-            source_block: 0,
-            restriction: None,
-            condition: None,
+            ..ManaAbility::intrinsic(Color::C)
         }],
         ..PrintedAbilities::default()
     }

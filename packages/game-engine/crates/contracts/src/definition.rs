@@ -402,10 +402,12 @@ impl Definition {
             .chain(self.static_granted().flat_map(|ability| match ability {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
-                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => vec![],
+                kir::GrantedAbility::Mana(a) => a.then.as_deref().into_iter().collect(),
+                kir::GrantedAbility::Keywords(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .chain(self.permission_gains())
+            .chain((self.mana_abilities.iter()).filter_map(|a| a.then.as_deref()))
             .collect();
         programs.reverse();
         let (mut walked, mut steps) = (vec![], vec![]);

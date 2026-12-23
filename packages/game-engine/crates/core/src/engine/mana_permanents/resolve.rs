@@ -80,54 +80,6 @@ impl RulesTxn {
         produce_mana_units(self, a, units)
     }
 
-    /// CR 605.3b, 608.2c: the riders, in printed order, after the mana is
-    /// added. Damage runs through the ordinary damage transaction (CR 615,
-    /// 616), whose continuation resumes here with the next rider.
-    #[inline]
-    pub(super) fn perform_mana_riders(&mut self, a: ManaActivation) -> Result<(), String> {
-        perform_mana_riders(self, a)
-    }
-
-    /// CR 120.3a: the source deals the damage to its controller through the
-    /// ordinary damage transaction, which the step dispatcher advances like
-    /// any other: replacement and prevention effects apply (CR 615, 616) and
-    /// the activation stays suspended in the transaction until it commits.
-    #[inline]
-    pub(super) fn begin_mana_rider_damage(
-        &mut self,
-        a: ManaActivation,
-        amount: Quantity,
-    ) -> Result<(), String> {
-        begin_mana_rider_damage(self, a, amount)
-    }
-
-    /// The damage transaction committed: perform the remaining riders, or,
-    /// if the payer or the payment it suspended departed meanwhile, keep the
-    /// legal activation and return to the retained frame (CR 734.1, 800.4a).
-    #[inline]
-    pub(in crate::engine) fn resume_mana_riders(
-        &mut self,
-        a: ManaActivation,
-    ) -> Result<(), String> {
-        resume_mana_riders(self, a)
-    }
-
-    #[inline]
-    pub(super) fn mana_rider_resume_available(&self, a: &ManaActivation) -> Result<bool, String> {
-        mana_rider_resume_available(self, a)
-    }
-
-    /// The suspended rider damage is exactly the activation's current rider.
-    #[inline]
-    pub(in crate::engine) fn validate_mana_rider_damage(
-        &self,
-        tx: &effects::DamageGroup,
-        cause: &BatchCause,
-        a: &ManaActivation,
-    ) -> Result<(), String> {
-        validate_mana_rider_damage(self, tx, cause, a)
-    }
-
     #[inline]
     pub(super) fn finish_mana_ability(&mut self, a: ManaActivation) -> Result<(), String> {
         finish_mana_ability(self, a)
@@ -600,7 +552,7 @@ fn produce_mana_units(
         source,
         Some(&receipt.source),
         rule,
-        ManaUntil::Step,
+        a.ability.until,
         units,
     )?;
     if let Some(occurrence) = txn.credit_mana_production(
@@ -613,45 +565,23 @@ fn produce_mana_units(
         receipt.retain_production(&occurrence, None)?;
         a.children = txn.take_mana_children(&occurrence.id, receipt)?;
     }
-    txn.perform_mana_riders(a)
+    let Some(then) = &a.ability.then else {
+        return txn.finish_mana_ability(a);
+    };
+    let last = &a.paid.as_deref().ok_or("unpaid mana ability")?.source;
+    let origin = query::mana_origin(txn, last, a.slot)?;
+    let body = replacement::body::of_mana_ability(txn, a.player, source, origin, then, last)?;
+    replacement::body::queue(txn, [body])?;
+    a.stage = ManaStage::Steps;
+    txn.rules_mut().frame = Frame::ManaAbility {
+        activation: Box::new(a),
+    };
+    Ok(())
 }
 
-fn perform_mana_riders(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), String> {
-    while let Some(node) = a.ability.riders.get(a.rider as usize).cloned() {
-        a.rider += 1;
-        let amount = |amount: &mtg_contracts::kir::Amount| {
-            amount
-                .as_fixed()
-                .cloned()
-                .ok_or_else(|| "unaudited mana rider amount".to_string())
-        };
-        match &node {
-            Node::Do(Verb::GainLife { amount: n, .. }) => {
-                txn.commit(
-                    ProposedEvent::GainLife {
-                        player: a.player,
-                        amount: amount(n)?,
-                    },
-                    a.cause(),
-                )?;
-            }
-            // CR 605.1a: the checked rider is one hit to its controller.
-            Node::Do(Verb::Damage { hits, .. }) => {
-                let [hit] = hits.as_slice() else {
-                    return Err("unaudited mana rider".into());
-                };
-                let amount = amount(&hit.amount)?;
-                return txn.begin_mana_rider_damage(a, amount);
-            }
-            _ => return Err("unaudited mana rider".into()),
-        }
-    }
-    txn.finish_mana_ability(a)
-}
-
-/// CR 120.3a: the hit a rider of `source` deals its controller, before any
+/// CR 120.3a: the hit a step of `source` deals its controller, before any
 /// replacement. `source_handles` is empty when an offer only reads it.
-pub(super) fn mana_rider_damage(
+pub(super) fn mana_step_damage(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
@@ -672,34 +602,6 @@ pub(super) fn mana_rider_damage(
     })
 }
 
-fn begin_mana_rider_damage(
-    txn: &mut RulesTxn,
-    a: ManaActivation,
-    amount: Quantity,
-) -> Result<(), String> {
-    let handles = txn.capture_trigger_source_handles(a.source)?;
-    let damage = mana_rider_damage(txn, a.player, a.source, amount, handles)?;
-    let cause = a.cause();
-    txn.propose_damage(
-        DamageKind::Noncombat,
-        vec![damage],
-        cause,
-        BatchCompletion::Mana {
-            activation: Box::new(a),
-        },
-    )
-}
-
-fn resume_mana_riders(txn: &mut RulesTxn, a: ManaActivation) -> Result<(), String> {
-    if txn.is_live(a.player) {
-        txn.perform_mana_riders(a)
-    } else {
-        // A departed player cannot receive further riders. The matches
-        // already frozen at the production still take their normal path.
-        txn.finish_mana_ability(a)
-    }
-}
-
 /// Returns to what a departure left of the payment `resume` made mana for.
 pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: Frame) -> Result<(), String> {
     let priority = matches!(resume, Frame::Priority);
@@ -709,10 +611,6 @@ pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: Frame) -> Result<(
         txn.stabilize()?;
     }
     Ok(())
-}
-
-fn mana_rider_resume_available(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
-    mana_resume_available(txn, txn.saved_frame(a.resume)?, a.player)
 }
 
 pub(super) fn mana_resume_available(
@@ -741,41 +639,6 @@ pub(super) fn mana_resume_available(
         })
 }
 
-fn validate_mana_rider_damage(
-    txn: &RulesTxn,
-    tx: &effects::DamageGroup,
-    cause: &BatchCause,
-    a: &ManaActivation,
-) -> Result<(), String> {
-    let [damage] = tx.entries.as_slice() else {
-        return Err("invalid mana rider damage group".into());
-    };
-    let rider = a
-        .rider
-        .checked_sub(1)
-        .and_then(|i| a.ability.riders.get(i as usize));
-    let Some(Node::Do(Verb::Damage { hits, .. })) = rider else {
-        return Err("unbound mana rider damage".into());
-    };
-    let [mtg_contracts::kir::DamageHit { amount, .. }] = hits.as_slice() else {
-        return Err("unbound mana rider damage".into());
-    };
-    if a.paid.is_none()
-        || !txn.activation_matches(a)?
-        || amount.as_fixed() != Some(&damage.original_amount)
-        || *cause != a.cause()
-        || damage.original_recipient != (DamageRecipient::Player { player: a.player })
-        || damage.controller != a.player
-        || damage.source.object != a.source
-    {
-        return Err("unbound mana rider damage".into());
-    }
-    if txn.mana_rider_resume_available(a)? {
-        txn.validate_nested_mana_frame(txn.saved_frame(a.resume)?)?;
-    }
-    Ok(())
-}
-
 fn finish_mana_ability(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), String> {
     let receipt = a.paid.take().ok_or("unpaid mana ability")?;
     txn.continue_mana_children(
@@ -784,12 +647,13 @@ fn finish_mana_ability(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
     )
 }
 
-/// Leaves the activations a payment has made with the payment `resume`.
+/// Leaves the activations a payment has made with the payment `resume`, or
+/// says that `resume` is none: the payment ended as its payer left.
 fn retain_mana_receipts(
     txn: &mut RulesTxn,
     resume: &mut Frame,
     receipts: Vec<ManaActivationReceipt>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let of_payment = match resume {
         Frame::ManaAbility { activation } => &mut activation.receipts,
         Frame::Mana { cast } => &mut cast.mana_activations,
@@ -811,12 +675,12 @@ fn retain_mana_receipts(
             if !receipts.is_empty() {
                 txn.rules_mut().passes.clear();
             }
-            return Ok(());
+            return Ok(true);
         }
-        _ => return Err("invalid mana continuation".into()),
+        _ => return Ok(false),
     };
     of_payment.extend(receipts);
-    Ok(())
+    Ok(true)
 }
 
 fn resume_mana(
@@ -824,7 +688,9 @@ fn resume_mana(
     mut resume: Frame,
     receipts: Vec<ManaActivationReceipt>,
 ) -> Result<(), String> {
-    retain_mana_receipts(txn, &mut resume, receipts)?;
+    if !retain_mana_receipts(txn, &mut resume, receipts)? {
+        return Err("invalid mana continuation".into());
+    }
     txn.rules_mut().frame = resume;
     if matches!(txn.state.rules.frame, Frame::Priority) {
         return Ok(txn.stabilize()?);
@@ -1064,9 +930,6 @@ fn apply_mana_reversal(
     r.ledger.revert(&mut txn.rules_mut().history)?;
     if let Some(k) = r.ability_use {
         txn.rules_mut().mana_ability_uses.remove(&k);
-        if r.previously_used {
-            txn.rules_mut().mana_ability_uses.insert(k);
-        }
     }
     // A reversed cost's triggers never triggered, so their once-each-turn
     // uses are released with them (CR 734.1). Undo synthesizes nothing.
@@ -1238,7 +1101,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         txn.validate_mana_children_choice(mana)?;
         f = txn.saved_frame(mana.resume)?;
     }
-    let mut sources = BTreeSet::new();
+    let mut open = Vec::new();
     if let Frame::ManaSourceChoice {
         player,
         source,
@@ -1255,15 +1118,17 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         {
             return Err("mana source choice snapshot invariant".into());
         }
-        sources.insert(*source);
         f = txn.saved_frame(*resume)?;
     }
     while let Frame::ManaAbility { activation: a } = f {
         if !txn.is_live(a.player)
-            || !sources.insert(a.source)
+            || open.contains(&(a.source, a.slot))
             || !txn.activation_matches(a)?
             || !txn.mana_resume_player(txn.saved_frame(a.resume)?, a.player)
-            || (a.stage == ManaStage::Color) != a.paid.is_some()
+            || matches!(a.stage, ManaStage::Color | ManaStage::Steps) != a.paid.is_some()
+            || a.stage == ManaStage::Steps && a.ability.then.is_none()
+            || a.stage != ManaStage::Steps && !a.children.is_empty()
+            || a.stage != ManaStage::TapObject && !a.spending.is_empty()
             || !a.hybrid_bound()
             // A lock belongs only to a priced ability and carries no tax
             // or life (a mana ability's life is printed).
@@ -1278,20 +1143,25 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.ability.costs.chosen_counter_removal().is_some()
                 && (!matches!(
                     a.stage,
-                    ManaStage::CounterCount | ManaStage::Order | ManaStage::Color
+                    ManaStage::CounterCount
+                        | ManaStage::Order
+                        | ManaStage::Color
+                        | ManaStage::Steps
                 ) && !(a.payment_cost()?.is_some()
                     && matches!(a.stage, ManaStage::Payment | ManaStage::Spend))
                     || (!a.receipts.is_empty()
                         && (a.stage == ManaStage::CounterCount || a.payment_cost()?.is_none()))))
             || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
-            || (a.stage == ManaStage::TapObject)
-                != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
+            // CR 601.2h: they are picked once the mana for the cost is.
+            || a.stage == ManaStage::TapObject && a.asks().is_none()
+            || a.stage == ManaStage::Payment && !a.owes_mana()?
             || (a.stage == ManaStage::TapObject && txn.mana_cost_request(a)?.is_none())
             || (a.stage == ManaStage::Hybrid && !a.receipts.is_empty())
             || a.receipts.iter().any(|r| r.player != a.player)
         {
             return Err("nested mana snapshot invariant".into());
         }
+        open.push((a.source, a.slot));
         txn.validate_mana_receipt_conditions(&a.receipts)?;
         if a.paid.is_none()
             && let Some(amount) = a.ability.costs.energy()

@@ -2652,7 +2652,7 @@ impl StackKind {
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
         match self {
-            Self::Triggered { binding, .. } | Self::Replacement { binding, .. } => Ok(binding),
+            Self::Triggered { binding, .. } | Self::Body { binding, .. } => Ok(binding),
             _ => Err("event binding outside an event's invocation".into()),
         }
     }

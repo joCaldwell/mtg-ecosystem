@@ -275,7 +275,7 @@ pub(super) fn stack_ability_line<'txn>(
     use std::borrow::Cow;
     match entry.kind {
         StackKind::Spell => None,
-        StackKind::Replacement { ref program, .. } => {
+        StackKind::Body { ref program, .. } => {
             let Instruction::Kernel { source_block, .. } = program.instructions.first()?;
             let labels = txn.face_definition(entry.source_key?).ok()?;
             let labels = labels.source_labels.as_ref()?;
@@ -371,8 +371,12 @@ pub(super) fn stack_description(
             });
         }
         StackKind::Spell => (DecisionSourceKind::Spell, None),
-        StackKind::Replacement { .. } => {
-            return recipient_description(txn, viewer, entry, DecisionSourceKind::Effect);
+        StackKind::Body { ref by, .. } => {
+            let kind = match by {
+                crate::engine::BodyCause::Replacement { .. } => DecisionSourceKind::Effect,
+                crate::engine::BodyCause::ManaAbility { .. } => DecisionSourceKind::ManaAbility,
+            };
+            return recipient_description(txn, viewer, entry, kind);
         }
         StackKind::Activated {
             ability:

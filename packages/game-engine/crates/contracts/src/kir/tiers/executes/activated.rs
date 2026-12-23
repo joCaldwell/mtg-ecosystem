@@ -70,7 +70,9 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("cost", "loyalty");
     }
-    if a.cost.loyalty().is_none() && a.programs().any(kir::immediate_mana_program) {
+    if a.cost.loyalty().is_none()
+        && (a.programs()).any(|p| kir::immediate_mana_program(p) != Some(false))
+    {
         return cell("activated", "mana_production_requires_immediate_resolution");
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana

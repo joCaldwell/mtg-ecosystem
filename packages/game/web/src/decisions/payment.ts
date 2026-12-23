@@ -286,6 +286,7 @@ function effectText(e: ManaEffect, name: string): string {
     case 'tap_other': return 'tap another';
     case 'remove_counters': return 'remove counters';
     case 'energy': return `${e.amount} energy`;
+    case 'step': return e.text.charAt(0).toLowerCase() + e.text.slice(1);
     case 'other': return 'additional effect';
   }
 }

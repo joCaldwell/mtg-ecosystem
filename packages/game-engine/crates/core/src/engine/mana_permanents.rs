@@ -7,10 +7,13 @@ mod cancel;
 mod children;
 mod chosen_sacrifice;
 mod options;
+mod steps;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
-pub(in crate::engine) use options::{bound_spend_rule, damage_effect, rider_effect};
+pub(in crate::engine) use options::{bound_spend_rule, damage_effect};
 pub(in crate::engine) use resolve::units_made;
+pub(in crate::engine) use steps::{life_gained, steps_place_counters};
+pub(crate) use steps::{step_effects, steps_move_source};
 mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
@@ -18,10 +21,6 @@ use activation_payment::{BoundPayment, refresh_order, validate_order_representat
 use mtg_contracts::CounterMana;
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 pub(super) use resolve::tap_mana_amount;
-
-fn is_zero(n: &u32) -> bool {
-    *n == 0
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +51,9 @@ pub enum ManaStage {
     Spend,
     Color,
     Order,
+    /// CR 605.3b, 608.2c: the mana is added and [`ManaAbility::then`] runs
+    /// as a body; the ability is done once this work resumes.
+    Steps,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,10 +72,11 @@ pub struct ManaActivation {
     #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
     slot: ManaSlot,
     pub(super) ability: ManaAbility,
-    /// CR 608.2c: the next rider to perform once the mana is added.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    rider: u32,
-    /// CR 605.4a: children match at production and wait through the riders.
+    /// CR 601.2h: the mana selected for the cost, while the permanents it
+    /// also takes are picked.
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    spending: ManaUnits,
+    /// CR 605.4a: children match at production and wait through the steps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) children: Vec<PendingTrigger>,
     decision_id: u64,
@@ -116,6 +119,19 @@ impl ManaActivation {
             payment.add_to(&mut cost);
         }
         costs::locked_activation_total(cost, self.cost_lock.as_ref()).map(Some)
+    }
+
+    /// CR 601.2h: the chosen cost the player is asked about; one that takes
+    /// all of something asks nothing.
+    fn asks(&self) -> Option<&ChosenObjectCost> {
+        self.ability.costs.chosen().filter(|cost| !cost.takes_all())
+    }
+
+    /// CR 118.5: whether mana has to be paid at all.
+    fn owes_mana(&self) -> Result<bool, String> {
+        Ok(self
+            .payment_cost()?
+            .is_some_and(|cost| cost != zero_mana_cost()))
     }
 
     /// The announcement names one allowed alternative per printed symbol,
@@ -230,6 +246,9 @@ pub struct ManaAbilityUse {
     pub kind: ManaAbilityKind,
     pub index: u32,
     pub turn: u64,
+    /// Which of the turn's uses this row records, from 0.
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub nth: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,8 +269,6 @@ testkit_fields! {
         pub source: ObjectBefore,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ability_use: Option<ManaAbilityUse>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        pub previously_used: bool,
         /// CR 602.5, 605.3a: printed mana ability `index` read its
         /// "Activate only if" condition as the activation began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -363,6 +380,10 @@ impl ManaActivationReceipt {
             None
         });
         let destination = departures.next();
+        // A source its own costs moved another way stays there.
+        if self.kept && !self.sacrificed {
+            return Ok(None);
+        }
         if departures.next().is_some() || self.sacrificed != destination.is_some() {
             return Err("mana receipt source sacrifice evidence".into());
         }
@@ -386,8 +407,8 @@ impl ManaActivationReceipt {
     }
 
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
-        ability.costs.life().is_some()
-            || !ability.riders.is_empty()
+        !cost_reverses(ability)
+            || ability.then.is_some()
             || self.replaced
             // CR 731.3a: its cards were put in an order.
             || self.sacrificed && !self.source.merged.is_empty()
@@ -441,6 +462,52 @@ impl ManaActivationReceipt {
         Ok(())
     }
 }
+/// CR 734.1: whether [`apply_mana_reversal`](resolve) can put back every cost
+/// of the ability. Life, a card that left a hand or graveyard and a permanent
+/// exiled or returned stay as they are.
+fn cost_reverses(ability: &ManaAbility) -> bool {
+    use mtg_contracts::{CostTerm, ObjectCost};
+    let terms = &ability.costs.0;
+    let beside_chosen = |term: &CostTerm| {
+        matches!(
+            term,
+            CostTerm::Mana { .. }
+                | CostTerm::TapSource
+                | CostTerm::Object {
+                    cost: ObjectCost::Chosen(_)
+                }
+        )
+    };
+    terms.iter().all(|term| match term {
+        CostTerm::Mana { .. }
+        | CostTerm::TapSource
+        | CostTerm::RemovePlayerCounters { .. }
+        | CostTerm::RemoveSourceCounters { .. } => true,
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => *action == ChosenCostAction::Sacrifice,
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => {
+            terms.iter().all(beside_chosen)
+                && match cost.action {
+                    ChosenCostAction::Tap => cost.fixed_count().is_some(),
+                    ChosenCostAction::Sacrifice => cost.fixed_count() == Some(1),
+                    _ => false,
+                }
+        }
+        CostTerm::PayLife { .. }
+        | CostTerm::RemoveChosenCounters { .. }
+        | CostTerm::PlaceCounters { .. }
+        | CostTerm::Loyalty { .. } => false,
+    })
+}
+
+/// The chosen cost whose objects a receipt records, to put them back.
+fn recorded_choice(ability: &ManaAbility) -> Option<&ChosenObjectCost> {
+    (ability.costs.chosen()).filter(|_| cost_reverses(ability))
+}
+
 /// The evidence a conditioned mana ability's receipt keeps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -550,7 +617,7 @@ fn validate_mana_receipt_ability(
                                 && if let Some(paid) = &receipt.chosen_sacrifice {
                                     paid.matches_ability(txn, ability, receipt)
                                 } else {
-                                    ability.costs.chosen().is_none_or(|cost| {
+                                    recorded_choice(ability).is_none_or(|cost| {
                                         cost.action != ChosenCostAction::Sacrifice
                                     })
                                 }
@@ -602,7 +669,6 @@ fn validate_mana_receipt_ability(
         || receipt
             .ability_use
             .is_some_and(|k| Some(k.index) != receipt.printed_index())
-        || (receipt.previously_used && receipt.printed_index().is_none())
     {
         return Err("mana receipt ability evidence".into());
     }

@@ -786,13 +786,15 @@ fn apply_effect_event(
             };
             let valid_handles = match &txn.entry(frame.stack_id)?.kind {
                 StackKind::Activated { source_handles, .. }
-                | StackKind::Triggered { source_handles, .. } => {
-                    *source_handles == effect.origin.source_handles
-                }
+                | StackKind::Triggered { source_handles, .. }
+                | StackKind::Body {
+                    by: BodyCause::ManaAbility { source_handles, .. },
+                    ..
+                } => *source_handles == effect.origin.source_handles,
                 StackKind::Spell => {
                     txn.entry(frame.stack_id)?.effect_source_handles == effect.origin.source_handles
                 }
-                StackKind::Replacement { .. } => false,
+                StackKind::Body { .. } => false,
             };
             let targets = effect.kind.bound_objects();
             let valid_target_handles = targets.len() <= txn.event_group_limit()

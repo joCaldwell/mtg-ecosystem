@@ -1215,9 +1215,13 @@ fn damage_source_handles(
     if source.object == entry.source_id()? {
         match &entry.kind {
             StackKind::Activated { source_handles, .. }
-            | StackKind::Triggered { source_handles, .. } => return Ok(source_handles.clone()),
+            | StackKind::Triggered { source_handles, .. }
+            | StackKind::Body {
+                by: BodyCause::ManaAbility { source_handles, .. },
+                ..
+            } => return Ok(source_handles.clone()),
             StackKind::Spell => return Ok(entry.effect_source_handles.clone()),
-            StackKind::Replacement { .. } => {}
+            StackKind::Body { .. } => {}
         }
     }
     if let StackKind::Triggered { binding, .. } = &entry.kind

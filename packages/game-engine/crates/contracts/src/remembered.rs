@@ -72,6 +72,9 @@ impl Definition {
             let value = json(ability);
             collect_linked(&value, facts);
             collect_paid(&value, facts);
+            if keeps_effect(&value) {
+                facts.insert(RememberedFact::Effect);
+            }
         }
         for ability in &self.activated {
             let value = json(ability);

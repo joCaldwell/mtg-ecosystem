@@ -172,6 +172,9 @@ impl Definition {
         {
             set.insert(Capability::ChosenObjectCostV1);
         }
+        for program in self.mana_abilities.iter().filter_map(|a| a.then.as_deref()) {
+            add_program_requirements(set, program);
+        }
         for ability in &self.activated {
             set.insert(Capability::ActivatedAbilityV1);
             if activated_artifact_draw_ability(ability) {

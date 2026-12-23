@@ -42,6 +42,11 @@ pub(in crate::engine::decision_context) use casting::{
 };
 pub(in crate::engine) use casting::{declared_options, option_offer, plain_mana};
 pub use declaration::refusal_reason;
+
+/// The menu words for one instruction that has no target.
+pub(in crate::engine) fn verb_words(verb: &mtg_contracts::kir::Verb) -> Option<String> {
+    menu::verb_words(verb, &[], 36)
+}
 pub(in crate::engine) use menu::option_words;
 pub(in crate::engine) use offers::answer_words;
 pub(in crate::engine::decision_context) use payment::payment_order;

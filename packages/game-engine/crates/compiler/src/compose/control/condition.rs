@@ -188,7 +188,7 @@ impl Site<'_> {
         })
     }
 
-    /// CR 113.7a, 122.1, 608.2c/h: read this triggered source's power or
+    /// CR 113.7a, 122.1, 608.2c/h: read this ability's source's power or
     /// counters now, using retained facts after departure or phasing. A
     /// move by this effect could change the referent (CR 400.7).
     fn source_comparison(
@@ -196,12 +196,17 @@ impl Site<'_> {
         clause: &ast::Condition,
         source_moved: bool,
     ) -> Result<Option<Cond>, Failure> {
-        let Some(trigger) = self.trigger else {
-            return Ok(None);
-        };
-        let own = |what: &ast::ObjectRef| {
-            self.context == Context::Triggered
-                && crate::compose::condition::names_own_source(what, trigger.roles)
+        let own = |what: &ast::ObjectRef| match (self.context, self.trigger) {
+            (Context::Triggered, Some(trigger)) => {
+                crate::compose::condition::names_own_source(what, trigger.roles)
+            }
+            // An activated ability reads its source's counters alone.
+            (Context::Activated, _) => {
+                matches!(clause, ast::Condition::IsFilter(is)
+                    if crate::compose::condition::counter_comparison(is).is_some())
+                    && crate::references::names_source(what)
+            }
+            _ => false,
         };
         let power = |comparison: &ast::Comparison| -> Result<_, Failure> {
             let (cmp, n) = compare_fixed(comparison)?;
@@ -256,7 +261,9 @@ impl Site<'_> {
             }
             _ => return Ok(None),
         };
-        if trigger.zone != mtg_contracts::FunctioningZone::Battlefield {
+        if (self.trigger)
+            .is_some_and(|trigger| trigger.zone != mtg_contracts::FunctioningZone::Battlefield)
+        {
             return reject("condition:source_zone");
         }
         if source_moved {

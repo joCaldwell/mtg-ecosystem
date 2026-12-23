@@ -519,9 +519,11 @@ fn chosen_funding_options(
         if !consumes_source
             || !moves_no_counter(&ability.costs)
             || ability.condition.is_some()
-            || ability.restriction.is_some()
+            || ability.limit.is_some()
+            || ability.window.is_some()
+            || ability.timing.is_some()
             || ability.spend_restriction.is_some()
-            || !ability.riders.is_empty()
+            || ability.then.is_some()
             || ability.costs.0.iter().any(|term| {
                 !matches!(
                     term,

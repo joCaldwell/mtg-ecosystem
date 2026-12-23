@@ -354,7 +354,7 @@ fn program_for<'a>(
     {
         return Ok(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?);
     }
-    if let StackKind::Replacement { program, .. } = &stack.kind {
+    if let StackKind::Body { program, .. } = &stack.kind {
         return Ok(program);
     }
     if stack.kind.is_spell() {
@@ -390,7 +390,7 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
             }
         },
         StackKind::Activated { .. } => stack.program_key().ok(),
-        StackKind::Replacement { .. } => stack.source_key,
+        StackKind::Body { .. } => stack.source_key,
     }
 }
 /// CR 113.7a: the labels of the face `program_for` reads, which an
@@ -456,7 +456,7 @@ pub(in crate::engine) fn ability_program<'a>(
                 selected(&ability.program, ability.modal.as_ref(), mask)
             }
         },
-        StackKind::Replacement { program, .. } => Ok(program),
+        StackKind::Body { program, .. } => Ok(program),
         StackKind::Activated { .. } => {
             let ability = txn.kind_activated(kind, source)?;
             selected(&ability.program, ability.modal.as_ref(), mask)

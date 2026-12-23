@@ -353,7 +353,7 @@ struct Production<'a> {
 }
 
 impl Production<'_> {
-    /// Damage, life, a sacrifice or other rider, or an irreversible activation.
+    /// Damage, life, a sacrifice or other step, or an irreversible activation.
     fn harmful(&self) -> bool {
         !self.option.effects.is_empty() || !self.option.reversible
     }
@@ -1408,7 +1408,8 @@ impl<'a> Staging<'a> {
             matches!(
                 self.decision.candidates.get(pick.candidate as usize),
                 Some(Candidate::Object { object })
-                    if !self.staged.iter().any(|step| step.source == *object)
+                    if !(self.staged.iter())
+                        .any(|step| step.source == *object && !self.converts(step))
             )
         });
         extra
@@ -1522,13 +1523,24 @@ impl<'a> Staging<'a> {
         })
     }
 
+    /// CR 605.3a: activating it leaves its source as it was.
+    fn converts(&self, step: &PlannedMana) -> bool {
+        (self.production(step)).is_some_and(|made| made.option.converts())
+    }
+
+    /// Whether `plan` already uses up what `step` needs of its source.
+    fn clashes(&self, plan: &[PlannedMana], step: &PlannedMana) -> bool {
+        !self.converts(step)
+            && (plan.iter()).any(|other| other.source == step.source && !self.converts(other))
+    }
+
     fn fill(&self, advice: &[PlannedMana], taps: &[TapPick]) -> Option<Vec<PlannedMana>> {
         let mut plan = self.staged.to_vec();
         for step in advice {
             if self.auto(&plan, taps)?.covered() {
                 break;
             }
-            if !plan.iter().any(|p| p.source == step.source) {
+            if !self.clashes(&plan, step) {
                 plan.push(step.clone());
             }
         }
@@ -1554,7 +1566,7 @@ impl<'a> Staging<'a> {
         let staged = self.staged;
         let mut plan = staged.to_vec();
         let mut taps = taps.to_vec();
-        let new = |step: &&PlannedMana| !staged.iter().any(|p| p.source == step.source);
+        let new = |step: &&PlannedMana| !self.clashes(staged, step);
         plan.extend(advice.iter().filter(new).cloned());
         if !self.auto(&plan, &taps)?.covered() {
             return Some(None);
@@ -1592,14 +1604,21 @@ impl<'a> Staging<'a> {
         }
     }
 
-    /// The candidate of each unstaged source, and its every activation.
+    /// The candidate of each source, and its every activation the staged steps
+    /// leave.
     fn choices(&self) -> impl Iterator<Item = (u32, Vec<(PlannedMana, Production<'a>)>)> {
-        let unstaged = |object: &ObjectHandle| !self.staged.iter().any(|s| s.source == *object);
         (self.offers.iter())
-            .filter(move |(object, _)| unstaged(object))
             .map(|(object, offer)| {
+                let staged = self.staged.iter().filter(|step| step.source == **object);
                 let mut choices = vec![];
                 for (option, ability) in (0u32..).zip(&offer.options) {
+                    // CR 605.3a: an ability works again while its source stays,
+                    // untapped if it taps, and its limit lasts.
+                    let used = staged.clone().filter(|step| step.option == option).count();
+                    let over = ability.left.is_some_and(|left| used >= left as usize);
+                    if used > 0 && over || staged.clone().any(|step| self.spends(step, ability)) {
+                        continue;
+                    }
                     let outputs = (0u32..)
                         .zip(&ability.outputs)
                         .map(|(output, mana)| (Some(output), mana.as_slice()));
@@ -1628,6 +1647,20 @@ impl<'a> Staging<'a> {
                 }
                 (offer.candidate, choices)
             })
+            .filter(|(_, choices)| !choices.is_empty())
+    }
+
+    /// Whether `step` uses up what `ability` of the same source needs.
+    fn spends(&self, step: &PlannedMana, ability: &ManaOption) -> bool {
+        self.production(step).is_none_or(|made| {
+            made.option.taps && ability.taps
+                || (made.option.effects.iter()).any(|effect| {
+                    matches!(
+                        effect,
+                        ManaEffect::Sacrifice { source: true } | ManaEffect::Other
+                    )
+                })
+        })
     }
 
     /// Still-needed symbols first, then no side effect, then no cost or
@@ -1680,7 +1713,7 @@ impl<'a> Staging<'a> {
         Some(*tied.iter().find(spare).unwrap_or(first))
     }
 
-    /// What each activation of an unstaged source, and each kind of reserve
+    /// What each activation still open, and each kind of reserve
     /// mana, can still be picked for.
     fn uses(&self, funding: Option<&ManaCost>) -> Vec<ManaUses> {
         let mut parts = vec![];

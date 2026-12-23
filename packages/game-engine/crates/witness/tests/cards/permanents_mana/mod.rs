@@ -1,6 +1,7 @@
 use mtg_core::testkit::*;
 mod granted_mana_tests;
 mod mana_base_tests;
+mod mana_steps;
 
 mod untap_tests;
 

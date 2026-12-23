@@ -105,7 +105,7 @@ pub fn borrowed_mana_supported(a: &crate::ManaAbility) -> bool {
             .into_iter()
             .chain(&a.condition)
             .any(reads_linked)
-        && !a.riders.iter().any(super::super::uses_links)
+        && !a.steps().any(super::super::uses_links)
         && a.spend_restriction
             .as_ref()
             .is_none_or(|r| !r.reads_creature_type_choice() && r.on_spend.is_none())
@@ -396,9 +396,11 @@ pub fn granted_mana_supported(
                 && a.costs
                     .life()
                     .is_none_or(|life| *life >= Quantity::from(1))
-                && a.restriction.is_none()
+                && a.limit.is_none()
+                && a.window.is_none()
+                && a.timing.is_none()
                 && a.condition.is_none()
-                && a.riders.is_empty()
+                && a.then.is_none()
                 // CR 106.6: the holder carries no creature-type choice, and
                 // a spend effect's trigger is indexed by a printed face.
                 && a.spend_restriction.as_ref().is_none_or(|r| {

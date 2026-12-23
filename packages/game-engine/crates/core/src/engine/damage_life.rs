@@ -17,7 +17,7 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
     {
         binding.refresh(witness, fact);
     }
-    if let StackKind::Replacement { binding, .. } = &mut entry.kind {
+    if let StackKind::Body { binding, .. } = &mut entry.kind {
         binding.refresh_replaced(fact);
     }
     if entry.source == Some(fact.object) && entry.source_facts.is_some() {
@@ -61,7 +61,7 @@ fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
             .is_some_and(|record| record.facts.object == fact.object)
         || matches!(&entry.kind, StackKind::Triggered { witness, binding, .. }
             if binding.reads_departure(witness, fact))
-        || matches!(&entry.kind, StackKind::Replacement { binding, .. }
+        || matches!(&entry.kind, StackKind::Body { binding, .. }
             if binding.reads_replaced(fact))
 }
 fn update_source_appearances(entries: &mut [effects::PreparedDamage], fact: &ObjectBefore) {

@@ -1524,6 +1524,14 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
+            // CR 502.3, 611.2a: the ability's own source.
+            InstallableRule::UntapSkip {
+                affects: SetExpr::One {
+                    object: Ref::Source,
+                },
+                next: true,
+                ..
+            } => Ok(()),
             InstallableRule::UntapSkip { .. } => unaudited("installed untap skip scope"),
             // CR 701.19c: "can't be regenerated" binds the permanents named.
             InstallableRule::CantBeReplaced {
