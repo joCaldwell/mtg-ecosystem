@@ -29,6 +29,8 @@ export interface GameBrowserHost {
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
+  onRecap?: (board: boolean) => void;
+  recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then the three bots'. */

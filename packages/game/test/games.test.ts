@@ -196,6 +196,13 @@ test("native typed completion persists and stops consumers; human clock expiry i
     f.setStatus({ outcome: { kind: "win", winner: 2 }, consumers: ["stopped", "stopped", "stopped"] });
     await f.coordinator.tick();
     assert.deepEqual((await f.coordinator.get(OWNER, game.id)).outcome, { kind: "win", winner: 2 });
+    const round = { round: 3, cursor: "10", seats: [{ seat: 0, life: 17, out: false }] };
+    await f.coordinator.recordRounds(OWNER, game.id, [round]);
+    await f.coordinator.recordRounds(OWNER, game.id, [{ ...round, cursor: "9", seats: [{ seat: 0, life: 25, out: false }] }]);
+    await f.coordinator.renameGame(OWNER, game.id, "Friday night");
+    assert.equal((await f.coordinator.history(OWNER))[0]?.title, "Friday night");
+    assert.deepEqual((await f.coordinator.recap(OWNER, game.id)).rounds, [round]);
+    await assert.rejects(f.coordinator.recordRounds(OWNER, game.id, [{ ...round, seats: [{ seat: 8, life: 17, out: false }] }]));
     // The human seat still reads the final view for a moment, then its host stops.
     f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
     const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events`, body: "", authorization: "" };

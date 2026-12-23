@@ -50,7 +50,6 @@
     },
     "./server": "./server/index.ts",
     "./launch": "./web/src/hosted/launch.ts",
-    "./saved-games": "./web/src/hosted/SavedGames.tsx",
     "./live-page": "./web/src/hosted/LiveGamePage.tsx",
     "./browser-host": {
       "types": "./web/src/hosted/host.ts",
