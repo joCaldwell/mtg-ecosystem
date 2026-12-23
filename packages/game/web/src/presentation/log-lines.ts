@@ -1,7 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { PlayLogCounts } from '@multiverse/game-ui';
 import { keywordText } from './live-faces.ts';
-import { skipWords } from './live-play.ts';
 import type { View } from './live-printings.ts';
 
 /* A live log line and the words its modules share (live-log, live-log-details). */
@@ -13,9 +12,10 @@ export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
 /** Words, a card as the line's view showed it (a Room's door by its printed
  * half, CR 709.5), a card the view names by
- * Oracle identity alone (a card revealed from another player's hand), a word
+ * Oracle identity alone (a card revealed from another player's hand; `lead`
+ * comes before it and goes with it when the card has no printed name), a word
  * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
-export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
+export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string; readonly lead?: string } | { readonly word: string; readonly player: number }
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 export type ScheduleChange = Extract<VisibleTableEvent, { kind: 'schedule_changed' }>['change'];
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
@@ -75,6 +75,16 @@ export const seatOwns = (view: View, player: number) => (player === view.viewer 
 export const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
 export const lower = (text: string) => `${text[0]?.toLowerCase() ?? ''}${text.slice(1)}`;
 export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+type Skip = NonNullable<View['turn']['skips']>[number];
+const SKIPPED: Record<Skip['what'], string> = { turn: 'turn', extra_turn: 'extra turn', combat: 'combat', untap: 'untap', upkeep: 'upkeep', draw: 'draw' };
+/** What a player is to skip (CR 614.10), after "skips" or "must skip": "next
+ * 2 turns", or "combat next turn" where only that turn's are skipped. */
+export function skipWords({ what, times, during }: Omit<Skip, 'player'>): string {
+  const part = SKIPPED[what], within = during === 'this_turn' ? ' this turn' : ' next turn';
+  if (times.kind === 'all') return `${part}${within}`;
+  const counted = times.count === 1 ? part : `${times.count} ${part}s`;
+  return during === 'next_turn' ? `first ${counted}${within}` : `next ${counted}${during === 'this_turn' ? within : ''}`;
+}
 /** What a resolution gave a player to come (CR 500.7-8, 614.10): `n` turns or skips in all, or without
  * `n` a number that differs by player. Never "will be skipped": that is decided as the turn would begin. */
 export function changeWords(change: ScheduleChange, n?: number, each = ''): string {
@@ -82,6 +92,24 @@ export function changeWords(change: ScheduleChange, n?: number, each = ''): stri
   if (change.kind === 'extra_turns') return n === 1 ? `got an extra turn${each}` : `got ${n === undefined ? '' : `${n} `}extra turns${each}`;
   const { times } = change, words = skipWords({ ...change, times: times.kind === 'next' ? { ...times, count: n ?? 2 } : times });
   return `must skip ${n === undefined ? words.replace(' 2 ', ' ') : words}${n === 1 || times.kind === 'all' ? '' : each}`;
+}
+/** Why a player is out of the game, by the reason core gives (CR 104.3): a log
+ * line of its own, or after the player's name once `lower`. */
+export function lossWords(view: View, { player, life, counters, lost }: View['players'][number]): readonly [string, { readonly oracle_id: string; readonly lead: string }?] {
+  switch (lost) {
+    case 'commander_damage': {
+      // Each commander's damage counts apart (CR 903.10a), so the most any one dealt is the one to name.
+      const dealt = view.commanders.map((c) => ({ oracle_id: c.oracle_id, n: amount(c.history.combat_damage[String(player)]) }));
+      const most = dealt.reduce<typeof dealt[number] | undefined>((best, c) => (best && best.n >= c.n ? best : c), undefined);
+      return most ? [`Lost to ${most.n} commander damage`, { oracle_id: most.oracle_id, lead: ' from ' }] : ['Lost to commander damage'];
+    }
+    case 'life': return [`Lost at ${life} life`];
+    case 'poison': return [`Lost to ${plural(amount(counters?.poison), 'poison counter')}`];
+    case 'failed_draw': return ['Lost by drawing from an empty library'];
+    case 'effect': return ['Lost to an effect'];
+    case 'conceded': return ['Conceded'];
+    default: return ['Left the game'];
+  }
 }
 export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
 

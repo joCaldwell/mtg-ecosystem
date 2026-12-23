@@ -3354,7 +3354,7 @@ $.state.players[] {failed_draw,last_known,life,mana,status}
 $.state.players[].counters {energy}
 $.state.players[].counters.energy: string
 $.state.players[].failed_draw: bool
-$.state.players[].last_known {devotion,graveyard,hand_count,life,mana}
+$.state.players[].last_known {devotion,graveyard,hand_count,life,lost,mana}
 $.state.players[].last_known.devotion[][]: number
 $.state.players[].last_known.graveyard[] {attack_ready,characteristics,controller,default_controller,keyword_rank,marked_damage,object,owner,tapped,zone}
 $.state.players[].last_known.graveyard[].attack_ready: bool
@@ -3384,6 +3384,7 @@ $.state.players[].last_known.graveyard[].zone.owner: number
 $.state.players[].last_known.graveyard[].zone.zone: string
 $.state.players[].last_known.hand_count: number
 $.state.players[].last_known.life: string
+$.state.players[].last_known.lost: string
 $.state.players[].last_known.mana {}
 $.state.players[].last_known: null
 $.state.players[].life: string
@@ -4800,6 +4801,7 @@ $.state.visibility[].last_view.players[] {emptying_mana,graveyard,hand_count,lib
 $.state.visibility[].last_view.players[] {exile,graveyard,hand_count,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,keywords,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,library_shuffles,life,mana,player,status}
+$.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,life,lost,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[].counters {energy}
 $.state.visibility[].last_view.players[].counters.energy: string
@@ -4817,6 +4819,7 @@ $.state.visibility[].last_view.players[].keywords[]: string
 $.state.visibility[].last_view.players[].library_count: number
 $.state.visibility[].last_view.players[].library_shuffles: number
 $.state.visibility[].last_view.players[].life: string
+$.state.visibility[].last_view.players[].lost: string
 $.state.visibility[].last_view.players[].mana {B,G,U}
 $.state.visibility[].last_view.players[].mana {B,G}
 $.state.visibility[].last_view.players[].mana {C}

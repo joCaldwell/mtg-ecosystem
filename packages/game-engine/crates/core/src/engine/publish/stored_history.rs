@@ -844,6 +844,7 @@ fn sync_visible_player_in_place(
         counters,
         player,
         status,
+        lost,
         life,
         mana,
         restricted_mana,
@@ -858,6 +859,7 @@ fn sync_visible_player_in_place(
     target.library_shuffles = *library_shuffles;
     target.player = *player;
     target.status = *status;
+    target.lost = *lost;
     target.hand_count = *hand_count;
     target.library_count = *library_count;
     target.cant_lose_life = *cant_lose_life;
