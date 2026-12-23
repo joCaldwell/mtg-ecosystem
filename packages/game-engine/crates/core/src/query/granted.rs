@@ -1,6 +1,6 @@
 //! CR 113.7a, 113.10a: the ability a grant names, read from the face that
 //! defines it.
-use mtg_contracts::kir::{Change, GrantedAbility, Lasting, StaticEffect, Verb};
+use mtg_contracts::kir::{Change, GrantedAbility, HeldKeywords, Lasting, StaticEffect, Verb};
 use mtg_contracts::{ActivatedAbility, Color, Definition, ManaAbility, TriggeredAbility};
 use mtg_view::{BorrowedPosition, GrantedAbilityId};
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -12,6 +12,7 @@ pub enum GrantedRef<'a> {
     Mana(&'a ManaAbility),
     Activated(&'a ActivatedAbility),
     Triggered(&'a TriggeredAbility),
+    Keywords(&'a HeldKeywords),
 }
 
 impl<'a> From<&'a GrantedAbility> for GrantedRef<'a> {
@@ -20,6 +21,7 @@ impl<'a> From<&'a GrantedAbility> for GrantedRef<'a> {
             GrantedAbility::Mana(a) => Self::Mana(a),
             GrantedAbility::Activated(a) => Self::Activated(a),
             GrantedAbility::Triggered(a) => Self::Triggered(a),
+            GrantedAbility::Keywords(a) => Self::Keywords(a),
         }
     }
 }

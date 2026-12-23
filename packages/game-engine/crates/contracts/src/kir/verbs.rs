@@ -11,8 +11,8 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
-    SubtypesValue, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, HeldKeywords, Layer,
+    SubtypeFamily, SubtypesValue, Supertype,
 };
 pub use continuous::{CombatScope, Until};
 pub use counters::{

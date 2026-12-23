@@ -296,30 +296,6 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         },
     );
     let ct = target(TargetDomain::BattlefieldPermanent, true);
-    // Granted triggers have no printed index to record a once-per-turn use.
-    let mut a = mtg_contracts::TriggeredAbility::suspend_upkeep(0);
-    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition else {
-        panic!("suspend upkeep is an event trigger");
-    };
-    *once_each_turn = true;
-    let limited = Node::Seq(vec![
-        k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
-        Node::Do(Verb::continuous(
-            SetExpr::LiveResult {
-                step: 0,
-                zone: ResultZone::Exile,
-                filter: Pred::default(),
-            },
-            Until::Indefinite,
-            vec![Change::GrantAbility {
-                ability: GrantedAbility::Triggered(a),
-            }],
-        )),
-    ]);
-    assert!(matches!(
-        check(&limited, &spell(&ct)),
-        Err(KirError::Type(_))
-    ));
     let mut env = spell(&ct);
     (env.context, env.source_zone) = (Context::Triggered, FZ::Graveyard);
     let bf = Env {

@@ -151,9 +151,8 @@ pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
 /// layer 6 (CR 611.3a, 613.1f), so the trigger exists only while it holds
 /// as the event occurs (CR 603.2). A look-back event under a condition is
 /// refused: it would need the condition read before the event (CR 603.10a).
-/// A limit or
-/// turn window (use rows are keyed by printed index), an intervening "if",
-/// modes, a chapter, an event that reads an attachment and a trigger its
+/// A limit on its action (its rows are keyed by printed index), modes, a
+/// chapter, an event that reads an attachment and a trigger its
 /// program creates in a shape [`granted_creator_refused`] names
 /// (CR 603.7, 603.12) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
@@ -262,8 +261,9 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
         }
 }
 
-/// CR 113.10a, 603.4: a held trigger lacks a printed ability index for
-/// turn limits. Only grants in exile support an intervening condition.
+/// CR 113.10a, 114.4: a trigger its holder does not print. An emblem's has
+/// no source object, so neither an intervening "if" (CR 603.4) nor a limit
+/// is read for it, and a limit on the action needs a printed ability.
 pub(in crate::kir) fn held_trigger_supported(
     a: &crate::TriggeredAbility,
     zone: crate::FunctioningZone,
@@ -291,10 +291,13 @@ pub(in crate::kir) fn held_trigger_supported(
                 && event.supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
         && a.chapter.is_none()
         && a.modal.is_none()
-        && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
-        && !a.condition.once_each_turn()
+        && (zone != crate::FunctioningZone::Command
+            || (a.condition.intervening_if().is_none() && !a.condition.once_each_turn()))
+        && (a.condition.intervening_if()).is_none_or(|condition| {
+            super::super::check_cond(super::super::CondSite::Trigger { pattern: event }, condition)
+                .is_ok()
+        })
         && !a.condition.action_once_each_turn()
-        && a.condition.turn().is_none()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
         && super::super::events::check_event(event, false, false).is_ok()
@@ -378,7 +381,8 @@ pub fn granted_mana_supported(
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
     stable && condition.is_none() && {
         super::super::immediate_mana_payment_supported(a)
-                && a.costs.taps_source()
+                && (a.costs.taps_source()
+                    || a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice))
                 && a.costs.chosen().is_none()
                 && a.costs.mana().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.

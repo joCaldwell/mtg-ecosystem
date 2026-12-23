@@ -11,15 +11,16 @@ pub(crate) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
     .map_err(|_| operand("granted_keyword", keyword))
 }
 
-/// CR 113.10a, 611.2c: a resolving verb's quoted activated or triggered
+/// CR 113.10a, 611.2c: a resolving verb's quoted mana, activated or triggered
 /// grant, lowered at the block's site (`compose::resolving_quoted`).
 pub(super) fn quoted_grant(ability: &ast::Ability, verb: &str) -> Result<kir::Change, Failure> {
     use crate::rules::statics::QuotedAbility;
     let ability = match crate::compose::resolving_quoted(ability)? {
         QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
         QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
-        QuotedAbility::Mana(_) => return Err(step(verb, "quoted:mana")),
-        QuotedAbility::Static(_) => return Err(step(verb, "quoted:static")),
+        QuotedAbility::Mana(a) => kir::GrantedAbility::Mana(a),
+        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(&statics)
+            .ok_or_else(|| step(verb, "quoted:static"))?,
     };
     Ok(kir::Change::GrantAbility { ability })
 }
@@ -135,7 +136,7 @@ pub(super) fn lower(
     // exiled gains the keyword and both exile triggers.
     if duration.is_none()
         && let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
-        && bare_keyword(grant, None)? == "suspend"
+        && bare_keyword(grant, None).is_ok_and(|keyword| keyword == "suspend")
         && let Some((
             what @ SetExpr::LiveResult {
                 zone: kir::ResultZone::Exile,

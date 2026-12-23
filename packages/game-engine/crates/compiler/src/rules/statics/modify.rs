@@ -270,15 +270,18 @@ fn abilities_modifier(
     let mut qualities = vec![];
     let (mut keywords, mut quoted, mut protection) = (Vec::new(), Vec::new(), Vec::new());
     for grant in &m.abilities {
+        if let Some(ability) = (site.keyword)(grant, affects)? {
+            quoted.push(ability);
+            continue;
+        }
         match grant {
             ast::GainedAbility::Quoted(ability) => {
                 quoted.push(match (site.quoted)(&ability.ability)? {
                     QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
                     QuotedAbility::Activated(ability) => GrantedAbility::Activated(ability),
                     QuotedAbility::Triggered(ability) => GrantedAbility::Triggered(ability),
-                    QuotedAbility::Static(_) => {
-                        return Err(gap("modifier:grant:quoted:static"));
-                    }
+                    QuotedAbility::Static(statics) => held_keywords(&statics)
+                        .ok_or_else(|| gap("modifier:grant:quoted:static"))?,
                 });
             }
             // CR 113.10, 607.2a: every activated ability of the linked cards.
@@ -288,10 +291,6 @@ fn abilities_modifier(
                 changes.push(Change::AbilitiesOf { of });
             }
             other => {
-                if let Some(ability) = (site.keyword)(other, affects)? {
-                    quoted.push(ability);
-                    continue;
-                }
                 if let Some(grants) = granted_keywords(other, what)? {
                     for grant in grants {
                         match grant {

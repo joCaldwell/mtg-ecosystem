@@ -2353,9 +2353,9 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
 
 pub(in crate::engine) fn granted_ability_meta(
     ability: crate::query::GrantedRef<'_>,
-) -> (mtg_view::GrantedAbilityKind, bool, bool) {
+) -> Option<(mtg_view::GrantedAbilityKind, bool, bool)> {
     use crate::query::GrantedRef as G;
-    match ability {
+    Some(match ability {
         G::Mana(m) => (
             mtg_view::GrantedAbilityKind::Mana,
             crate::query::production::mana_reads_pt(m),
@@ -2367,5 +2367,7 @@ pub(in crate::engine) fn granted_ability_meta(
             false,
             crate::query::production::triggers_on_mana_tap(t, |_| Some(())).unwrap_or(true),
         ),
-    }
+        // While its condition holds it is shown as the keywords it gives.
+        G::Keywords(_) => return None,
+    })
 }

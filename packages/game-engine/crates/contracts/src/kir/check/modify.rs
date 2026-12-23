@@ -1789,12 +1789,20 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
             change if change.grants_keywords() => {
                 grant_capabilities(&change.possible_keywords(), out)
             }
-            // CR 113.10a: the surface a static's activated grant names.
+            // CR 113.10a: the surfaces a static's grants name.
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(_),
             } => {
                 out.insert(Capability::GrantedActivatedAbilitiesV1);
             }
+            Change::GrantAbility {
+                ability: GrantedAbility::Mana(_),
+            } => {
+                out.insert(Capability::GrantedManaAbilitiesV1);
+            }
+            Change::GrantAbility {
+                ability: GrantedAbility::Keywords(held),
+            } => grant_capabilities(&held.keywords, out),
             _ => {}
         }
     }

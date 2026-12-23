@@ -295,8 +295,13 @@ impl Change {
             }
             Self::GrantAbility { ability } => match ability {
                 GrantedAbility::Mana(a) => {
-                    at(&[H::Source, H::Attached, H::Set, H::FromGraveyard])
-                        && granted_mana_supported(to.scope, to.condition, a)
+                    at(&[
+                        H::Source,
+                        H::Attached,
+                        H::Set,
+                        H::FromGraveyard,
+                        H::Captured,
+                    ]) && granted_mana_supported(to.scope, to.condition, a)
                 }
                 GrantedAbility::Activated(a) => {
                     at(&[H::Source, H::Attached, H::Set, H::Captured])
@@ -308,6 +313,21 @@ impl Change {
                 GrantedAbility::Triggered(a) => {
                     at(&[H::Source, H::Attached, H::Set, H::Captured])
                         && granted_triggered_supported(to.condition, a)
+                }
+                // CR 613.7a: a layer-6 effect of the holder's own.
+                GrantedAbility::Keywords(held) => {
+                    let own = Self::AddKeywords {
+                        keywords: held.keywords.clone(),
+                    };
+                    let holder = Holders {
+                        holder: H::Source,
+                        scope: &Scope::Source,
+                        condition: Some(&held.condition),
+                        ..*to
+                    };
+                    at(&[H::Attached, H::Set, H::Captured])
+                        && check_cond(CondSite::Static, &held.condition).is_ok()
+                        && own.admitted(std::slice::from_ref(&own), &holder)
                 }
             },
             Self::AbilitiesOf { of } => {

@@ -485,10 +485,11 @@ fn object_core(
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, ability)| {
+            .filter_map(|(grant, ability)| {
+                Some((grant, effects::display::granted_ability_meta(ability)?))
+            })
+            .map(|(grant, (kind, mana_reads_pt, mana_tap_trigger))| {
                 let own = ability_layers::grant_source(txn, grant) == Some(object.id);
-                let (kind, mana_reads_pt, mana_tap_trigger) =
-                    effects::display::granted_ability_meta(ability);
                 let (grantor_oracle_id, grantor_face) = match grant {
                     GrantedAbilityId::Static { grantor, .. } => {
                         let oracle = txn

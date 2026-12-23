@@ -78,6 +78,35 @@ pub(crate) enum QuotedAbility {
     Static(Vec<StaticAbility>),
 }
 
+/// CR 113.10a, 604.1: the one quoted static another object can have: a
+/// keyword of its own, under a condition.
+pub(crate) fn held_keywords(statics: &[StaticAbility]) -> Option<GrantedAbility> {
+    let [
+        StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect:
+                kir::StaticEffect::Continuous(kir::Lasting {
+                    hold:
+                        kir::Open {
+                            scope: Scope::Source,
+                            condition: Some(condition),
+                        },
+                    changes,
+                }),
+        },
+    ] = statics
+    else {
+        return None;
+    };
+    let [Change::AddKeywords { keywords }] = changes.as_slice() else {
+        return None;
+    };
+    Some(GrantedAbility::Keywords(kir::HeldKeywords {
+        keywords: keywords.clone(),
+        condition: condition.clone(),
+    }))
+}
+
 /// Lowers a granted keyword for the recipients of a scope.
 type KeywordHook<'a> =
     &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;

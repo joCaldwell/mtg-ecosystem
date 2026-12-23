@@ -1022,7 +1022,7 @@ fn granted_activated_abilities(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             GrantedRef::Activated(ability) => Some((grant, ability)),
-            GrantedRef::Mana(_) | GrantedRef::Triggered(_) => None,
+            _ => None,
         })
         .collect())
 }
@@ -1565,6 +1565,32 @@ fn ability_rows<'a>(
         }
     }
     rows.sort_by_key(|(order, _)| *order);
+    // CR 613.7a, 613.8a: a granted static ability of the holder's own exists
+    // only if no removal takes the grant, so it applies after each of them,
+    // at the later of the holder's timestamp and the grant's.
+    let mut held = vec![];
+    for (place, row) in &rows {
+        match row {
+            AbilityRow::GrantAbility(_, GrantedRef::Keywords(ability)) => {
+                held.push((*place, *ability))
+            }
+            AbilityRow::RemoveAll => held.clear(),
+            _ => {}
+        }
+    }
+    if !held.is_empty()
+        && let Some(o) = current.filter(|o| o.present_on_battlefield())
+    {
+        let source = StaticSource::Object(object);
+        let timestamp = o.keyword_timestamp.ok_or("missing holder timestamp")?;
+        let own = (timestamp, 0, txn.source_rank(source), Some(source), true);
+        for (place, ability) in held {
+            if txn.condition_holds(o, Some(&ability.condition))? {
+                rows.push((place.max(own), AbilityRow::Grant(&ability.keywords)));
+            }
+        }
+        rows.sort_by_key(|(order, _)| *order);
+    }
     Ok((rows.into_iter().map(|(_, row)| row).collect(), forbidden))
 }
 fn static_exists(

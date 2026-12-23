@@ -155,6 +155,7 @@ impl AbilityKey {
                 GrantedAbility::Activated(a) => Ok(Gained::Activated(a)),
                 GrantedAbility::Triggered(a) => Ok(Gained::Triggered(a)),
                 GrantedAbility::Mana(_) => Err("copy exception mana ability".into()),
+                GrantedAbility::Keywords(_) => Err("copy exception static ability".into()),
             },
         }
     }

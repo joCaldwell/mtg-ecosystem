@@ -1,4 +1,4 @@
-//! CR 113.10, 205.1b, 514.2, 611.2a/c, 613.1d–f, 613.4b, 701.47: continuous records, ability loss, indefinite Amass, partial P/T, locked sets.
+//! CR 113.10, 205.1b, 514.2, 603.2, 605.1a, 611.2a/c, 613.1d–f, 613.4b, 701.47: continuous records, ability loss, indefinite Amass, partial P/T, locked sets.
 use super::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -98,4 +98,45 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
         &mut g,
         "play 5 pay=6..=7; recover; chk zone 5=B; chk pt 5=2/1; chk has_kw 5=Deathtouch; chk pt 4=1/1",
     );
+}
+
+#[test]
+fn quoted_abilities_last_as_long_as_their_grant() {
+    const RAIN_OF_FILTH: &str = r7!("aa77980d-0434-40f0-990f-1c8c50610174");
+    const GIANTS_AMULET: &str = r7!("016a6ec3-f4f6-4b47-9931-e0b14a25bd5e");
+    const DIONUS: &str = r7!("d5e5cf55-eb9e-4f01-9056-791215411b27");
+    const LLANOWAR_ELVES: &str = r7!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
+    const SHADOW_THIEVES: &str = r7!("b2142d8b-ea53-443e-bd60-9e70d9da9bd7");
+    run_cases(&[
+        (
+            "CR 514.2, 605.1a: a mana ability granted until end of turn",
+            &[RAIN_OF_FILTH],
+            "any; 0H Rain of Filth; 0B Swamp*3; libs Forest*6",
+            "play 0 pay=1 check; mana 1; chk offer_count=1; pick 0; req; recover; chk zone 1=G0; chk mana 0=B:1; to_main 0; mana 2; req",
+            "zone 2=B; tap 2=y; mana 0=B:1",
+        ),
+        (
+            "CR 613.6, 613.7e: a keyword under a condition goes with its holder's abilities and comes back with a later grant",
+            &[GIANTS_AMULET, TURN_TO_FROG],
+            "any; 0B Giant's Amulet; 0B Grizzly Bears*2; 0H Turn to Frog; 0B Island*8; libs Forest*6",
+            "use 0 t=1 pay=4,5 check; chk has_kw 1=Hexproof; play 3 t=1 pay=6,7 check; chk no_kw 1=Hexproof; \
+             use 0 t=2 pay=8,9 check; chk has_kw 2=Hexproof; use 0 t=1 pay=10,11 check; chk has_kw 1=Hexproof; \
+             chk pt 1=1/2; choice; atk 1->1; req; chk tap 1=y; chk no_kw 1=Hexproof; to_main 1",
+            "no_kw 1=Hexproof; pt 1=2/3",
+        ),
+        (
+            "CR 603.2, 603.3: each holder's own once-each-turn trigger",
+            &[DIONUS, LLANOWAR_ELVES],
+            "any; 0B Dionus, Elvish Archdruid; 0B Llanowar Elves*2; libs Forest*6",
+            "mana 1; req; settle; chk tap 1=n; chk ctr 1:+1=1; mana 1; req; settle; chk tap 1=y; mana 2; req; settle; recover",
+            "ctr 1:+1=1; tap 2=n; ctr 2:+1=1",
+        ),
+        (
+            "CR 508.5, 603.4: no opponent has more life than the attacked player",
+            &[SHADOW_THIEVES],
+            "any; 0B! Grizzly Bears; 0B Agent of the Shadow Thieves; life 2=41; libs Forest*6",
+            "atk 0->1; req; settle; chk ctr 0:+1=0; to_main 0; atk 0->2; req; settle; recover",
+            "ctr 0:+1=1; has_kw 0=Deathtouch",
+        ),
+    ]);
 }

@@ -13,6 +13,21 @@ pub(super) struct QuotedSite<'a> {
     pub(super) vars: &'a VarIds,
 }
 
+impl<'a> QuotedSite<'a> {
+    /// The site of a sentence control inside the quote.
+    fn control(&self, context: Context, trigger: Option<control::Trigger>) -> control::Site<'a> {
+        control::Site {
+            resolution: self.resolution,
+            index: self.block,
+            typed: self.typed,
+            context,
+            optional_placement: false,
+            vars: self.vars,
+            trigger,
+        }
+    }
+}
+
 /// CR 113.10a: a quoted ability a static grants, lowered inside the quoted
 /// frame (`references::quoted`): its source is the object that has it, and
 /// the card's name in it is the grantor (CR 201.5a).
@@ -230,12 +245,9 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     if modal::declared(effects) {
         return Err(quoted());
     }
-    let peeled = control::peel(effects)?;
-    if !peeled.is_plain() {
-        return Err(quoted());
-    }
     if immediate {
-        if restriction.is_some() {
+        let peeled = control::peel(effects)?;
+        if restriction.is_some() || !peeled.is_plain() {
             return Err(quoted());
         }
         let mana = lower_mana_ability(costs, &peeled.sentences, None, site.block, None)?
@@ -249,14 +261,18 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    let printed = quoted_costs(path, site, costs)?;
-    let lowered = activation(
-        costs,
-        &peeled.sentences,
-        timing,
-        site.block,
-        printed,
-        site.vars,
+    let peeled = control::peel_at(effects, path)?;
+    let lower = |sentences: &[ast::Sentence]| {
+        let printed = quoted_costs(path, site, costs)?;
+        activation(costs, sentences, timing, site.block, printed, site.vars)
+    };
+    let mut lowered = lower(&peeled.sentences)?;
+    control::apply(
+        &peeled,
+        &site.control(Context::Activated, None),
+        (&mut lowered.program.instructions, &lowered.program.targets),
+        0,
+        |prefix| Ok(lower(prefix)?.program.instructions),
     )?;
     site.resolution
         .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
@@ -276,8 +292,8 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
 /// trigger does, at its path in the static's account, and functions on the
 /// battlefield. What the holder's own trigger cannot represent rejects by
 /// name:
-/// - an ability word, an intervening "if" (CR 603.4), a limit (its use row
-///   is keyed by printed index), a modal body, or a turn window or ordinal;
+/// - a limit on its action (its rows are keyed by printed index) or a modal
+///   body;
 /// - an event naming the card (the grantor, CR 201.5a) or its attachment:
 ///   the trigger's source is the holder, so neither reads the grantor;
 /// - an event that does not function on the battlefield (a cast of the
@@ -302,26 +318,34 @@ fn quoted_trigger(
         variable_constraints,
         action_limit,
     } = triggered;
-    if ability_word.is_some() {
-        return Err(reject("ability_word"));
-    }
-    if condition.is_some() {
-        return Err(reject("intervening_if"));
-    }
-    if limit.is_some() {
-        return Err(reject("limit"));
-    }
     if variable_constraints.is_some() || action_limit.is_some() {
         return Err(reject("fields"));
     }
     if modal::declared(effects) {
         return Err(reject("modal"));
     }
-    let taken = event.clone().take_modifiers(false);
-    if taken.during.is_some() || taken.occurrence.is_some() {
-        return Err(reject("event_modifier"));
-    }
+    let once = trigger_limit(limit.as_deref())?;
+    // CR 508.1m: as a printed trigger's.
+    let fold = once && !matches!(**event, ast::Trigger::Attacks(_));
+    let mut plain = triggered.clone();
+    let modifiers = plain.trigger.take_modifiers(fold);
+    // The references of the event are read from the copy without them.
+    let plain = crate::references::copied(ability, ast::Ability::Triggered(Box::new(plain)));
+    let ast::Ability::Triggered(plain) = &*plain else {
+        return Err(reject("event"));
+    };
+    let event = &*plain.trigger;
     let path = quoted_path(ability, site)?;
+    let (text, _) = quoted_text(path, site)?;
+    let text = super::ability_word(ability_word, text)?;
+    // CR 603.4: an "if" printed right after the event is the trigger's own
+    // condition; the AST must say so.
+    if condition.is_none()
+        && (text.split_once(", ")).is_some_and(|(_, rest)| rest.starts_with("if "))
+    {
+        return Err(reject("intervening_if"));
+    }
+    let condition = condition.as_deref().map(|clause| (clause, &[][..]));
     let mut named = None;
     ability.visit_operands(|at, node| {
         if !(at == "/trigger" || at.starts_with("/trigger/")) {
@@ -341,14 +365,13 @@ fn quoted_trigger(
         return Err(reject(what));
     }
     let peeled = control::peel_at(effects, path)?;
-    let modifiers = ast::TriggerModifiers::default();
     let lower = |sentences: &[ast::Sentence]| {
         trigger(
             site.card,
             (event, None),
             &modifiers,
             sentences,
-            None,
+            condition,
             site.block,
             site.vars,
         )
@@ -376,18 +399,11 @@ fn quoted_trigger(
     {
         return Err(reject("attachment"));
     }
-    let control_site = control::Site {
-        resolution: site.resolution,
-        index: site.block,
-        typed: site.typed,
-        context: Context::Triggered,
-        optional_placement: false,
-        vars: site.vars,
-        trigger: None,
-    };
+    let roles = crate::operands::EventRoles::of(pattern);
+    let zone = lowered.functioning_zone;
     control::apply(
         &peeled,
-        &control_site,
+        &site.control(Context::Triggered, Some(control::Trigger { roles, zone })),
         (&mut lowered.program.instructions, &lowered.program.targets),
         0,
         |prefix| Ok(lower(prefix)?.program.instructions),
@@ -407,6 +423,7 @@ fn quoted_trigger(
     if mtg_contracts::kir::granted_creator_refused(&lowered.program) {
         return Err(reject("delayed"));
     }
+    finish_printed_trigger(&mut lowered, (once, false), modifiers.grouped, false)?;
     Ok(lowered)
 }
 
@@ -419,18 +436,9 @@ pub(super) fn replaced_draw(
 ) -> Result<SpellProgram, Failure> {
     let peeled = control::peel_at(sentences, "/effect/replacement/replace")?;
     let mut program = lower(&peeled.sentences)?;
-    let control_site = control::Site {
-        resolution: site.resolution,
-        index: site.block,
-        typed: site.typed,
-        context: Context::Triggered,
-        optional_placement: false,
-        vars: site.vars,
-        trigger: None,
-    };
     control::apply(
         &peeled,
-        &control_site,
+        &site.control(Context::Triggered, None),
         (&mut program.instructions, &program.targets),
         0,
         |prefix| Ok(lower(prefix)?.instructions),
@@ -441,7 +449,8 @@ pub(super) fn replaced_draw(
 /// CR 113.10, 702.1: a keyword a static grants that is a triggered or
 /// activated ability, lowered as its printed instance is ([`keywords::granted`]) for
 /// the recipients `affects` names, and spelled in the static's own line
-/// where the grant starts. A keyword that is also a marker keyword
+/// where the grant starts; a cost with words is granted in quotes
+/// ("Ward—Pay 2 life."). A keyword that is also a marker keyword
 /// (flanking, CR 702.25a) keeps the marker's lowering.
 pub(super) fn granted_keyword(
     grant: &ast::GainedAbility,
@@ -449,19 +458,20 @@ pub(super) fn granted_keyword(
     label: u32,
     site: &QuotedSite<'_>,
 ) -> Result<Option<kir::GrantedAbility>, Failure> {
-    let ast::GainedAbility::Keyword(g) = grant else {
-        return Ok(None);
-    };
-    if g.keyword.keyword == "squad" {
-        return Err(unsupported("keyword", "keyword:squad:external-grant"));
-    }
-    let ast::GainedAbilityKeyword {
-        keyword,
-        protection_attachment_exception: None,
-        cost_definition: None,
-    } = &**g
-    else {
-        return Ok(None);
+    let keyword = match grant {
+        ast::GainedAbility::Keyword(g) if g.keyword.keyword == "squad" => {
+            return Err(unsupported("keyword", "keyword:squad:external-grant"));
+        }
+        ast::GainedAbility::Keyword(g)
+            if g.protection_attachment_exception.is_none() && g.cost_definition.is_none() =>
+        {
+            &g.keyword
+        }
+        ast::GainedAbility::Quoted(quoted) => match &*quoted.ability {
+            ast::Ability::Keywords(ability) if ability.keywords.len() == 1 => &ability.keywords[0],
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
     };
     let marker = KeywordAbility::deserialize(serde::de::value::StrDeserializer::<
         serde::de::value::Error,
@@ -486,6 +496,7 @@ pub(super) fn granted_keyword(
         .and_then(|(_, start)| *start)
         .ok_or_else(unlocated)?;
     let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
+    let rest = rest.strip_prefix('"').unwrap_or(rest);
     let spelled = rest
         .get(..spelling.len())
         .is_some_and(|printed| printed.eq_ignore_ascii_case(&spelling))
@@ -524,13 +535,9 @@ pub(super) fn quoted_path<'a>(
         .ok_or_else(quoted_unlocated)
 }
 
-/// CR 113.10a, 602.1a: scope cost evidence to the quoted ability's path
-/// and measure its spans from the first byte inside the quotation marks.
-fn quoted_costs<'a>(
-    path: &'a str,
-    site: &QuotedSite<'a>,
-    original: &'a [ast::Cost],
-) -> Result<costs::PrintedCosts<'a>, Failure> {
+/// The text inside the quotation marks of the ability at `path`, and where
+/// it starts in the line.
+fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<(&'a str, usize), Failure> {
     let unlocated = quoted_unlocated;
     let start = site
         .line
@@ -541,11 +548,23 @@ fn quoted_costs<'a>(
         .ok_or_else(unlocated)?;
     let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
     let rest = rest.strip_prefix('"').unwrap_or(rest);
+    let text = &rest[..rest.find('"').ok_or_else(unlocated)?];
+    Ok((text, site.line.text.len() - rest.len()))
+}
+
+/// CR 113.10a, 602.1a: scope cost evidence to the quoted ability's path
+/// and measure its spans from the first byte inside the quotation marks.
+fn quoted_costs<'a>(
+    path: &'a str,
+    site: &QuotedSite<'a>,
+    original: &'a [ast::Cost],
+) -> Result<costs::PrintedCosts<'a>, Failure> {
+    let (text, offset) = quoted_text(path, site)?;
     Ok(costs::PrintedCosts {
-        text: &rest[..rest.find('"').ok_or_else(unlocated)?],
+        text,
         line: site.line,
         original,
         path,
-        offset: site.line.text.len() - rest.len(),
+        offset,
     })
 }
