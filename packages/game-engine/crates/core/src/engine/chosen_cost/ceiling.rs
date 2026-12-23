@@ -4,14 +4,15 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, admits_noncreature, moves_no_counter, pred_reads_pt, set_reads_pt, tap_stable,
+    BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
+    pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
-    Amount, Atom, EventPattern, Node, PlayerAction, PlayerRestriction, ProducedType, Ref, SetExpr,
-    StaticRule, Verb, ZoneExpr,
+    Amount, Atom, Change, EventPattern, Lasting, Node, PlayerAction, PlayerRestriction,
+    ProducedType, Ref, SetExpr, StaticEffect, StaticRule, Until, Verb, ZoneExpr,
 };
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
@@ -577,6 +578,70 @@ pub(in crate::engine) fn life_ceiling(
         }
     }
     Ok(if banned { Some(Quantity::zero()) } else { most })
+}
+
+/// CR 605.3a, 611.3a: whether mana abilities `player` uses before a cast could
+/// raise the power of one of these creatures; when unsure, they could. Their
+/// riders only deal damage and gain life (`kir::mana_rider`).
+pub(in crate::engine) fn power_may_rise(
+    txn: &RulesTxn,
+    player: PlayerId,
+    creatures: &[ObjectId],
+) -> Result<bool, String> {
+    let board = BoardReads {
+        reads_pt: true,
+        counters_move: true,
+        ..BoardReads::default()
+    };
+    let moves = |effect: &StaticEffect, holder| {
+        damage_moves_counters(effect)
+            || static_interference(effect, holder, board, |_| true, |_| Some(())).unwrap_or(true)
+    };
+    let rules = &txn.state.rules;
+    for emblem in rules.emblems.iter().filter(|e| e.source.face().is_some()) {
+        let (_, statics) = txn.emblem_abilities(emblem)?;
+        if statics.iter().any(|s| moves(&s.effect, Holder::Stays)) {
+            return Ok(true);
+        }
+    }
+    if (rules.effects.iter()).any(|e| matches!(e.duration.until, Until::AsLongAs { .. })) {
+        return Ok(true);
+    }
+    for object in (rules.objects.values()).filter(|o| o.present_on_battlefield()) {
+        let own = object.controller == player;
+        if own
+            && (txn.current_mana_abilities(object.id)?.iter())
+                .any(|(_, ability)| !moves_no_counter(&ability.costs))
+        {
+            return Ok(true);
+        }
+        // CR 604.3a: what defines its own size functions in every zone.
+        let statics = txn.static_abilities_in(object, FunctioningZone::Battlefield)?;
+        for effect in statics.chain(txn.static_abilities_in(object, FunctioningZone::Any)?) {
+            let apart = !creatures.contains(&object.id)
+                && (matches!(effect, StaticEffect::DefinePowerToughness { .. })
+                    || own_change(effect, true).is_some());
+            if !apart && (moves(effect, Holder::Bound) || own && holds_power_down(effect)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether others could have more power once this static's holder leaves.
+fn holds_power_down(effect: &StaticEffect) -> bool {
+    let StaticEffect::Continuous(Lasting { changes, .. }) = effect else {
+        return false;
+    };
+    changes.iter().any(|change| match change {
+        Change::PowerToughness { power, .. } => power.as_fixed().is_none_or(|n| n.is_negative()),
+        Change::SetPowerToughness { .. }
+        | Change::SwitchPowerToughness
+        | Change::RemoveAllAbilities
+        | Change::Copy { .. } => true,
+        _ => false,
+    })
 }
 
 /// CR 602.5b, 122.1: how often a payment could use an ability that neither

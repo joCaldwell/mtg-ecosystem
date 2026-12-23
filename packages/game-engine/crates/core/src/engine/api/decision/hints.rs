@@ -484,6 +484,13 @@ fn cast_short(
             });
             let picks = quoted.ok()?.1.and(&extras_reduction(txn, entry, needs)?);
             open = open.max(picks);
+            let paid = (casting::opened_graveyard(txn, entry).into_iter())
+                .chain(needs.and_then(|option| option.resolve(def)));
+            for option in paid {
+                if optional_costs::reduction_may_rise(txn, entry, option).ok()? {
+                    open = open.max(costs::OpenCut::Generic);
+                }
+            }
         }
         for outcome in proposals::symbol_ways(txn, &way).ok()? {
             let declared = Declaration::announcing([], None, &outcome.payments);

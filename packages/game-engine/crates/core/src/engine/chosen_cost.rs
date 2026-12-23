@@ -25,7 +25,7 @@ mod record;
 mod validate;
 
 pub(super) use ceiling::{
-    Bound, ManaCeiling, bound_short, life_ceiling, life_in_reach, mana_ceiling,
+    Bound, ManaCeiling, bound_short, life_ceiling, life_in_reach, mana_ceiling, power_may_rise,
 };
 pub(super) use choose::{coverable, pay_chosen_costs, pick_reason, reverse_unpayable_choice};
 pub(super) use mana::{ChosenFunding, FundingVerdict};

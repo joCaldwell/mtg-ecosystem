@@ -178,6 +178,20 @@ pub(in crate::engine) fn most_reduction(
     Ok(most)
 }
 
+/// CR 605.3a, 702.180a: whether mana abilities used before the cast could
+/// raise what one object takes off for `option`.
+pub(in crate::engine) fn reduction_may_rise(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    option: &CastOption,
+) -> Result<bool, String> {
+    let (Some(cost), Some(PaidReduction::Power)) = (option.chosen_object(), option.less) else {
+        return Ok(false);
+    };
+    let creatures = SpellPayer::of(txn, entry)?.eligible(txn, cost)?;
+    Ok(!creatures.is_empty() && chosen_cost::power_may_rise(txn, entry.controller, &creatures)?)
+}
+
 /// CR 601.2h, 800.4a: whether each object picked for `slot` can still pay.
 fn payable(txn: &RulesTxn, entry: &StackInstance, slot: &PickSlot<'_>) -> Result<bool, String> {
     let Some(picked) = slot.picked else {
