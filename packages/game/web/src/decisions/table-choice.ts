@@ -207,7 +207,9 @@ export interface CardOffer {
 }
 
 /** The candidates core says the player lacks the mana for: legal, marked as such wherever they are offered. */
-export const shortCasts = (request: Decision): readonly number[] => request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
+export const shortCasts = ({ mana_hint: hint, reason, candidates }: Decision): readonly number[] => hint?.kind === 'short_casts' ? hint.candidates
+  // An offer to pay mana ("unless you pay"): every answer but the refusal.
+  : hint?.kind === 'insufficient' && reason.reason === 'optional_effect' ? candidates.flatMap((c, index) => c.candidate === 'flag' && c.flag === 'decline' ? [] : [index]) : [];
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
