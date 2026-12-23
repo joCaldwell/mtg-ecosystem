@@ -34,6 +34,8 @@ export interface TokenPrinting {
   readonly colors: string;
   readonly keywords?: readonly string[];
   readonly image_normal: string | null;
+  /** Only a two-faced token's. */
+  readonly image_back?: string;
 }
 
 /** Each creator card's token printings, by its oracle id. */
@@ -77,15 +79,39 @@ const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowe
 
 const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
 
+/** A two-faced token printing ("Incubator // Phyrexian") as its front and its back. */
+function tokenSides({ keywords: _, image_back, ...t }: TokenPrinting): readonly TokenPrinting[] {
+  const names = t.name.split(' // '), lines = t.type_line.split(' // '), texts = t.oracle_text.split('\n//\n');
+  return names.length !== 2 ? [] : names.map((name, i) => ({ ...t, name, type_line: lines[i] ?? '', oracle_text: (texts[i] ?? '').replace(`${name}\n`, ''),
+    ...(i ? { power: null, toughness: null, image_normal: image_back ?? null } : {}) }));
+}
+
 /** A creator's token printings by the token's name: TokenRecipe::token_name
- * keeps explicit names or joins the subtypes and "Token". */
-export const namedPrintings = (related: readonly TokenPrinting[], name: string) =>
-  related.filter((t) => t.name === name || (subtypeName(t) && `${t.name} Token` === name));
+ * keeps explicit names or joins the subtypes and "Token". One side of a
+ * two-faced printing stands in where no whole one has the name. */
+export const namedPrintings = (related: readonly TokenPrinting[], name: string) => {
+  const named = (t: TokenPrinting) => t.name === name || (subtypeName(t) && `${t.name} Token` === name);
+  const whole = related.filter(named);
+  return whole.length ? whole : related.flatMap(tokenSides).filter(named);
+};
+
+/** The faces of a two-faced token (CR 111.10i) as printed, front then back:
+ * their names, and their printing where its creator's tokens have it. A
+ * token that has become a copy of something else has only that. */
+export function tokenFaces({ token, faces, names, copied_oracle_id }: VisibleObject, tokens: TokenPrintings) {
+  const up = faces?.active_face === 'back' ? 1 : 0, own = faces && [faces.front_name, faces.back_name];
+  if (!token || !own || copied_oracle_id || !names?.includes(own[up]!)) return;
+  const related = tokens.get(token.creator_oracle_id ?? '') ?? [], printed = own.map((name) => name.replace(/ Token$/, ''));
+  const print = related.find((t) => t.name === printed.join(' // ')), sides = print && tokenSides(print);
+  return { up, faces: printed.map((name, i) => ({ name, print: sides?.[i] })) } as const;
+}
 
 /** A unique exact printing survives changes to live characteristics. */
 export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
-  const { token, characteristics: c } = object;
-  if (!token?.creator_oracle_id) return;
+  const { token, characteristics: c } = object, two = tokenFaces(object, tokens);
+  if (two) return two.faces[two.up]!.print;
+  // Two-faced but showing neither of its names: a copy of something else.
+  if (!token?.creator_oracle_id || object.faces) return;
   const related = tokens.get(token.creator_oracle_id);
   if (!related) return;
   let candidates = namedPrintings(related, token.name);

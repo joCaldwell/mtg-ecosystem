@@ -1,4 +1,4 @@
-import { blockedBadge, castCostMark, commanderShort } from '@multiverse/game-ui/badges';
+import { blockedBadge, castCostMark, commanderShort, exertedBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -135,8 +135,9 @@ export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state:
 /** The table with the drafted pairs on it: an attacker points at the seat
  * it will attack, in that seat's colour; blockers and what they block carry
  * a badge naming each other. A creature with an attack requirement carries
- * core's words for it from the start. Display only; the answer is the draft. */
-export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: DecisionRequest, picks: TableDraft): PlayTableModel {
+ * core's words for it from the start, and an attacker in `exerted` says so.
+ * Display only; the answer is the draft. */
+export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: DecisionRequest, picks: TableDraft, exerted: readonly string[] = []): PlayTableModel {
   const pairs = draftedPairs(pairing, picks);
   const required = pairing.slots.filter((slot) => slot.requirement && slot.subject.handle);
   if (!pairs.length && !required.length) return model;
@@ -155,6 +156,7 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
       const seat = c?.candidate === 'player' ? seatHandle(c.player) : partner.handle ? seatOf.get(partner.handle) : undefined;
       const short = `→ ${c?.candidate === 'player' ? c.player + 1 : commanderShort(partner.label)}`;
       at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
+      if (exerted.includes(subject)) at(subject).marks.push(exertedBadge(['you']));
     } else {
       // A copy's number ("Saproling · 2") stays where the name does not fit.
       const [name = '', copy] = partner.label.split(' · ');

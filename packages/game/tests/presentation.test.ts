@@ -239,6 +239,23 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([made.name, made.image, made.text, made.stats], ['Soldier Token', art, 'Lifelink', '2/2']);
   assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [soldier, { ...soldier, oracle_id: 'other' }]]]))!).face.image, null);
 
+  // CR 111.10i: an Incubator shows the face that is up, by its printed name and art, and turns to the other; on the battlefield it moves to its new type's row.
+  const incubator = { oracle_id: 'i', name: 'Incubator // Phyrexian', type_line: 'Token Artifact — Incubator // Token Artifact Creature — Phyrexian', oracle_text: 'Incubator\n{2}: Transform this artifact.\n//\nPhyrexian\n', power: null, toughness: null, colors: '', image_normal: '/front', image_back: '/back' };
+  const facing = (up: 'front' | 'back') => {
+    Object.assign(obj, { token: { name: 'Incubator Token', keywords: [], creator_oracle_id: creator }, names: [up === 'back' ? 'Phyrexian Token' : 'Incubator Token'], plus_one_counters: '3',
+      faces: { layout: 'transforming', front_name: 'Incubator Token', back_name: 'Phyrexian Token', active_face: up },
+      characteristics: up === 'back' ? { kind: 'creature', additional_types: ['artifact'], subtypes: ['Phyrexian'], power: '3', toughness: '3' } : { kind: 'artifact', subtypes: ['Incubator'], power: null, toughness: null } });
+    const model = livePlayModel(fd, metadata, (url) => url, new Map([[creator, [incubator]]]))!, { id, face, otherFace, counters } = findCard(model);
+    return [face.name, face.image, face.text, face.stats, otherFace?.name, otherFace?.image, counters?.map(({ short, value }) => `${short} ${value}`), model.battlefield.flat().find(({ cards }) => cards.some((c) => c.id === id))?.id];
+  };
+  assert.deepEqual([facing('front'), facing('back')], [
+    ['Incubator', '/front', '{2}: Transform this artifact.', null, 'Phyrexian', '/back', ['+1/+1 3'], 'permanents'],
+    ['Phyrexian', '/back', '', '3/3', 'Incubator', '/front', ['+1/+1 3'], 'creatures']]);
+  // One that became a copy of another token no longer shows either of its own pictures.
+  Object.assign(obj, { names: ['Soldier Token'] });
+  assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [incubator]]]))!).face.image, null);
+  Object.assign(obj, { faces: null, names: null, plus_one_counters: undefined });
+
   // Wurmcoil's two Wurm printings from the locked default_cards. Recipe
   // keywords distinguish them even when both gain the other's ability.
   const engine = 'd1a60f44-7696-49ee-91fb-cab5b3102962';

@@ -101,8 +101,6 @@ export interface Row {
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
-  /** Other commits Space may press: they keep its hint's room from open. */
-  readonly keyed?: readonly string[];
   /** The commit Space presses now, when not the primary. */
   readonly space?: string | null;
   readonly busy: boolean;
@@ -270,8 +268,7 @@ export function useDecisionRow({
     return { ...words, ...(short ? { prompt: short, about: short } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // A creature picked up waits for its partner, and a cast without its targets is only ever a click.
-      ...(most && explanation.empty ? { ...(pairing.role !== 'pair' && { keyed: ['none'] }),
-        space: empty && !none && !armed && pairing.role !== 'pair' ? 'none' : null } : {}),
+      ...(most && explanation.empty ? { space: empty && !none && !armed && pairing.role !== 'pair' ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool by hand: a stepper per colour, then Spend. */
@@ -308,8 +305,8 @@ export function useDecisionRow({
         ...(pilot ? [{ id: 'auto', label: says ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
       ];
       return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: main,
-        ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
-        ...(main === 'auto' && { keyed: ['auto'], space: 'auto' }),
+        ...(!payment.production.exit && { space: staged ? 'activate' : 'finish' }),
+        ...(main === 'auto' && { space: 'auto' }),
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
         name: staged?.effect || words.name, about: payLine(shape),

@@ -7,7 +7,7 @@ import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landType
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, tokenPrinting, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
-import { lossWords, lower, skipWords } from './log-lines.ts';
+import { lossWords, lower, seatWords, skipWords } from './log-lines.ts';
 
 const ENTERED = 'Entered this turn';
 
@@ -260,8 +260,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
-    const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
-    const exerters = object.designations?.exerted?.map(name) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
+    const by = (player: number) => seatWords(view, player);
+    const goaders = object.designations?.goaders.map(by) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
+    const exerters = object.designations?.exerted?.map(by) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).

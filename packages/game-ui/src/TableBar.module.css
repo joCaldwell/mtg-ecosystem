@@ -106,6 +106,18 @@
   white-space: nowrap;
 }
 .label b { color: var(--game-text); font-weight: 650; }
+.dayNight {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding-inline-end: 4px;
+  color: var(--game-warn);
+  font: 500 var(--game-text-body)/1 var(--game-sans);
+  white-space: nowrap;
+}
+.dayNight[data-state="night"] { color: rgb(196 190 255); }
+.dayNight .icon { width: 14px; height: 14px; }
 .rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; }
 /* The track is one cell: the steps, and over them any open step's parts as a
    tray. Each tray sits in its widest form's room, from its start, so parts
@@ -186,6 +198,9 @@
 .go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }
 /* Growing, the box reveals its content rather than drawing it past its edge. */
 .go[data-flowing], .status[data-flowing] { overflow: clip; }
+/* A waiting status reveals its words only: its dots stay whole at the edge. */
+.status[data-busy][data-flowing] > .statusFrame { flex-shrink: 1; overflow: clip; }
+.status[data-busy][data-flowing] > .statusFrame > * { flex: none; }
 /* The viewer's move: one short pulse (a ring, under reduced motion). */
 .go[data-cue], .status[data-cue] { animation: game-bar-cue 520ms ease-out 1; }
 @keyframes game-bar-cue { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / .55); } 100% { box-shadow: 0 0 0 9px rgb(255 255 255 / 0); } }
