@@ -18,7 +18,11 @@ const transform = z.object({
 });
 const element = transform.extend({
   kind: z.enum(["Moth", "Crescent", "Pine", "Sun", "Blade", "Flame", "Lotus", "Gem", "Star", "Peak", "Eye", "Crown",
-    "Circle", "Square", "Triangle", "Diamond", "Hexagon", "Spark", "Filigree", "Orbit", "Halo", "Arch", "Stars", "Mountains", "Forest", "Text"]),
+    "Circle", "Square", "Triangle", "Diamond", "Hexagon", "Spark", "Oval", "Rectangle", "Pentagon", "Octagon", "Heart", "Shield",
+    "Line", "Dashed line", "Dotted line", "Double line", "Arc", "Wave", "Zigzag", "Corner",
+    "Arrow", "Double arrow", "Chevron", "Double chevron", "Curved arrow", "Turn arrow", "Fork", "Feathered arrow",
+    "Filigree", "Orbit", "Halo", "Arch", "Stars", "Mountains", "Forest", "Text"]),
+  stroke: z.number().min(1).max(24).optional(),
   paint, text: z.string().max(24).optional(), font: z.enum(["Georgia", "Arial", "Courier New"]).optional(),
 }).strict();
 const group = transform.extend({ kind: z.literal("Group"), children: z.array(element).min(2).max(40) }).strict();
