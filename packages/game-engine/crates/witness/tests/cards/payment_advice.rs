@@ -887,6 +887,8 @@ fn payment_advice_pays_what_it_names() {
         flare,
         record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a"),
         asked[2],
+        record!("00ef1c55-dea1-4564-bd57-66de86cba4df"),
+        record!(witness_only "0cd28580-d718-4d0b-96e3-a836c2911c27"),
     ];
     for (cards, board, steps, tapped) in [
         // Any color pays the generic mana that the Mountain leaves.
@@ -930,6 +932,13 @@ fn payment_advice_pays_what_it_names() {
             "0H Cultivate; 0B Simic Growth Chamber; 0B Forest; 1B Mana Flare",
             "cast 0",
             Some((&[1], false)),
+        ),
+        // Both lands could give the third {G}, but only one the second {W}.
+        (
+            &flared[..],
+            "0H Titanic Ultimatum; 0B Selesnya Sanctuary; 0B Simic Growth Chamber; 0B Mountain; 1B Mana Flare",
+            "cast 0",
+            Some((&[1, 2, 3], false)),
         ),
     ] {
         let aura = if steps == grow {

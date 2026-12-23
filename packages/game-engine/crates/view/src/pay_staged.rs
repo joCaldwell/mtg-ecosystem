@@ -323,6 +323,30 @@ fn prune<T>(
     Some(())
 }
 
+/// Names one of `asked` `color`, on an augmenting path of a matching: one that
+/// has another name passes that on. `tried` holds those already on the path.
+fn name_one(
+    asked: &[((usize, usize), &AskedMana)],
+    color: Color,
+    named: &mut Named,
+    tried: &mut BTreeSet<(usize, usize)>,
+) -> bool {
+    for (unit, _) in asked.iter().filter(|(_, a)| a.colors.contains(&color)) {
+        if !tried.insert(*unit) {
+            continue;
+        }
+        let free = match named.get(unit).copied() {
+            Some(other) => name_one(asked, other, named, tried),
+            None => true,
+        };
+        if free {
+            named.insert(*unit, color);
+            return true;
+        }
+    }
+    false
+}
+
 /// Most ways to name the mana that staged steps ask for that are tried.
 const MAX_WAYS: usize = 8;
 
@@ -942,8 +966,9 @@ impl<'a> Staging<'a> {
         Some(all)
     }
 
-    /// Names the first of `colors` that some unnamed asked mana can be, on
-    /// that with the fewest others; false when there is none.
+    /// Names one more asked mana so that the first of `colors` that can be is
+    /// named once more, and what is named already stays so, if of other mana;
+    /// false when none can be.
     fn name_first(
         &self,
         plan: &[PlannedMana],
@@ -953,19 +978,10 @@ impl<'a> Staging<'a> {
         if self.wanted.is_empty() {
             return Some(false);
         }
-        let asked = self.asked(plan)?;
-        let found = colors.iter().find_map(|color| {
-            let open = |(unit, asked): &&((usize, usize), &AskedMana)| {
-                !named.contains_key(unit) && asked.colors.contains(color)
-            };
-            let least = asked
-                .iter()
-                .filter(open)
-                .min_by_key(|(_, a)| a.colors.len())?;
-            Some((least.0, *color))
-        });
-        named.extend(found);
-        Some(found.is_some())
+        let mut asked = self.asked(plan)?;
+        asked.sort_by_key(|(_, asked)| asked.colors.len());
+        let mut colors = colors.iter();
+        Some(colors.any(|color| name_one(&asked, *color, named, &mut BTreeSet::new())))
     }
 
     /// The answers to the color questions of the staged plan that need no
