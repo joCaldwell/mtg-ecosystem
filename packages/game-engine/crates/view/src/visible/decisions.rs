@@ -46,6 +46,22 @@ pub struct TriggerSourceRef {
     pub gone: bool,
 }
 
+/// CR 608.2h: an object that has left its zone, as every seat last knew it.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct DepartedObject {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
+    /// Present with `toughness` for a creature last on the battlefield.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toughness: Option<Quantity>,
+}
+
 /// An event operand read by a trigger, as permitted for the chooser.
 #[mtg_de::via_value]
 #[derive(
@@ -64,6 +80,9 @@ pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[schemars(schema_with = "true_only_schema")]
         gone: bool,
+        /// Only once the object has left, never for one merely out of view.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<DepartedObject>,
     },
     Player {
         role: String,
@@ -93,12 +112,14 @@ impl<H, O> TriggerEventRead<H, O> {
                 saw,
                 object,
                 gone,
+                was,
             } => TriggerEventRead::Object {
                 role,
                 label,
                 saw,
                 object: P::from(&object),
                 gone,
+                was,
             },
             Self::Player {
                 role,

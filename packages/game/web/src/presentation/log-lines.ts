@@ -11,9 +11,10 @@ export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
 /** Words, a card as the line's view showed it (a Room's door by its printed
  * half, CR 709.5), a card the view names by
- * Oracle identity alone (a card revealed from another player's hand), a word
+ * Oracle identity alone (a card revealed from another player's hand; `lead`
+ * comes before it and goes with it when the card has no printed name), a word
  * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
-export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
+export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string; readonly lead?: string } | { readonly word: string; readonly player: number }
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
@@ -70,6 +71,24 @@ export const seatOwns = (view: View, player: number) => (player === view.viewer 
 export const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
 export const lower = (text: string) => `${text[0]?.toLowerCase() ?? ''}${text.slice(1)}`;
 export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+/** Why a player is out of the game, by the reason core gives (CR 104.3): a log
+ * line of its own, or after the player's name once `lower`. */
+export function lossWords(view: View, { player, life, counters, lost }: View['players'][number]): readonly [string, { readonly oracle_id: string; readonly lead: string }?] {
+  switch (lost) {
+    case 'commander_damage': {
+      // Each commander's damage counts apart (CR 903.10a), so the most any one dealt is the one to name.
+      const dealt = view.commanders.map((c) => ({ oracle_id: c.oracle_id, n: amount(c.history.combat_damage[String(player)]) }));
+      const most = dealt.reduce<typeof dealt[number] | undefined>((best, c) => (best && best.n >= c.n ? best : c), undefined);
+      return most ? [`Lost to ${most.n} commander damage`, { oracle_id: most.oracle_id, lead: ' from ' }] : ['Lost to commander damage'];
+    }
+    case 'life': return [`Lost at ${life} life`];
+    case 'poison': return [`Lost to ${plural(amount(counters?.poison), 'poison counter')}`];
+    case 'failed_draw': return ['Lost by drawing from an empty library'];
+    case 'effect': return ['Lost to an effect'];
+    case 'conceded': return ['Conceded'];
+    default: return ['Left the game'];
+  }
+}
 export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
 
 /** Only collapse repeated names when the same printing can represent them. */

@@ -798,6 +798,12 @@ impl EventBinding {
         })
     }
 
+    /// CR 608.2h: `object` as this role last knew it.
+    fn last_facts(&self, role: EventObjectRole, object: ObjectId) -> Option<&ObjectBefore> {
+        let row = (self.objects.get(&role)).filter(|row| row.facts.object == object)?;
+        Some(row.last_known.as_ref().unwrap_or(&row.facts))
+    }
+
     pub(super) fn binds(&self, role: EventObjectRole) -> bool {
         self.objects.contains_key(&role)
     }

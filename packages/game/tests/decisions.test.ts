@@ -75,7 +75,10 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // What a trigger saw starts its line with a capital.
   assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }] }] } as never, 0).detail, 'Saw Same label enter: Trigger');
   const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['died', 'zone_change_successor'][i] }));
-  assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: died }] } as never, 0).detail, 'Saw Same label die: Trigger');
+  const diedWas = (...was: (object | null)[]) => candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: died.map((read, i) => ({ ...read, was: was[i] })) }] } as never, 0).detail;
+  // CR 608.2h: a creature that left goes by its last name and size, once, though the card it became is named or left too.
+  const bear = (size: string) => ({ name: 'Bear', power: size, toughness: size });
+  assert.deepEqual([diedWas(), diedWas(bear('2')), diedWas(bear('5'), { name: 'Card' }), diedWas(null, { name: 'Card' })], ['Saw Same label die: Trigger', 'Saw Bear (2/2) die: Trigger', 'Saw Bear (5/5) die: Trigger', 'Saw Card die: Trigger']);
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };

@@ -5178,6 +5178,46 @@
       ],
       "type": "string"
     },
+    "DepartedObject": {
+      "additionalProperties": false,
+      "description": "CR 608.2h: an object that has left its zone, as every seat last knew it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present with `toughness` for a creature last on the battlefield."
+        },
+        "toughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "oneOf": [
         {
@@ -8518,6 +8558,7 @@
       "type": "object"
     },
     "PlayerLossReason": {
+      "description": "CR 104.3: why a player lost the game.",
       "oneOf": [
         {
           "enum": [
@@ -8531,6 +8572,11 @@
         {
           "const": "effect",
           "description": "CR 104.3e: an effect states that the player loses the game.",
+          "type": "string"
+        },
+        {
+          "const": "conceded",
+          "description": "CR 104.3a: the player conceded. No loss event carries it.",
           "type": "string"
         }
       ]
@@ -11312,6 +11358,17 @@
                 "string",
                 "null"
               ]
+            },
+            "was": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DepartedObject"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only once the object has left, never for one merely out of view."
             }
           },
           "required": [
@@ -14243,6 +14300,17 @@
         },
         "life": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "lost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayerLossReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 104.3: why this player lost. Absent while they are in the game, and\nfor a seat no one played."
         },
         "mana": {
           "additionalProperties": false,

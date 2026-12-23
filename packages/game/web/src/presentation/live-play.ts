@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -7,6 +7,7 @@ import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, lostKeyw
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
+import { lossWords, lower } from './log-lines.ts';
 
 const ENTERED = 'Entered this turn';
 
@@ -37,7 +38,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
   const name = (player: number) => playerName(view, player);
-  const commanderName = (c: View['commanders'][number]) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
+  const commanderName = (c: { readonly oracle_id: string }) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
     return names.length ? { commander: names.join(' & ') } : {};
@@ -73,9 +74,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
   };
   const viewer = view.players.find((player) => player.player === view.viewer);
+  // Why a player is out, after their name, as the log words it.
+  const loss = (player: View['players'][number]) => {
+    const [words, by] = lossWords(view, player), named = by && commanderName(by);
+    return `${name(player.player)} ${lower(words)}${named ? `${by.lead}${commanderShort(named)}` : ''}`;
+  };
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
-    ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+    ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
   const skips = (player: number) => {
     // Whole turns lead: a narrow seat folds the last tags.
     const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)

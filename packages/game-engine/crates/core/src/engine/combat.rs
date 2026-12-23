@@ -83,16 +83,6 @@ pub enum CreatureLossReason {
     Deathtouch,
     ZeroToughness,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PlayerLossReason {
-    Poison,
-    CommanderDamage,
-    Life,
-    FailedDraw,
-    /// CR 104.3e: an effect states that the player loses the game.
-    Effect,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
