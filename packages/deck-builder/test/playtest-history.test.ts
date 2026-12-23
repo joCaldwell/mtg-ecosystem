@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ServiceError } from "../src/errors.ts";
 import { framesOf, restoreFrame, stepTo } from "../src/playtest/history.ts";
-import type { Frame } from "../src/playtest/model.ts";
+import type { Frame } from "../src/playtest/frame.ts";
 import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction } from "../src/playtest/service.ts";
 import type { Database } from "../src/sqlite.ts";

@@ -5,7 +5,8 @@
 // so the expanded table is the full reply's JSON exactly. Browser-safe: no
 // server-only import.
 import type { HistoryStep } from "./history.ts";
-import type { Frame, PlaytestLogEntry, PlaytestSession, PlaytestView } from "./model.ts";
+import type { Frame, PlaytestSession, PlaytestView } from "./frame.ts";
+import type { PlaytestLogEntry } from "./object.ts";
 
 type Json = unknown;
 type Record_ = Record<string, Json>;

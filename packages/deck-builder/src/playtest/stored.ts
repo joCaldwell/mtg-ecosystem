@@ -1,7 +1,7 @@
 // A stored solo table: reading and checking the saved row.
 import { framesOf } from "./history.ts";
-import { frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
-import type { Frame, PlaytestSession } from "./model.ts";
+import { frameSchema, sessionSchema, uiSchema, type Frame, type PlaytestSession } from "./frame.ts";
+import { ZONES } from "./object.ts";
 
 /** Throws when a frame does not hold together: every object in exactly one
  * zone, seats and attachments that exist, cards the session knows. */

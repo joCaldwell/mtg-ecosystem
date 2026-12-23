@@ -11,34 +11,36 @@ import { ServiceError } from "../errors.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
-import { FACE_DOWN_COPY, MADE_TOKEN, view } from "./model.ts";
-import type { PlaytestSession, PlaytestView, TableCard } from "./model.ts";
+import { view, type PlaytestSession, type PlaytestView } from "./frame.ts";
+import { FACE_DOWN_COPY, MADE_TOKEN, type TableCard } from "./object.ts";
 import { actionInput, changeSession, checkVersion, newSession, patchSessionUi, readSession, rememberedOpponents, replacedSession, startInput } from "./session.ts";
 import type { DealtDeck, Expected } from "./session.ts";
+export type { PlaytestAction } from "./actions.ts";
 export type {
-  PlaytestAction,
   PlaytestUiPatch,
   PlaytestView,
   RulesChoices,
+  PlayerState,
+  Opponent,
+  Opening,
+  GameStats,
+} from "./frame.ts";
+export type {
   TableCard,
   TableObject,
   CardFace,
   Zone,
   Row,
   Mode,
-  PlayerState,
-  Opponent,
-  Opening,
   RememberedChoice,
   PlayerCounter,
   CounterKind,
   DayNight,
   Phase,
-  GameStats,
   MoveIntent,
   PlaytestLogEntry,
   PlaytestLogKind,
-} from "./model.ts";
+} from "./object.ts";
 
 /** A card's table facts. Global card data, readable without an account (§18.6). */
 export function tableCard(db: Database, _actor: Actor | null, oracleId: string): TableCard {

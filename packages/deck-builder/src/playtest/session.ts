@@ -7,10 +7,12 @@ import { z } from "zod";
 import { ServiceError } from "../errors.ts";
 import { applyChange, bump, setRules } from "./change.ts";
 import { randomUUID } from "./chance.ts";
-import { actionSchema, MAX_OPPONENTS, newGameFrame, uiSchema, UNREADABLE } from "./model.ts";
-import type { PlaytestAction, PlaytestSession, PlaytestUiPatch, SeatDeck, TableCard } from "./model.ts";
+import { actionSchema, type PlaytestAction } from "./actions.ts";
+import { uiSchema, UNREADABLE, type PlaytestSession, type PlaytestUiPatch, type SeatDeck } from "./frame.ts";
+import { newGameFrame } from "./library.ts";
+import { MAX_OPPONENTS, type TableCard } from "./object.ts";
 import { checkFrame, checkHistory, parseSession } from "./stored.ts";
-export { view } from "./model.ts";
+export { view } from "./frame.ts";
 
 /** A deck as saved now, with its main cards' table facts. */
 export interface DealtDeck extends SeatDeck { revision: number }
