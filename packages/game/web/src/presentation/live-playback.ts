@@ -1,4 +1,4 @@
-import { firstSpellMs, maxCatchUp, rolled, ROLL_MS, type BeatSpeed } from './live-beats.ts';
+import { firstSpellMs, maxCatchUp, newRoll, ROLL_MS, type BeatSpeed } from './live-beats.ts';
 import type { LogStep } from './live-log.ts';
 
 /** One thing the bots did, as the table shows it. */
@@ -71,8 +71,9 @@ export function advance(state: Playback, trail: readonly LogStep[], pacing: Paci
       && (view.turn.step === 'first_strike_damage' || view.turn.step === 'combat_damage')) {
       add('damage', 210, onViewer(before) > 0);
     } else if (departed.length && (theirs || moments.length)) {
-      add('stack', departed.reduce((ms, e) => ms + (e.outcome.result === 'countered' || e.outcome.result === 'fizzled' ? 650 : 0)
-        + (pacing.reduced ? 0 : pacing.opened?.has(e.handle) ? 450 : firstSpellMs), !pacing.reduced && rolled(before, view) ? ROLL_MS / 2 : 0));
+      const spells = departed.reduce((ms, e) => ms + (e.outcome.result === 'countered' || e.outcome.result === 'fizzled' ? 650 : 0)
+        + (pacing.reduced ? 0 : pacing.opened?.has(e.handle) ? 450 : firstSpellMs), 0);
+      add('stack', !pacing.reduced && newRoll(before, view) !== undefined ? Math.max(spells, ROLL_MS) : spells);
     } else if (events.some(e => e.kind === 'blockers_declared')) {
       const last = moments.at(-1);
       if (last?.kind === 'attack' && last.step.observation.view.turn.number === view.turn.number) moments[moments.length - 1] = { ...last, step };

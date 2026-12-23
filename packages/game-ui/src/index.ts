@@ -8,6 +8,7 @@ export { FactList } from './FactList.tsx';
 export { cardName, inspectableCards } from './table-model.ts';
 export type { CardView, SeatView, TableView } from './table-model.ts';
 export { PlayTable } from './PlayTable.tsx';
+export { SLIDE } from './play-drag.tsx';
 export { departStack } from './PlayStackButton.tsx';
 export { PlayStack, focusStack, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 export type { PlayStage, PlayTableProps } from './PlayTable.tsx';
