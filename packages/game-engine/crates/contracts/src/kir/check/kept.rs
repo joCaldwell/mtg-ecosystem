@@ -402,6 +402,10 @@ impl Walk<'_, '_> {
     /// CR 400.7j, 608.2c: "that card", "those cards", "the nonland card": the
     /// cards an earlier step left in exile or in a graveyard, still there.
     pub(super) fn earlier_cards(&self, what: &SetExpr) -> bool {
+        // CR 607.2a: nor are those the source's linked abilities exiled.
+        if matches!(what, SetExpr::LinkedExile { .. }) {
+            return true;
+        }
         let SetExpr::Past { of, reached, .. } = what else {
             return false;
         };

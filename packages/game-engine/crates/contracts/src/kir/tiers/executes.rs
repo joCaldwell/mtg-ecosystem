@@ -85,7 +85,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     statics::check_static_play_permissions(d)?;
     let (linked_exiles, linked_reads) = triggers::count_linked_exile(d)?;
     shells::check_saga_shell(d)?;
-    if (linked_exiles, linked_reads) != (0, 0) && (linked_exiles != 1 || linked_reads == 0) {
+    if (linked_exiles == 0) != (linked_reads == 0) {
         return cell("trigger", "linked_exile_pair");
     }
     shells::check_opening_hand(d)?;

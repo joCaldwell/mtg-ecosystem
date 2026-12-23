@@ -73,16 +73,20 @@ impl Walk<'_, '_> {
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
             // is not one of the pair.
-            SetExpr::LinkedExile { filter } if !filter.is_empty() => {
-                unaudited("filtered linked exile outside a borrowed-abilities change")
-            }
             SetExpr::LinkedExile { .. } if self.nested_trigger => {
                 scope("linked exile read inside a delayed or reflexive ability")
             }
-            SetExpr::LinkedExile { .. }
+            SetExpr::LinkedExile { filter }
                 if self.scan
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
+                for atom in &filter.0 {
+                    match atom {
+                        Atom::OwnedBy { player } if player.is_you() => self.player(player)?,
+                        atom if self.scan => self.pred(&Pred(vec![atom.clone()]))?,
+                        atom => Self::library_card_atom(atom, false)?,
+                    }
+                }
                 self.reads_links = true;
                 self.linked_cards = true;
                 Ok(())
@@ -354,7 +358,7 @@ impl Walk<'_, '_> {
                 pool: Ref::BoundVar { .. },
             } => Ok(()),
             set if self.takes(set) => Ok(()),
-            SetExpr::Revealed { .. } => Ok(()),
+            SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if !matches!(

@@ -4,6 +4,7 @@
 //! action takes the live objects, a value takes the facts of the one object.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::linked_exile;
 use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{RefEntry, ResolvedRef, ResolvedRefStepResult, StepResultRole};
@@ -14,6 +15,9 @@ pub(super) struct Earlier {
     supply: kir::Supply,
     /// Whether the step put or made its objects where they are.
     made: bool,
+    /// Whether the step copied the source's linked cards, which may be one or
+    /// several (CR 607.3).
+    linked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +60,7 @@ pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Ea
             at: At::Creator(index),
             supply,
             made,
+            linked: false,
         });
     };
     let index = own(cx, index)?;
@@ -68,7 +73,15 @@ pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Ea
             ..
         })
     );
+    let linked = matches!(
+        node.verb(),
+        Some(Verb::CopyCard {
+            what: SetExpr::LinkedExile { .. },
+            ..
+        })
+    );
     Some(Earlier {
+        linked,
         at: At::Own(index),
         made: supply.enters() || creates,
         supply,
@@ -185,10 +198,37 @@ pub(super) fn earlier(
 }
 
 fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
-    if found.supply.one == plural {
+    if found.supply.one == plural && !(plural && found.linked) {
         return Err(operand("result", "movement_cardinality"));
     }
     Ok(found)
+}
+
+/// CR 607.2a: the cards exiled with the source that match `cards`. Once this
+/// ability has moved one of them, every one still in exile is another; what
+/// it exiled itself would have to be left out, which no reader does.
+pub(super) fn linked(
+    cx: &mut StepCx<'_>,
+    mut cards: ast::ObjectFilter,
+) -> Result<SetExpr, Failure> {
+    let took = |Instruction::Kernel { node, .. }: &Instruction| {
+        matches!(
+            node.unnamed(),
+            kir::Node::Choose {
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::LinkedExile { .. },
+                    ..
+                },
+                ..
+            }
+        )
+    };
+    if cards.other.take().is_some() && !cx.program.instructions.last().is_some_and(took) {
+        return Err(operand("filter", "linked_exile_other"));
+    }
+    Ok(SetExpr::LinkedExile {
+        filter: crate::operands::lower_card_filter(&cards)?,
+    })
 }
 
 /// CR 400.7j, 603.7c, 608.2c: the live objects of the earlier step `object`
@@ -197,6 +237,9 @@ pub(super) fn live(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
+    if let Some(cards) = linked_exile::cards(object) {
+        return linked(cx, cards).map(Some);
+    }
     if let Some(set) = referent::taken(cx, object) {
         return Ok(Some(set));
     }

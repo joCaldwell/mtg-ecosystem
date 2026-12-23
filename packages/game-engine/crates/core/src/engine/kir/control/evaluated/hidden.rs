@@ -645,11 +645,28 @@ fn perform_library_exile(
         );
         movements.push(movement.clone());
     }
+    link_library_exile(txn, task, &batch)?;
     txn.complete_evaluated(
         task,
         Some(result),
         [InstructionOutcome::SetMoved { movements }],
     )
+}
+/// CR 607.2a: the cards a linked library exile just put into exile are
+/// exiled with the ability's source.
+fn link_library_exile(
+    txn: &mut RulesTxn,
+    task: &Task,
+    batch: &CommittedBatch,
+) -> Result<(), String> {
+    let (node, _) = txn.node_at(task)?;
+    if !matches!(
+        node.verb(),
+        Some(kir::Verb::ExileLibraryTop { linked: true, .. })
+    ) {
+        return Ok(());
+    }
+    txn.link_exiled_batch(batch)
 }
 fn perform_library_exile_until(
     txn: &mut RulesTxn,
@@ -686,6 +703,7 @@ fn perform_library_exile_until(
                         }],
                     },
                 )?;
+                link_library_exile(txn, task, &batch)?;
                 let mut moved = false;
                 for receipt in &batch.occurrences {
                     let Some(movement) = &receipt.actual.movement else {

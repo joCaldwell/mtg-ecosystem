@@ -509,6 +509,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 player: you(),
                                 amount: Amount::fixed(1),
                                 until: None,
+                                linked: false,
                             })
                             .keep(0),
                             source_block: 0,

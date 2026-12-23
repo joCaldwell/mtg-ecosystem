@@ -175,11 +175,10 @@ pub(super) fn lower(
     }
     let what = what.as_ref();
     // CR 607.2a, 400.3: the cards linked to the source.
-    if crate::compose::linked_exile::read(what) {
+    if let Some(cards) = crate::compose::linked_exile::cards(what) {
+        let what = named::linked(cx, cards)?;
         return Ok(cx.act(Verb::Move {
-            what: SetExpr::LinkedExile {
-                filter: kir::Pred::default(),
-            },
+            what,
             to: Destination::OwnerHand,
         }));
     }

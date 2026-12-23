@@ -627,12 +627,16 @@ impl Checker<'_> {
                     require(filter.0.is_empty(), "hidden_zone")
                 }
                 // CR 607.2a, 406.3: the cards in exile linked to the source
-                // of a mana ability; a face-down card is counted, unseen.
+                // of the ability; a face-down card is counted, unseen.
                 SetExpr::LinkedExile { filter }
-                    if filter.is_empty()
-                        && matches!(self.site, CondSite::Activation { source: true }) =>
+                    if matches!(
+                        self.site,
+                        CondSite::Activation { source: true }
+                            | CondSite::Trigger { .. }
+                            | CondSite::Rule { source: true }
+                    ) =>
                 {
-                    Ok(())
+                    require(card_pred(filter), "linked_exile_filter")
                 }
                 _ => Err(unread("set")),
             },

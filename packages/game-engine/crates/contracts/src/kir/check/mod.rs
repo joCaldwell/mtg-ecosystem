@@ -553,9 +553,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                 body,
             } => self.one_at_a_time(*var, body),
-            Node::ForEach { var, body, .. }
-                if !in_control && let Some((_, set)) = node.returned_to_owners() =>
-            {
+            Node::ForEach { var, body, .. } if let Some((_, set)) = node.returned_to_owners() => {
                 self.owner_return(*var, set, body)
             }
             Node::ForEach { var, over, body } => self.for_each(node, *var, over, body, in_control),

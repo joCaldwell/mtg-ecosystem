@@ -93,7 +93,9 @@ impl Site<'_> {
                 };
                 Ok(set)
             }
-            None => reject("count_condition"),
+            // CR 607.2a: the cards exiled with the source.
+            None => crate::compose::linked_exile::counted(filter)?
+                .map_or_else(|| reject("count_condition"), Ok),
         };
         let resolved = |at: &str| {
             self.resolution
@@ -345,6 +347,7 @@ impl Site<'_> {
                 player: PlayerExpr::Is { .. },
                 amount,
                 until: None,
+                linked: _,
             }) => slot.is_none() && one(amount),
             Some(kir::Verb::Move {
                 to: kir::Destination::Exile { .. },

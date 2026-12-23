@@ -700,10 +700,14 @@ pub(super) fn earlier_cards(
         return Err(reject("selection"));
     };
     let to = to(cx, yours)?;
-    let (SetExpr::Past { of, reached, .. }, filter) =
-        (set, crate::operands::lower_card_filter(&filter)?)
-    else {
-        unreachable!("an earlier step's objects");
+    let picked = crate::operands::lower_card_filter(&filter)?;
+    let set = match set {
+        SetExpr::Past { of, reached, .. } => SetExpr::Past {
+            of,
+            reached,
+            filter: picked,
+        },
+        linked => linked,
     };
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
@@ -713,11 +717,7 @@ pub(super) fn earlier_cards(
             var,
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Past {
-                    of,
-                    reached,
-                    filter,
-                },
+                set,
                 minimum: kir::Amount::fixed(i64::from(minimum)),
                 maximum: kir::Amount::fixed(i64::from(maximum)),
             },
@@ -738,6 +738,7 @@ pub(super) fn earlier_move(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Option<Instruction>, Failure> {
+    let modifiers = super::move_zone::entry_modifiers(cx, movement.entry.as_deref());
     earlier_cards(cx, &movement.what, |cx, yours| {
         let ast::EffectMoveZone {
             // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
@@ -751,7 +752,7 @@ pub(super) fn earlier_move(
             from: None,
             order: None,
             who: None,
-            entry: None,
+            entry: _,
             to,
             ..
         } = movement
@@ -765,6 +766,24 @@ pub(super) fn earlier_move(
         if !hand && to.zone != ast::Zone::Battlefield {
             return Err(step("move-zone", "milled_destination"));
         }
-        destination(cx, movement)
+        // CR 122.6, 508.4: the counters the chosen card enters with, and
+        // whether it enters attacking.
+        let (entered, attacks) = modifiers?;
+        match destination(cx, movement)? {
+            Destination::Battlefield {
+                face_down,
+                controller,
+                tapped,
+                ..
+            } => Ok(Destination::Battlefield {
+                face_down,
+                controller,
+                tapped,
+                counters: entered,
+                attacking: attacks,
+            }),
+            to if entered.is_empty() && attacks.is_none() => Ok(to),
+            _ => Err(step("move-zone", "entry_modifier")),
+        }
     })
 }

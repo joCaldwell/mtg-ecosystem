@@ -11,6 +11,10 @@ const LAMPREY: &str = record!("f5b374d8-bf22-44f7-a18a-18c096a84640");
 const SOWER: &str = record!("e5cc1492-c9cc-48f0-8c11-02ead883675c");
 const DISPATCH: &str = record!("133c99c0-3652-410f-8100-68015a47af9f");
 const HASTE_MAGIC: &str = record!("5249dd0d-3bda-452e-ac6e-774c0ebc2e41");
+const YGGDRASIL: &str = record!("7617a6f7-c83b-4ee5-a681-c7e164456526");
+const NORTHAMPTON_FARM: &str = record!("e05f1a43-16ce-4e88-b0ad-2202efb25516");
+const SAFE_HAVEN: &str = record!("8f7f4061-8998-40e9-b980-c63f27e7a5cd");
+const WORMFANG_BEHEMOTH: &str = record!("77a000de-76d9-44f8-9789-875aa9f576e7");
 
 #[test]
 fn predators_rapport_uses_current_stats_of_the_still_legal_target() {
@@ -192,6 +196,44 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "0H Haste Magic; 0B Mountain*2; 0B Grizzly Bears; 0L Forest; libs Island*4",
             "cast 0; t 3; pay 1,2; settle; req; chk can_land 4=y",
             "zone 4=E; pt 3=5/3",
+        ),
+        (
+            // CR 607.2a, 607.3: two exiling abilities fill one list, the top
+            // of a library included, and a pick takes one creature card of it.
+            "yggdrasil returns one creature card of the three it exiled",
+            &[YGGDRASIL],
+            "0B Yggdrasil, Rebirth Engine; 0B Forest*4; 1B Forest; empty; 0L Grizzly Bears; 0L Forest; \
+             0L Storm Crow; 0L Forest*4; 1L Forest*4; 2L Forest*4; 3L Forest*4",
+            "act 0.0; settle; chk exile=3; to_turn 1; to_main 0; act 0.1; pay 1..=4; to_choice; \
+             chk offer_objs=8,6; recover; pickc 6; settle",
+            "zone 6=B; has_kw 6=Haste; zone 7=E; zone 8=E",
+        ),
+        (
+            // CR 602.2b, 113.7a: the land is gone when its ability reads the
+            // cards it exiled; "each other card" is what the pick left.
+            "northampton farm returns one creature and hands back the other",
+            &[NORTHAMPTON_FARM],
+            "0B Northampton Farm; 0B Forest*2; 0B Grizzly Bears; 0B Storm Crow; libs Forest*6",
+            "act 0.0; t 3; pay 1; settle; to_turn 1; to_main 0; act 0.0; t 4; pay 1; settle; to_turn 1; \
+             to_main 0; act 0.1; pay 1,2; to_choice; pickc 3; settle",
+            "zone 0=G0; zone 3=B; zone 4=H0; exile=0",
+        ),
+        (
+            // CR 110.2a, 608.2f: "if you do" returns both cards together,
+            // each under its owner's control.
+            "safe haven returns each creature to its owner",
+            &[SAFE_HAVEN],
+            "0B Safe Haven; 0B Plains*2; 1>0B Grizzly Bears; libs Plains*6",
+            "act 0; t 3; pay 1,2; settle; chk zone 3=E; to_turn 1; to_choice; opt y; settle",
+            "zone 0=G0; zone 3=B; ctrl 3=1; exile=0",
+        ),
+        (
+            // CR 402.1, 607.2a: a whole hand is exiled and comes back.
+            "wormfang behemoth takes its controller's hand and returns it",
+            &[WORMFANG_BEHEMOTH],
+            "0H Wormfang Behemoth; 0B Island*6; 0H Forest*2; 1H Unsummon; 1B Island; libs Forest*4",
+            "play 0 pay=1..=5; settle; chk hand 0=0; chk exile=2; to_turn 1; cast 9; t 0; pay 10; settle",
+            "hand 0=3; exile=0",
         ),
     ]);
 

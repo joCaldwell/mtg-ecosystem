@@ -323,7 +323,12 @@ impl Walk<'_, '_> {
                         object: Ref::Source
                     }
                 );
+            // CR 607.2a: so does one card chosen among public cards.
+            let chosen = matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+                if self.graveyard_pools.contains(id))
+                && matches!(to, Destination::Battlefield { .. });
             if !spell_self
+                && !chosen
                 && !matches!(
                     what,
                     SetExpr::Targets { .. }
@@ -512,6 +517,20 @@ impl Walk<'_, '_> {
                 && (*of == PlayerExpr::you(self.env.context)
                     || self.player_target(of)? == Some(&TargetDomain::AnyPlayer)) =>
             {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 402.1, 406.3: one player's whole hand is exiled face up.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of },
+                    filter,
+                },
+                Destination::Exile {
+                    counters,
+                    face_down: false,
+                },
+            ) if filter.is_empty() && counters.is_empty() && Self::evaluated_singleton(of) => {
+                self.audit_evaluated_player(of)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 402.1, 404.1, 701.24d: your whole hand, or each player's
@@ -727,14 +746,6 @@ impl Walk<'_, '_> {
             // inspection shows face down, linked to its source.
             (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { face_down: true })
                 if matches!(self.env.context, Context::Triggered | Context::Activated) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
-            // CR 607.2a, 400.3: the cards linked to the source go to their
-            // owners' hands or onto the battlefield under its controller.
-            (SetExpr::LinkedExile { .. }, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
-            (SetExpr::LinkedExile { .. }, Destination::Battlefield { controller, .. })
-                if *controller == PlayerExpr::you(self.env.context) =>
             {
                 Ok(Tiers::EXECUTES)
             }

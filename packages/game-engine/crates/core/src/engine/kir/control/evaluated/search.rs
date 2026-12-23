@@ -954,15 +954,7 @@ fn settle_found_cards(
     // CR 607.2a, 608.2c: each card this choice actually put into exile is
     // linked to the ability's source; one a replacement sent elsewhere is not.
     if matches!(destination, Destination::ExileLinkedToSource { .. }) {
-        let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-        for occurrence in &batch.occurrences {
-            if let Some(movement) = &occurrence.actual.movement
-                && movement.destination == Zone::Exile
-            {
-                let moved = Some(occurrence.id.clone());
-                txn.link_exile_return(source, movement.successor, moved, true);
-            }
-        }
+        txn.link_exiled_batch(&batch)?;
     }
     if search.reveal {
         let revealed: Vec<_> = movements

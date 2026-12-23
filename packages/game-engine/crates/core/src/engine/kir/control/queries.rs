@@ -535,8 +535,6 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             let sources = txn.damage_sources(filter, entry.controller)?;
             sources.into_keys().collect()
         }
-        // CR 607.2a: the cards this object's linked ability exiled.
-        SetExpr::LinkedExile { .. } => txn.linked_cards(entry.source_id()?),
         // The checker proves that each part names a distinct public zone.
         SetExpr::Union { parts } => {
             let mut objects = vec![];
@@ -595,11 +593,14 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             objects
         }
         // CR 608.2c: what an earlier step of the same resolution acted on,
-        // or one object the event or an earlier choice names.
-        SetExpr::Past { .. } | SetExpr::One { .. } => match txn.evaluated_objects(task, set)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => vec![],
-        },
+        // the cards this object's linked abilities exiled (CR 607.2a), or
+        // one object the event or an earlier choice names.
+        SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::One { .. } => {
+            match txn.evaluated_objects(task, set)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            }
+        }
         _ => return Err("unsupported kernel object expression".into()),
     })
 }
@@ -760,21 +761,22 @@ fn saved_member_tasks(
 
 /// CR 120.3, 608.2h: the task for an object-distributed action has the
 /// leaf's address and no member; its members each deal their own damage
-/// in the one event. A direct sequence's step may be the owner return
+/// in the one event. An owner return may stand inside other instructions
 /// (CR 608.2c, 110.2a); every other such action is the whole instruction.
 fn object_action_scope<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
 ) -> Result<Option<(u32, &'txn SetExpr)>, String> {
     let mut root = task.clone();
+    // An owner return moves its whole set at once wherever it stands (CR
+    // 110.2a, 608.2f): in a sequence, or under an "if you do".
+    if task.path.len() > 1 && root.path.pop() == Some(0) {
+        if let Some(scope) = txn.node_at(&root)?.0.returned_to_owners() {
+            return Ok(Some(scope));
+        }
+    }
     root.path.clear();
     Ok(match txn.node_at(&root)?.0 {
-        Node::Seq(steps) => match task.path.as_slice() {
-            [index, 0] => steps
-                .get(*index as usize)
-                .and_then(Node::returned_to_owners),
-            _ => None,
-        },
         _ if task.path.first() != Some(&0) => None,
         Node::ForEach {
             var,

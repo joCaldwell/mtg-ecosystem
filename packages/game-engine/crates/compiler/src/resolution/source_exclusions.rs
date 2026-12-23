@@ -81,10 +81,21 @@ fn attack_subject(refs: &[RefEntry], at: &str) -> bool {
 
 /// Check every resolving "other" set or count, including those in nested
 /// instructions. A spell's direct operand is owned by the operand lowerer.
-pub(super) fn proved(kind: BlockKind, ability: &ast::Ability, block: &BlockResolution) -> bool {
+///
+/// The operands in `whole` are lowered without their references.
+pub(super) fn proved(
+    kind: BlockKind,
+    ability: &ast::Ability,
+    block: &BlockResolution,
+    whole: &[String],
+) -> bool {
     let paths = AbilityPaths::new(ability);
     paths.nodes().all(|(path, node)| {
-        if ["/trigger", "/costs"].iter().any(|p| path.starts_with(p)) {
+        if ["/trigger", "/costs"].iter().any(|p| path.starts_with(p))
+            || whole.iter().any(|operand| {
+                path.starts_with(operand) || operand.strip_suffix("/filter") == Some(path)
+            })
+        {
             return true;
         }
         let Some((subject, positive)) = Subject::at(path, node) else {

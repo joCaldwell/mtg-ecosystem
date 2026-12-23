@@ -295,9 +295,9 @@ impl Walk<'_, '_> {
             // linked ability exiled. No printed card reads one it exiled face
             // down, which has no characteristics (CR 406.3a).
             Amount::Total {
-                set: set @ SetExpr::LinkedExile { .. },
+                set: set @ SetExpr::LinkedExile { filter },
                 ..
-            } => self.set(set),
+            } if filter.is_empty() => self.set(set),
             // CR 608.2h: the total over an earlier step's objects, each as it
             // last was, or as the public card it became.
             Amount::Total {

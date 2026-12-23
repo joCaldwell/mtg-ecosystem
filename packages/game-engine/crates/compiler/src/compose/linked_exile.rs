@@ -1,5 +1,5 @@
 //! CR 607.2a, 607.3: an ability that reads "the exiled card(s)" or "cards
-//! exiled with this" reads only the cards its face's one exiling ability
+//! exiled with this" reads only the cards its face's exiling abilities
 //! exiled during this permanent incarnation, as a leaves trigger does
 //! (CR 603.2).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -14,22 +14,23 @@ thread_local! {
     static SPELL_CARDS: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The one exiling ability of a face and the abilities that read the cards
-/// it exiled (CR 607.2a).
+/// The exiling abilities of a face and the abilities that read the cards
+/// they exiled (CR 607.2a). One ability can do both.
 pub(crate) struct Links {
-    pub producer: usize,
+    pub producers: Vec<usize>,
     pub readers: Vec<usize>,
 }
 
 /// CR 607.2a, 607.1: a face whose abilities read the cards "exiled with"
-/// it links them to its one exiling triggered, activated or chapter
-/// ability (CR 715.2). A read with no such single producer, or beside an
-/// until-leaves exile (CR 610.3), is refused by name. `None` when no block
+/// it links them to each of its exiling triggered, activated or chapter
+/// abilities (CR 715.2). "The exiled card" needs exactly one such ability to
+/// name. A read with no producer, or beside an until-leaves exile (CR
+/// 610.3) or one a cost makes, is refused by name. `None` when no block
 /// reads a link.
 pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
     let mut readers = vec![];
     let mut producers = vec![];
-    let mut until = false;
+    let (mut until, mut paid, mut names_one) = (false, false, false);
     for (index, block) in blocks.iter().enumerate() {
         let mut exiles = false;
         block.visit_steps(|_, effect| match effect {
@@ -46,12 +47,15 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             ),
             _ => false,
         };
+        paid |= cost_exiles;
         let mut reads = false;
         block.visit_operands(|_, node| match node {
             // CR 608.2c: an ability's own "the exiled card" is its own
             // exile's result, not a linked read.
             ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
-                reads |= !exiles && !cost_exiles && exiled_card(related);
+                let one = !exiles && !cost_exiles && exiled_card(related);
+                names_one |= one;
+                reads |= one || linked_relation(&related.relation);
             }
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}
@@ -63,7 +67,8 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             if ability.keywords.iter().any(keywords::exiles_linked));
         if reads {
             readers.push(index);
-        } else if keyword_exiles
+        }
+        if keyword_exiles
             || exiles
                 && matches!(
                     block,
@@ -81,13 +86,13 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
     if until {
         return Err(unsupported("compose.block", "linked-exile:until-reader"));
     }
-    let [producer] = producers.as_slice() else {
+    if producers.is_empty() || names_one && producers.len() > 1 {
         return Err(unsupported("compose.block", "linked-exile:producers"));
-    };
-    Ok(Some(Links {
-        producer: *producer,
-        readers,
-    }))
+    }
+    if paid {
+        return Err(unsupported("compose.block", "linked-exile:paid"));
+    }
+    Ok(Some(Links { producers, readers }))
 }
 
 /// Whether block `index` reads the face's links. A reader of a face whose
@@ -100,20 +105,24 @@ pub(crate) fn reader(blocks: &[ast::Ability], index: usize) -> Result<bool, Fail
     }
 }
 
-/// Whether block `index` is the one exiling ability the face's readers read.
+/// Whether block `index` is an exiling ability the face's readers read.
 pub(crate) fn producer(blocks: &[ast::Ability], index: usize) -> bool {
-    matches!(links(blocks), Ok(Some(links)) if links.producer == index)
+    matches!(links(blocks), Ok(Some(links)) if links.producers.contains(&index))
 }
 
+/// CR 607.2a, 400.7: a cost that exiles the source leaves no object whose
+/// abilities could read that card.
 fn exile_cost(costs: &[ast::Cost]) -> bool {
-    costs.iter().any(|cost| matches!(cost, ast::Cost::Exile(_)))
+    costs
+        .iter()
+        .any(|cost| matches!(cost, ast::Cost::Exile(exile) if !source(&exile.what)))
 }
 
 fn reads(blocks: &[ast::Ability], index: usize) -> bool {
     let mut reads = !borrowed_operands(&blocks[index]).is_empty();
     blocks[index].visit_operands(|_, node| match node {
         ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
-            reads |= exiled_card(related);
+            reads |= exiled_card(related) || linked_relation(&related.relation);
         }
         ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
         _ => {}
@@ -123,8 +132,7 @@ fn reads(blocks: &[ast::Ability], index: usize) -> bool {
 
 /// CR 607.2a: every exile the producer itself performs, anywhere in its
 /// program, is linked to its source. A producer with an exile that cannot
-/// be linked (counters, the library top, a delayed or reflexive trigger's,
-/// CR 603.7, 603.12) or that would exile the source itself is refused, since
+/// be linked (counters, a delayed or reflexive trigger's, CR 603.7, 603.12) or that would exile the source itself is refused, since
 /// a reader would then miss or misread its cards.
 pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Failure> {
     let mut marked = false;
@@ -167,6 +175,11 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
             search: kir::SearchSpec { to, .. },
             ..
         } => to,
+        kir::Verb::ExileLibraryTop { linked, .. } => {
+            *linked = true;
+            *marked = true;
+            return Ok(());
+        }
         _ if exiling => return Err(rejected()),
         _ => return Ok(()),
     };
@@ -220,7 +233,8 @@ fn moves_source(what: &kir::SetExpr) -> bool {
 pub(crate) fn reading(blocks: &[ast::Ability], index: usize) -> Result<Reading, Failure> {
     let reader = reader(blocks, index)?;
     let spells = reader
-        && matches!(links(blocks), Ok(Some(links)) if exiles_spell_cards(&blocks[links.producer]));
+        && matches!(links(blocks), Ok(Some(links))
+            if links.producers.iter().all(|index| exiles_spell_cards(&blocks[*index])));
     Ok(Reading(
         READER.with(|cell| cell.replace(reader)),
         SPELL_CARDS.with(|cell| cell.replace(spells)),
@@ -281,12 +295,44 @@ fn spell_card_filter(filter: &ast::ObjectFilter) -> bool {
 /// CR 607.2a, 607.3: in a reader block, "the exiled card" or "(all) cards
 /// exiled with this" names every card linked to the source.
 pub(crate) fn read(what: &ast::ObjectRef) -> bool {
-    READER.with(Cell::get)
-        && match what {
-            ast::ObjectRef::Related(related) => exiled_card(related),
-            ast::ObjectRef::All(all) => linked_filter(&all.filter),
-            _ => false,
-        }
+    cards(what).is_some_and(|rest| crate::operands::present_fields(&rest) == ["cls"])
+}
+
+/// CR 607.2a, 607.3: in a reader block, what a card linked to the source
+/// must also be for `what` to name it. `None` when `what` names no linked
+/// cards.
+pub(crate) fn cards(what: &ast::ObjectRef) -> Option<ast::ObjectFilter> {
+    match what {
+        ast::ObjectRef::Related(related) if READER.with(Cell::get) => (exiled_card(related)
+            || linked_relation(&related.relation))
+        .then(|| (*related.filter).clone()),
+        ast::ObjectRef::All(all) => matching(&all.filter),
+        ast::ObjectRef::Each(each) => matching(&each.filter),
+        _ => None,
+    }
+}
+
+/// [`cards`], for "a [filter] card exiled with this".
+pub(crate) fn matching(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
+    (READER.with(Cell::get) && linked_filter(filter)).then(|| {
+        let mut rest = filter.clone();
+        rest.relation = None;
+        rest
+    })
+}
+
+/// CR 607.2a: "[a number of] [filter] cards exiled with this", counted by a
+/// condition of a reader block.
+pub(crate) fn counted(filter: &ast::ObjectFilter) -> Result<Option<kir::SetExpr>, Failure> {
+    let Some(rest) = matching(filter) else {
+        return Ok(None);
+    };
+    if rest.other.is_some() {
+        return Err(crate::operands::operand("filter", "linked_exile_other"));
+    }
+    Ok(Some(kir::SetExpr::LinkedExile {
+        filter: crate::operands::lower_card_filter(&rest)?,
+    }))
 }
 
 /// CR 607.2a, 607.3: in a reader block, the power, toughness or mana value
@@ -346,7 +392,9 @@ pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String
     let mut paths = borrowed_operands(&blocks[index]);
     blocks[index].visit_operands(|path, node| match node {
         // CR 400.3: "its owner" of the moved read names each card's owner.
-        ast::AbilityNode::Object(ast::ObjectRef::Related(related)) if exiled_card(related) => {
+        ast::AbilityNode::Object(ast::ObjectRef::Related(related))
+            if exiled_card(related) || linked_relation(&related.relation) =>
+        {
             paths.push(path.to_owned());
             if let Some(step) = path.strip_suffix("/what") {
                 paths.extend(["to", "controller"].map(|field| format!("{step}/{field}")));
@@ -402,10 +450,8 @@ fn borrowed_filter<'a>(
         && crate::operands::present_fields(filter)
             .iter()
             .all(|field| ["cls", "relation", "types"].contains(field))
-        && matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::LinkedExile(linked))
-            if linked.period.is_none() && linked.who.is_none()
-                && (source(&linked.source)
-                    || matches!(&*linked.source, ast::ObjectRef::It(_)) && source(subject))))
+        && filter.relation.as_deref().is_some_and(linked_relation)
+        && (source(subject) || !of_it(filter)))
     .then_some(filter)
 }
 
@@ -446,12 +492,37 @@ fn exiled_card(what: &ast::ObjectRefRelated) -> bool {
             && relation.scope == ast::ObjectRelationEventResultScope::Contextual)
 }
 
-/// "cards exiled with this <noun>" (CR 607.2a).
+/// "[Filter] cards exiled with this <noun>" (CR 607.2a), saying no more of
+/// a card than what it is, whose it is and that it is another one.
 fn linked_filter(filter: &ast::ObjectFilter) -> bool {
+    let read = [
+        "cls",
+        "relation",
+        "types",
+        "all_of",
+        "permanent",
+        "own",
+        "other",
+    ];
     filter.cls == Some(ast::ObjectFilterCls::Card)
-        && crate::operands::present_fields(filter) == ["cls", "relation"]
-        && matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::LinkedExile(linked))
-            if linked.period.is_none() && linked.who.is_none() && source(&linked.source))
+        && crate::operands::present_fields(filter)
+            .iter()
+            .all(|field| read.contains(field))
+        && filter.relation.as_deref().is_some_and(linked_relation)
+}
+
+/// "Exiled with this <noun>" or "exiled with it": no object but the source
+/// has cards exiled with it (CR 607.2a).
+fn linked_relation(relation: &ast::ObjectRelation) -> bool {
+    matches!(relation, ast::ObjectRelation::LinkedExile(linked)
+        if linked.period.is_none() && linked.who.is_none()
+            && (source(&linked.source) || matches!(&*linked.source, ast::ObjectRef::It(_))))
+}
+
+/// "Exiled with it", rather than with a named source.
+fn of_it(filter: &ast::ObjectFilter) -> bool {
+    matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::LinkedExile(linked))
+        if matches!(&*linked.source, ast::ObjectRef::It(_)))
 }
 
 fn source(what: &ast::ObjectRef) -> bool {

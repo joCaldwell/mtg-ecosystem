@@ -332,6 +332,7 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             player,
             amount,
             until,
+            linked: _,
         } => Supply {
             one: until.is_none() && !player.is_group() && fixed_one(amount),
             home: Home::Reached(ZoneExpr::Exile),

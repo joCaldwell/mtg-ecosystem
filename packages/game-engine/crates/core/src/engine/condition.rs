@@ -1393,10 +1393,19 @@ impl Walk<'_, '_, '_> {
                 .libraries
                 .get(&self.one_player(of)?)
                 .map_or(0, Vec::len),
-            // CR 607.2a, 400.7: the cards linked to the activation's source.
-            SetExpr::LinkedExile { .. } if matches!(self.ctx, CondCtx::Activation { .. }) => txn
-                .linked_cards(self.source().ok_or("linked exile read has no source")?)
-                .len(),
+            // CR 607.2a, 400.7: the cards linked to the ability's source.
+            SetExpr::LinkedExile { filter } => {
+                let you = self.ctx.you(txn)?;
+                let mut cards =
+                    txn.linked_cards(self.source().ok_or("linked exile read has no source")?);
+                cards.retain(|id| {
+                    filter.is_empty()
+                        || txn.current(*id).is_ok_and(|card| {
+                            query::matches_pred(&txn.object_facts(card), you, filter) == Tri::Yes
+                        })
+                });
+                cards.len()
+            }
             _ => return Err("condition set has no current-state reader".into()),
         })
     }

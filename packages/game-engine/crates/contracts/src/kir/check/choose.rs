@@ -434,7 +434,7 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("damage source choice");
                     }
-                } else if let SetExpr::Past { .. } = from {
+                } else if let SetExpr::Past { .. } | SetExpr::LinkedExile { .. } = from {
                     self.set(from)?;
                     if !self.scan && !self.earlier_permanents(from) && !self.earlier_cards(from) {
                         return unaudited("live result choice");
@@ -895,6 +895,7 @@ impl Walk<'_, '_> {
                     ..
                 }
                 | SetExpr::Past { .. }
+                | SetExpr::LinkedExile { .. }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
@@ -904,6 +905,7 @@ impl Walk<'_, '_> {
             from,
             SetExpr::Matching { .. }
                 | SetExpr::Past { .. }
+                | SetExpr::LinkedExile { .. }
                 | SetExpr::Union { .. }
                 | SetExpr::DamageSources { .. }
                 | SetExpr::Targets { .. }

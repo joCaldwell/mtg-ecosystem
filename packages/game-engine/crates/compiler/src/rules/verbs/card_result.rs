@@ -904,6 +904,17 @@ pub(super) fn public_cards(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<(SetExpr, ast::ObjectFilter, bool)>, Failure> {
+    // CR 607.2a: "a [filter] card exiled with this".
+    if let Some(cards) = crate::compose::linked_exile::matching(filter) {
+        let yours = cards.own == Some(ast::ObjectFilterOwn::You);
+        let mut plain = cards.clone();
+        plain.types = None;
+        plain.all_of = None;
+        plain.permanent = None;
+        plain.own = None;
+        plain.other = None;
+        return Ok(Some((named::linked(cx, cards)?, plain, yours)));
+    }
     let mut rest = filter.clone();
     let (index, id, supply) = if let Some(among) = rest.from_among.take() {
         match *among {

@@ -233,14 +233,16 @@ impl Resolution {
                 "resolution does not cover the AST blocks",
             ));
         }
-        for (ability, block) in abilities.iter().zip(blocks) {
+        for (index, (ability, block)) in abilities.iter().zip(blocks).enumerate() {
             let kind = match ability {
                 ast::Ability::Spell(_) => BlockKind::Spell,
                 ast::Ability::Activated(_) | ast::Ability::Loyalty(_) => BlockKind::Activated,
                 ast::Ability::Triggered(_) | ast::Ability::Chapter(_) => BlockKind::Triggered,
                 _ => continue,
             };
-            if !source_exclusions::proved(kind, ability, block) {
+            // CR 607.2a: a card "exiled with this" is never the source.
+            let linked = crate::compose::linked_exile::read_operands(abilities, index);
+            if !source_exclusions::proved(kind, ability, block, &linked) {
                 return Err(unsupported(
                     "resolution",
                     format!("ref:other:unproved:{}", kind.name()),
@@ -446,6 +448,7 @@ impl Resolution {
         let blocks = self.blocks()?;
         let mut canonical = typed.to_vec();
         for (index, ability) in canonical.iter_mut().enumerate() {
+            let linked = crate::compose::linked_exile::read_operands(typed, index);
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
@@ -464,6 +467,8 @@ impl Resolution {
                         && r.scope.as_deref().is_none_or(reflexive)
                         && matches!(&*r.r#ref, ResolvedRef::Source(_)))
                 });
+                // CR 607.2a: the source of a linked read is this object.
+                let source = source || linked.iter().any(|read| path.starts_with(read));
                 if !source {
                     return Err(unsupported(path, "ref:self:unbound_source"));
                 }

@@ -206,45 +206,19 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 },
             }));
         }
-        // CR 607.2a, 110.2a: the cards linked to the source enter under
-        // your control, or each under its owner's control.
         if crate::compose::linked_exile::read(what) {
-            // A tapped entry from exile is not executed (exec/library.rs).
-            if *tapped == Some(true) || attacking.is_some() {
-                return Err(step("move-zone", "battlefield_entry_modifier"));
-            }
-            uncountered()?;
             // CR 603.6c: once the source has left, its leaves trigger returns
-            // the cards as their links are released; a source still in play
-            // (a chapter, CR 715.2) returns them as one owner return.
-            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                if cx
+            // the cards as their links are released.
+            if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
+                && !(*tapped == Some(true) || attacking.is_some())
+                && cx
                     .event
                     .source_object(kir::EventObjectRole::LeftBattlefield)
-                {
-                    return Ok(cx.act(Verb::ReturnFromLinkedExile));
-                }
-                return Ok(owner_return(
-                    cx,
-                    SetExpr::LinkedExile {
-                        filter: kir::Pred::default(),
-                    },
-                    false,
-                    None,
-                ));
+                && !cx.event.source_object(kir::EventObjectRole::Died)
+            {
+                uncountered()?;
+                return Ok(cx.act(Verb::ReturnFromLinkedExile));
             }
-            return Ok(cx.act(Verb::Move {
-                what: SetExpr::LinkedExile {
-                    filter: kir::Pred::default(),
-                },
-                to: Destination::Battlefield {
-                    face_down: None,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: false,
-                    counters: vec![],
-                    attacking: None,
-                },
-            }));
         }
         if let Some(what) = named::live(cx, what)? {
             uncountered()?;
@@ -688,7 +662,7 @@ pub(super) fn chosen(
 
 /// CR 122.6, 614.1c: the counters a battlefield move gives its entrant.
 /// CR 508.4: the controller chooses freely unless the effect names a defender.
-fn entry_modifiers(
+pub(super) fn entry_modifiers(
     cx: &mut StepCx<'_>,
     entry: Option<&ast::BattlefieldEntryModifiers>,
 ) -> Result<(Vec<kir::EntryCounter>, Option<kir::AttackEntry>), Failure> {

@@ -27,6 +27,12 @@ pub(super) fn public_set(
     controller: Option<PlayerExpr>,
     reject: impl Fn() -> Failure,
 ) -> Result<kir::SetExpr, Failure> {
+    // CR 607.2a: the cards exiled with the condition's own source.
+    if controller.is_none()
+        && let Some(set) = super::linked_exile::counted(filter)?
+    {
+        return Ok(set);
+    }
     let printed = filter;
     let mut filter = printed.clone();
     match filter.zone.take() {

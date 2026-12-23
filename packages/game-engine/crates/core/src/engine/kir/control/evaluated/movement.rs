@@ -168,6 +168,7 @@ enum MoveOrigin {
     /// CR 701.17c: cards picked from a mill's live result, each in the
     /// public zone its own move reached (graveyard, or face-up exile).
     Milled,
+    Exile,
 }
 fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> bool {
     txn.current(object).is_ok_and(|o| {
@@ -176,6 +177,7 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
                 MoveOrigin::Battlefield => o.present_on_battlefield(),
                 MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
+                MoveOrigin::Exile => o.zone == Zone::Exile,
                 MoveOrigin::Milled => {
                     matches!(o.zone, Zone::Graveyard { .. })
                         || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
@@ -214,8 +216,8 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     ) {
         return Ok(MoveOrigin::Hand);
     }
-    if picked_from_mill(txn, task, what)? {
-        return Ok(MoveOrigin::Milled);
+    if let Some(origin) = picked_from(txn, task, what)? {
+        return Ok(origin);
     }
     Ok(if moves_graveyard_cards(txn, task, what)? {
         MoveOrigin::Graveyard
@@ -223,39 +225,40 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
         MoveOrigin::Battlefield
     })
 }
-/// CR 608.2d, 701.17c: the cards an enclosing choice took from a mill's
-/// live result.
-fn picked_from_mill(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
+/// CR 608.2d, 701.17c: where the cards are that an enclosing choice took from
+/// a mill's live result or from exiled ones (CR 607.2a).
+fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<MoveOrigin>, String> {
     let SetExpr::Pool {
         pool: Ref::BoundVar { id },
     } = what
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut binder = task.clone();
     while binder.path.pop().is_some() {
         if let Node::Choose { var, domain, .. } = txn.node_at(&binder)?.0
             && var == id
         {
-            let ChoiceDomain::Objects {
-                set:
-                    SetExpr::Past {
-                        of: Past::Kept { id },
-                        reached: None,
-                        ..
-                    },
-                ..
-            } = domain
-            else {
-                return Ok(false);
+            let ChoiceDomain::Objects { set, .. } = domain else {
+                return Ok(None);
             };
-            return Ok(matches!(
-                txn.kept_verb(&binder, *id)?,
-                Some(Verb::Mill { .. })
-            ));
+            return Ok(match set {
+                SetExpr::LinkedExile { .. }
+                | SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
+                    ..
+                } => Some(MoveOrigin::Exile),
+                SetExpr::Past {
+                    of: Past::Kept { id },
+                    reached: None,
+                    ..
+                } => matches!(txn.kept_verb(&binder, *id)?, Some(Verb::Mill { .. }))
+                    .then_some(MoveOrigin::Milled),
+                _ => None,
+            });
         }
     }
-    Ok(false)
+    Ok(None)
 }
 fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
     let graveyard_target = |slot: usize| -> Result<bool, String> {
@@ -572,8 +575,27 @@ fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
         .is_ok_and(|o| o.id == object && o.zone == Zone::Exile)
 }
 /// CR 607.2a, 400.7: the cards linked to the resolving object's source.
-pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
     Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
+}
+/// [`linked_members`] matching `filter`, read as cards in exile (CR 406.3).
+pub(super) fn linked_matching(
+    txn: &RulesTxn,
+    task: &Task,
+    filter: &Pred,
+) -> Result<Vec<ObjectId>, String> {
+    let mut members = linked_members(txn)?;
+    let Resolved::Present(filter) = txn.measured_filter(task, filter)? else {
+        return Ok(vec![]);
+    };
+    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    members.retain(|id| {
+        txn.current(*id).is_ok_and(|object| {
+            filter.is_empty()
+                || crate::query::matches_pred(&txn.object_facts(object), you, &filter).is_yes()
+        })
+    });
+    Ok(members)
 }
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
     objects

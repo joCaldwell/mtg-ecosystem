@@ -203,6 +203,37 @@ fn with_counters(
     Ok(cx.act(Verb::Move { what, to }))
 }
 
+/// CR 402.1: "all cards from [your or a target player's] hand".
+fn whole_hand(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let ast::ObjectRef::All(set) = what else {
+        return Ok(None);
+    };
+    let Some(zone) = (set.filter.zone.as_deref()).filter(|zone| zone.zone == ast::Zone::Hand)
+    else {
+        return Ok(None);
+    };
+    let of = match zone.owner.as_deref() {
+        Some(Owner::Your) => PlayerExpr::you(cx.context),
+        Some(Owner::PlayerRef(player))
+            if matches!(
+                &**player,
+                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
+            ) =>
+        {
+            pilot_player(cx, player)?
+        }
+        _ => return Err(operand("set", "hand_owner")),
+    };
+    if crate::operands::present_fields(&set.filter) != ["cls", "zone"] {
+        return Err(operand("set", "hand_filter"));
+    }
+    Ok(Some(SetExpr::Matching {
+        zone: kir::ZoneExpr::Hand { of },
+        filter: Pred::default(),
+    }))
+}
+
 fn exile_object(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
@@ -228,6 +259,7 @@ fn exile_object(
             player,
             amount,
             until: None,
+            linked: false,
         }));
     }
     if let Some(player) = mover {
@@ -298,9 +330,9 @@ fn exile_object(
         }));
     }
     if is_set(what) {
-        let what = match graveyard_set(cx, what)? {
-            Some(set) => set,
-            None => referent::board_set(cx, what)?,
+        let what = match (whole_hand(cx, what)?, graveyard_set(cx, what)?) {
+            (Some(set), _) | (None, Some(set)) => set,
+            (None, None) => referent::board_set(cx, what)?,
         };
         return Ok(cx.act(Verb::Move {
             what,
@@ -624,6 +656,7 @@ pub(crate) fn exile_until_cast(
             player,
             amount: kir::Amount::fixed(1),
             until: Some(found.clone()),
+            linked: false,
         })
         .keep(id),
         cast_exiled(id, found.clone()),

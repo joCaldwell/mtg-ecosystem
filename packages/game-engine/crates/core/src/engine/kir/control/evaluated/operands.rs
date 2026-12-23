@@ -902,7 +902,7 @@ fn evaluated_objects(
         SetExpr::Pool { .. } => txn.control_objects(task, set)?,
         // CR 607.2a, 113.7a: the invocation's source, even one gone since
         // it was activated, names the incarnation whose cards it reads.
-        SetExpr::LinkedExile { .. } => super::movement::linked_members(txn)?,
+        SetExpr::LinkedExile { filter } => super::movement::linked_matching(txn, task, filter)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
         SetExpr::EventMembers { role } => {
