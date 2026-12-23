@@ -2,10 +2,10 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { TableSleeve } from "@multiverse/game-ui";
 import { api, errorWords, type SleeveDesign } from "../../api/client.ts";
 import { guestMode } from "../../api/guest-mode.ts";
-import { clamp, count, dimensions, element, frames, group, shapes, sizeRange, symbols, templates, title, turn, ungroup,
+import { arrows, clamp, count, defaultStroke, dimensions, element, frames, group, lines, shapes, sizeRange, symbols, templates, title, turn, ungroup,
   type Design, type ElementLayer, type Layer, type Motif } from "../../domain/sleeve.ts";
 import { motif, sleevePrint } from "../../mtg/SleevePrint.tsx";
-import { Button, ConfirmDialog, Dialog, ErrorLine, Icon, IconButton, Segmented, Select, TextField } from "../../ui/index.ts";
+import { Button, ConfirmDialog, Dialog, ErrorLine, Icon, IconButton, Segmented, Select, Tabs, TextField } from "../../ui/index.ts";
 import { SleeveCanvas } from "./SleeveCanvas.tsx";
 import { Slider, SleevePaint } from "./SleevePaint.tsx";
 import styles from "./Sleeve.module.css";
@@ -16,10 +16,10 @@ type Props = {
   saved: (design: SleeveDesign, assign: boolean) => void;
 };
 
-function Picture({ kind }: { kind: Motif }) {
+function Picture({ kind, stroke }: { kind: Motif; stroke?: number }) {
   const [w, h] = dimensions(kind);
   return <svg viewBox={[-w * .54, -h * .54, w * 1.08, h * 1.08].join(" ")} aria-hidden="true"
-    fill="currentColor" stroke="currentColor" strokeWidth="0">{motif(kind)}</svg>;
+    fill="currentColor" stroke="currentColor" strokeWidth="0">{motif(kind, stroke)}</svg>;
 }
 
 export function Preview({ design, deck }: { design: Design; deck?: boolean }) {
@@ -32,23 +32,34 @@ export function HandPreview({ design, close }: { design: Design; close: () => vo
   </Dialog>;
 }
 
-function Elements({ insert, full, choose }: { insert: (kind: Motif) => void; full: boolean; choose: (d: Design) => void }) {
+function Elements({ insert, full, choose }: { insert: (layer: ElementLayer) => void; full: boolean; choose: (d: Design) => void }) {
   const [all, show] = useState(false);
+  const [tab, setTab] = useState("Shapes");
+  function grid(name: string, kinds: readonly Motif[], outline = false) {
+    return <div>
+      <h3>{name}</h3>
+      <div className={styles.motifs}>{kinds.map(kind => {
+        const label = "Add " + kind + (outline ? " outline" : "");
+        const item = element(kind);
+        if (outline) item.stroke = defaultStroke;
+        return <button key={kind} type="button" aria-label={label} title={label} disabled={full}
+          onClick={() => insert(item)}><Picture kind={kind} stroke={item.stroke}/></button>;
+      })}</div>
+    </div>;
+  }
   const template = (d: Design) => <button type="button" key={d.name} className={styles.template} onClick={() => { choose(d); show(false); }}>
     <span><Preview design={d}/></span>{d.name}
   </button>;
   return <>
-    <div>
-      <div className={styles.row}><h3>Templates</h3><Button variant="ghost" size="sm" onClick={() => show(true)}>View all</Button></div>
-      <div className={styles.pair}>{templates.slice(1, 3).map(template)}</div>
-      <div className={styles.pair}>{templates.slice(-2).map(d => <Button key={d.name} size="sm" aria-label={"Start with " + d.name} onClick={() => choose(d)}>{d.name}</Button>)}</div>
+    <div className={styles.pair}>
+      <Button size="sm" onClick={() => show(true)}>Templates</Button>
+      <Button size="sm" disabled={full} icon={<Icon name="plus"/>} onClick={() => insert(element("Text"))}>Add text</Button>
     </div>
-    <Button disabled={full} icon={<Icon name="plus"/>} onClick={() => insert("Text")}>Add text</Button>
-    {Object.entries({ Symbols: symbols, Shapes: shapes, Frames: frames }).map(([name, kinds]) => <div key={name}>
-      <h3>{name}</h3>
-      <div className={styles.motifs}>{kinds.map(kind => <button key={kind} type="button" aria-label={`Add ${kind}`} title={`Add ${kind}`}
-        disabled={full} onClick={() => insert(kind)}><Picture kind={kind}/></button>)}</div>
-    </div>)}
+    <Tabs className={styles.categories} aria-label="Elements" value={tab} onChange={setTab}
+      tabs={["Shapes", "Lines", "Art"].map(id => ({ id, label: id }))}/>
+    {tab === "Shapes" && <>{grid("Filled", shapes)}{grid("Outlines", shapes, true)}</>}
+    {tab === "Lines" && <>{grid("Lines", lines)}{grid("Arrows", arrows)}</>}
+    {tab === "Art" && <>{grid("Symbols", symbols)}{grid("Frames & scenery", frames)}</>}
     {full && <small>40 elements used</small>}
     {all && <Dialog title="Choose a template" onClose={() => show(false)}>
       <div className={styles.gallery}>{templates.map(template)}</div>
@@ -95,6 +106,11 @@ function inspector(layer: Layer, replace: (l: Layer, key?: string) => void) {
       <Select aria-label="Typeface" value={layer.font ?? "Georgia"} options={["Georgia", "Arial", "Courier New"].map(value => ({ value, label: value }))}
         onChange={font => replace({ ...layer, font: font as ElementLayer["font"] })}/>
     </>}
+    {layer.kind !== "Group" && shapes.includes(layer.kind) && <Segmented label="Shape style" className={styles.style}
+      value={layer.stroke ? "Outline" : "Filled"} options={["Filled", "Outline"].map(value => ({ value, label: value }))}
+      onChange={v => replace({ ...layer, stroke: v === "Filled" ? undefined : layer.stroke ?? defaultStroke })}/>}
+    {layer.kind !== "Group" && layer.stroke && <Slider label="Weight" value={layer.stroke} min={1} max={24} unit=""
+      onChange={stroke => replace({ ...layer, stroke }, "weight")}/>}
     {layer.kind !== "Group" && <SleevePaint paint={layer.paint} change={(paint, key) => replace({ ...layer, paint }, key)}/>}
     <Slider label="Opacity" value={layer.opacity} min={0} max={100} unit="%" onChange={opacity => replace({ ...layer, opacity }, "opacity")}/>
     <Slider label="Size" value={layer.size} min={min} max={max} unit="%" onChange={size => replace({ ...layer, size }, "size")}/>
@@ -176,7 +192,7 @@ export function SleeveEditor({ initial, close, ...props }: Props) {
     e.preventDefault();
   }
   function dismiss() { if (design === initial) close(); else open("discard"); }
-  return <Dialog title="Sleeve designer" width="wide" onClose={dismiss} onEscape={dismiss} bodyClassName={styles.body}>
+  return <Dialog title="Sleeve designer" hideHeader width="wide" onClose={dismiss} onEscape={dismiss} bodyClassName={styles.body}>
     <div className={styles.editor} tabIndex={-1} data-autofocus="" onKeyDown={shortcut} onBlur={() => gesture.current = null}
       onPointerDown={() => gesture.current = null} data-mode={mode}>
       <div className={styles.head}>
@@ -184,10 +200,11 @@ export function SleeveEditor({ initial, close, ...props }: Props) {
         <IconButton label="Undo" disabled={!back.current.length} onClick={() => step(false)}><Icon name="undo"/></IconButton>
         <IconButton label="Redo" disabled={!forward.current.length} onClick={() => step(true)}><Icon name="redo"/></IconButton>
         <Button variant="primary" onClick={() => open("save")}>{props.copy ? "Save as copy" : "Save design"}</Button>
+        <IconButton label="Close" onClick={dismiss}><Icon name="close"/></IconButton>
       </div>
       <aside className={styles.add}>
         <Elements full={total >= 40} choose={d => { commit(d, -1); select(null); panel("Edit"); }}
-          insert={kind => { change([...layers, element(kind)], layers.length); select(null); panel("Edit"); }}/>
+          insert={item => { change([...layers, item], layers.length); select(null); panel("Edit"); }}/>
       </aside>
       <section className={styles.middle}>
         <div className={styles.well}>
@@ -229,7 +246,7 @@ export function SleeveEditor({ initial, close, ...props }: Props) {
           <div className={styles.list}>
             {layers.map((l, i) => <div key={i} className={styles.layer} data-selected={chosen ? chosen.includes(i) : i === index}>
               <button type="button" aria-pressed={chosen ? chosen.includes(i) : i === index} disabled={!!chosen && (l.locked || l.kind === "Group")} onClick={() => pick(i)}>
-                {l.kind === "Group" ? <Icon name="group"/> : <span style={{ color: l.paint.colors[0] }}><Picture kind={l.kind}/></span>}
+                {l.kind === "Group" ? <Icon name="group"/> : <span style={{ color: l.paint.colors[0] }}><Picture kind={l.kind} stroke={l.stroke}/></span>}
                 <span>{title(l)}</span>
               </button>
               {!chosen && <>

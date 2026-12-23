@@ -1,6 +1,6 @@
 .body {
   container-type: inline-size;
-  padding-top: var(--s-4);
+  padding-top: var(--s-6);
 }
 .editor {
   display: grid;
@@ -41,7 +41,12 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--s-3);
 }
-.motifs, .pair { margin-top: var(--s-3); }
+.motifs { margin-top: var(--s-3); }
+.add { gap: var(--s-5); }
+.add .categories { padding: 0; border: none; }
+.categories button { flex: 1; padding-inline: var(--s-2); justify-content: center; }
+.add .pair button { padding-inline: var(--s-2); font-size: var(--text-sm); }
+.style button { flex: 1; }
 .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .template { font-size: var(--text-xs); color: var(--text-soft); }
 .template > span, .item > button, .preview > span, .quick > button, .save > span, .fan > span {
@@ -52,7 +57,7 @@
   box-shadow: var(--elevation-1);
 }
 .template > span { width: min(100%, 5rem); margin: var(--s-2) auto; }
-.pair button, .stack button:not([aria-haspopup]), .add > button { justify-content: center; }
+.pair button, .stack button:not([aria-haspopup]) { justify-content: center; }
 .template:hover { color: var(--brand); filter: brightness(1.12); }
 .motifs button {
   display: grid;
@@ -64,7 +69,7 @@
 }
 .motifs button:hover { color: var(--brand); background: var(--control-active); }
 .motifs svg { width: 68%; height: 68%; }
-.motifs svg [stroke-width]:not([stroke-width="0"]), .layer svg [stroke-width]:not([stroke-width="0"]) {
+.motifs svg g [stroke-width], .layer span svg g [stroke-width] {
   vector-effect: non-scaling-stroke;
   stroke-width: .8px;
 }
@@ -82,6 +87,12 @@
   height: clamp(18rem, calc(100dvh - 23rem), 39rem);
   touch-action: none;
   user-select: none;
+}
+/* Give fine strokes a continuous grab area even between dashes. */
+.canvas [data-grab] :is(path, circle, ellipse) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 12px;
+  stroke-dasharray: none;
 }
 .canvas [data-layer], .handles [data-handle=rotate] { cursor: grab; }
 .canvas [data-layer]:active { cursor: grabbing; }
@@ -168,6 +179,7 @@
 @media (max-width: 719px) {
   .body { padding: var(--s-4) var(--s-5) var(--s-6); }
   .head { gap: var(--s-1); }
+  .head button { padding-inline: var(--s-3); }
   .head strong { font-size: var(--text-md); }
   .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .palette button { min-height: var(--s-7); }
