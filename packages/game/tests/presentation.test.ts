@@ -198,6 +198,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike, protection from artifacts']);
   assert.deepEqual(source.marks?.filter(m => m.struck).map(m => [m.short, m.label]),
     [['Flying', 'Lost flying'], ['Protection', 'Lost protection from Demons and from Dragons']]);
+  // CR 613.1f: with every printed ability lost, one mark says so and what it has now is all gained.
+  obj.printed_abilities_lost = true;
+  const stripped = findCard(livePlayModel(fd, metadata, route)!);
+  assert.deepEqual(stripped.marks?.filter(m => m.struck).map(m => m.short), ['Abilities']);
+  assert.ok(stripped.facts?.includes('Gained: Haste, first strike'));
+  delete obj.printed_abilities_lost;
   delete obj.keyword_changes;
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
   assert.ok(source.facts?.includes('Exiled: Face-down card'));

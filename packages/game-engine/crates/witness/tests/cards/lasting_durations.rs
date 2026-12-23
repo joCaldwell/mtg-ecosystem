@@ -207,6 +207,46 @@ fn exchanged_and_given_control() {
     ]);
 }
 
+/// CR 205.1a, 508.1d, 701.12b: a resolved effect says what it does in Magic's words.
+#[test]
+fn an_effect_says_what_it_does() {
+    for (records, board, script, text) in [
+        (
+            &[record!("2315b044-bfd2-40dd-a73e-4cf064b36999")][..],
+            "any; 0B Hidden Gibbons; 1H Lightning Bolt; 1B Mountain; libs Forest*6",
+            "pass; play 1 t=p0 pay=2; settle",
+            "Is a 4/4 Ape creature",
+        ),
+        (
+            &[
+                record!("3577c47e-76d3-4659-b922-31c4b74be3a0"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+            ],
+            "any; 1>0B Enduring Vitality; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Forest*6",
+            "play 2 t=0 pay=3,4,5; settle",
+            "Is an enchantment and not a creature",
+        ),
+        (
+            &[record!("68227969-39cf-42cf-b3b8-cf8a04647d7e")],
+            "any; 0H Switcheroo; 0B Grizzly Bears; 1B Storm Crow; 0B Island*5; libs Forest*6",
+            "cast 0; t 1,2; pay 3..=7; settle",
+            "You control Storm Crow, Seat 2 controls Grizzly Bears",
+        ),
+        (
+            &[record!("24cf7fad-233b-49fd-b2a1-a29e3e30041c")],
+            "any; 0H Taunt; 1B Grizzly Bears; 0B Island; libs Forest*6",
+            "play 0 t=p1 pay=2 check",
+            "Creatures Seat 2 controls attack you if able",
+        ),
+    ] {
+        let mut g = setup(records, board);
+        exec(&mut g, script);
+        let effects = g.observe_seat(0).view.effects;
+        let said: Vec<_> = effects.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(said, [text]);
+    }
+}
+
 #[test]
 fn kept_tapped_for_as_long_as_it_stays_tapped() {
     const RUBINIA_SOULSINGER: &str = record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c");

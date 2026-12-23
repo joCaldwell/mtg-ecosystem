@@ -13945,6 +13945,10 @@
         "plus_one_counters": {
           "$ref": "#/$defs/ExactQuantity"
         },
+        "printed_abilities_lost": {
+          "description": "CR 613.1f, 305.7, 707.2: this face-up battlefield permanent has none of\nthe abilities of its copiable text now. What it has instead is in\n`keywords`, `protection_qualities` and `granted_abilities`.",
+          "type": "boolean"
+        },
         "protection_qualities": {
           "description": "CR 702.16a: non-color protection abilities on face-up battlefield objects (display text).",
           "items": {

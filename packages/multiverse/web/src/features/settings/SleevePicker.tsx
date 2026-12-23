@@ -45,7 +45,7 @@ export function SleevePicker({ category, library, sleeve, assign, deck }: {
       </div>
     </div> : <>
       <div className={styles.row}>
-        <h3>{category === "My designs" ? "My designs" : "Sleeve designer"}</h3>
+        {category === "My designs" && <h3>My designs</h3>}
         {category === "Designs" && remix && <Button onClick={() => edit({ design: remix, copy: !!selected })}>
           {selected ? "Edit a copy" : "Remix " + remix.name}
         </Button>}

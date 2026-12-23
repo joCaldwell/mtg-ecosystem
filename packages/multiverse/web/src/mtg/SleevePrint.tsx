@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { radians, type Design, type Layer, type Motif, type Paint } from "../domain/sleeve.ts";
+import { defaultStroke, dimensions, isLinework, radians, shapes, type Linework, type Design, type Layer, type Motif, type Paint } from "../domain/sleeve.ts";
 
 const repeat = (n: number, draw: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => <g key={i}>{draw(i)}</g>);
 const paths = {
@@ -13,10 +13,34 @@ const paths = {
   Eye: "M-100 0Q0 -114 100 0Q0 114 -100 0ZM-83 0Q0 -84 83 0Q0 84 -83 0ZM0 -37a37 37 0 1 0 .1 0M0 -26Q-22 0 0 26Q22 0 0 -26M0 -99 -6 -62H6Z M0 99 -6 62H6Z",
   Crown: "M-83 37 -99 -57 -32 -2 0 -75 32 -2 99 -57 83 37ZM-81 49H81V68H-81Z",
   Diamond: "M0 -100 77 0 0 100 -77 0Z",
+  Rectangle: "M-92 -56H92V56H-92Z",
+  Pentagon: "M0 -96 91 -30 56 78H-56L-91 -30Z",
+  Octagon: "M-38 -92H38L92 -38V38L38 92H-38L-92 38V-38Z",
+  Heart: "M0 88C-20 66 -94 18 -94 -31C-94 -85 -34 -101 0 -54C34 -101 94 -85 94 -31C94 18 20 66 0 88Z",
+  Shield: "M0 -96Q40 -73 84 -72V-12Q84 56 0 98Q-84 56 -84 -12V-72Q-40 -73 0 -96Z",
   Square: "M-92 -92H92V92H-92Z",
   Triangle: "M0 -99 87 50 -87 50Z",
   Hexagon: "M0 -100 87 -50 87 50 0 100 -87 50 -87 -50Z",
   Spark: "M0 -99 26 -35 93 -30 41 13 58 80 0 43 -58 80 -41 13 -93 -30 -26 -35Z",
+};
+
+const strokes: Record<Linework, string> = {
+  Line: "M-88 0H88",
+  "Dashed line": "M-88 0H88",
+  "Dotted line": "M-84 0H84",
+  "Double line": "M-88 -16H88M-88 16H88",
+  Arc: "M-88 36Q0 -108 88 36",
+  Wave: "M-88 0C-24 -128 24 128 88 0",
+  Zigzag: "M-88 32 -44 -32 0 32 44 -32 88 32",
+  Corner: "M-76 -76V76H76",
+  Arrow: "M-88 0H88M50 -38 88 0 50 38",
+  "Double arrow": "M-88 0H88M50 -38 88 0 50 38M-50 -38 -88 0 -50 38",
+  Chevron: "M-40 -78 40 0 -40 78",
+  "Double chevron": "M-80 -74 -6 0 -80 74M6 -74 80 0 6 74",
+  "Curved arrow": "M-86 56Q-64 -36 84 -22M40 -58 84 -22 44 18",
+  "Turn arrow": "M-84 56V-20H88M50 -58 88 -20 50 18",
+  Fork: "M0 88V0L-76 -76M0 0 76 -76M-76 -24V-76H-24M24 -76H76V-24",
+  "Feathered arrow": "M-88 0H88M50 -38 88 0 50 38M-88 -30 -58 0 -88 30M-52 -30 -22 0 -52 30",
 };
 
 // Fixed geometry, including every fleck and treetop, across all backs.
@@ -26,6 +50,7 @@ const scatter = (i: number) => {
 };
 const details = {
   Circle: <circle r="98" />,
+  Oval: <ellipse rx="94" ry="57" />,
   Moth: <>
     {repeat(2, i => <g transform={i ? "scale(-1 1)" : undefined}>
       <path fillRule="evenodd" d="M3 -9C17 -40 74 -42 100 -78Q100 -36 81 -12Q68 5 37 6Q16 4 3 -9ZM7 2Q35 12 65 5C77 19 62 40 52 41C38 46 52 69 69 81C39 76 38 54 29 42Q16 24 7 2Z M10 -12Q35 -31 54 -34Q33 -22 22 -6ZM24 -5Q54 -42 90 -58Q57 -39 43 -2ZM47 -2Q65 -38 90 -55Q68 -19 68 -9Z M17 11Q36 17 53 12Q29 19 30 30ZM40 35Q43 18 58 15Q60 33 40 35Z" />
@@ -63,35 +88,50 @@ const details = {
     d="M0 -120 -10 -91 -6 -94 -16 -71 -11 -74 -22 -49 -15 -53 -28 -24 -20 -29 -32 -9 -3 -10 -3 5 3 5 3 -10 32 -9 21 -29 27 -24 16 -53 22 -49 11 -74 16 -71 6 -94 10 -91Z"/>)}</>,
 };
 
-export function motif(kind: Motif, text = "T", font = "Georgia") {
+export function motif(kind: Motif, stroke?: number, text = "T", font = "Georgia") {
+  if (isLinework(kind)) {
+    const dash = kind === "Dashed line" ? "23 28" : kind === "Dotted line" ? "0 28" : undefined;
+    return <path d={strokes[kind]} fill="none" strokeWidth={stroke ?? defaultStroke}
+      strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dash}/>;
+  }
   if (kind === "Text") return <text textAnchor="middle" y="21" fontFamily={font} fontSize="66" fontWeight="bold"
     textLength={Math.min(200, 44 * Array.from(text).length)} lengthAdjust="spacingAndGlyphs">{text}</text>;
   const shape = (paths as Partial<Record<Motif, string>>)[kind];
-  return shape ? <path d={shape} fillRule="evenodd"/> : details[kind as keyof typeof details];
+  const drawing = shape ? <path d={shape} fillRule="evenodd"/> : details[kind as keyof typeof details];
+  return stroke && shapes.includes(kind)
+    ? <g fill="none" strokeWidth={stroke} strokeLinejoin="round">{drawing}</g> : drawing;
 }
 
-function Ink({ paint, children }: { paint: Paint; children: ReactNode }) {
+function Ink({ paint, kind, children }: { paint: Paint; kind?: Motif; children: ReactNode }) {
   const id = useId();
   const { fill, colors, angle } = paint;
   const x = Math.cos(radians(angle)) / 2, y = Math.sin(radians(angle)) / 2;
   const stops = colors.map((color, i) => <stop key={i} offset={i / Math.max(1, colors.length - 1)} stopColor={color}/>);
+  // Horizontal paths have zero height, so an object-bounding-box gradient disappears.
+  const [w, h] = kind ? dimensions(kind) : [0, 0];
+  const units = kind && isLinework(kind) ? { gradientUnits: "userSpaceOnUse",
+    gradientTransform: `translate(${-w / 2} ${-h / 2}) scale(${w} ${h})` } : {};
   const ink = fill === "Solid" ? colors[0] : `url(#${id})`;
   return <g fill={ink} stroke={ink} strokeWidth="0">
     {fill !== "Solid" && <defs>{fill === "Linear"
-      ? <linearGradient id={id} x1={.5 - x} x2={.5 + x} y1={.5 - y} y2={.5 + y}>{stops}</linearGradient>
-      : <radialGradient id={id} r=".65">{stops}</radialGradient>}</defs>}
+      ? <linearGradient id={id} {...units} x1={.5 - x} x2={.5 + x} y1={.5 - y} y2={.5 + y}>{stops}</linearGradient>
+      : <radialGradient id={id} {...units} cx=".5" cy=".5" r=".65">{stops}</radialGradient>}</defs>}
     {children}
   </g>;
 }
 
 export const placement = (l: Layer) => `translate(${l.x} ${l.y}) rotate(${l.rotation})`;
 
-function printLayer(l: Layer, i: number, edit = false): ReactNode {
+function printLayer(l: Layer, i: number, edit: boolean, grouped = false): ReactNode {
   if (l.hidden) return null;
+  const mark = l.kind !== "Group" && motif(l.kind, l.stroke, l.text, l.font);
   return <g key={i} transform={`${placement(l)} scale(${(l.mirror ? -1 : 1) * l.size / 100} ${l.size / 100})`}
-    opacity={l.opacity / 100} data-layer={edit && !l.locked ? i : undefined} pointerEvents={edit && l.locked ? "none" : undefined}>
-    {l.kind === "Group" ? l.children.map((child, j) => printLayer(child, j))
-      : <Ink paint={l.paint}>{motif(l.kind, l.text, l.font)}</Ink>}
+    opacity={l.opacity / 100} data-layer={edit && !grouped && !l.locked ? i : undefined} pointerEvents={edit && l.locked ? "none" : undefined}>
+    {l.kind === "Group" ? l.children.map((child, j) => printLayer(child, j, edit, true))
+      : <Ink paint={l.paint} kind={l.kind}>
+        {edit && l.stroke && <g data-grab="" opacity="0">{mark}</g>}
+        {mark}
+      </Ink>}
   </g>;
 }
 

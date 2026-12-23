@@ -7,7 +7,13 @@ export type ElementLayer = Exclude<Layer, { kind: "Group" }>;
 export type Motif = ElementLayer["kind"];
 
 export const symbols = ["Moth", "Crescent", "Pine", "Sun", "Blade", "Flame", "Lotus", "Gem", "Star", "Peak", "Eye", "Crown"] as const;
-export const shapes = ["Circle", "Square", "Triangle", "Diamond", "Hexagon", "Spark"] as const;
+export const shapes: readonly Motif[] = ["Circle", "Oval", "Square", "Rectangle", "Triangle", "Diamond", "Pentagon", "Hexagon", "Octagon", "Spark", "Heart", "Shield"];
+export const lines = ["Line", "Dashed line", "Dotted line", "Double line", "Arc", "Wave", "Zigzag", "Corner"] as const;
+export const arrows = ["Arrow", "Double arrow", "Chevron", "Double chevron", "Curved arrow", "Turn arrow", "Fork", "Feathered arrow"] as const;
+export type Linework = typeof lines[number] | typeof arrows[number];
+const linework = new Set<Motif>([...lines, ...arrows]);
+export const isLinework = (kind: Motif): kind is Linework => linework.has(kind);
+export const defaultStroke = 12;
 export const frames = ["Filigree", "Orbit", "Halo", "Arch", "Stars", "Mountains", "Forest"] as const;
 export const palette = ["#ffdb8e", "#fff5ce", "#f7976c", "#ef6170", "#d399fa", "#8fbef9", "#71e7ce", "#229484", "#132e37", "#0b121b"];
 
@@ -18,9 +24,11 @@ export const paint = (...colors: string[]): Paint => ({ fill: colors.length === 
 export const title = (l: Layer) => l.kind === "Text" ? l.text || "Text" : l.kind;
 export const count = (l: Layer) => l.kind === "Group" ? l.children.length : 1;
 const center = { x: 200, y: 280, rotation: 0, size: 100, mirror: false, locked: false, hidden: false, opacity: 100 };
-export function element(kind: Motif, ink: Paint = paint("#ffdb8e"), size?: number, y?: number): ElementLayer {
+export function element(kind: Motif, ink?: Paint, size?: number, y?: number): ElementLayer {
   const [width, height] = dimensions(kind);
-  return { ...center, kind, paint: ink, size: size ?? (width === 400 || kind === "Text" ? 100 : 55),
+  const line = isLinework(kind);
+  return { ...center, kind, paint: ink ?? { ...paint("#ffdb8e"), angle: line ? 0 : 90 }, ...(line && { stroke: defaultStroke }),
+    size: size ?? (width === 400 || kind === "Text" ? 100 : 55),
     y: y ?? (height === 170 ? 480 : 280), ...(kind === "Text" && { text: "MV", font: "Georgia" }) };
 }
 
@@ -56,6 +64,9 @@ export function dimensions(kind: Motif): [number, number] {
     case "Filigree": case "Arch": case "Stars": return [400, 560];
     case "Forest": case "Mountains": return [400, 170];
     case "Text": return [200, 76];
+    case "Line": case "Dashed line": case "Dotted line": case "Double line": return [200, 56];
+    case "Arrow": case "Double arrow": case "Feathered arrow": case "Arc": case "Wave": case "Zigzag": return [200, 100];
+    case "Oval": case "Rectangle": case "Curved arrow": case "Turn arrow": return [200, 140];
     default: return [200, 200];
   }
 }

@@ -110,7 +110,8 @@ function groupedPlayerText(rules: readonly VisibleEffect[], names: EffectNames):
   const first = rules[0]!;
   const does = list([...new Set(rules.map((e) => e.player_rule!.does))]);
   if (first.player_rule!.every) return `Players ${does}`;
-  return `${list((first.players ?? []).map((player) => names.player(player)))} ${does}`;
+  const who = (first.players ?? []).map((player, at) => (at > 0 && player === names.viewer ? 'you' : names.player(player)));
+  return `${list(who)} ${does}`;
 }
 
 /** The mark its effects share; a mix is a neutral change mark. */

@@ -253,7 +253,11 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
       saveTableLook(db2, ui, { deck_id: own[1].id, ...appearance });
       saveTableLook(db2, ui, { deck_id: own[1].id });
       assert.deepEqual(uiPreferences(db2, ui).deck_looks, { [deck_id]: { dice: "Frost" } });
-      const design = { id: randomUUID(), name: "Ink", background: { fill: "Solid", colors: ["#121212"], angle: 0 }, layers: [] };
+      const ink = { fill: "Solid", colors: ["#121212"], angle: 0 };
+      const arrow = { kind: "Arrow", paint: ink, stroke: 12, x: 200, y: 280, rotation: 0, size: 80,
+        mirror: false, locked: false, hidden: false, opacity: 100 };
+      const design = { id: randomUUID(), name: "Ink", background: ink, layers: [arrow] };
+      assert.throws(() => changeSleeves(db2, ui, { ...design, layers: [{ ...arrow, stroke: 0 }] }), { status: 400 });
       const sleeve = { design_id: design.id };
       assert.throws(() => changeSleeves(db2, ag, design), PermissionError);
       assert.deepEqual(uiPreferences(db2, ui).sleeve_designs, []);

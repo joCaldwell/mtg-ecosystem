@@ -150,11 +150,11 @@ fn combat_rule_text(
             CombatSays::Must { .. },
         ) => match who {
             BoundPlayer::Is(player) => {
-                format!("{does} {} if able", player_name(viewer, *player))
+                format!("{does} {} if able", player_inside(viewer, *player))
             }
             BoundPlayer::AllBut(player) => format!(
                 "{does} a player other than {} if able",
-                player_name(viewer, *player)
+                player_inside(viewer, *player)
             ),
         },
         (
@@ -165,10 +165,11 @@ fn combat_rule_text(
             },
             CombatSays::Cant,
         ) => {
-            let (who, theirs) = if *player == viewer {
-                ("you".into(), "planeswalkers you control")
+            let who = player_inside(viewer, *player);
+            let theirs = if *player == viewer {
+                "planeswalkers you control"
             } else {
-                (player_name(viewer, *player), "their planeswalkers")
+                "their planeswalkers"
             };
             match walkers_of {
                 None => format!("can\u{2019}t attack {who}"),
