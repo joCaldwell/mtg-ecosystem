@@ -2,12 +2,13 @@
 //! mana costs" while the instruction resolves. The controller chooses one
 //! card at a time from a set read once; each cast follows 601.2a-i, its X
 //! is 0, and the resolution then continues.
-//! Supported sets: your hand or graveyard, an announced target in your
-//! graveyard, the cards an earlier local step exiled or inspected in a
-//! library or a hand, and the source's linked exile. A printed quality is
-//! the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
-//! (CR 305.2a). Other owners' graveyards, other holders, paid costs, timing and
-//! cost riders reject by name; a condition is peeled as an "if" sentence.
+//! Supported sets: your hand or graveyard, an announced target in a printed
+//! player's graveyard, the cards an earlier local step exiled or inspected
+//! in a library or a hand, and the source's linked exile. A printed quality
+//! is the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
+//! (CR 305.2a). Untargeted cards in other owners' graveyards, other holders,
+//! paid costs, timing and cost riders reject by name; a condition is peeled
+//! as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -136,22 +137,24 @@ pub(super) fn lower(
         }
         // CR 608.2c: "it", the one card the step just before exiled.
         (it @ ast::ObjectRef::It(_), None, None) => (exiled_cards(cx, it)?, any(), false),
-        // "target [card] from your graveyard"
+        // "target [card] from [a player's] graveyard"
         (target @ ast::ObjectRef::Target(chosen), Some(from), None) => {
-            if count(&chosen.count, chosen.up_to)? {
+            // CR 601.2c, 115.6: a per-player pick's "up to one" is the
+            // announcement's; no other cast target is optional.
+            let up_to = chosen.up_to.filter(|_| cx.pick_player.is_none());
+            if count(&chosen.count, up_to)? {
                 return Err(operand("play_card_subject", "target_count"));
             }
-            let kir::ZoneExpr::Graveyard { .. } = own_zone(cx, from)? else {
-                return Err(operand("play_card_subject", "target_zone"));
-            };
-            let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
-                unreachable!("own_zone admits one zone");
-            };
-            if chosen.filter.zone.is_some() {
+            let zone = plain_zone(from)?;
+            if zone.zone != ast::Zone::Graveyard || chosen.filter.zone.is_some() {
                 return Err(operand("play_card_subject", "target_zone"));
             }
-            // CR 601.2c: the printed "from your graveyard" restricts the
-            // target itself.
+            // The account answers for the printed zone, not for its copy.
+            let owner = crate::references::possessive(zone.owner.as_deref())
+                .map(|owner| referent::answer(cx, &owner))
+                .transpose()?;
+            // CR 601.2c: the printed "from [a player's] graveyard"
+            // restricts the target itself.
             let mut printed = target.clone();
             let ast::ObjectRef::Target(card) = &mut printed else {
                 unreachable!("matched a target");
@@ -162,7 +165,7 @@ pub(super) fn lower(
                 depth: None,
                 owner: zone.owner.clone(),
             }));
-            let slot = graveyard_target(cx, &printed, true)?;
+            let slot = owned_graveyard_target(cx, &printed, false, owner)?;
             (
                 SetExpr::One {
                     object: Ref::Target { slot },
@@ -245,6 +248,19 @@ fn count(count: &ast::Amount, up_to: Option<bool>) -> Result<bool, Failure> {
     }
 }
 
+/// The one whole zone a card is printed as played from.
+fn plain_zone(
+    from: &ast::CardPlayInstructionFrom,
+) -> Result<&ast::CardPlayInstructionFromZoneRef, Failure> {
+    let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
+        return Err(operand("play_card_from", "any_of"));
+    };
+    if zone.position.is_some() || zone.depth.is_some() {
+        return Err(operand("play_card_from", "position"));
+    }
+    Ok(zone)
+}
+
 /// CR 108.3, 400.3: only your own hand or graveyard; the resolution offers
 /// cards there only to their owner.
 fn own_zone(
@@ -252,12 +268,7 @@ fn own_zone(
     from: &ast::CardPlayInstructionFrom,
 ) -> Result<kir::ZoneExpr, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
-        return Err(operand("play_card_from", "any_of"));
-    };
-    if zone.position.is_some() || zone.depth.is_some() {
-        return Err(operand("play_card_from", "position"));
-    }
+    let zone = plain_zone(from)?;
     let Some(Owner::Your) = zone.owner.as_deref() else {
         return Err(operand("play_card_from", "owner"));
     };
@@ -279,231 +290,34 @@ fn quality(cx: &StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Fai
     selection::picked_filter(cx, &card)
 }
 
-/// The subjects proved for an exile-on-move replacement (CR 614.1a).
-pub(crate) enum MoveExile<'a> {
-    CastSpell,
-    BattlefieldTarget(&'a ast::ObjectRef),
-    Matching(&'a ast::ObjectFilter),
-    DealtThisWay(&'a ast::ObjectFilter),
-}
-
-pub(crate) fn move_exile(
-    effect: &ast::EffectCreateReplacement,
-) -> Result<MoveExile<'_>, &'static str> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let ast::EffectCreateReplacement {
-        optional,
-        decided_by,
-        starting_with,
-        for_each,
-        for_each_beyond,
-        for_each_vote,
-        duration,
-        replacement,
-    } = effect;
-    if optional.is_some()
-        || decided_by.is_some()
-        || starting_with.is_some()
-        || for_each.is_some()
-        || for_each_beyond.is_some()
-        || for_each_vote.is_some()
-    {
-        return Err("replacement");
-    }
-    let ast::ReplacementInstruction {
-        event,
-        occurrence,
-        condition,
-        optional,
-        replace,
-    } = &**replacement;
-    let ast::ReplacementEvent::MoveZone(event) = &**event else {
-        return Err("replacement");
+/// "That spell", or "a spell cast this way": what the casts just before made.
+pub(super) fn names_cast_spell(what: &ast::ObjectRef) -> bool {
+    let spell = |filter: &ast::ObjectFilter, fields: &[&str]| {
+        filter.cls == Some(ast::ObjectFilterCls::Spell)
+            && crate::operands::present_fields(filter) == fields
     };
-    let ast::ReplacementEventMoveZone {
-        what,
-        from,
-        to,
-        not_controlled_by_before,
-        resolving,
-    } = &**event;
-    let ast::ReplacementInstructionReplace::Effects(replace) = &**replace else {
-        return Err("replacement");
-    };
-    let exile_it = matches!(replace.effects.as_slice(), [sentence]
-        if sentence.condition.is_none()
-            && sentence.condition_kind.is_none()
-            && sentence.condition_position.is_none()
-            && sentence.otherwise.is_none()
-            && matches!(sentence.steps.as_slice(), [ast::Effect::Exile(exile)]
-                if exile.optional.is_none()
-                    && exile.decided_by.is_none()
-                    && exile.starting_with.is_none()
-                    && exile.for_each.is_none()
-                    && exile.for_each_beyond.is_none()
-                    && exile.for_each_vote.is_none()
-                    && exile.duration.is_none()
-                    && exile.from.is_none()
-                    && exile.who.is_none()
-                    && matches!(&*exile.what, ast::ObjectRef::ReplacementEventObject(object)
-                        if object.role == ast::ObjectRefReplacementEventObjectRole::Affected)));
-    if *occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-        || condition.is_some()
-        || optional.is_some()
-        || not_controlled_by_before.is_some()
-        || resolving.is_some()
-        || !exile_it
-    {
-        return Err("replacement");
-    }
-    let to = to.as_deref().ok_or("move_destination:missing")?;
-    if to.zone != ast::Zone::Graveyard || to.position.is_some() || to.depth.is_some() {
-        return Err("move_destination");
-    }
-    if from.is_none()
-        && duration.is_none()
-        && matches!(to.owner.as_deref(), None | Some(Owner::Your))
-        && matches!(&**what, ast::ObjectRef::That(that)
-            if that.plural.is_none()
-                && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
-                && crate::operands::present_fields(&that.filter) == ["cls"])
-    {
-        return Ok(MoveExile::CastSpell);
-    }
-    if !matches!(from.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
-        if zone.zone == ast::Zone::Battlefield
-            && zone.position.is_none() && zone.depth.is_none() && zone.owner.is_none())
-        || to.owner.is_some()
-    {
-        return Err("move_zones");
-    }
-    if !matches!(
-        duration.as_deref(),
-        Some(ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_))
-    ) {
-        return Err("move_duration");
-    }
-    match what.as_ref() {
-        ast::ObjectRef::That(that) if that.plural.is_none() => {
-            Ok(MoveExile::BattlefieldTarget(what))
+    match what {
+        ast::ObjectRef::That(that) => that.plural.is_none() && spell(&that.filter, &["cls"]),
+        ast::ObjectRef::Filter(one) => {
+            crate::operands::fixed_count(&one.count) == Some(1)
+                && one.up_to.is_none()
+                && one.group_constraints.is_none()
+                && one.random.is_none()
+                && spell(&one.filter, &["cls", "relation"])
+                && matches!(one.filter.relation.as_deref(),
+                    Some(ast::ObjectRelation::EventResult(result))
+                        if result.period.is_none()
+                            && result.who.is_none()
+                            && result.event == ast::ObjectRelationEventResultEvent::Cast
+                            && result.scope == ast::ObjectRelationEventResultScope::ThisWay)
         }
-        ast::ObjectRef::Filter(f)
-            if crate::operands::fixed_count(&f.count) == Some(1)
-                && f.up_to.is_none()
-                && f.group_constraints.is_none()
-                && f.random.is_none() =>
-        {
-            match f.filter.damage_history.as_deref() {
-                None => Ok(MoveExile::Matching(&f.filter)),
-                Some(ast::DamageHistoryPredicate::Recipient(hit))
-                    if hit.damage.is_none()
-                        && hit.source.is_none()
-                        && matches!(
-                            &*hit.window,
-                            ast::PlayerFilterDamageHistoryWindow::Event(_)
-                        ) =>
-                {
-                    Ok(MoveExile::DealtThisWay(&f.filter))
-                }
-                _ => Err("move_subject:damage_result"),
-            }
-        }
-        ast::ObjectRef::It(_) => Err("move_subject:conditional"),
-        _ => Err("move_subject"),
+        _ => false,
     }
-}
-
-pub(super) fn lower_move_exile(
-    cx: &mut StepCx<'_>,
-    effect: &ast::EffectCreateReplacement,
-) -> Result<Instruction, Failure> {
-    let subject = move_exile(effect).map_err(|code| step("create-replacement", code))?;
-    if !matches!(subject, MoveExile::CastSpell) && cx.context != Context::Spell {
-        return Err(step("create-replacement", "move_context"));
-    }
-    let mut producer = None;
-    let filter = match subject {
-        MoveExile::CastSpell => return lower_graveyard_exile(cx),
-        MoveExile::Matching(filter) => crate::operands::lower_declaration_filter(filter)?,
-        MoveExile::DealtThisWay(filter) => {
-            // CR 608.2c: only the immediately preceding damage action in
-            // this same block can supply the unqualified "this way".
-            let previous = cx
-                .program
-                .instructions
-                .get(cx.floor.instructions..)
-                .and_then(<[Instruction]>::last)
-                .filter(|i| i.source_block() == cx.source_block);
-            if !matches!(
-                previous.and_then(Instruction::verb),
-                Some(Verb::Damage { .. })
-            ) {
-                return Err(step("create-replacement", "move_subject:damage_result"));
-            }
-            let mut residual = filter.clone();
-            residual.damage_history = None;
-            let mut pred = crate::operands::lower_declaration_filter(&residual)?;
-            pred.0.insert(
-                0,
-                Atom::Is {
-                    object: Ref::StepResult {
-                        step: 0,
-                        role: kir::StepRole::Objects,
-                    },
-                },
-            );
-            let Instruction::Kernel { node, .. } =
-                cx.program.instructions.pop().expect("checked damage");
-            producer = Some(node);
-            pred
-        }
-        MoveExile::BattlefieldTarget(what) => {
-            let [spec] = cx.program.targets.as_slice() else {
-                return Err(step("create-replacement", "move_subject:multiple_slots"));
-            };
-            if spec.announcement.optional
-                || !matches!(
-                    spec.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                )
-            {
-                return Err(step("create-replacement", "move_subject:target"));
-            }
-            let object = referent::permanent(cx, what)
-                .map_err(|_| step("create-replacement", "move_subject:ambiguous"))?;
-            if object != (Ref::Target { slot: spec.slot }) {
-                return Err(step("create-replacement", "move_subject:target"));
-            }
-            Pred(vec![Atom::Is { object }])
-        }
-    };
-    let verb = Verb::InstallReplacement {
-        rule: kir::ReplacementRule::Move {
-            affects: kir::Scope::Matching {
-                filter,
-                member: None,
-                zone: kir::ZoneExpr::Battlefield,
-            },
-            from: Some(kir::ZoneExpr::Battlefield),
-            to: kir::ZoneExpr::Graveyards,
-            instead: Destination::Exile { counters: vec![] },
-            cause: None,
-        },
-        until: kir::Until::EndOfTurn,
-    };
-    Ok(match producer {
-        Some(node) => Instruction::Kernel {
-            node: kir::Node::Seq(vec![node, kir::Node::Do(verb)]),
-            source_block: cx.source_block,
-        },
-        None => cx.act(verb),
-    })
 }
 
 /// The replacement sentence folds into the immediately preceding cast:
 /// each spell cast this way is exiled instead of going to a graveyard.
-fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
+pub(super) fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     let previous = cx
         .program
         .instructions

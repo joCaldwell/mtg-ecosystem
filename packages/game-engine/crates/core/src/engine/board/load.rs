@@ -18,8 +18,11 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     let rules = txn.rules_mut();
     rules.active = Some(board.active);
     rules.turn_owner = board.active;
+    rules.turn_order = TurnOrder::from_seat(board.active);
     rules.priority = board.active;
     rules.turn.number = board.turn;
+    // The playtester numbers four turns a round from seat 0, unused seats included.
+    rules.turn.round = (board.turn - 1) / 4 + 1;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
     load_tokens(txn, loaded)?;
@@ -27,7 +30,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     let mut prepare_spells = vec![];
     for permanent in &board.battlefield {
         for part in permanent.parts() {
-            load_face(txn, loaded.card(part.handle)?, part)?;
+            load_face(txn, loaded, part)?;
         }
         if permanent.prepared {
             // CR 723.3c: merged values have no prepare spell.
@@ -93,10 +96,10 @@ fn load_player(
     let rules = txn.rules_mut();
     let player = &mut rules.players[usize::from(seat.0)];
     player.life = facts.life.clone();
-    player.poison_counters = facts.poison.clone();
-    player.energy_counters = facts.energy.clone();
+    player.counters = facts.counters.clone();
+    player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
-    player.upkeeps = PAST_UPKEEPS;
+    player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
     player.mana = facts.mana.clone();
     player.mana.retain(|_, amount| some(amount));
     if facts.citys_blessing {
@@ -160,11 +163,15 @@ fn load_player(
     Ok(())
 }
 
-/// CR 111.1: the board's tokens exist already; none is being created.
+/// CR 111.1: the board's tokens exist already; none is being created. What
+/// only a card is a copy of is no object.
 fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     for token in &loaded.tokens {
         let id = token.identity.source;
         txn.insert_token_definition(id.card, token.owner, token.identity.clone());
+        if token.copied {
+            continue;
+        }
         let object = txn.new_zone_object(
             id,
             token.controller,
@@ -179,8 +186,8 @@ fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
 }
 
 /// CR 731.2: the cards and tokens of one permanent become one object, the
-/// one its first was. Those over it go first: what merged under a face-down
-/// one keeps its abilities once the permanent is face up (CR 702.140e).
+/// one its first was. Those over it go first, then those under it: a board
+/// doesn't say in which order they joined.
 fn load_merges(
     txn: &mut RulesTxn,
     loaded: &LoadedBoard,
@@ -204,8 +211,20 @@ fn load_merges(
     Ok(())
 }
 
-/// CR 702.146b, 708.2, 712.10: which face of itself a card or token shows.
-fn load_face(txn: &mut RulesTxn, card: CardId, facts: Part<'_>) -> Result<(), String> {
+/// CR 702.146b, 708.2, 712.10: which face of itself a card or token shows,
+/// or of what a card is a copy of.
+fn load_face(txn: &mut RulesTxn, loaded: &LoadedBoard, facts: Part<'_>) -> Result<(), String> {
+    let card = loaded.card(facts.handle)?;
+    if let Some(copied) = loaded.copied(facts.handle) {
+        // CR 707.8: the one face that was up; the copy never turns over.
+        let face = match facts.back_face {
+            true => CardFace::Back,
+            false => CardFace::Front,
+        };
+        let copy = copied_by(txn, card, ValuesKey::printed(copied, face))?;
+        object_mut(txn, card)?.copy = Some(copy);
+        return Ok(());
+    }
     let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
     let object = object_mut(txn, card)?;
     if back_up {
@@ -265,6 +284,7 @@ fn load_permanent(
         prepared: facts.prepared,
         ring_bearer: facts.ring_bearer,
         goaders,
+        exerted: vec![],
         unlocked,
     };
     // The board gives the loyalty it has, not the printed one.

@@ -19,9 +19,13 @@ impl Driver {
     }
 
     /// Advance `game` at `quantum` until it awaits a rules decision and return it.
+    /// Its player's view must build: a real game stops when one doesn't.
     pub fn request(game: &mut Game, quantum: u64) -> Decision<Rules> {
         match Self::settle(game, quantum) {
-            Advance::AwaitingDecision(request) => request,
+            Advance::AwaitingDecision(request) => {
+                game.observe_seat(request.player.0);
+                request
+            }
             other => panic!("expected decision, got {other:?}"),
         }
     }
@@ -68,8 +72,6 @@ impl Driver {
             restriction: None,
             cost: ActivationCost(vec![CostTerm::TapSource]),
             program: SpellProgram {
-                optional_additional_costs: vec![],
-                additional_costs: vec![],
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
@@ -236,6 +238,7 @@ fn recover_journal(
     from_concessions: usize,
     quantum: u64,
 ) {
+    game.replay_in_room(case.inputs.room).unwrap();
     let mut concessions = case.inputs.concessions[from_concessions..]
         .iter()
         .peekable();

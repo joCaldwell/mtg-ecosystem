@@ -15,7 +15,7 @@
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | the activation reader for the caster, with no source | what [`CondSite::Activation`] reads without a source |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total; the current phase |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
@@ -320,6 +320,15 @@ impl Checker<'_> {
                 };
                 require(whole && defender.filter_readable(), "declared_attackers")
             }
+            // Only an added phase is named as a beginning phase.
+            Cond::CurrentPhase { phase, .. } => require(
+                *phase != PhaseKind::Beginning
+                    && matches!(
+                        self.site,
+                        CondSite::Resolution { .. } | CondSite::Trigger { .. }
+                    ),
+                "current_phase",
+            ),
             Cond::Measured {
                 measure,
                 cmp,
@@ -397,13 +406,20 @@ impl Checker<'_> {
             CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
             CondSite::Duration { .. } => Err(unread("duration_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
-            // with a public life total, including before the entrant moves.
+            // with public life and counters, including before the entrant moves.
             CondSite::Static | CondSite::Entry
                 if let Amount::LifeOf {
                     player:
                         PlayerExpr::Is {
                             who: Ref::BoundVar { id },
                         },
+                }
+                | Amount::PlayerCounters {
+                    player:
+                        PlayerExpr::Is {
+                            who: Ref::BoundVar { id },
+                        },
+                    ..
                 } = amount =>
             {
                 require(self.vars.contains(id), "player")
@@ -428,6 +444,8 @@ impl Checker<'_> {
                 Amount::Count { set } => self.set(set),
                 // CR 119.1: a player's life total.
                 Amount::LifeOf { player } => self.player(player),
+                // CR 122.1: the counters a player has.
+                Amount::PlayerCounters { player, .. } => self.player(player),
                 // CR 208.1, 208.3: the total power of matching creatures. Only
                 // a creature has power, so the filter must admit only
                 // creatures; a noncreature member would have none to add.
@@ -609,6 +627,14 @@ impl Checker<'_> {
                     // CR 402.3: a hand's size is public, its cards are not.
                     require(filter.0.is_empty(), "hidden_zone")
                 }
+                // CR 401.3: so is a library's.
+                SetExpr::Matching {
+                    zone: ZoneExpr::Library { of },
+                    filter,
+                } if matches!(self.site, CondSite::Rule { .. }) => {
+                    self.player(of)?;
+                    require(filter.0.is_empty(), "hidden_zone")
+                }
                 // CR 607.2a, 406.3: the cards in exile linked to the source
                 // of a mana ability; a face-down card is counted, unseen.
                 SetExpr::LinkedExile { filter }
@@ -755,13 +781,16 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 602.5: the activation measures. A resolving "if" reads the life
-    /// total against the starting one alone (CR 103.4, 608.2c).
+    /// CR 602.5: the activation measures. A resolving "if" and a static's
+    /// "as long as" read the life total against the starting one alone
+    /// (CR 103.4, 604.2, 608.2c).
     fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
         let source = match self.site {
             CondSite::Activation { source } | CondSite::Rule { source } => source,
             CondSite::SpellAnnouncement => false,
-            CondSite::Resolution { .. } if matches!(measure, Measure::LifeAboveStarting {}) => {
+            CondSite::Resolution { .. } | CondSite::Static
+                if matches!(measure, Measure::LifeAboveStarting {}) =>
+            {
                 false
             }
             _ => return Err(unread("measure")),
@@ -879,8 +908,8 @@ impl Checker<'_> {
         };
         let paid = !negated
             && query
-                .paid_identity()
-                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
+                .paid_options()
+                .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()));
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
@@ -918,8 +947,8 @@ impl Cond {
         ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             || (positive
                 && query
-                    .paid_identity()
-                    .is_some_and(|id| *query == HistoryQuery::paid_cost(id))))
+                    .paid_options()
+                    .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()))))
             && *value == Quantity::from(1))
         .then_some((query, positive))
     }

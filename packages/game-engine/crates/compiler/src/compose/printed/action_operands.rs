@@ -252,6 +252,8 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         ThatPlayer(_) => return matches!(head, ["that", "player" | "opponent"]),
         AttackingPlayer(_) => return matches!(head, ["that" | "the", "attacking", "player"]),
         They(_) => &["they"],
+        // CR 614.1a: the player whose event the ability replaces.
+        ReplacementEventPlayer(_) => return matches!(head, ["that", "player"] | ["they"]),
         DefendingPlayer(_) => &["defending", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
         Owner(player) => return related_recipient(head, "owner", &player.of),
@@ -353,6 +355,10 @@ fn target_recipient(
 fn related_recipient(head: &[&str], role: &str, of: &ast::ObjectRef) -> bool {
     match (head, of) {
         (["its", actual], ast::ObjectRef::It(_)) => *actual == role,
+        // CR 615.5: the source of the damage a prevention applied to.
+        (["that" | "the", "source's", actual], ast::ObjectRef::PreventionEventObject(object)) => {
+            *actual == role && object.role == ast::ObjectRefPreventionEventObjectRole::Source
+        }
         (["that", noun, actual], ast::ObjectRef::That(object))
             if *actual == role && object.plural.is_none() =>
         {
@@ -396,10 +402,18 @@ fn instruction_start(words: &[&str]) -> usize {
         _ => 0,
     };
     // A certified sentence or nested instruction can begin with its own
-    // condition, quantifier or delayed trigger header.
+    // condition, quantifier, delayed trigger or replaced event, itself after
+    // a duration.
+    let lead = match &words[lead..] {
+        ["until", "end", "of", "turn", ",", "if", ..] => lead + 5,
+        _ => lead,
+    };
     if matches!(
         &words[lead..],
-        ["if" | "unless" | "for" | "at" | "when" | "whenever", ..]
+        [
+            "if" | "unless" | "for" | "at" | "when" | "whenever" | "otherwise",
+            ..
+        ] | ["the", "next", "time", ..]
     ) {
         let start = words[lead..]
             .iter()
@@ -445,6 +459,17 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         {
             return (Quantity::Fixed(n), 2);
         }
+    }
+    // "Discard a land card": the filter's own spans prove its qualities.
+    if matches!(verb, ActionVerb::Discard)
+        && let [count, rest @ ..] = tail
+        && let Some(n) = number(count)
+        && let Some(noun) = rest.iter().position(|word| *word == verb.noun(n == 1))
+        && rest[..noun]
+            .iter()
+            .all(|word| number(word).is_none() && !matches!(*word, "," | "." | ";" | ":"))
+    {
+        return (Quantity::Fixed(n), noun + 2);
     }
     if matches!(verb, ActionVerb::Draw)
         && let [count, "additional", noun, ..] = tail
@@ -630,6 +655,7 @@ fn imperative_prefix(words: &[&str]) -> bool {
                 | "scry"
                 | "search"
                 | "shuffle"
+                | "skip"
                 | "surveil"
                 | "tap"
                 | "untap",
@@ -673,6 +699,13 @@ fn proves_recipient(
         [subject @ .., "may" | "must" | "also"] => subject,
         _ => head,
     };
+    // One clause may certify several sentences: the last names the subject.
+    let stop = head.iter().rposition(|word| *word == ".");
+    let head = stop.map_or(head, |at| {
+        let sentence = &head[at + 1..];
+        &sentence[instruction_start(sentence)..]
+    });
+    let previous = previous.filter(|_| stop.is_none());
     let subject = head.strip_prefix(&["you", "may", "have"]).unwrap_or(head);
     if explicit_recipient(action.who, subject) {
         return true;
@@ -729,7 +762,12 @@ fn prove_clause(text: &str, actions: &[(&str, Action<'_>)]) -> Result<(), String
         let rest = &words[at..];
         let index = rest
             .iter()
-            .position(|word| *word == base || *word == singular)
+            .enumerate()
+            // CR 614.10: "skips that draw" names the draw; it orders none.
+            .position(|(i, word)| {
+                let skipped = matches!(rest[..i], [.., "skip" | "skips", "that"]);
+                (*word == base || *word == singular) && !skipped
+            })
             .ok_or_else(|| format!("printed:action:{path}"))?;
         let (head, predicate) = rest.split_at(index);
         let related = previous

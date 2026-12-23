@@ -9,6 +9,16 @@ pub enum FaceChange {
     RevealFront,
 }
 
+/// A status `Verb::ClearStatus` removes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClearedStatus {
+    /// CR 120.6: all damage marked on the permanent.
+    Damage,
+    /// CR 506.4: it is no longer attacking or blocking.
+    Combat,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionDestination {
@@ -46,6 +56,10 @@ pub enum Destination {
         /// with three time counters on it").
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 406.3: exile it face down; only the players an enclosing
+        /// inspection shows it to may look at it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        face_down: bool,
     },
     /// CR 610.3, 400.7: exile a battlefield object until the invocation's
     /// source incarnation leaves. Then return the exiled incarnation.
@@ -102,8 +116,6 @@ pub enum Destination {
         /// CR 611.2e: fixed changes applied with entry to this incarnation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Change>,
-        haste: bool,
-        exile_on_leave: bool,
     },
 }
 
@@ -132,10 +144,18 @@ pub enum AttackEntry {
 }
 
 impl Destination {
+    /// CR 406.3: plain exile, face up and with no counters.
+    pub const fn exile() -> Self {
+        Self::Exile {
+            counters: vec![],
+            face_down: false,
+        }
+    }
+
     /// Counters the moved object enters its new zone with (CR 122.6).
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {
-            Self::Battlefield { counters, .. } | Self::Exile { counters } => counters,
+            Self::Battlefield { counters, .. } | Self::Exile { counters, .. } => counters,
             _ => &[],
         }
     }

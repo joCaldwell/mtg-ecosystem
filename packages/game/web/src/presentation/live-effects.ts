@@ -3,8 +3,8 @@ import type { View } from './live-printings.ts';
 
 /** Ongoing effects as core states them (CR 611, 613, 614, 615). */
 export type VisibleEffect = NonNullable<View['effects']>[number];
-/** What names an effect's source: its current handle and printed card. */
-type SourceRef = { readonly source?: { readonly current: string | null } | null; readonly oracle_id?: string | null };
+/** What names an effect's source: its current handle, and what core names it as. */
+type SourceRef = { readonly source?: { readonly current: string | null } | null } & Partial<Pick<VisibleEffect['origin'], 'oracle_id' | 'source_oracle_id' | 'source_name'>>;
 
 /** What the renderer may name: the table's players and the objects this
  * viewer is permitted to see. */
@@ -75,9 +75,11 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
   const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
-  // An effect on its own source alone reads "→ itself", not its name twice.
+  // An effect on its own source alone reads "→ itself", not its name twice; the host
+  // words a copy of a Room "Unidentified card" where the table can name it.
   const own = effect.origin.source?.current ?? null;
-  const itself = !delayed && !!own && effect.cards?.length === 1 && effect.cards[0] === own && effect.affects === names.object(own);
+  const itself = !delayed && !!own && effect.cards?.length === 1 && effect.cards[0] === own
+    && (effect.affects === names.object(own) || effect.affects === 'Unidentified card');
   const affects = grouped
     ? (effect.player_rule!.every ? 'everyone' : null)
     : itself ? 'itself' : effect.affects ?? null;

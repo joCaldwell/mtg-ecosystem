@@ -56,13 +56,16 @@ fn own_cast() -> EventPattern {
 /// CR 702.56a, 702.153a: when you cast this spell, if `cost` was paid, copy
 /// it once for each payment. The count is the cast's, so it stands after the
 /// spell leaves the stack.
-pub(in crate::compose) fn paid_copies(cost: &OptionalCostDeclaration) -> TriggeredAbility {
-    let copies = cast_copies(PlayerExpr::you(Context::Triggered), payments(cost));
+pub(in crate::compose) fn paid_copies(
+    keyword: CastKeyword,
+    cost: &CastOption,
+    block: u32,
+) -> TriggeredAbility {
+    let copies = cast_copies(PlayerExpr::you(Context::Triggered), payments(keyword, cost));
     trigger_on_if(
         own_cast(),
-        Some(was_paid(cost)),
-        SpellProgram::instructions(SpellTiming::Instant)
-            .with_instructions([kernel(copies, cost.source_block)]),
+        Some(was_paid(keyword)),
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(copies, block)]),
     )
 }
 

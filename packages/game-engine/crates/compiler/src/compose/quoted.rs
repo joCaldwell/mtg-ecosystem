@@ -177,7 +177,9 @@ fn quoted_static(
             quoted: &quoted,
             keyword: &keyword,
             block: site.block as u32,
+            vars: site.vars,
             cause: &cause,
+            sentences: &|_, _| Err(unsupported("static", "static:quoted:replacement-sentences")),
         },
     )
 }
@@ -379,7 +381,7 @@ fn quoted_trigger(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: site.vars,
         trigger: None,
     };
@@ -408,6 +410,34 @@ fn quoted_trigger(
     Ok(lowered)
 }
 
+/// CR 608.2c, 614.6: the sentences a static performs in place of a draw,
+/// nested under their printed control as a triggered ability's are.
+pub(super) fn replaced_draw(
+    site: &QuotedSite<'_>,
+    sentences: &[ast::Sentence],
+    lower: &dyn Fn(&[ast::Sentence]) -> Result<SpellProgram, Failure>,
+) -> Result<SpellProgram, Failure> {
+    let peeled = control::peel_at(sentences, "/effect/replacement/replace")?;
+    let mut program = lower(&peeled.sentences)?;
+    let control_site = control::Site {
+        resolution: site.resolution,
+        index: site.block,
+        typed: site.typed,
+        context: Context::Triggered,
+        optional_placement: false,
+        vars: site.vars,
+        trigger: None,
+    };
+    control::apply(
+        &peeled,
+        &control_site,
+        (&mut program.instructions, &program.targets),
+        0,
+        |prefix| Ok(lower(prefix)?.instructions),
+    )?;
+    Ok(program)
+}
+
 /// CR 113.10, 702.1: a keyword a static grants that is a triggered or
 /// activated ability, lowered as its printed instance is ([`keywords::granted`]) for
 /// the recipients `affects` names, and spelled in the static's own line
@@ -422,7 +452,7 @@ pub(super) fn granted_keyword(
     let ast::GainedAbility::Keyword(g) = grant else {
         return Ok(None);
     };
-    if g.keyword.keyword == mtg_contracts::SQUAD_COST {
+    if g.keyword.keyword == "squad" {
         return Err(unsupported("keyword", "keyword:squad:external-grant"));
     }
     let ast::GainedAbilityKeyword {

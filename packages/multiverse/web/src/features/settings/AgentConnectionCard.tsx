@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
 import { api, errorWords, type Settings } from "../../api/client.ts";
 import { ago, parseServerTime } from "../../domain/time.ts";
+import { useSession } from "../../app/Session.tsx";
 import { href } from "../../app/routes.ts";
-import { Button, Icon, ConfirmDialog, ErrorLine, Field, KeyValue, Row, Select, Stack, Text, TextField } from "../../ui/index.ts";
+import { Button, Chevron, Icon, ConfirmDialog, ErrorLine, Field, KeyValue, Row, Select, Stack, Text, TextField, useLocalStorage } from "../../ui/index.ts";
 import styles from "./AgentConnectionCard.module.css";
 import { clientConfigs, type ClientId, type Part } from "./clients.tsx";
+import { AgentGuide } from "./AgentGuide.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 
 /** Credentials stay in this component only until dismissed or the page is left. */
@@ -20,11 +22,23 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   const client = clients.find(c => c.id === clientId) ?? clients[0];
   const lastSeen = [...agent.tokens.filter(t => t.last_used_at && !t.revoked_at).map(t => ({ label: t.label, last_used_at: t.last_used_at! })), ...(agent.oauth_usage ?? [])]
     .sort((a, b) => parseServerTime(b.last_used_at) - parseServerTime(a.last_used_at))[0];
+  const { session } = useSession();
+  const [guideOpen, setGuideOpen] = useLocalStorage(
+    `settings.agentGuide.${session.user?.id ?? "local"}`, raw => raw === null ? !lastSeen : raw === "true", String,
+  );
   // First connection needs the commands; established accounts keep them on demand.
   const [instructionsInitiallyOpen] = useState(!lastSeen);
   const instructions = useRef<HTMLDetailsElement>(null);
   function showInstructions() {
     if (instructions.current) instructions.current.open = true;
+  }
+
+  function openSetup(id: ClientId) {
+    setClientId(id);
+    showInstructions();
+    const summary = instructions.current?.querySelector("summary");
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: "center" });
   }
 
   async function create() {
@@ -42,7 +56,12 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   }
 
   return <section id="connections" aria-labelledby="connections-title"><Stack gap={5}>
-    <Text as="h2" size="lg" weight="bold" id="connections-title">Connections</Text>
+    <Row justify="between" wrap>
+      <Text as="h2" size="lg" weight="bold" id="connections-title">Connections</Text>
+      <Button size="sm" aria-expanded={guideOpen} aria-controls={guideOpen ? "agent-guide" : undefined}
+        onClick={() => setGuideOpen(!guideOpen)}>{guideOpen ? "Hide agent guide" : "Show agent guide"}<Chevron /></Button>
+    </Row>
+    {guideOpen && <AgentGuide local={agent.mode === "local"} https={agent.url.startsWith("https://")} onSetup={openSetup} />}
     <KeyValue items={[
       ["Endpoint", <Row key="url" gap={4}><Text className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
       ["Reachable from", agent.mode === "local" ? "This computer only" : "Your hosted address"],

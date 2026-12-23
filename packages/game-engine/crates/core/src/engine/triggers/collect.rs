@@ -325,6 +325,40 @@ impl BlockingChanges {
     }
 }
 
+/// CR 615.13: what each prevention effect prevented of the damage this event
+/// would have dealt to each player, however many sources would deal it. Damage
+/// whose recipient left is neither dealt nor prevented.
+fn prevented_damage(
+    group: &DamageGroup,
+    settled: &DamageSettlement,
+) -> impl Iterator<Item = TriggerEventWitness> {
+    let mut prevented: Vec<(EffectKey, PlayerId, Quantity)> = vec![];
+    for (hit, recipient, application) in group.received() {
+        let DamageRecipient::Player { player } = recipient else {
+            continue;
+        };
+        if settled.cancelled.contains(&hit.id) || application.prevented <= Quantity::zero() {
+            continue;
+        }
+        let same = |row: &&mut (EffectKey, PlayerId, Quantity)| {
+            (row.0, row.1) == (application.effect, player)
+        };
+        match prevented.iter_mut().find(same) {
+            Some((_, _, amount)) => amount.add(&application.prevented),
+            None => prevented.push((application.effect, player, application.prevented.clone())),
+        }
+    }
+    let rows = prevented.into_iter().zip(0..);
+    rows.map(
+        |((_, player, amount), ordinal)| TriggerEventWitness::DamagePrevented {
+            player,
+            amount,
+            ordinal,
+            controller_at_match: player,
+        },
+    )
+}
+
 fn collect_triggers(
     txn: &mut RulesTxn,
     before: &RulesTxn,
@@ -510,15 +544,20 @@ fn collect_triggers(
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
             // boundary; EnterStep still owns the normal draw/replacement.
             // Stabilization/APNAP placement follows those entry actions.
-            ProposedEvent::TurnTransition { next, owner } => {
+            ProposedEvent::TurnTransition { advance } => {
                 vec![TriggerEventWitness::StepBegan {
-                    turn: next.clone(),
-                    owner: *owner,
+                    turn: advance.next.clone(),
+                    owner: advance.owner,
                     active: txn.state.rules.active,
                 }]
             }
             _ => vec![],
         };
+        if let (ProposedEvent::Damage { group }, Some(settled)) =
+            (&occurrence.proposed, &occurrence.actual.damage)
+        {
+            witnesses.extend(prevented_damage(group, settled));
+        }
         for member in members {
             // CR 120.4b, 120.8, 510.2, 603.2g, 615.6: only positive
             // published hits witness damage dealt by a source.
@@ -560,13 +599,19 @@ fn collect_triggers(
                 witnesses.push(TriggerEventWitness::StaticApplied {
                     object,
                     ability,
-                    controller_at_match: txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&object.card)
-                        .ok_or("missing static-applied card")?
-                        .owner,
+                    // CR 108.4: a card in no zone where it has a
+                    // controller has its owner's abilities.
+                    controller_at_match: match txn.current(object) {
+                        Ok(o) if o.present_on_battlefield() => o.controller,
+                        _ => {
+                            txn.state
+                                .rules
+                                .cards
+                                .get(&object.card)
+                                .ok_or("missing static-applied card")?
+                                .owner
+                        }
+                    },
                     member: member.id.clone(),
                 });
             }
@@ -812,6 +857,7 @@ fn collect_triggers(
                         | TriggerEventWitness::BlockedByCreature { .. }
                         | TriggerEventWitness::BecameBlocked { .. }
                         | TriggerEventWitness::PermanentDamaged { .. }
+                        | TriggerEventWitness::DamagePrevented { .. }
                         | TriggerEventWitness::CounterChanged { .. }
                 )
                 || witness.leaves()

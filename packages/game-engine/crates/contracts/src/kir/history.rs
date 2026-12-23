@@ -115,7 +115,7 @@ pub struct HistoryCast {
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub own_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paid_cost: Option<String>,
+    pub paid_cost: Option<PaidOptions>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub exclude_invocation: bool,
 }
@@ -410,12 +410,12 @@ impl HistoryQuery {
             if *self == Self::mana_spent(color))
     }
 
-    pub fn paid_cost(identity: impl Into<String>) -> Self {
+    pub fn paid_cost(paid: PaidOptions) -> Self {
         Self::casts(
             HistoryWindow::CommittedCast,
             HistoryPlayer::Any,
             HistoryCast {
-                paid_cost: Some(identity.into()),
+                paid_cost: Some(paid),
                 ..HistoryCast::default()
             },
         )
@@ -432,10 +432,10 @@ impl HistoryQuery {
         }
     }
 
-    pub fn paid_identity(&self) -> Option<&str> {
+    pub fn paid_options(&self) -> Option<&PaidOptions> {
         match &self.event {
             HistoryEvent::Cast { filter } if self.window == HistoryWindow::CommittedCast => {
-                filter.paid_cost.as_deref()
+                filter.paid_cost.as_ref()
             }
             _ => None,
         }
@@ -471,6 +471,18 @@ impl HistoryQuery {
             && matches!(self.player, HistoryPlayer::Controller | HistoryPlayer::Any)
             && self.event.sampled()
             && self.check().is_ok()
+    }
+
+    /// CR 603.6a: a number of permanents that entered. A condition may read
+    /// one; a continuous power or toughness amount (Kinbinding) is unsupported.
+    pub(super) fn counts_arrivals(&self) -> bool {
+        matches!(
+            self.event,
+            HistoryEvent::Move {
+                to: HistoryZone::Battlefield,
+                ..
+            }
+        )
     }
 
     /// CR 701.54c-d: a game total, retained independently of the turn log.
@@ -607,12 +619,13 @@ impl HistoryQuery {
                     || !matches!(
                         self.player,
                         HistoryPlayer::Controller
+                            | HistoryPlayer::Any
                             | HistoryPlayer::CandidateController
                             | HistoryPlayer::BoundVar { .. }
                     )
                 {
                     return Err(error(
-                        "distinct participants require one player this turn or combat",
+                        "distinct participants require one player or any this turn or combat",
                     ));
                 }
             }
@@ -634,7 +647,7 @@ impl HistoryQuery {
         }
         let appearance = match &self.event {
             Cast { filter } => {
-                if filter.paid_cost.as_ref().is_some_and(String::is_empty)
+                if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
                 {
@@ -684,8 +697,8 @@ impl HistoryQuery {
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
                         || !matches!(self.window, Turn | PreviousTurn | Combat)
-                        || first_uncaptured(participant, false).is_some()
-                        || first_uncaptured(counterpart, false).is_some()
+                        || first_uncaptured(participant, false, false).is_some()
+                        || first_uncaptured(counterpart, false, false).is_some()
                     {
                         return Err(error(
                             "block relation requires a bound candidate and declaration window",
@@ -728,7 +741,8 @@ impl HistoryQuery {
             | CreateToken {}
             | KeywordAction { .. } => None,
         };
-        if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {
+        let moved = matches!(self.event, Move { .. });
+        if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true, moved)) {
             return Err(error(&format!(
                 "predicate needs facts absent from retained appearance: {atom:?}"
             )));
@@ -737,7 +751,8 @@ impl HistoryQuery {
     }
 }
 
-fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
+/// CR 111.1: only a move's appearance (`moved`) knows whether it was a token.
+fn first_uncaptured(pred: &Pred, source: bool, moved: bool) -> Option<&Atom> {
     pred.0.iter().find_map(|atom| match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -755,9 +770,10 @@ fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
         | Atom::IsNot {
             object: Ref::Source,
         } if source => None,
+        Atom::NotToken if moved => None,
         Atom::AnyOf { alternatives } => alternatives
             .iter()
-            .find_map(|pred| first_uncaptured(pred, source)),
+            .find_map(|pred| first_uncaptured(pred, source, moved)),
         _ => Some(atom),
     })
 }

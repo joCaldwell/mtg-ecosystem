@@ -35,9 +35,9 @@ impl RulesTxn {
         object: &Object,
         player: PlayerId,
         spec: &mtg_contracts::TargetSpec,
-        event: Option<&triggers::EventBinding>,
+        binding: removal::TargetBinding<'_>,
     ) -> bool {
-        graveyard_target_legal_for(self, object, player, spec, event)
+        graveyard_target_legal_for(self, object, player, spec, binding)
     }
 
     #[inline]
@@ -81,9 +81,13 @@ fn graveyard_target_legal_for(
     object: &Object,
     player: PlayerId,
     spec: &mtg_contracts::TargetSpec,
-    event: Option<&triggers::EventBinding>,
+    binding: removal::TargetBinding<'_>,
 ) -> bool {
-    use mtg_contracts::kir::{Atom, Ref};
+    use mtg_contracts::kir::{Atom, PlayerExpr, Ref};
+    let event = binding.event();
+    let owned = |player: Option<PlayerId>| {
+        player.is_some_and(|player| object.zone == Zone::Graveyard { owner: player })
+    };
     txn.graveyard_target_legal(object, player, &spec.domain)
         && spec.filter.as_ref().is_none_or(|filter| {
             (filter.types.is_empty()
@@ -102,6 +106,21 @@ fn graveyard_target_legal_for(
                             .is_some_and(|excluded| {
                                 !excluded.is_empty() && !excluded.contains(&object.id)
                             }),
+                        // CR 603.3d, 608.2b: the player the trigger bound.
+                        Atom::OwnedBy {
+                            player:
+                                PlayerExpr::Is {
+                                    who: Ref::EventPlayer { role },
+                                },
+                        } => owned(event.and_then(|event| event.role_player(*role))),
+                        // CR 601.2c, 800.4a: the player a per-player pick was
+                        // made for, while that player is in the game.
+                        Atom::OwnedBy {
+                            player:
+                                PlayerExpr::Is {
+                                    who: Ref::PickPlayer,
+                                },
+                        } => owned(binding.pick.filter(|player| txn.is_live(*player))),
                         _ => crate::query::matches_atom(&facts, player.into(), atom).is_yes(),
                     })
                 })

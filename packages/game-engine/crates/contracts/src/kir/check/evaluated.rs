@@ -104,12 +104,19 @@ impl Walk<'_, '_> {
                     },
                 characteristic: DistinctCharacteristic::Color,
             } => self.audited_relative_filter(filter),
+            // CR 607.2a, 607.3: the total over the linked exiled cards.
+            Amount::Total {
+                set: SetExpr::LinkedExile { .. },
+                ..
+            } => Ok(()),
             Amount::LifeOf { player } if Self::evaluated_singleton(player) => {
                 self.audit_evaluated_player(player)
             }
+            // CR 122.1: one player's counters, or a group's added together.
+            Amount::PlayerCounters { player, .. } => self.audit_evaluated_player(player),
             Amount::Times { factor, of } if *factor >= Quantity::from(1) => self.audit_quantity(of),
-            // CR 107.1a: half of an evaluated number, rounded as printed.
-            Amount::Half { of, .. } => self.audit_quantity(of),
+            // CR 107.1a: a fraction of an evaluated number, rounded as printed.
+            Amount::Fraction { of, .. } => self.audit_quantity(of),
             Amount::Sum { terms } if terms.len() >= 2 => {
                 terms.iter().try_for_each(|term| self.audit_quantity(term))
             }

@@ -168,8 +168,9 @@ impl Walker<'_> {
                 self.refer(path.to_owned(), source());
                 names_source = true;
             }
-            // CR 702.33d: "if it was kicked" asks of the source, the
-            // permanent the kicked spell became.
+            // CR 702.33c-d: "if it was kicked" and "the number of times it
+            // was kicked" ask of the source, the permanent the kicked spell
+            // became.
             Reference::Object(ObjectRef::It(_))
                 if self.source_event && self.kicked.as_deref() == Some(path) =>
             {
@@ -336,11 +337,11 @@ impl Walker<'_> {
             }
             // CR 614.1a: this static replacement's affected object is
             // the object named in the replaced move.
-            Reference::Object(ObjectRef::ReplacementEventObject(_))
+            Reference::Object(ObjectRef::ReplacementEventObject(object))
                 if let Some(affected) = self
                     .paths
                     .ability("")
-                    .and_then(|block| affected_move(block, path)) =>
+                    .and_then(|block| affected_move(block, object, path)) =>
             {
                 self.refer(path.to_owned(), affected);
             }
@@ -370,13 +371,17 @@ impl Walker<'_> {
             // "If two or more are tied, <player> chooses one": no
             // compiled choice picks one of the tied objects.
             Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
-            // CR 615.5: a prevention's follow-up names the object the
-            // prevented damage would have been dealt to.
+            // CR 615.5: a prevention's follow-up names the object that would
+            // have dealt the prevented damage, or been dealt it.
             Reference::Object(ObjectRef::PreventionEventObject(event))
-                if event.role == ast::ObjectRefPreventionEventObjectRole::Recipient
-                    && path.contains("/prevention/after/") =>
+                if path.contains("/prevention/after/") =>
             {
-                self.refer(path.to_owned(), event_object(EventObjectRole::Damaged));
+                use ast::ObjectRefPreventionEventObjectRole as Role;
+                let role = match event.role {
+                    Role::Source => EventObjectRole::DealtDamage,
+                    Role::Recipient => EventObjectRole::Damaged,
+                };
+                self.refer(path.to_owned(), event_object(role));
             }
             _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
         }

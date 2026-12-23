@@ -1,4 +1,4 @@
-import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NotNow, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -7,7 +7,7 @@ import type {
   CardArt,
   accountInfo, adminInfo,
   AgentToken,
-  PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
+  PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
   DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer, KnownToken, TokenPrinting,
   PublicProfile, ProfileComment, ArtPrinting, Sharing,
@@ -33,13 +33,13 @@ import type {
   CommentRefusal, commentInbox, deckComments,
 } from "@mtg-ecosystem/deck-builder/contracts";
 export type { KnownToken, TokenPrinting };
-export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
+export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
 // browser code never reaches private backend files or bundles their runtime;
 // a contract change fails typechecking instead of failing at runtime.
 
 
-export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NotNow, Opponents };
+export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
 export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
@@ -193,7 +193,7 @@ export const api = {
   /** The board of a game begun from a playtest, as it stands, and what it leaves out; the game goes on. */
   gameBoard: (id: string) => request<{ board: GameBoard }>("GET", `/api/games/${id}/board`),
   /** Why that board can't be read at this moment, or null. */
-  gameBoardReady: (id: string) => request<{ not_now: NotNow | null }>("GET", `/api/games/${id}/board/ready`),
+  gameBoardReady: (id: string) => request<{ not_now: NoBoard | null }>("GET", `/api/games/${id}/board/ready`),
   /** The tokens each of these cards makes. */
   tokensMadeBy: (ids: readonly string[]) => request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`),
   endGame: (id: string) => request<{ game: GameRecord }>("POST", `/api/games/${id}/end`, {}),

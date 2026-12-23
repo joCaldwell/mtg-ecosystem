@@ -91,7 +91,11 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         && !matches!(affects, mtg_contracts::kir::Scope::Source)
                 }
                 mtg_contracts::kir::StaticEffect::Rule { rule, .. } => match rule {
-                    mtg_contracts::kir::StaticRule::Combat { affects, .. } => {
+                    mtg_contracts::kir::StaticRule::Combat { affects, rules } => {
+                        !matches!(affects, mtg_contracts::kir::Scope::Source)
+                            && rules.iter().any(|rule| rule.banned().is_some())
+                    }
+                    mtg_contracts::kir::StaticRule::Designate { affects, .. } => {
                         !matches!(affects, mtg_contracts::kir::Scope::Source)
                     }
                     mtg_contracts::kir::StaticRule::ActivationProhibition(ban) => {
@@ -132,7 +136,6 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         copy: old_copy,
         copy_ends: old_copy_ends,
         merged: old_merged,
-        exile_on_leave: old_exile_on_leave,
         entry_haste: old_entry_haste,
         designations: old_designations,
         // Purely self-local state that cannot alter static effects on other
@@ -169,7 +172,6 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_copy == now.copy
         && *old_copy_ends == now.copy_ends
         && *old_merged == now.merged
-        && *old_exile_on_leave == now.exile_on_leave
         && *old_entry_haste == now.entry_haste
         && *old_designations == now.designations
 }

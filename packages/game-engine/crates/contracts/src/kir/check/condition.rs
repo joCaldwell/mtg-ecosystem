@@ -125,7 +125,7 @@ impl Walk<'_, '_> {
             }
             HistoryWindow::CommittedCast
                 if self.env.context != Context::Spell
-                    && !(query.paid_identity().is_some()
+                    && !(query.paid_options().is_some()
                         && self
                             .env
                             .event
@@ -227,6 +227,7 @@ impl Walk<'_, '_> {
                 self.reads_declaration = true;
                 Ok(())
             }
+            Cond::CurrentPhase { .. } => Ok(()),
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},

@@ -17,6 +17,8 @@ export interface PlayMenuItem {
   readonly onSelect?: () => void;
   /** Opens the table's counter panel for the menu's cards instead of `onSelect`. */
   readonly opens?: 'counters';
+  /** The cards that panel is for, when they are not the menu's own. */
+  readonly ids?: readonly string[];
   readonly items?: readonly PlayMenuItem[];
   /** A one-line entry; Enter submits. `number` takes a whole number, 0 or
    * more; `clears` also submits an emptied field, as "". */
@@ -60,19 +62,24 @@ export interface PlayCandidate {
   /** Lit, but its stack does not split for it, such as a mana source while
    * a cost is paid: a click takes any offered copy. */
   readonly grouped?: boolean;
-  /** The host's suggestion would use it for this mana, or tap it for this
-   * symbol ("1" for generic): a dotted outline and a pip per symbol, counted
-   * over its stack. Only a suggestion, not a pick. */
+  /** The parts of a cost the host's suggestion would use it for, as symbols
+   * (a number for generic): a dotted outline and each symbol, over its whole
+   * stack. Only a suggestion, not a pick. */
   readonly suggest?: readonly string[];
-  /** Staged output. A click on its pip releases that copy in a group. */
-  readonly output?: readonly PlayManaColor[];
+  /** Used for a cost being paid: the symbol of the part it pays (a number for
+   * generic), or null when it pays none. A click on the symbol takes that
+   * copy of a stack back. */
+  readonly pays?: string | null;
+  /** Offered, but not for the part of the cost chosen: it goes dark and a
+   * click does nothing. `label` says why. */
+  readonly dark?: boolean;
   readonly locked?: boolean;
 }
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
   /** Whether the viewer may act for this seat. A seat it may not act for is
-   * shown read-only: its board previews but offers no drag, menu or edit,
+   * shown read-only: its board previews but offers no drag or edit, no menu but `offerMenu`,
    * and face-down cards show no hidden face. Absent, every seat is granted,
    * as in a playtest where one person plays the whole table. */
   canAct?(seat: string): boolean;
@@ -81,6 +88,10 @@ export interface PlayAdapter {
    * single click selects the card. */
   activate(id: string, zone: string, gesture: PlayGesture, primary: boolean): boolean;
   menu(target: PlayMenuTarget): readonly PlayMenuItem[];
+  /** The menu on a card of a seat the viewer may not act for: only what the
+   * host offers there for its current choice, such as several targets of one
+   * stack. Absent: none. */
+  offerMenu?(target: PlayMenuTarget): readonly PlayMenuItem[];
   canDrag(id: string, zone: string): boolean;
   /** Carries out a drop. A returned target opens that card menu at the drop
    * point instead, such as when a dropped card could mean several things. */
@@ -90,8 +101,8 @@ export interface PlayAdapter {
   readonly cardDrops?: boolean;
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
-  /** Of a drag's cards, those a drop on the hand would put or reorder there.
-   * Absent: all of them. */
+  /** The cards a drop of these on the hand would put or reorder there: a
+   * merged pile gives every card in it. Absent: the dragged cards. */
   intoHand?(ids: readonly string[]): readonly string[];
   /** The counter rows the panel offers for a card, with current values:
    * its counters first, then the common kinds. */
@@ -246,7 +257,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
 }
 
 /** The adapter as this viewer may use it, whatever a gesture claims: a card
- * the viewer may not act on opens no menu and neither drags nor drops; a
+ * the viewer may not act on opens only `offerMenu` and neither drags nor drops; a
  * drop lands only on a board the viewer may act for; a move or counter step
  * carries only the cards the viewer may act on; and only the viewer's own
  * seats take edits. Seats are dropped on to attack them, so a seat's own
@@ -260,7 +271,7 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
   return {
     ...adapter,
     activate: (id, zone, gesture, primary) => actable(id) ? adapter.activate(id, zone, gesture, primary) : true,
-    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : [],
+    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : adapter.offerMenu?.(target) ?? [],
     canDrag: (id, zone) => actable(id) && adapter.canDrag(id, zone),
     canDrop: (ids, place) => ids.length > 0 && ids.every(actable) && may(place.seat) && (adapter.canDrop?.(ids, place) ?? true),
     move: (ids, place) => {

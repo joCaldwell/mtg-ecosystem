@@ -95,10 +95,14 @@ impl HistoryReplay {
         if prepared.config.mode != Mode::CommanderMatch {
             prepared.match_source = None;
         }
+        let journal = txn.replay_journal();
+        let mut replay = Game::with_trace(prepared, TraceMode::Off);
+        // A refused room leaves the replay short, which `verified` then catches.
+        replay.replay_in_room(journal.room).ok();
         Self {
             viewer,
-            replay: Game::with_trace(prepared, TraceMode::Off),
-            journal: txn.replay_journal(),
+            replay,
+            journal,
             target_boundary: txn.state.rules.rule_steps,
             decision_index: 0,
             concession_index: 0,
@@ -523,9 +527,10 @@ fn observe_committed_view(
                 + row.effects.len() as u64
         && let Ok(decision) = txn.viewer_decision(viewer)
     {
-        let decision_context = txn.permitted_decision_context(viewer, decision.as_ref())?;
+        let decision_context = txn.permitted_decision_context(viewer, decision.as_ref());
         let committed = publish::stored_history::CommittedObservation {
             view: row.clone(),
+            combat_forecast: vec![],
             decision,
             decision_context,
             observation_version: crate::formats::OBSERVATION_VERSION,
@@ -572,11 +577,9 @@ fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Query
         && let Ok(decision) = _txn.viewer_decision(viewer)
     {
         let observation = Observation {
+            combat_forecast: vec![],
             observation_version: crate::formats::OBSERVATION_VERSION,
-            decision_context: match _txn.permitted_decision_context(viewer, decision.as_ref()) {
-                Ok(context) => context,
-                Err(error) => return QueryResult::Rejected(error),
-            },
+            decision_context: _txn.permitted_decision_context(viewer, decision.as_ref()),
             view: row.to_public(),
             decision,
         };
@@ -799,9 +802,10 @@ fn query_unit(
                 return Err(QueryRejection::Invariant);
             };
             Ok(Some(QueryValue::Observation(Observation {
+                combat_forecast: vec![],
                 observation_version: crate::formats::OBSERVATION_VERSION,
                 decision_context: txn
-                    .permitted_decision_context(builder.view.viewer, builder.decision.as_ref())?,
+                    .permitted_decision_context(builder.view.viewer, builder.decision.as_ref()),
                 view: builder.view,
                 decision: builder.decision,
             })))
@@ -842,11 +846,12 @@ fn query_unit(
                     // Search remains incomplete here. Keep its historical
                     // builder scratch intact for exact saved-work recovery.
                     *observation = Some(Box::new(Observation {
+                        combat_forecast: vec![],
                         observation_version: crate::formats::OBSERVATION_VERSION,
                         decision_context: txn.permitted_decision_context(
                             builder.view.viewer,
                             builder.decision.as_ref(),
-                        )?,
+                        ),
                         view: builder.view.clone(),
                         decision: builder.decision.clone(),
                     }));

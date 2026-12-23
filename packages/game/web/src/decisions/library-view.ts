@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import type { DecisionContext } from './controls.ts';
+import { candidateObject, type DecisionContext } from './controls.ts';
 import { tableAnswer, tableProgress, type TableDraft } from './table-choice.ts';
 
 /** A stage row and each row's cards, as game-ui's CenterStage takes them. */
@@ -8,6 +8,8 @@ export interface LibraryRow {
   readonly ordered: boolean; readonly first?: string; readonly last?: string; readonly max?: number;
   /** A lone card's move into this row, as a bar action: "Put on bottom". */
   readonly put?: string;
+  /** Every card's move into this row in one step. */
+  readonly all?: string;
 }
 export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
@@ -92,6 +94,14 @@ export function libraryCards(view: { readonly objects: readonly { readonly handl
 /** A look with no card it may take: core still asks, and the cards are shown. */
 export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
 
+/** The cards an offer to cast is over (core's `among`, CR 608.2g) that open
+ * in the Gallery: those not on the table, as a hand's own cards are lit there.
+ * A lone card core offers is the bar's own button, as cascade's is. */
+export function castPool(request: Decision, context: Pick<DecisionContext, 'among'> | null, onTable: (handle: string) => boolean, shown: (handle: string) => boolean): readonly string[] {
+  const pool = (context?.among ?? []).filter((id) => !onTable(id) && shown(id));
+  return pool.length === 1 && request.candidates.some((c) => candidateObject(c) === pool[0]) ? [] : pool;
+}
+
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
  * card sits in a library, graveyard, exile or another player's revealed hand;
@@ -120,7 +130,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     // Scry (CR 701.22) and surveil (CR 701.25) show on the centred stage.
     const verb = dest === BOTTOM ? 'scry' : 'surveil';
     const stage = { title: `${verb[0]!.toUpperCase()}${verb.slice(1)} ${ids.length}` };
-    return { mode: 'arrange', label: `Top ${ids.length} of your library`, stage, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
+    return { mode: 'arrange', label: `Top ${ids.length} of your library`, stage, rows: [TOP, { ...dest, max: slot.max, ...(slot.max >= ids.length && !rest.length && { all: `All to the ${dest.id}` }) }], start: { top: [...rest, ...allowed], [dest.id]: [] },
       draft: (p) => [(p[dest.id] ?? []).map(index).sort((a, b) => a - b)],
       progress: (p) => `${p.top?.length ?? 0} top · ${p[dest.id]?.length ?? 0} ${dest.short.toLowerCase()}`,
       staged: (p) => ({ top: [...p.top ?? []], bottom: dest.id === 'bottom' ? [...p.bottom ?? []] : [] }) };

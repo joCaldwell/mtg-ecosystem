@@ -18,6 +18,9 @@ mod queries;
 /// an owned, copy-on-write stage. Only this module installs its changes.
 pub struct Game {
     committed: RulesTxn,
+    // The stack entry that was resolving when this game faulted. A fact about
+    // the dropped step, so it is no part of the state and never saved.
+    fault_entry: Option<StackId>,
     // Debug-only (test/testkit) cached `validate_state().is_ok()` for `committed`.
     // Private alongside `committed`, so every write path (`from_initial`,
     // `DerefMut`, `enter_fault`, `transact`) clears or proves it for the exact state.
@@ -48,6 +51,7 @@ impl Game {
     pub(in crate::engine) fn from_initial(committed: RulesTxn) -> Self {
         Self {
             committed,
+            fault_entry: None,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             committed_valid: None,
         }
@@ -134,9 +138,48 @@ impl Game {
         }
         Self {
             committed: forked,
+            fault_entry: self.fault_entry,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             committed_valid: self.committed_valid,
         }
+    }
+    /// The place on the stack, bottom first, of the entry that was resolving
+    /// at this game's capacity fault: an index into every seat's view of it.
+    pub fn fault_entry(&self) -> Option<usize> {
+        let id = self.fault_entry?;
+        (self.state.rules.stack.iter()).position(|entry| entry.id == id)
+    }
+    /// The next larger room (`capacities::ROOMS`), if there is one.
+    pub fn next_room(&self) -> Option<u32> {
+        let room = self.state.rules.room;
+        capacities::ROOMS.into_iter().find(|next| *next > room)
+    }
+    /// Gives a stopped game the next room (`capacities::ROOMS`). No rule and
+    /// no answer: every player keeps the same view.
+    pub fn raise_room(&mut self, to: u32) -> Result<(), String> {
+        if self.next_room() != Some(to) {
+            return Err("not the next room".into());
+        }
+        self.set_room(to)
+    }
+    /// Gives a replay the room its journal ended with, skipping sizes: what
+    /// was accepted in a smaller room happens alike in a larger one.
+    pub(crate) fn replay_in_room(&mut self, room: u32) -> Result<(), String> {
+        if room == self.state.rules.room {
+            return Ok(());
+        }
+        if room < self.state.rules.room || !capacities::ROOMS.contains(&room) {
+            return Err("replay room is not one the game can reach".into());
+        }
+        self.set_room(room)
+    }
+    fn set_room(&mut self, room: u32) -> Result<(), String> {
+        if matches!(self.state.rules.frame, Frame::Fault { .. }) {
+            return Err("a faulted game has no room to raise".into());
+        }
+        self.committed.rules_mut_preserving_layers().room = room;
+        self.committed.state_token = crate::engine::next_identity_token();
+        Ok(())
     }
     /// A failed step is never a rules outcome: the game keeps its pre-step
     /// state and stops at a fault, typed when a capacity was exhausted.
@@ -147,8 +190,12 @@ impl Game {
         {
             self.committed_valid = None;
         }
-        self.committed.rules_mut().frames.clear();
+        let rules = self.committed.rules_mut();
+        rules.frames.clear();
+        rules.replacement_bodies.clear();
+        rules.interrupted.clear();
         self.committed.rules_mut().typed_fault = error.fault().cloned();
+        self.fault_entry = error.entry();
         let reason = String::from(error);
         self.committed.rules_mut().frame = Frame::Fault {
             reason: reason.clone(),
@@ -189,6 +236,7 @@ fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
     txn.trace = staged.trace;
     txn.cast_reversals = staged.cast_reversals;
     txn.actual_journal = staged.actual_journal;
+    txn.settled_entries = staged.settled_entries;
     txn.stream_buffer.append(&mut staged.stream_buffer);
 }
 fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
@@ -310,7 +358,9 @@ impl Game {
                 if let Some(request) = staged.replacement_request.take() {
                     return Err(RuleError::ReplacementOrder(request));
                 }
-                Err(error.with_fault(staged.state.rules.typed_fault.clone()))
+                let rules = &staged.state.rules;
+                let entry = rules.frame.innermost(&rules.frames);
+                Err(error.with_fault(rules.typed_fault.clone(), entry))
             }
         }
     }
@@ -366,6 +416,7 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         step_first_batch: None,
         replacement_answers: None,
         replacement_request: None,
+        settled_entries: vec![],
         quantity_log: vec![],
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
         skip_projection_check: false,

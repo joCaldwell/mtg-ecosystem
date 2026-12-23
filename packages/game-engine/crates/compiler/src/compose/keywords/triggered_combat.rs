@@ -54,7 +54,7 @@ fn myriad(block: u32) -> TriggeredAbility {
             BeginningStep::EndOfCombat,
             Verb::Move {
                 what: SetExpr::Captured {},
-                to: Destination::Exile { counters: vec![] },
+                to: Destination::exile(),
             },
         ),
     ];

@@ -24,6 +24,7 @@ mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
+pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
@@ -75,7 +76,7 @@ fn commit_exile_moves(
 pub(super) fn resolution_count_bound(amount: &Amount) -> Option<Quantity> {
     match amount {
         Amount::Count { .. } => Some(Quantity::from(
-            (4 * capacities::OWNED_LIMIT + capacities::TOKEN_CAPACITY as usize) as i64,
+            (4 * capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize) as i64,
         )),
         Amount::Times { factor, of } => resolution_count_bound(of).map(|mut bound| {
             bound.multiply(factor);
@@ -167,8 +168,8 @@ impl RulesTxn {
         count_graveyard(self, owner, you, filter)
     }
 
-    /// CR 208.1, 208.3: the total power or toughness of `objects`; a
-    /// member with none (a noncreature) adds 0.
+    /// CR 208.1, 208.3, 202.3: the total power, toughness or mana value of
+    /// `objects`; a member with none (a noncreature's power) adds 0.
     #[inline]
     pub(in crate::engine) fn total_stat(
         &self,
@@ -281,6 +282,7 @@ fn execute_kernel(
             Verb::Attach { .. }
                 | Verb::AddMana { .. }
                 | Verb::GiveCounters { .. }
+                | Verb::RemovePlayerCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
                 | Verb::SetClassLevel { .. }
@@ -293,19 +295,19 @@ fn execute_kernel(
     if !matches!(node, Node::Do(_)) {
         return txn.begin_kernel_control(frame);
     }
-    if let Node::Do(Verb::InstallReplacement { rule, until }) = &node {
-        return txn.install_replacement(frame, rule, until, source_block);
+    if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
+        return txn.install_replacement(frame, replacement, until, source_block);
     }
     if let Node::Do(Verb::InstallRule { rule, until }) = &node {
         return txn.kernel_install_rule(frame, rule, until, source_block);
     }
-    if let Node::Do(Verb::RestrictCombat {
+    if let Node::Do(Verb::SetCombatRules {
         affects,
-        restriction,
+        rules,
         until,
     }) = &node
     {
-        return txn.kernel_restrict_combat(frame, affects, *restriction, until, source_block);
+        return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
     if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
         return txn.kernel_continuous(frame, verb, source_block);
@@ -332,17 +334,35 @@ fn execute_kernel(
         Verb::GameResult { player, result } => {
             txn.kernel_game_result(frame, &player, result, source_block)
         }
-        Verb::AddPhases { during, phases } => {
-            txn.add_phases(during, &phases);
+        Verb::ExchangeLife {
+            player,
+            object,
+            stat,
+        } => txn.kernel_exchange_life(frame, &player, &object, stat, source_block),
+        Verb::AddPhases { phases } => {
+            txn.add_phases(&phases);
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::AddTurns { player, count } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_turns(&players, count)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_skips(&players, (what, times, during))?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::EndTurn {} => {
+            txn.end_turn(&frame, source_block)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::Move {
-            what: SetExpr::One {
-                object: Ref::Source,
-            },
-            to: Destination::BattlefieldWithEffects { .. },
-        } => txn.move_graveyard_source_to_battlefield(frame, source_block),
         _ => Err("kernel verb has no audited executor".into()),
     }
 }
@@ -657,7 +677,7 @@ fn total_stat(
         match stat {
             mtg_contracts::kir::Stat::Power => c.power,
             mtg_contracts::kir::Stat::Toughness => c.toughness,
-            mtg_contracts::kir::Stat::ManaValue => return Err("total of mana values".into()),
+            mtg_contracts::kir::Stat::ManaValue => Some(c.printed_mana_value()),
         }
         .inspect(|value| total.add(value));
     }
@@ -769,7 +789,7 @@ pub(super) fn frame_history(
                 .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
                 .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
         ),
-        StackKind::Activated { .. } => (None, None, None),
+        StackKind::Activated { .. } | StackKind::Replacement { .. } => (None, None, None),
     };
     txn.read_history(
         query,
@@ -788,7 +808,7 @@ pub(super) fn frame_history(
 fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
-        Amount::CostPayments { identity } => {
+        Amount::CostPayments { options } => {
             let entry = txn.entry(frame.stack_id)?;
             // CR 702.56a: the spell's own cast; any other source reads its own.
             if let StackKind::Triggered {
@@ -797,10 +817,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             } = &entry.kind
                 && entry.source == Some(cast.spell.object)
             {
-                return history_query::cast_payments(txn, cast.stack_id, identity);
+                return history_query::cast_payments(txn, cast.stack_id, options);
+            }
+            // CR 601.2b-c: a spell on the stack keeps its own announcement.
+            if entry.kind.is_spell() {
+                let paid = entry.selected_additional_costs.as_deref();
+                return history_query::times_paid(paid.unwrap_or_default(), options);
             }
             let source = txn.source_facts(entry)?;
-            history_query::payments(txn, &source.restored_object(), identity, None)
+            history_query::payments(txn, &source.restored_object(), options, None)
         }
         Amount::Mutations {} => {
             let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
@@ -811,6 +836,13 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 602.2b, 608.2h: the number the invocation's cost paid.
+        Amount::Var {
+            of:
+                Ref::CostResult {
+                    role: mtg_contracts::kir::StepRole::Amount,
+                },
+        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
         // CR 601.2d, 608.2b: a slot announced for no target has no share.
         Amount::Var {
             of: Ref::DividedShare { slot },
@@ -888,6 +920,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 },
             stat,
         } => txn.total_stat(txn.kernel_set(frame, zone, filter)?.0, *stat),
+        // CR 607.2a, 607.3: the same total over the cards still exiled that
+        // the source's linked ability put there.
+        Amount::Total {
+            set: SetExpr::LinkedExile { .. },
+            stat,
+        } => txn.total_stat(
+            txn.linked_cards(txn.entry(frame.stack_id)?.source_id()?),
+            *stat,
+        ),
         // CR 122.1, 608.2h: the source's counters now, or as it last
         // existed on the battlefield.
         Amount::CountersOn {
@@ -918,6 +959,13 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             }
         }
         Amount::History { query } => frame_history(txn, frame, query, None),
+        Amount::Sum { terms } => {
+            let mut sum = Quantity::zero();
+            for term in terms {
+                sum.add(&txn.kernel_amount(frame, term)?);
+            }
+            Ok(sum)
+        }
         Amount::Difference {
             minuend,
             subtrahend,

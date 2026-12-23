@@ -21,6 +21,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Detain(_)
         | E::Cant(_)
         | E::CombatRule(_)
+        | E::PlayerCombatRule(_)
         | E::PlayerRule(_)
         | E::PlayerGainAbilities(_)
         | E::Prohibit(_)
@@ -60,6 +61,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         E::Variant105(_)
         | E::Variant25(_)
         | E::Variant37(_)
+        | E::RemoveFromCombat(_)
         | E::Destroy(_)
         | E::CreateToken(_)
         | E::Goad(_)
@@ -82,7 +84,8 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PutCounters(_)
         | E::DistributeCounters(_)
         | E::Regenerate(_)
-        | E::PreventDamage(_) => Some(EffectFamily::CombatAndCounters),
+        | E::PreventDamage(_)
+        | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
@@ -102,17 +105,19 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Choice(_)
         | E::ForEach(_)
         | E::Variant99(_)
+        | E::SetLifeTotal(_)
+        | E::ExchangeValues(_)
         | E::Variant104(_)
         | E::GetEmblem(_)
         | E::AddPhases(_)
+        | E::AddTurns(_)
+        | E::SkipTime(_)
+        | E::Variant4(_)
         | E::Variant53(_)
         | E::Simultaneous(_)
         | E::AddMana(_) => Some(EffectFamily::ControlAndMisc),
 
-        E::SkipTime(_)
-        | E::AddTurns(_)
-        | E::AddSteps(_)
-        | E::Variant4(_)
+        E::AddSteps(_)
         | E::RollDice(_)
         | E::RollAgain(_)
         | E::FlipCoin(_)
@@ -164,23 +169,19 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
         | E::LoseUnspentMana(_)
-        | E::SetLifeTotal(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
-        | E::RemoveFromCombat(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
         | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
-        | E::ExchangeValues(_)
         | E::ExchangeZones(_)
         | E::ScanLibrary(_)
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
         | E::ChangeText(_)
-        | E::RedirectDamage(_)
         | E::CastLimit(_)
         | E::TargetingAsThough(_)
         | E::LoyaltyActivationLimit(_)
@@ -189,7 +190,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::LegendRuleExemption(_)
         | E::CostModification(_)
         | E::BecomeBlocked(_)
-        | E::PlayerCombatRule(_)
         | E::ChooseOption(_)
         | E::ChooseDirection(_) => None,
     }
@@ -408,16 +408,24 @@ fn dispatch_continuous_and_rules(
         E::Detain(_) => Err(step(name, "nested")),
         E::Cant(e) => {
             reads_only(s, &["what", "action", "duration"])?;
+            if *e.action == ast::CantAction::BeRegenerated {
+                return regenerate::cant(cx, &e.what, required(name, &e.duration)?);
+            }
             combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
         }
         E::CombatRule(e) => {
-            reads_only(s, &["what", "rule", "duration"])?;
-            match &*e.rule {
+            reads_only(s, &["what", "rule", "duration", "optional"])?;
+            let lowered = match &*e.rule {
                 ast::CombatRule::AttackRestriction(x) if e.duration.is_none() => {
                     combat::cant_attack_you(cx, &e.what, x)
                 }
                 rule => combat::lower_rule(cx, &e.what, rule, required(name, &e.duration)?),
-            }
+            };
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
+        }
+        E::PlayerCombatRule(e) => {
+            reads_only(s, &["who", "rule", "duration"])?;
+            combat::player_rule(cx, &e.who, &e.rule, required(name, &e.duration)?)
         }
         E::PlayerRule(e) => {
             reads_only(s, &["rule", "duration"])?;
@@ -479,7 +487,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::MoveZone(action) => move_zone::lower(cx, action),
         E::ExileUntil(e) => exile::lower_until(cx, e),
         E::Discover(e) => exile::discover(cx, e),
-        E::CreateReplacement(e) => play_card::lower_move_exile(cx, e),
+        E::CreateReplacement(e) => replacement::lower(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::ShuffleIntoLibrary(e) => {
@@ -558,6 +566,14 @@ fn dispatch_combat_and_counters(
             }
             ast::EffectVariant37Effect::PhaseIn => Err(unlowered(s)),
         },
+        E::RemoveFromCombat(e) => {
+            reads_only(s, &["what"])?;
+            let what = referent::acted_on(cx, &e.what)?;
+            Ok(cx.act(Verb::ClearStatus {
+                what,
+                status: kir::ClearedStatus::Combat,
+            }))
+        }
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;
             destroy::lower(
@@ -696,6 +712,10 @@ fn dispatch_combat_and_counters(
             reads_only(s, &["prevention", "duration"])?;
             prevention::lower(cx, &e.prevention, required(name, &e.duration)?)
         }
+        E::RedirectDamage(e) => {
+            reads_only(s, &["redirection", "duration"])?;
+            prevention::redirect(cx, &e.redirection, required(name, &e.duration)?)
+        }
         _ => unreachable!("classified by effect_family"),
     }
 }
@@ -720,12 +740,23 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             for_each::lower(cx, &e.each, &e.effects)
         }
         E::Variant99(life) => life::lower(cx, life),
+        E::SetLifeTotal(set) => life::lower_set(cx, name, set),
+        E::ExchangeValues(exchange) => life::lower_exchange(cx, name, exchange),
         E::Variant104(result) => game_result::lower(cx, result),
         E::GetEmblem(e) => {
             reads_only(s, &["who", "abilities"])?;
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
+        E::AddTurns(turns) => add_turns::lower(cx, turns),
+        E::SkipTime(skip) => skip::lower(cx, skip),
+        E::Variant4(e) => {
+            reads_only(s, &[])?;
+            match e.effect {
+                ast::EffectVariant4Effect::EndTurn => Ok(cx.act(Verb::EndTurn {})),
+                ast::EffectVariant4Effect::EndCombat => Err(step(name, "end_combat")),
+            }
+        }
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
             if e.effect == ast::EffectVariant53Effect::RingTempts

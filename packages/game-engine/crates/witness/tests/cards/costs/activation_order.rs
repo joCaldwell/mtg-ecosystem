@@ -115,8 +115,6 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
             functioning_zone: FunctioningZone::Stack,
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
-            optional_additional_costs: vec![],
-            additional_costs: vec![],
             variable_target_count: None,
             division: None,
             targets: vec![],
@@ -177,13 +175,8 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         exec(&mut g, "recover; chk tap 0=n; chk zone 2=B; chk mana 0=G:1");
         g = restore_snapshot(&g, &g.snapshot().unwrap());
         let scales = g.obj(3);
-        answer_candidate(
-            &mut g,
-            &d,
-            Candidate::Replacement {
-                choice: ReplacementOption::Source { object: scales },
-            },
-        );
+        let offered = replacement_from(&d, scales).unwrap().clone();
+        answer_candidate(&mut g, &d, offered);
         exec(
             &mut g,
             "settle; recover; chk tap 0=y; chk zone 2=G0; chk life 0=41; chk hand 0=1; chk mana 0=-",
@@ -223,7 +216,7 @@ fn joined_named_and_quoted_activation_costs() {
         ],
         "any; 0B Glass-Cast Heart; 0H Blood Fountain*13; 0B Swamp*15",
         &(fountains
-            + "act 0.1; pay 27,28; pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; pick 0; req; restore; settle"),
+            + "act 0.1; pay 27,28; pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; req; restore; settle"),
         "zone 0=G0; tok 0=0; life 0=53; life 1=27; life 3=27",
     );
     let mut g = setup(

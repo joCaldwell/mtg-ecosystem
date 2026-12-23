@@ -1,6 +1,6 @@
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction,
+    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction, TurnPart,
     UntapStepRule,
 };
 
@@ -146,17 +146,6 @@ impl RulesTxn {
         declaration_scope(self, scope, source, target)
     }
 
-    /// `declaration_scope` for a rule held by `holder`.
-    #[inline]
-    pub(in crate::engine) fn holder_scope(
-        &self,
-        scope: &Scope,
-        holder: Holder,
-        target: ObjectId,
-    ) -> Result<bool, String> {
-        holder_scope(self, scope, holder, target)
-    }
-
     /// CR 502.3: the permanents the active player untaps in this untap
     /// step, read once from current control and characteristics.
     #[inline]
@@ -164,16 +153,8 @@ impl RulesTxn {
         untap_step_set(self)
     }
 
-    /// CR 509.1b, 508.1c: the live block and attack restrictions.
-    #[inline]
-    pub(in crate::engine) fn static_declaration_rules(
-        &self,
-        wanted: fn(&StaticRule) -> bool,
-    ) -> Result<Vec<(&Object, &StaticRule)>, String> {
-        static_declaration_rules(self, wanted)
-    }
-
-    /// Like [`Self::static_declaration_rules`], reusing a prebuilt static-source index.
+    /// CR 604.1, 611.3a: the battlefield static rules `wanted` takes whose
+    /// conditions hold, reusing a prebuilt static-source index when given.
     #[inline]
     pub(in crate::engine) fn static_declaration_rules_with_sources<'a>(
         &'a self,
@@ -181,13 +162,6 @@ impl RulesTxn {
         wanted: fn(&StaticRule) -> bool,
     ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
         live_battlefield_rules(self, sources, wanted)
-    }
-
-    /// CR 509.1b, 114.4: the live block rules of permanents and of
-    /// command-zone grants, each with the holder its filters read.
-    #[inline]
-    pub(in crate::engine) fn block_rules(&self) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
-        block_rules(self)
     }
 
     #[inline]
@@ -421,15 +395,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn combat_statics(
-        &self,
-        target: ObjectId,
-        sources: Option<&[CardId]>,
-    ) -> Result<Vec<(ObjectId, CombatRequirement<PlayerId>)>, String> {
-        combat_statics(self, target, sources)
-    }
-
-    #[inline]
     pub(in crate::engine) fn static_land_allowance(
         &self,
         player: PlayerId,
@@ -446,15 +411,14 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
-    /// CR 614.10: whether `player` skips this step if their turn proceeds
-    /// into it now.
+    /// CR 614.10: whether `player` skips this if it would begin for them now.
     #[inline]
-    pub(in crate::engine) fn static_step_skip(
+    pub(in crate::engine) fn static_skip(
         &self,
         player: PlayerId,
-        step: BeginningStep,
+        what: TurnPart,
     ) -> Result<bool, String> {
-        static_step_skip(self, player, step)
+        static_skip(self, player, what)
     }
 
     /// The battlefield's static rules plus `target`'s own stack statics,
@@ -692,7 +656,7 @@ fn static_player(
 /// CR 109.5, 601.2e: the source facts a filter reads. A cast permission
 /// binds these at proposal. A resolved effect only binds “you”.
 #[derive(Clone)]
-pub(in crate::engine) struct Holder<'a> {
+pub(crate) struct Holder<'a> {
     you: PlayerId,
     source: Option<ObjectId>,
     selection: Option<EntrySelection>,
@@ -752,6 +716,10 @@ impl<'a> Holder<'a> {
     /// CR 202.3e: a spell's mana value counts its announced X.
     pub(in crate::engine) fn with_spell_x(self, spell_x: Option<&'a Quantity>) -> Self {
         Self { spell_x, ..self }
+    }
+
+    pub(in crate::engine) fn you(&self) -> PlayerId {
+        self.you
     }
 
     pub(in crate::engine) fn affecting(self, recipient: ObjectId) -> Self {
@@ -1082,7 +1050,10 @@ fn declaration_scope(
     source: &Object,
     target: ObjectId,
 ) -> Result<bool, String> {
-    holder_scope(txn, scope, Holder::of(source), target)
+    match scope {
+        Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
+        Scope::Matching { filter, .. } => txn.holder_matches(filter, Holder::of(source), target),
+    }
 }
 
 /// A missing or off-battlefield target never matches ([`holder_matches`]);
@@ -1101,21 +1072,10 @@ fn chosen_target_in(
     Ok(false)
 }
 
-fn holder_scope(
-    txn: &RulesTxn,
-    scope: &Scope,
-    holder: Holder,
-    target: ObjectId,
-) -> Result<bool, String> {
-    match scope {
-        Scope::Source => Ok(holder.source == Some(target) && txn.current(target).is_ok()),
-        Scope::Matching { filter, .. } => txn.holder_matches(filter, holder, target),
-    }
-}
-
 /// The active player, the permanents that untap in their untap step, and
-/// the limits over that set (CR 502.3).
-pub(in crate::engine) type UntapStepSet = Option<(PlayerId, Vec<ObjectId>, Vec<UntapLimit>)>;
+/// each limit over that set with its source (CR 502.3).
+pub(in crate::engine) type UntapStepSet =
+    Option<(PlayerId, Vec<ObjectId>, Vec<(ObjectId, UntapLimit)>)>;
 
 fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
     let Some(active) = txn.state.rules.active else {
@@ -1144,7 +1104,8 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
     // CR 502.3: a Skip names the controller's own untap step, and every
     // permanent here is the active player's.
     'base: for object in tapped().filter(|o| o.controller == active) {
-        if skipped(object.id) {
+        // CR 701.43a: "your next untap step" is the exerting player's.
+        if skipped(object.id) || object.designations.exerted.contains(&active) {
             continue;
         }
         for (source, rule) in &rules {
@@ -1178,10 +1139,8 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
                     members.push(*object);
                 }
             }
-            limits.push(UntapLimit {
-                members,
-                maximum: maximum.clone(),
-            });
+            let maximum = maximum.clone();
+            limits.push((source.id, UntapLimit { members, maximum }));
         }
     }
     // CR 502.3: a Join untaps its permanents in the active player's step
@@ -1372,8 +1331,8 @@ fn static_amount(
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),
-        Amount::CostPayments { identity } => {
-            Some(history_query::payments(txn, source, identity, None)?)
+        Amount::CostPayments { options } => {
+            Some(history_query::payments(txn, source, options, None)?)
         }
         Amount::History { query } if query.static_read() => Some(txn.read_history(
             query,
@@ -1390,6 +1349,9 @@ fn static_amount(
             object: Ref::Source,
             counter: Some(counter),
         } => Some(source.counter_count(counter)),
+        Amount::PlayerCounters { player, counter } => {
+            Some(txn.static_player_counters(player, source.controller, *counter))
+        }
         // CR 700.5: statics admit only their controller's devotion
         // (`kir::statics`).
         Amount::Devotion { player, colors } => {
@@ -1661,34 +1623,6 @@ fn live_battlefield_rules<'a>(
     txn.live_static_rules(txn.battlefield_statics(sources)?, wanted)
 }
 
-fn static_declaration_rules(
-    txn: &RulesTxn,
-    wanted: fn(&StaticRule) -> bool,
-) -> Result<Vec<(&Object, &StaticRule)>, String> {
-    live_battlefield_rules(txn, None, wanted)
-}
-
-fn block_rules(txn: &RulesTxn) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
-    let wanted = |r: &StaticRule| matches!(r, StaticRule::Block { .. });
-    let mut rules: Vec<_> = txn
-        .static_declaration_rules(wanted)?
-        .into_iter()
-        .map(|(source, rule)| (Holder::of(source), rule))
-        .collect();
-    // An emblem's rule has no condition (`kir::emblem_static_supported`).
-    for (emblem, _, effect) in txn.emblem_statics()? {
-        if let StaticEffect::Rule {
-            rule,
-            condition: None,
-        } = effect
-            && wanted(rule)
-        {
-            rules.push((Holder::resolved(emblem.owner), rule));
-        }
-    }
-    Ok(rules)
-}
-
 fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Result<bool, String> {
     let Some(condition) = condition else {
         return Ok(true);
@@ -1912,55 +1846,6 @@ fn static_changes_bound<'a>(
     }
     matching.sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, txn.source_rank(key.source)));
     Ok(matching)
-}
-
-fn combat_statics(
-    txn: &RulesTxn,
-    target: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<Vec<(ObjectId, CombatRequirement<PlayerId>)>, String> {
-    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.combat_rules {
-        return Ok(vec![]);
-    }
-    let Ok(target) = txn.current(target) else {
-        return Ok(vec![]);
-    };
-    if !target.present_on_battlefield() {
-        return Ok(vec![]);
-    }
-    let mut rules =
-        live_battlefield_rules(txn, sources, |r| matches!(r, StaticRule::Combat { .. }))?
-            .into_iter()
-            .filter_map(|(source, rule)| match rule {
-                StaticRule::Combat {
-                    affects,
-                    requirement,
-                } => Some((source, affects, *requirement)),
-                _ => None,
-            })
-            .peekable();
-    if rules.peek().is_none() {
-        return Ok(vec![]);
-    }
-    // CR 508.1c, 509.1b, 510.1: read when attackers or blockers are
-    // declared or combat damage is assigned, on the creature's values then.
-    // No layer application reads a combat rule.
-    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
-    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
-    let mut requirements = vec![];
-    for (source, affects, requirement) in rules {
-        if txn.action_scope_matches(affects, source, target, &facts, &keywords, None)? {
-            requirements.push((
-                source.id,
-                requirement
-                    .resolve(None)
-                    .ok_or("unbound static combat requirement")?,
-            ));
-        }
-    }
-    Ok(requirements)
 }
 
 fn activation_forbidden(
@@ -2244,13 +2129,17 @@ fn static_land_allowance(
     Ok(false)
 }
 
-fn static_step_skip(txn: &RulesTxn, player: PlayerId, step: BeginningStep) -> Result<bool, String> {
+fn static_skip(txn: &RulesTxn, player: PlayerId, what: TurnPart) -> Result<bool, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.skips {
+        return Ok(false);
+    }
     let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
-        matches!(r, StaticRule::SkipStep { .. })
+        matches!(r, StaticRule::Skip { .. })
     })?;
     Ok(rules.into_iter().any(|(source, rule)| {
-        matches!(rule, StaticRule::SkipStep { player: who, step: skipped }
-            if *skipped == step && txn.static_player(who, source.controller, player))
+        matches!(rule, StaticRule::Skip { player: who, what: skipped }
+            if *skipped == what && txn.static_player(who, source.controller, player))
     }))
 }
 
@@ -2282,17 +2171,10 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
             changes.push(((effect.timestamp, 0), change));
         }
     }
+    // CR 613.7m: one controller's ties stay in object-table order, as in the
+    // layers.
     changes.sort_by_key(|(timestamp, _)| *timestamp);
     let mut size = Some(Quantity::from(7));
-    for group in changes.chunk_by(|a, b| a.0 == b.0) {
-        if let Some((_, set)) = group
-            .iter()
-            .find(|(_, change)| matches!(change, HandSizeChange::Set { .. }))
-            && group.iter().any(|(_, other)| set != other)
-        {
-            return Err("simultaneous hand-size setters require timestamp order".into());
-        }
-    }
     for (_, change) in changes {
         match change {
             HandSizeChange::Unlimited => size = None,

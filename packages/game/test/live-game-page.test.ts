@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 import { admissionMessage, refusalMessage, resumeMessage } from "../web/src/hosted/admission.ts";
-import { openGame } from "../shared/open-game.ts";
+import { opened, openGame, starting } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
 // responses. These are UI races, not native rules or gameplay acceptance.
@@ -92,7 +92,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
-      if (name === "../../../shared/open-game.ts") return { openGame };
+      if (name === "../../../shared/open-game.ts") return { opened, openGame, starting };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", FinalGameTable: "FinalGameTable",
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
@@ -155,14 +155,33 @@ test("durable outcomes disable only commands; transport failure does not invent 
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
 });
+test("a new game its server is not ready for opens by itself; a server that keeps refusing its seat is not called a lost connection", async () => {
+  const r = rig(), waiting = r.status("paused");
+  Object.assign(waiting.game, { pause: "native_unavailable", absent_since: 1 });
+  try {
+    r.reads[0]!.resolve(waiting); r.grants[0]!.reject(new r.ApiError(503)); await flush();
+    assert.equal(elements(r.render()).find(node => node.type === "LiveTableShell")?.props.status, "Waiting for the game server");
+    for (let ask = 1; ask <= 12; ask++) {
+      assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), false);
+      r.nextPoll(); r.reads[ask]!.resolve(r.status("active")); await flush();
+      r.grants[ask]!.reject(new r.ApiError(503)); await flush();
+    }
+    assert.match(text(r.render()), /game server isn’t answering/);
+  } finally { r.stop(); }
+});
 test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
   const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
-  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id) });
+  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
-  const read = async (state: string, bots: unknown = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, deck: { deck_id: 7 } } }); await flush(); };
+  const read = async (state: string, bots: unknown = null, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, pause, deck: { deck_id: 7 } } }); await flush(); };
+  const keep = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
   try {
     r.grants[0]!.resolve({ bootstrap_file: "{}" }); await read("active", []);
     assert.equal(find("GameSession")!.props.back.rulesOff, undefined);
+    // Stopped by a rules error, a playtest's game alone also offers its last board.
+    for (const [bots, pause] of [[[], "rule_fault"], [null, "human_timeout"]] as const) { r.nextPoll(); await read("paused", bots, pause); assert.equal(keep(), undefined); }
+    r.nextPoll(); await read("paused", null, "rule_fault"); keep()!.props.onClick();
+    assert.deepEqual([find("KeepBoard")!.props.deckId, find("KeepBoard")!.props.round()], [7, null]);
     r.nextPoll(); await read("active");
     find("GameSession")!.props.back.rulesOff();
     find("ConfirmDialog")!.props.onConfirm(); ends[0]!.reject(new Error("network")); await flush();
@@ -179,9 +198,12 @@ test("keeping the board ends the game once the playtest has it: one already over
   try {
     r.grants[0]!.resolve({ bootstrap_file: "{}" }); const { game } = r.status("active");
     r.reads[0]!.resolve({ game: { ...game, bots: null, deck: { deck_id: 7 } } }); await flush();
-    find("GameSession")!.props.back.keepBoard.ask(4);
+    let round = 4;
+    find("GameSession")!.props.back.keepBoard.ask(() => round);
     const { props } = find("KeepBoard")!;
-    assert.deepEqual([props.deckId, props.round, ends.length], [7, 4, 0]);
+    // The game goes on under the dialog: the round is the one at the time it keeps.
+    round = 5;
+    assert.deepEqual([props.deckId, props.round(), ends.length], [7, 5, 0]);
     const failed = assert.rejects(props.end()); ends[0]!.reject(new Error("network")); await failed;
     const over = props.end(); ends[1]!.reject(new r.ApiError(409)); await over;
     props.onDone();
@@ -247,8 +269,8 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     assert.deepEqual(retries, [{ reqId: "req-1" }], "uncertain failure retry keeps exact requestId");
     const l2 = { id: 2, seats: l1.seats, requestId: "req-1", promise: d2.promise };
     renderStarting(l2);
-    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: r.status("active").game, opening: { bootstrap_file: "{}" } }); await flush();
-    assert.deepEqual(navs, [{ id: gameId, hasGame: true }]);
+    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: { ...r.status("paused").game, pause: "native_unavailable", absent_since: 1 } }); await flush();
+    assert.deepEqual(navs, [{ id: gameId, hasGame: true }], "a game its server has no room for yet opens its page too");
   } finally { r.stop(); }
   const p = rig(false);
   new vm.Script(code).runInContext(p.context);

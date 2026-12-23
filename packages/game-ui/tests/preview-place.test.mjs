@@ -14,7 +14,7 @@ test('a stage card previews beside its group, else over faces, never over words,
     ['a card as large as the room beside it', [box(12, 112, 360, 644)], box(400, 130, 220, 307), box(400, 130, 220, 307), 308, 'card'],
     ['words everywhere', [area], box(115, 259, 325, 220), box(115, 259, 90, 126), 126, null],
   ]) {
-    const at = placeOnStage({ area, words, group }, card, least);
+    const at = placeOnStage({ area, words, group }, card, least, 320);
     if (over === null) { assert.equal(at, null, name); continue; }
     const face = box(at.left, at.top, at.width, at.width * 1.396);
     assert.equal(at.over, Boolean(over), name);

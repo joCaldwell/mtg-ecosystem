@@ -161,9 +161,9 @@ export const gameBrowserHost: GameBrowserHost = {
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
-  navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord) => {
+  navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
-    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}) });
+    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
     else clearPendingLaunches();
     markStartingCancelled = null;
     // Leave `startingLaunch` intact until the route commit leaves `/play`
@@ -179,7 +179,7 @@ export const gameBrowserHost: GameBrowserHost = {
   takeLaunch,
   navigateBack: () => navigate({ page: "play" }),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
-  keepBoard: { notNow: async gameId => (await keepBoardModule()).notNow(gameId), Dialog: lazy(keepBoardModule) },
+  keepBoard: { notNow: async (gameId, fault) => (await keepBoardModule()).notNow(gameId, fault), kept: async (gameId, deckId) => (await keepBoardModule()).kept(gameId, deckId), Dialog: lazy(keepBoardModule) },
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);

@@ -284,6 +284,9 @@ export interface PlayPile {
   readonly count: number;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
+  /** Right-click and the menu key open the top card's own menu, as on any
+   * card; a press still opens the pile. */
+  readonly topMenu?: boolean;
   /** The top card is revealed in place, as a library's can be: the pile
    * keeps its back and the card peeks out from it. */
   readonly revealed?: boolean;
@@ -330,10 +333,25 @@ export interface PlayPlayer {
   readonly hint?: string;
   /** This player takes the current turn. */
   readonly active?: boolean;
+  /** What combat damage will do to the viewer, as `PlaySeat.forecast`. */
+  readonly forecast?: PlayForecast | null;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
   /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
   readonly out?: PlaySeat['out'];
+}
+
+/** What combat damage will do to a player, in the host's words. */
+export interface PlayForecast {
+  /** Quieter, before the total: "→" for the life to come, or "Poison". */
+  readonly lead?: string;
+  /** The total to come, or "Lethal". */
+  readonly total: string;
+  readonly lethal?: boolean;
+  /** The line below, such as "6 if unblocked". */
+  readonly note: string;
+  /** All of it as a sentence, for a screen reader. */
+  readonly label: string;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -369,6 +387,10 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
+  /** What combat damage will do to this player, at the end of the chip. Null
+   * says one may come: while the seat is offered, its room is kept, so the
+   * offer holds still as it does. */
+  readonly forecast?: PlayForecast | null;
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** Set once the player has left the game: the seat shrinks to a pill
@@ -403,6 +425,10 @@ export interface PlayTableModel {
   readonly viewer?: string;
   /** Battlefield rows, front (toward the middle) first; lanes in a row sit side by side. */
   readonly battlefield: readonly (readonly PlayLane[])[];
+  /** Rows a grown hand leaves room for though `battlefield` may show fewer,
+   * because an attackers' row can come in front any moment: the hand keeps
+   * its size when it does. */
+  readonly rowsAhead?: number;
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;
@@ -411,6 +437,10 @@ export interface PlayTableModel {
   /** `full` shows every hand card whole, such as while choosing a mulligan;
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';
+  /** Every player's chip stays while `handReveal` is full, as where one player
+   * plays every seat, and a card dropped around the hand goes to the
+   * battlefield; otherwise only the viewer's own chip does. */
+  readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];
 }
@@ -426,6 +456,9 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The pointer is on that card's left or right edge, not its middle: a host
+   * may leave the drop to the lane, which places the cards beside it. */
+  readonly edge?: boolean;
   /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
   readonly ordered?: boolean;
 }

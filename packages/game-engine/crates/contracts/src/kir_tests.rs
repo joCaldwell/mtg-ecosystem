@@ -30,7 +30,7 @@ fn lines(s: &str) -> impl Iterator<Item = &str> {
 fn spell(targets: &[TargetSpec]) -> Env<'_> {
     Env {
         in_combat: false,
-        linked_costs: &[],
+        cast_options: &[],
         linked_type: false,
         aura: false,
         granted: false,
@@ -178,7 +178,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     let gy = r#"{"set":"matching","zone":{"zone":"graveyards"},"filter":[]}"#;
     let choose: Node = k(&r#"{"choose":{"var":1,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$GY,"minimum":{"amount":"count","set":$GY},"maximum":{"amount":"count","set":$GY}},"body":{"for_each":{"var":2,"over":{"over":"objects","set":{"set":"pool","pool":{"ref":"bound_var","id":1}}},"body":{"do":{"verb":"gain_life","player":{"player":"owner_of","object":{"ref":"bound_var","id":2}},"amount":{"amount":"count","set":{"set":"one","object":{"ref":"bound_var","id":2}}}}}}}}}"#.replace("$GY", gy));
     let ctrl = Node::If {
-        condition: k(&r#"{"cond":"all","conditions":[{"cond":"exists","set":$GY},{"cond":"not","condition":{"cond":"compare","left":{"amount":"history","query":{"window":"committed_cast","player":"any","event":{"event":"cast","filter":{"paid_cost":"kicker"}},"aggregate":{"aggregate":"count"}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}},{"cond":"compare","left":{"amount":"var","of":{"ref":"announced_x"}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}]}"#.replace("$GY", gy)),
+        condition: k(&r#"{"cond":"all","conditions":[{"cond":"exists","set":$GY},{"cond":"not","condition":{"cond":"compare","left":{"amount":"history","query":{"window":"committed_cast","player":"any","event":{"event":"cast","filter":{"paid_cost":{"own":[{"printed":0}]}}},"aggregate":{"aggregate":"count"}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}},{"cond":"compare","left":{"amount":"var","of":{"ref":"announced_x"}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}]}"#.replace("$GY", gy)),
         then: Box::new(Node::Seq(vec![k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}"#), choose.clone()])),
         otherwise: Some(Box::new(k(r#"{"seq":[{"unless_pays":{"payer":$YS,"payment":{"term":"pay_life","amount":{"amount":"fixed","value":"1"}},"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}},{"unless_pays":{"payer":$YS,"payment":{"term":"mana","cost":{"generic":{"amount":"var","of":{"ref":"announced_x"}},"colored":[]}},"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}]}"#))),
     };
@@ -214,7 +214,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         event: DelayedEvent::step(
             mtg_contracts::BeginningStep::End,
             PlayerExpr::EachPlayer,
-            false,
+            None,
         ),
         capture_from: None,
         capture_event_object: None,

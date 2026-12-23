@@ -38,6 +38,17 @@ impl RulesTxn {
         resolving_node(self, frame)
     }
 
+    /// CR 608.2h: the members of a set the performing instruction names, none
+    /// when what it names is gone.
+    #[inline]
+    pub(in crate::engine) fn instruction_objects(
+        &self,
+        frame: &Resolving,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
+        instruction_objects(self, frame, set)
+    }
+
     #[inline]
     pub(super) fn procedure_task(&self, link: FrameLink) -> Result<&Task, String> {
         procedure_task(self, link)
@@ -384,6 +395,18 @@ fn resolving_node<'txn>(
     Ok((node, *source_block))
 }
 
+fn instruction_objects(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    set: &SetExpr,
+) -> Result<Vec<ObjectId>, String> {
+    let task = txn.procedure_task(frame.procedure.ok_or("missing procedure link")?)?;
+    Ok(match txn.evaluated_objects(task, set)? {
+        Resolved::Present(objects) => objects,
+        Resolved::Absent(_) => vec![],
+    })
+}
+
 fn procedure_task(txn: &RulesTxn, link: FrameLink) -> Result<&Task, String> {
     match txn.saved_frame(link)? {
         Frame::Kernel { task } if task.stage == Stage::AwaitProcedure => Ok(task),
@@ -485,21 +508,21 @@ impl RulesTxn {
 fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, String> {
     let mut prefix = task.clone();
     while prefix.path.pop().is_some() {
-        if let Node::BindObjects {
-            var,
-            set: SetExpr::Matching { zone, .. },
-            ..
-        } = txn.node_at(&prefix)?.0
-            && *var == id
-        {
-            return Ok(Some(match zone {
-                ZoneExpr::Battlefield => Zone::Battlefield,
-                ZoneExpr::Graveyard { of } if of.is_you() => Zone::Graveyard {
-                    owner: txn.entry(txn.kernel_root()?.stack_id)?.controller,
-                },
-                _ => return Err("invalid count zone".into()),
-            }));
-        }
+        let zone = match txn.node_at(&prefix)?.0 {
+            Node::BindObjects { var, set, .. } if *var == id => match set {
+                SetExpr::Matching { zone, .. } => zone,
+                SetExpr::LinkedExile { .. } => return Ok(Some(Zone::Exile)),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        return Ok(Some(match zone {
+            ZoneExpr::Battlefield => Zone::Battlefield,
+            ZoneExpr::Graveyard { of } if of.is_you() => Zone::Graveyard {
+                owner: txn.entry(txn.kernel_root()?.stack_id)?.controller,
+            },
+            _ => return Err("invalid count zone".into()),
+        }));
     }
     Ok(None)
 }
@@ -510,6 +533,12 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     Ok(match set {
         SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
+        SetExpr::DamageSources { filter } => {
+            let sources = txn.damage_sources(filter, entry.controller)?;
+            sources.into_keys().collect()
+        }
+        // CR 607.2a: the cards this object's linked ability exiled.
+        SetExpr::LinkedExile { .. } => txn.linked_cards(entry.source_id()?),
         // The checker proves that each part names a distinct public zone.
         SetExpr::Union { parts } => {
             let mut objects = vec![];
@@ -564,6 +593,8 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
                 Vec::new()
             }
         }
+        // CR 608.2b: the announced targets that are still legal.
+        SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {
             object: Ref::BoundVar { id },
         }
@@ -887,7 +918,8 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         | Amount::PlayerCounters { .. }
         | Amount::Var {
             of:
-                Ref::StepResult {
+                Ref::EventAmount
+                | Ref::StepResult {
                     role: mtg_contracts::kir::StepRole::Amount,
                     ..
                 },
@@ -924,8 +956,8 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         // CR 608.2c: the players the control expression denotes now, as the
         // choice over them reads them.
         Amount::CountPlayers { players } => Ok(Quantity::from(
-            i64::try_from(txn.control_players(task, players)?.len())
-                .map_err(|_| "player count limit")?,
+            (txn.control_players(task, players)?.len() + txn.departed_members(task, players)?)
+                as i64,
         )),
         _ => txn.kernel_amount(txn.kernel_root()?, amount),
     }
@@ -1379,11 +1411,5 @@ fn kernel_charge(txn: &RulesTxn) -> usize {
         Frame::Kernel { task } => stored_history::payload_charge(task),
         _ => 0,
     };
-    txn.state
-        .rules
-        .frames
-        .iter()
-        .fold(charge(&txn.state.rules.frame), |sum, f| {
-            sum.saturating_add(charge(f))
-        })
+    (txn.state.rules.all_frames()).fold(0, |sum, f| sum.saturating_add(charge(f)))
 }

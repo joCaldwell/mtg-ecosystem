@@ -72,7 +72,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> Result<bool, String> {
+    pub(crate) fn can_block(
+        &self,
+        blocker: &combat::Ruled,
+        attacker: &combat::Ruled,
+    ) -> Result<bool, String> {
         can_block(self, blocker, attacker)
     }
 
@@ -168,21 +172,21 @@ fn targeting_characteristics<'a>(
             .ok_or_else(|| "missing last-known targeting source".into())
     }
 }
-fn can_block(txn: &RulesTxn, blocker: ObjectId, attacker: ObjectId) -> Result<bool, String> {
+fn can_block(
+    txn: &RulesTxn,
+    blocker_rules: &combat::Ruled,
+    attacker_rules: &combat::Ruled,
+) -> Result<bool, String> {
+    let (blocker, attacker) = (blocker_rules.object, attacker_rules.object);
     let keywords = txn.current_keywords(attacker)?;
     Ok(
         !txn.protected_from(attacker, txn.color_layer(blocker)?.as_ref())?
-            && !txn.has_restriction(attacker, CreatureRestriction::CantBeBlocked)?
-            && !txn.creature_restrictions(blocker)?.any(|restriction| {
-                restriction == CreatureRestriction::CantAttackOrBlock
-                    || restriction == CreatureRestriction::CantBlock
-            })
             && (!keywords.contains(&KeywordAbility::Flying)
                 || txn.has_keyword(blocker, KeywordAbility::Flying)?
                 || txn.has_keyword(blocker, KeywordAbility::Reach)?)
             && !txn.landwalk_prevents_block(attacker, &keywords)
             && !txn.evasion_prevents_block(blocker, attacker, &keywords)?
-            && txn.block_rules_permit(blocker, attacker)?,
+            && txn.block_rules_permit(blocker_rules, attacker_rules)?,
     )
 }
 fn evasion_prevents_block(

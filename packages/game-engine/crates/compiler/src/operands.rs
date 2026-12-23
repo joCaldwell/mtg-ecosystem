@@ -22,8 +22,8 @@ mod tokens;
 
 use amounts::source_stat;
 pub(crate) use amounts::{
-    fixed_positive_amount, fixed_product, lower_count, lower_count_with, lower_counter_amount,
-    lower_devotion, lower_for_each, lower_greatest, lower_history_amount,
+    CounterHolder, fixed_positive_amount, fixed_product, lower_count, lower_count_with,
+    lower_counter_amount, lower_devotion, lower_for_each, lower_greatest, lower_history_amount,
     lower_other_casts_mana_value, lower_x_binding, lower_zone_destination, measured_attribute,
     object_counter_kind, signed_fixed, source_counter_amount,
 };
@@ -38,7 +38,8 @@ use filters::{
     only_field,
 };
 pub(crate) use players::{
-    filtered_players, lower_player_count, lower_player_ref, player_filter_fields, selector,
+    filtered_players, lower_player_count, lower_player_ref, named_player_counter,
+    player_filter_fields, selector,
 };
 use printed::excludes_this;
 pub(crate) use printed::{
@@ -143,6 +144,15 @@ pub(crate) fn check_keyword_grant(name: &str) -> Result<(), Failure> {
 /// The unit variant whose serde spelling is `name`.
 pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()
+}
+
+/// CR 500.1, 505.1: the kind of phase a printed "combat phase" or "main
+/// phase" names.
+pub(crate) fn phase_kind(phase: ast::ConditionCurrentPhasePhase) -> kir::PhaseKind {
+    match phase {
+        ast::ConditionCurrentPhasePhase::Main => kir::PhaseKind::Main,
+        ast::ConditionCurrentPhasePhase::Combat => kir::PhaseKind::Combat,
+    }
 }
 
 /// CR 105.1: the five colors.

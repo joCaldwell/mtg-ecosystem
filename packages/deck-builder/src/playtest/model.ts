@@ -57,6 +57,9 @@ export interface TableObject {
   tapped: boolean;
   face: number;
   face_down: boolean;
+  /** How the player or a rules game said it was turned face down (CR 708), so
+   * the next rules game isn't asked. Only on a face-down permanent's cards. */
+  face_down_kind?: FaceDownKind;
   row: Row;
   /** Known kinds use COUNTER_KINDS keys; any other name is free text. */
   counters: Record<string, number>;
@@ -153,6 +156,9 @@ export interface TableObject {
    * permanent showed then (CR 607.2a, 610.3). Recorded, never enforced; only on
    * the battlefield. */
   exiled_with?: { cards: string[]; shown: string };
+  /** The oracle id of what this card is a copy of, `face` then being that card's
+   * (CR 707.2). The table shows the card itself. Only on the battlefield. */
+  copied?: string;
 }
 /** A choice made as a permanent entered, in the rules engine's own words. */
 const rememberedChoice = z.union([
@@ -162,6 +168,10 @@ const rememberedChoice = z.union([
   z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
 ]);
 export type RememberedChoice = z.infer<typeof rememberedChoice>;
+const rememberedMark = z.object({ answer: rememberedChoice, shown: z.string().max(100_000) });
+const exiledMark = z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) });
+const faceDownKind = z.enum(["morph", "manifest", "disguise", "cloak"]);
+export type FaceDownKind = z.infer<typeof faceDownKind>;
 export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -321,8 +331,8 @@ export interface Frame {
 export interface GameStart { step: number; deck_revision: number }
 /** An effect the player records by hand: what it does, tersely, its source
  * card if any, the cards and players it applies to, and whether it lasts the
- * turn. Nothing ends it by itself: the player removes it, or clears the
- * turn's effects. A source keeps its card's name after the card is gone. */
+ * turn: such an effect ends with the turn, or when the player clears the
+ * turn's effects; any effect ends when the player removes it. A source keeps its card's name after the card is gone. */
 export interface ManualEffect {
   id: string;
   text: string;
@@ -343,6 +353,9 @@ export interface PlaytestUi {
     request_id: string;
     deck_revision?: number;
   };
+  /** What the player settled for rules games started from this table, until the
+   * next game on it. Absent when nothing is. */
+  rules?: RulesChoices;
 }
 /** Zones whose cards every player sees. Library and hand are hidden. */
 const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "companion", "graveyard", "exile", "stack"]);
@@ -355,7 +368,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
-  "x", "cost", "fuse", "goad", "monstrous", "merge", "split", "board",
+  "x", "cost", "fuse", "goad", "monstrous", "attach", "transform", "merge", "split", "board", "copied",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -400,7 +413,7 @@ export type PlaytestRoll =
   | { kind: "dice"; dice: { sides: number; value: number }[] }
   | { kind: "number"; min: number; max: number; value: number };
 /** An entry is the acting seat's: you (0) unless it names another. */
-type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number };
+type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number; turn?: number };
 /** The longest log a session keeps; the oldest entries go first. */
 const LOG_LIMIT = 10000;
 export interface PlaytestSession {
@@ -468,8 +481,10 @@ const moveObject = z.object({
 const faceDownDestination = (a: { zone: string; face_down?: boolean }) => !a.face_down || a.zone === "battlefield" || a.zone === "exile";
 const moveAction = moveObject.refine(faceDownDestination, "Place cards face down on the battlefield or in exile");
 const tapAction = z.object({ type: z.literal("tap"), ids, tapped: z.boolean() });
-/** Morph/manifest style: a battlefield permanent turned face down or up (CR 708). */
-const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean() });
+/** Morph/manifest style: a battlefield permanent turned face down or up (CR 708).
+ * `kind` says how, also for a card already face down, one in a pile included. */
+const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean(), kind: faceDownKind.optional() })
+  .refine((a) => a.face_down || !a.kind, "A card turned face up has no kind");
 /** Battlefield permanents phase out or in by hand (CR 702.26); nothing phases
  * them in on its own. */
 const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.boolean() });
@@ -546,17 +561,40 @@ const tokenAction = z
     (a) => !!a.oracle_id !== !!a.copy_id,
     "Choose a card or an object to copy",
   );
+/** Records which card on the table a permanent is a copy of, and that card's
+ * face; null: none, and it shows its own front. */
+const copiedAction = z.object({ type: z.literal("copied"), id: z.string().min(1), oracle_id: z.string().min(1).nullable(), face: z.number().int().min(0).optional() });
 /** Control of battlefield permanents passes to a player (CR 108.4). */
 const controlAction = z.object({ type: z.literal("control"), ids, seat });
 // Steps a seat's floating mana per colour, never below zero.
 const manaAction = z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() });
+const topRevealedAction = z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() });
+const dayNightAction = z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) });
+const playerCounterAction = z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() });
+const toggleKeywordAction = z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat });
+const designationAction = z.object({ type: z.literal("designation"), name: z.enum(["monarch", "citys_blessing", "initiative"]), value: z.boolean(), seat: seat.optional() });
+const lifeAction = z.object({ type: z.literal("life"), value: integer, seat: seat.optional() });
+/** A mark, optionally paired with a tap at the player's request. */
+const attackAction = z.object({ type: z.literal("attack"), ids, defender: seat.nullable(), permanent: z.string().optional(), tap: z.boolean().optional() });
+const blockAction = z.object({ type: z.literal("block"), ids, attackers: ids.nullable() });
+const damageAction = z.object({ type: z.literal("damage"), ids, delta: integer });
+const commanderDamageAction = z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer });
+const removeTokenAction = z.object({ type: z.literal("remove-token"), ids });
+const removeEffectAction = z.object({ type: z.literal("effect-remove"), ids });
+const monstrousAction = z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() });
+/** A step by itself: a batch neither untaps nor draws. */
+const stepAction = z.object({ type: z.literal("phase"), phase: z.enum(PHASES) }).strict();
 /** Several table edits as one undo step, such as a hotkey over a mixed
- * selection, or a double-click over cards that go to different zones. */
+ * selection, a double-click over cards that go to different zones, or every
+ * fix a rules game asks for. None may draw on chance or load a card or deck. */
 const batchAction = z.object({
   type: z.literal("batch"),
   actions: z
     // A card put onto another player's board is a move, then control.
-    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction]))
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction,
+      removeTokenAction, attackAction, blockAction, damageAction, monstrousAction, preparedAction, classLevelAction, phasingAction,
+      removeEffectAction, stepAction, dayNightAction, topRevealedAction, playerCounterAction, toggleKeywordAction,
+      designationAction, lifeAction, commanderDamageAction, copiedAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -575,14 +613,14 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 701.20a: reveal shows the top card without moving it.
   // `ids`: cards revealed from the hand; without them, the library's top.
   z.object({ type: z.literal("reveal"), seat: seat.optional(), ids: ids.optional() }),
-  z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
+  topRevealedAction,
   arrangeAction,
   faceDownAction,
   phasingAction,
   preparedAction,
   doorAction,
   classLevelAction,
-  z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
+  dayNightAction,
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
   z.object({ type: z.literal("roll"), roll: rollSchema, seat: seat.optional() }),
   /** Untaps the new active seat's permanents unless `untap` is false. */
@@ -627,20 +665,19 @@ export const actionSchema = z.discriminatedUnion("type", [
     player: z.boolean(),
     seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
-  z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
+  playerCounterAction,
   manaAction,
-  z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
+  toggleKeywordAction,
   z.object({ type: z.literal("ring-bearer"), seat, id: z.string().min(1).nullable() }),
   z.object({ type: z.literal("temptations"), seat, delta: integer }),
-  z.object({ type: z.literal("designation"), name: z.enum(["monarch", "citys_blessing", "initiative"]), value: z.boolean(), seat: seat.optional() }),
-  z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
+  designationAction,
+  lifeAction,
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
-  // A mark, optionally paired with a tap at the player's request.
-  z.object({ type: z.literal("attack"), ids, defender: seat.nullable(), permanent: z.string().optional(), tap: z.boolean().optional() }),
-  z.object({ type: z.literal("block"), ids, attackers: ids.nullable() }),
-  z.object({ type: z.literal("damage"), ids, delta: integer }),
+  attackAction,
+  blockAction,
+  damageAction,
   z.object({ type: z.literal("clear-damage") }),
-  z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer }),
+  commanderDamageAction,
   // Marks a seat out of the game by hand: the table enforces no losses.
   z.object({ type: z.literal("out"), seat: opponentSeat }),
   controlAction,
@@ -649,7 +686,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   mergeAction,
   z.object({ type: z.literal("split"), id: z.string().min(1) }),
   tokenAction,
-  z.object({ type: z.literal("remove-token"), ids }),
+  copiedAction,
+  removeTokenAction,
   z.object({
     type: z.literal("effect-add"),
     text: z.string().trim().min(1).max(60),
@@ -660,7 +698,7 @@ export const actionSchema = z.discriminatedUnion("type", [
     tone: z.enum(["good", "bad", "neutral"]),
     seat: seat.optional(),
   }),
-  z.object({ type: z.literal("effect-remove"), ids }),
+  removeEffectAction,
   z.object({ type: z.literal("ability"), source: z.string().min(1), kind: z.enum(["activated", "triggered"]), text: z.string().trim().min(1).max(500) }),
   /** A copy of a spell on the stack, with its targets (CR 707.10). */
   z.object({ type: z.literal("copy"), id: z.string().min(1) }),
@@ -672,13 +710,41 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fused"), id: z.string().min(1), fused: z.boolean() }),
   /** `by`: the player who goaded them. */
   z.object({ type: z.literal("goad"), ids, by: seat, goaded: z.boolean() }),
-  z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() }),
+  monstrousAction,
   /** The board a rules game ended on, in place of this one. The service checks
    * it and loads the cards it names; `made` are tokens no catalog has. */
   z.object({ type: z.literal("board"), frame: z.lazy(() => boardSchema), made: z.array(z.lazy(() => cardSchema.extend({ oracle_id: z.string().regex(MADE_TOKEN) }))).max(300) }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
+const rulesSchema = z.object({
+  /** The step the game it is about began at (`GameStart`), 0 for the first. */
+  game: z.number().int().min(0),
+  /** The cards left out, by object. */
+  removed: z.array(z.string()).max(1000),
+  /** Whether an Adventure card in exile is on an adventure. */
+  adventure: z.record(z.string(), z.boolean()),
+  remembered: z.record(z.string(), rememberedMark),
+  exiled_with: z.record(z.string(), exiledMark),
+  /** The cards in exile, foretold ones aside, when that was said. */
+  exile: z.array(z.string()).max(1000),
+  /** Who plays each opponent's seat: the deck given to it, shuffled anew for
+   * each game, and that deck's cards left out, by Oracle id, one entry a copy. */
+  seats: z.record(z.string(), z.object({ mode: z.enum(["bot", "passive"]),
+    deck: z.object({ id: z.number().int(), name: z.string().max(500) }).optional(), out: z.array(z.string()).max(1000) })),
+});
+export type RulesChoices = z.infer<typeof rulesSchema>;
+/** The settled choices that still hold: none of an earlier game's, nor those
+ * about a card that has since left the playtest or the zone they are about. */
+export function currentRules(rules: RulesChoices | undefined, f: Frame): RulesChoices | undefined {
+  if (!rules || rules.game !== (f.game?.step ?? 0)) return undefined;
+  const within = <T>(from: Record<string, T>, zone: Zone) => Object.fromEntries(Object.entries(from).filter(([id]) => f.zones[zone].includes(id)));
+  // As `move` keeps the table's own links: one more card in exile may be anyone's, and one that left is a new object there (CR 400.7).
+  const exile = rules.exile.filter((id) => f.zones.exile.includes(id)), whole = f.zones.exile.every((id) => f.objects[id]!.foretold || exile.includes(id));
+  const links = Object.entries(whole ? within(rules.exiled_with, "battlefield") : {}).map(([id, mark]) => [id, { ...mark, cards: mark.cards.filter((card) => exile.includes(card)) }]);
+  return { ...rules, removed: rules.removed.filter((id) => !!f.objects[id]), adventure: within(rules.adventure, "exile"),
+    remembered: within(rules.remembered, "battlefield"), exiled_with: Object.fromEntries(links), exile };
+}
 export const uiSchema = z.object({
   selected: z.array(z.string()).max(1000).optional(),
   pinned: z.string().nullable().optional(),
@@ -691,6 +757,7 @@ export const uiSchema = z.object({
       deck_revision: z.number().int().min(0).optional(),
     })
     .optional(),
+  rules: rulesSchema.optional(),
 });
 export type PlaytestUiPatch = z.infer<typeof uiSchema>;
 
@@ -876,9 +943,10 @@ function object(frame: Frame, id: string): TableObject {
 }
 /** Whether a card is under another in a merged pile. */
 const isCovered = (f: Frame, id: string) => f.zones.battlefield.some((top) => f.objects[top]!.covered?.includes(id));
-/** Takes a permanent's state off a card, which is then only a card: it keeps
- * its counters and whether it is tapped, turned over or changed by hand. */
+/** Takes a permanent's state off a card, which is then only a card and keeps
+ * the side it shows. */
 function unfield(obj: TableObject) {
+  Object.assign(obj, { tapped: false, counters: {}, power: null, toughness: null });
   delete obj.phased_out;
   delete obj.prepared;
   delete obj.class_level;
@@ -887,6 +955,7 @@ function unfield(obj: TableObject) {
   delete obj.monstrous;
   delete obj.remembered;
   delete obj.exiled_with;
+  delete obj.copied;
   obj.attached_to = null;
   delete obj.attached_player;
   // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -899,21 +968,22 @@ function unfield(obj: TableObject) {
   delete obj.timestamp;
 }
 /** What a card brings to a pile; everything else is the permanent's. */
-const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "role", "owner", "face", "face_down", "cast_count"] as const;
+const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "copied", "role", "owner", "face", "face_down", "face_down_kind", "cast_count"] as const;
 /** Makes a permanent these cards, top first, keeping its state (CR 731.2).
  * What named the permanent names its new top card. */
 function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   const [first, ...covered] = ids, top = f.objects[first!]!;
   const cardOf = (obj: TableObject) => Object.fromEntries(CARD_FIELDS.flatMap((key) => obj[key] === undefined ? [] : [[key, obj[key]]]));
-  const { copy: _copy, covered: _covered, ...state } = was;
+  const { copy: _copy, copied: _copied, covered: _covered, face_down_kind: _kind, ...state } = was;
   const now = { ...state, ...cardOf(top), ...(covered.length ? { covered } : {}) } as TableObject;
   if ((now.control.at(-1) ?? now.owner) !== now.controller) now.control = [...now.control, now.controller];
   if (now.face_down) now.row = "creatures";
   for (const id of [was.id, ...covered]) {
     const obj = f.objects[id];
     if (!obj || id === now.id) continue;
+    const { copied } = obj;
     unfield(obj);
-    Object.assign(obj, { tapped: false, counters: {}, power: null, toughness: null });
+    if (copied !== undefined) obj.copied = copied;
     delete obj.covered;
   }
   f.objects[now.id] = now;
@@ -932,6 +1002,20 @@ function stack(f: Frame, was: TableObject, ids: readonly string[]) {
     if (e.source?.id === was.id) e.source.id = now.id;
   }
 }
+const isWalker = (face: { type_line?: string | null }) => /\bPlaneswalker\b/.test(face.type_line ?? "");
+/** A planeswalker enters with its printed loyalty (CR 306.5b), unless it has
+ * some, is face down or prints no plain number. */
+function enterLoyal(session: PlaytestSession, obj: TableObject) {
+  const face = playedFace(session, obj), printed = face.loyalty ?? playedCard(session.cards, obj).loyalty;
+  if (!obj.face_down && !obj.counters.loyalty && isWalker(face) && /^[1-9]\d*$/.test(printed ?? "")) obj.counters.loyalty = Number(printed);
+}
+/** A permanent that became a planeswalker in place entered as one; one that is
+ * a planeswalker no more has no loyalty. */
+function turned(session: PlaytestSession, obj: TableObject, walked: boolean) {
+  if (isWalker(playedFace(session, obj)) === walked) return;
+  if (walked) delete obj.counters.loyalty;
+  else enterLoyal(session, obj);
+}
 /** Takes a pile apart: the top card stays the permanent, and each card under
  * it lies beside it under the same controller, with nothing on it. Returns
  * every card, top first. */
@@ -942,7 +1026,7 @@ function takeApart(session: PlaytestSession, id: string): string[] {
   for (const under of covered) {
     const obj = f.objects[under]!;
     Object.assign(obj, { controller: pile.controller, control: pile.controller === obj.owner ? [] : [pile.controller], timestamp: NEW_TIMESTAMP,
-      row: obj.face_down ? "creatures" : defaultRow(faceOf(session, obj)), ...(pile.entered ? { entered: { ...pile.entered } } : {}) });
+      row: obj.face_down ? "creatures" : defaultRow(playedFace(session, obj)), ...(pile.entered ? { entered: { ...pile.entered } } : {}) });
   }
   f.zones.battlefield.splice(f.zones.battlefield.indexOf(id) + 1, 0, ...covered);
   return [id, ...covered];
@@ -976,9 +1060,13 @@ function move(
     // Nobody said what exiled it, so no link is known to be whole. A player foretells their own (CR 702.143a).
     if (zone === "exile" && source !== "exile" && foretold === undefined)
       for (const other of Object.values(frame.objects)) delete other.exiled_with;
+    // A card shows a chosen side only on the battlefield and the stack: in any
+    // other zone it is its front, or both halves (CR 709.4, 712.8a).
+    if ((source === "battlefield" || source === "stack") && zone !== "battlefield" && zone !== "stack") obj.face = 0;
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
+      delete obj.face_down_kind;
       unfield(obj);
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
@@ -1089,6 +1177,15 @@ function setGoaded(obj: TableObject, by: number, goaded: boolean): boolean {
   else delete obj.goaded;
   return true;
 }
+/** Effects end, each with its own log line. */
+function endEffects(f: Frame, ends: (effect: ManualEffect) => boolean): LogDraft[] {
+  const gone = (f.effects ?? []).filter(ends);
+  if (f.effects) f.effects = f.effects.filter((e) => !gone.includes(e));
+  if (!f.effects?.length) delete f.effects;
+  return gone.map((e) => ({ kind: "effect", name: e.text, on: false, ...(e.controller ? { seat: e.controller } : {}) }));
+}
+/** "Until end of turn" and "this turn" effects end with the turn (CR 514.2). */
+const endTurnEffects = (f: Frame): LogDraft[] => endEffects(f, (e) => e.ends === "turn");
 /** A player's goads end as their next turn starts (CR 701.15a). */
 function endGoads(f: Frame, by: number, isPrivate: (id: string) => boolean): LogDraft[] {
   return byVisibility(f, f.zones.battlefield.filter((id) => setGoaded(f.objects[id]!, by, false)), isPrivate, { kind: "goad", on: false, ...(by ? { seat: by } : {}) });
@@ -1190,8 +1287,8 @@ export function applyAction(
   const before = structuredClone(session.frame);
   const entries: LogDraft[] = [];
   if (action.type === "batch")
-    for (const one of action.actions) perform(session, one, undefined, entries);
-  else perform(session, action, tokenCard, entries, deck, next);
+    for (const one of action.actions) performKept(session, one, undefined, entries);
+  else performKept(session, action, tokenCard, entries, deck, next);
   tidyCombat(session.frame);
   tidyTargets(session.frame);
   stampNew(session.frame);
@@ -1247,11 +1344,22 @@ function controllers(f: Frame, ids: readonly string[]): number[] {
 }
 function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
   const card = session.cards[obj.oracle_id];
+  return card.faces[ownFace(obj)] ?? card;
+}
+/** The side of itself a card shows: `face` is of what it copies, while it does. */
+export const ownFace = (obj: Pick<TableObject, "copied" | "face">): number => obj.copied === undefined ? obj.face : 0;
+/** The card an object plays as: the one it copies (CR 707.2), or its own. */
+export const playedCard = (cards: Readonly<Record<string, TableCard>>, obj: Pick<TableObject, "copied" | "oracle_id">): TableCard => cards[obj.copied ?? obj.oracle_id]!;
+function playedFace(session: PlaytestSession, obj: TableObject): CardFace {
+  const card = playedCard(session.cards, obj);
   return card.faces[obj.face] ?? card;
 }
 /** The name it shows: both halves' for a fused spell (CR 702.102b). */
 const shownName = (session: PlaytestSession, obj: TableObject) =>
   obj.fused ? session.cards[obj.oracle_id]!.faces.map((face) => face.name).join(" // ") : faceOf(session, obj).name;
+/** A card's name for the log: a face-down permanent goes by its label. */
+const publicName = (session: PlaytestSession, obj: TableObject) =>
+  obj.face_down && session.frame.zones.battlefield.includes(obj.id) ? faceDownLabels(session.frame, [obj.id])![0]! : shownName(session, obj).slice(0, 60);
 /** Whether every player knows which card this is right now: it is in a
  * public zone and face up, or it is the library's revealed top card. */
 function known(f: Frame, id: string): boolean {
@@ -1383,6 +1491,30 @@ function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined 
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
 /** Actions on one player's library, hand or opening, for `seat` or you. */
 const SEATED: ReadonlySet<string> = new Set(["roll", "draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
+/** The seats an action shows to have kept their opening hand: one that draws,
+ * plays a card or passes its turn (CR 103.5: play starts once hands are kept). */
+function keepers(f: Frame, action: SingleAction): number[] {
+  const seats = action.type === "draw" ? [action.seat ?? 0]
+    : action.type === "next-turn" || (action.type === "phase" && action.draw && !f.fired.draw && takesTurns(f, f.active)) ? [f.active]
+    : action.type === "move" && (action.zone === "battlefield" || action.zone === "stack" || action.intent === "foretell")
+      ? action.ids.filter((id) => f.zones.hand.includes(id) || f.zones.command.includes(id)).map((id) => object(f, id).owner)
+    : [];
+  return [...new Set(seats)].filter((seat) => openingOf(f, seat)?.stage === "choosing");
+}
+/** Performs one action, keeping first each opening hand it plays from. */
+function performKept(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[], deck?: SeatDeck, next?: NextGame): void {
+  const f = session.frame, keep = () => { for (const seat of seats) perform(session, { type: "keep", seat }, undefined, log); };
+  const seats = keepers(f, action), passing = action.type === "next-turn";
+  // A card played was not put on the bottom after all.
+  if (action.type === "move") for (const seat of seats) openingOf(f, seat)!.bottom = openingOf(f, seat)!.bottom.filter((id) => !action.ids.includes(id));
+  if (!passing) keep();
+  const from = log.length;
+  perform(session, action, tokenCard, log, deck, next);
+  // Played from a hand just kept, it is already the first turn's.
+  if (seats.length && !passing) for (const entry of log.slice(from)) entry.turn = f.turn;
+  // The turn passed first, so the turn count goes up once.
+  if (passing) keep();
+}
 /** What a new game takes from the account, as a fresh start does: the
  * player's chosen opponent count and the saved deck's revision. */
 export interface NextGame { opponents: number; deck_revision: number }
@@ -1458,7 +1590,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "face-down": {
       for (const id of action.ids)
-        if (zoneOf(f, id) !== "battlefield")
+        if (!(action.kind && isCovered(f, id) && object(f, id).face_down) && zoneOf(f, id) !== "battlefield")
           throw new ServiceError("Only battlefield permanents turn face down");
       const changed = action.ids.filter((id) => object(f, id).face_down !== action.face_down);
       // Turned up, a permanent is public; turned down, the entry names it
@@ -1467,7 +1599,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const cards = changed.flatMap((id) => [id, ...(object(f, id).covered ?? [])]).filter((id) => object(f, id).face_down !== action.face_down);
       if (changed.length && !action.face_down)
         log.push({ kind: "face-up", cards: named(cards), count: cards.length });
-      for (const id of cards) object(f, id).face_down = action.face_down;
+      for (const id of cards) {
+        object(f, id).face_down = action.face_down;
+        delete object(f, id).face_down_kind;
+      }
+      if (action.kind) for (const id of action.ids) object(f, id).face_down_kind = action.kind;
       for (const id of changed) {
         const obj = object(f, id);
         obj.timestamp = NEW_TIMESTAMP;
@@ -1475,7 +1611,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         if (action.face_down) delete obj.locked;
         // A face-down permanent is a 2/2 creature (CR 708.2a) and sits with
         // the creatures; turned up, it takes its face's lane again.
-        obj.row = action.face_down ? "creatures" : defaultRow(faceOf(session, obj));
+        obj.row = action.face_down ? "creatures" : defaultRow(playedFace(session, obj));
       }
       if (changed.length && action.face_down) {
         const labels = faceDownLabels(f, changed);
@@ -1522,7 +1658,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // A card new to the table, or turned over, takes the row its face has.
       for (const obj of Object.values(action.frame.objects)) {
         const was = f.objects[obj.id];
-        if (!obj.face_down && (!was || was.face_down || was.face !== obj.face)) obj.row = defaultRow(faceOf(session, obj));
+        if (!obj.face_down && (!was || was.face_down || was.face !== obj.face || was.copied !== obj.copied)) obj.row = defaultRow(playedFace(session, obj));
       }
       delete f.lands_played;
       delete f.effects;
@@ -1553,7 +1689,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "door": {
       const obj = object(f, action.id);
-      const card = session.cards[obj.oracle_id];
+      const card = playedCard(session.cards, obj);
       if (zoneOf(f, action.id) !== "battlefield" || obj.face_down || card?.faces.length !== 2 || !/\bRoom\b/.test(card.faces[0]!.type_line ?? ""))
         throw new ServiceError("Only a face-up Room has doors");
       const locked = DOORS.filter((half) => half === action.half ? action.locked : obj.locked?.includes(half));
@@ -1561,7 +1697,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (locked.length) obj.locked = locked;
       else delete obj.locked;
       // The half as its face's index: the client names the door.
-      log.push({ kind: "door", cards: [obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
+      log.push({ kind: "door", cards: [obj.copied ?? obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
       break;
     }
     case "day-night":
@@ -1586,7 +1722,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       f.phase = "untap";
       f.fired = { untap: action.untap !== false, draw: false };
       delete f.lands_played;
-      log.push(...endGoads(f, next, unknown));
+      log.push(...endTurnEffects(f), ...endGoads(f, next, unknown));
       // Combat ends with the turn (CR 511.3); the new active player's
       // permanents untap (CR 502.3).
       for (const id of f.zones.battlefield) {
@@ -1598,6 +1734,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "phase": {
       f.phase = action.phase;
+      // Creatures leave combat as it ends (CR 511.3); tidyCombat drops the blocks.
+      if (f.phase === "main2" || f.phase === "end") for (const id of f.zones.battlefield) f.objects[id]!.attacking = null;
       // A seat that left during its turn keeps the turn without acting
       // (CR 800.4j), so the step moves and nothing untaps or draws.
       if (!takesTurns(f, f.active)) break;
@@ -1639,7 +1777,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         move(f, rest, "graveyard");
       }
       log.push(...moveEntries(session, ids, action.zone, action.index, intent, faceDown));
+      const entering = action.zone === "battlefield" ? ids.filter((id) => !f.zones.battlefield.includes(id)) : [];
       move(f, ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
+      // An ability is gone by now.
+      for (const id of entering) if (f.objects[id]) enterLoyal(session, f.objects[id]);
       // A resolved Adventure is its card again (CR 716.4), and on an
       // adventure; a copy has ceased to exist.
       if (intent === "resolve" && action.zone === "exile")
@@ -1781,7 +1922,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         f.active = 0;
         if (f.turn) f.turn++;
         delete f.lands_played;
-        log.push(...endGoads(f, 0, unknown));
+        log.push(...endTurnEffects(f), ...endGoads(f, 0, unknown));
       }
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
       log.push({ kind: "opponents", value: action.count });
@@ -1892,28 +2033,43 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "edit": {
-      const obj = object(f, action.id);
+      const obj = object(f, action.id), played = playedCard(session.cards, obj), walked = isWalker(playedFace(session, obj));
       if (
         action.face !== undefined &&
-        action.face >= Math.max(1, session.cards[obj.oracle_id].faces.length)
+        action.face >= Math.max(1, played.faces.length)
       )
         throw new ServiceError("That card face does not exist");
       // Only a double-faced permanent transforms (CR 613.7g): the faces of any
       // other card share its front image.
-      if (action.face !== undefined && action.face !== obj.face && !obj.face_down && session.cards[obj.oracle_id].image_back !== null &&
-        zoneOf(f, obj.id) === "battlefield") obj.timestamp = NEW_TIMESTAMP;
+      if (action.face !== undefined && action.face !== obj.face && !obj.face_down && played.image_back !== null &&
+        zoneOf(f, obj.id) === "battlefield") {
+        obj.timestamp = NEW_TIMESTAMP;
+        log.push({ kind: "transform", cards: [obj.oracle_id], count: 1, value: action.face, ...(obj.controller ? { seat: obj.controller } : {}) });
+      }
       for (const key of ["power", "toughness", "face", "cast_count"] as const)
         if (action[key] !== undefined)
           Object.assign(obj, { [key]: action[key] });
+      // No card transforms in place into or out of a planeswalker: each is exiled
+      // and returns transformed, or enters by that face, so turned over here it entered.
+      if (zoneOf(f, obj.id) === "battlefield") turned(session, obj, walked);
       break;
     }
     case "attach": {
       const obj = object(f, action.id);
       if (zoneOf(f, action.id) !== "battlefield")
         throw new ServiceError("Move an attachment onto the battlefield first");
+      const from = obj.attached_player ?? obj.attached_to;
+      // Attached again to what it is on, nothing happened.
+      const attached = (to: number | string | null, name?: string) => {
+        if (to === from) return;
+        const labels = [...(obj.face_down ? [publicName(session, obj)] : []), ...(name ? [name] : [])];
+        log.push({ kind: "attach", count: 1, on: to !== null, ...(obj.face_down ? { private: true } : { cards: [obj.oracle_id] }),
+          ...(labels.length ? { labels } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      };
       if (action.player !== undefined) {
         if (action.host) throw new ServiceError("Attach to a permanent or a player, not both");
         livePlayer(f, action.player);
+        attached(action.player, action.player ? f.opponents[action.player - 1]!.name : "you");
         if (obj.attached_player !== action.player) obj.timestamp = NEW_TIMESTAMP;
         obj.attached_to = null;
         obj.attached_player = action.player;
@@ -1932,6 +2088,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           host = object(f, host).attached_to;
         }
       }
+      attached(action.host, action.host ? publicName(session, object(f, action.host)) : undefined);
       // Attached again to the same host, it keeps its timestamp (CR 701.3b).
       if (action.host && obj.attached_to !== action.host) obj.timestamp = NEW_TIMESTAMP;
       obj.attached_to = action.host;
@@ -1943,8 +2100,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (zoneOf(f, obj.id) !== "battlefield" || zoneOf(f, host.id) !== "battlefield") throw new ServiceError("Only battlefield permanents merge");
       if (obj === host) throw new ServiceError("Choose another permanent to merge with");
       // Named as they were before the merge, a face-down one by its label.
-      const nameOf = (o: TableObject) => o.face_down ? faceDownLabels(f, [o.id])![0]! : faceOf(session, o).name.slice(0, 60);
-      log.push({ kind: "merge", ...(obj.face_down ? { labels: [nameOf(obj), nameOf(host)], private: true } : { cards: [obj.oracle_id], labels: [nameOf(host)] }),
+      const into = publicName(session, host);
+      log.push({ kind: "merge", ...(obj.face_down ? { labels: [publicName(session, obj), into], private: true } : { cards: [obj.oracle_id], labels: [into] }),
         count: 1, on: action.over, ...(obj.controller ? { seat: obj.controller } : {}) });
       const cards = [obj.id, ...(obj.covered ?? [])], under = [host.id, ...(host.covered ?? [])];
       // The merging permanent is gone as one of its own, so nothing names it: only its cards stay.
@@ -1980,7 +2137,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           // Only what it is: status, counters, damage, combat and every other
           // mark stay with the original (CR 707.2).
           const { face, row, power, toughness } = original;
-          obj = { ...makeObject(session.cards[original.oracle_id]!), token: true, face, row, power, toughness };
+          obj = { ...makeObject(playedCard(session.cards, original)), token: true, face, row, power, toughness };
           // A copy of a face-down permanent copies its face-down values: a
           // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
           if (original.face_down) {
@@ -1996,13 +2153,34 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         obj.owner = obj.controller = seat;
         f.objects[obj.id] = obj;
         const to = session.cards[obj.oracle_id].emblem ? "command" : "battlefield";
-        if (to === "battlefield") Object.assign(obj, { entered: { turn: f.turn, seat: f.active }, timestamp: NEW_TIMESTAMP });
+        if (to === "battlefield") {
+          Object.assign(obj, { entered: { turn: f.turn, seat: f.active }, timestamp: NEW_TIMESTAMP });
+          enterLoyal(session, obj);
+        }
         f.zones[to].push(obj.id);
         // Like tokens made in one step share a line: "Created Warrior ×3".
         const last = log.at(-1);
         if (last?.kind === "token" && last.cards?.[0] === obj.oracle_id && last.to === to && last.target === (seat || undefined)) last.count = (last.count ?? 1) + 1;
         else log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to, ...(seat ? { target: seat } : {}) });
       }
+      break;
+    }
+    case "copied": {
+      const obj = object(f, action.id), { oracle_id } = action, card = oracle_id === null ? null : session.cards[oracle_id];
+      if (zoneOf(f, obj.id) !== "battlefield") throw new ServiceError("Only a permanent is a copy");
+      if (card === undefined || (action.face ?? 0) >= Math.max(1, card?.faces.length ?? 0)) throw new ServiceError("Choose a card on the table to copy");
+      if (card && (obj.token || obj.face_down)) throw new ServiceError("Only a card that is face up can be a copy");
+      if (!card && obj.copied === undefined) break;
+      const walked = isWalker(playedFace(session, obj));
+      // What it chose, exiled or unlocked belongs to what it was.
+      for (const mark of ["copied", "remembered", "exiled_with", "locked", "class_level"] as const) delete obj[mark];
+      Object.assign(obj, { ...(card ? { copied: card.oracle_id } : {}), face: action.face ?? 0, power: null, toughness: null });
+      if (!obj.face_down) {
+        obj.row = defaultRow(playedFace(session, obj));
+        turned(session, obj, walked);
+      }
+      const of = playedFace(session, obj);
+      log.push(...byVisibility(f, [obj.id], unknown, { kind: "copied", on: !!card, ...(card ? { labels: [of.name.slice(0, 60)] } : {}), ...(obj.controller ? { seat: obj.controller } : {}) }));
       break;
     }
     case "effect-add": {
@@ -2025,15 +2203,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         ...(labels ? { labels, private: true } : source ? { cards: [source.oracle_id] } : {}) });
       break;
     }
-    case "effect-remove":
-    case "effect-clear": {
-      const gone = (f.effects ?? []).filter((e) => action.type === "effect-clear" ? e.ends === "turn" : action.ids.includes(e.id));
-      if (action.type === "effect-remove" && gone.length !== action.ids.length) throw new ServiceError("That effect has already ended");
-      for (const e of gone) log.push({ kind: "effect", name: e.text, on: false, ...(e.controller ? { seat: e.controller } : {}) });
-      f.effects = (f.effects ?? []).filter((e) => !gone.includes(e));
-      if (!f.effects.length) delete f.effects;
+    case "effect-remove": {
+      const gone = endEffects(f, (e) => action.ids.includes(e.id));
+      if (gone.length !== action.ids.length) throw new ServiceError("That effect has already ended");
+      log.push(...gone);
       break;
     }
+    case "effect-clear":
+      log.push(...endTurnEffects(f));
+      break;
     case "ability": {
       // The player puts any ability on the stack; the table checks only
       // that its source can be shown: a card nobody's library hides, and no
@@ -2074,8 +2252,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (JSON.stringify(obj.targets ?? []) === JSON.stringify(action.targets)) break;
       if (action.targets.length) obj.targets = action.targets.map((t) => ({ ...t }));
       else delete obj.targets;
-      const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you")
-        : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : shownName(session, object(f, t.id)).slice(0, 60));
+      const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you") : publicName(session, object(f, t.id)));
       log.push({ kind: "target", cards: [obj.oracle_id], count: 1, ...(labels.length ? { labels } : { on: false }),
         ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
@@ -2115,13 +2292,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       move(f, opening.bottom, "library");
       opening.bottom = [];
       opening.stage = "playing";
-      if (!seat && f.turn === 0) {
-        f.turn = 1;
-        // Kept during another seat's first turn, the marks other seats' turns
-        // have left move to turn 1 with the count.
-        if (f.active) for (const { entered, control_changed, foretold } of Object.values(f.objects))
-          for (const mark of [entered, control_changed, foretold]) if (mark?.seat) mark.turn = 1;
-      }
+      if (!seat && f.turn === 0) f.turn = 1;
       break;
     }
     case "mode":
@@ -2188,6 +2359,7 @@ const objectSchema = z.object({
   tapped: z.boolean(),
   face: z.number().int().min(0),
   face_down: z.boolean(),
+  face_down_kind: faceDownKind.optional(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   on_adventure: z.literal(true).optional(),
   phased_out: z.literal(true).optional(),
@@ -2208,8 +2380,9 @@ const objectSchema = z.object({
   fused: z.literal(true).optional(),
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
-  remembered: z.object({ answer: rememberedChoice, shown: z.string().max(100_000) }).optional(),
-  exiled_with: z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) }).optional(),
+  remembered: rememberedMark.optional(),
+  exiled_with: exiledMark.optional(),
+  copied: z.string().optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -2362,5 +2535,5 @@ export const sessionSchema = z.object({
   past: z.array(historyStepSchema).max(100),
   future: z.array(historyStepSchema).max(100),
   log: z.array(logSchema).max(LOG_LIMIT),
-  ui: uiSchema.required(),
+  ui: uiSchema.required().partial({ rules: true }),
 });

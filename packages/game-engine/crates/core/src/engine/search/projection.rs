@@ -85,6 +85,9 @@ struct ProjectedAppearance {
     predecessor_of: Option<PublicSuccessor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<CopiedValues<ObjectHandle>>,
+    /// CR 111.1, 731.2d: whether it was a token, which is public.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    token: bool,
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
@@ -170,6 +173,7 @@ impl ProjectedAppearance {
             face_down: None,
             copy: install_copy(self.copy.as_ref(), objects)?,
             merged: Vec::new(),
+            token: self.token,
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -186,7 +190,7 @@ enum ProjectedHistoryFact {
         active: PlayerId,
         mana_value: Quantity,
         spent: BTreeMap<Color, Quantity>,
-        paid_costs: Vec<String>,
+        paid_costs: Vec<CastOptionKey>,
     },
     Life {
         gain: bool,
@@ -432,7 +436,7 @@ pub(super) struct PlayerHistory {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) kept_mana: BTreeMap<Color, Quantity>,
     pub(super) restricted_mana: Vec<RestrictedMana>,
-    pub(super) upkeeps: u64,
+    pub(super) steps: StepCounts,
 }
 
 fn history_rejection(path: impl Into<String>) -> SearchRejection {
@@ -606,7 +610,6 @@ fn project_sampled_world(
             || object.transforms != 0
             || object.exile_permission.is_some()
             || object.id.face != CardFace::Front
-            || object.exile_on_leave
             || object.entry_haste
             || object.deathtouch_damage
             // CR 514.2: a temporary copy also needs its cleanup transition.
@@ -715,7 +718,7 @@ fn project_sampled_world(
             restricted_mana: rules.players[usize::from(row.player.0)]
                 .restricted_mana
                 .clone(),
-            upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
+            steps: rules.players[usize::from(row.player.0)].steps,
         })
         .collect::<Vec<_>>()
         .try_into()
@@ -781,6 +784,7 @@ fn project_sampled_world(
                 object: handle.map(|handle| handle.0.clone()),
                 predecessor_of,
                 copy,
+                token: fact.token || txn.is_token_card(fact.components()),
                 controller: fact.controller,
                 zone: fact.zone,
                 characteristics: fact.characteristics.clone(),

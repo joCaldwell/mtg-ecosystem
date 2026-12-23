@@ -37,6 +37,7 @@ const RITE_OF_REPLICATION: &str = record!("fb60739e-1dc3-481d-a056-ad72e665c680"
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
+const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 const GHAVE: &str = record!("e579a72f-4933-40fe-9e57-96f8d65370bc");
 const POWER_CONDUIT: &str = record!("2e358f7e-c282-4b92-8255-1436c99cda49");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
@@ -48,6 +49,9 @@ const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
 const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
+const MASK_OF_GRISELBRAND: &str = record!("b46da6bd-578c-4040-97c3-0005b78e31be");
+const COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
+const SALVE: &str = record!("8da8644c-75a1-4fe9-8e94-900d948d631c");
 
 #[test]
 fn core_cost_mechanics_table() {
@@ -65,6 +69,42 @@ fn core_cost_mechanics_table() {
             "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
             "cast 0; add_cost 0; t 10; pay 1..=9; settle",
             "tok 0=5; zone 10=B",
+        ),
+        (
+            "CR 702.33d, 707.12: a cast copy of a card counts as kicked",
+            &[
+                ISOCHRON_SCEPTER,
+                record!(witness_only "c2898bbd-82a4-4d26-b6ee-169b0ebe71b4"),
+                record!(witness_only "ec17b9db-dd80-4b46-a1b5-215f26bf6498"),
+            ],
+            "any; 0H Isochron Scepter; 0H Into the Roil; 0B Bloodstone Goblin; 0B Island*6; 1B Grizzly Bears",
+            "play 0 pay=3,4 prio; choice; pickc 1; act 0; pay 5,6; choice; flag accept; choice; pick 1; add_cost 0; t 9; pay 7,8; settle; recover",
+            "pt 2=3/3; zone 9=H1",
+        ),
+        (
+            "CR 601.2h: one card can't pay for discarding two",
+            &[record!(witness_only "52e92296-7af9-4e68-8045-40b6d6b73910")],
+            "any; 0G Rona, Sheoldred's Faithful; 0B Swamp*2; 0B Island*2; 0H Island*1",
+            "",
+            "can_cast 0=n",
+        ),
+        (
+            "two cards can",
+            &[record!(witness_only "52e92296-7af9-4e68-8045-40b6d6b73910")],
+            "any; 0G Rona, Sheoldred's Faithful; 0B Swamp*2; 0B Island*2; 0H Island*2",
+            "",
+            "can_cast 0=y",
+        ),
+        (
+            "CR 707.10: a flashed-back spell is copied after it was countered",
+            &[
+                record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e"),
+                record!("c51ed6e3-813b-49c4-b1de-7f92a77f8f6e"),
+                record!("cc187110-1148-4090-bbb8-e205694a39f5"),
+            ],
+            "any; 0B Jin-Gitaxias, Progress Tyrant; 0G Galvanic Iteration; 0H Counterspell; 0B Island*4; 0B Mountain",
+            "cast 1; pay 3,4,7; req; cast 2; t s0; pay 5,6; pass 4; req; restore; chk zone 1=E; pass 4; req",
+            "stack=1",
         ),
         (
             "disaster radius reveals Dreadmaw to all and deals its mana value",
@@ -109,6 +149,17 @@ fn core_cost_mechanics_table() {
             "life 0=17; zone 4=G1; pt 5=3/3",
         ),
         (
+            // CR 107.3a-b: only a mana cost's X is 0 when that cost isn't paid.
+            "toxic deluge cast free by cascade still pays its announced X life",
+            &[
+                TOXIC_DELUGE,
+                record!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e"),
+            ],
+            "life 0=20; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2; 0L Toxic Deluge; 1B Grizzly Bears; 1B Colossal Dreadmaw",
+            "play 0 pay=1..=4 prio; choice; cast 5; x 3; recover; pay; settle",
+            "life 0=17; zone 5=G0; zone 6=G1; pt 7=3/3",
+        ),
+        (
             "ghave and power conduit remove a named or any counter from a chosen permanent",
             &[
                 GHAVE,
@@ -126,6 +177,45 @@ fn core_cost_mechanics_table() {
             "0B Flameblast Dragon; 0B Mountain*4",
             "atk 0->1; t p1; choice; opt y; num 2; restore; pay 1..=3; settle",
             "life 1=38; tap 4=n",
+        ),
+        (
+            "CR 107.3c: Mask of Griselbrand's X is the power 3, never chosen",
+            &[MASK_OF_GRISELBRAND, COURSER],
+            "any; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*6; 0H Murder; libs Island*9",
+            "act 0; t 1; pay 2..=4; settle; cast 8; t 1; pay 5..=7; to_choice; opt y; settle",
+            "life 0=37; hand 0=3",
+        ),
+        (
+            "CR 119.4: 3 life is not offered at 2 life",
+            &[MASK_OF_GRISELBRAND, COURSER],
+            "any; life 0=2; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*6; 0H Murder; libs Island*9",
+            "act 0; t 1; pay 2..=4; settle; cast 8; t 1; pay 5..=7; settle",
+            "zone 1=G0; life 0=2; hand 0=0",
+        ),
+        (
+            "CR 107.1b, 119.4b: power -1 offers 0 life, which draws nothing",
+            &[
+                MASK_OF_GRISELBRAND,
+                COURSER,
+                record!("a636b62a-340b-444d-9161-f6d3367b745c"),
+            ],
+            "any; life 0=2; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*8; 0H Death Wind; libs Island*9",
+            "act 0; t 1; pay 2..=4; settle; cast 10; x 4; t 1; pay 5..=9; to_choice; opt y; settle",
+            "zone 1=G0; life 0=2; hand 0=0",
+        ),
+        (
+            "CR 603.2h: G'raha Tia declines one spell, pays for the next, and is done this turn",
+            &[record!("f558c758-8f12-45f9-8683-eee33ba1fb0d"), SALVE],
+            "any; 0B G'raha Tia, Scion Reborn; 0B Plains*2; 0B Swamp*2; 0H Healing Salve*2; 0H Sign in Blood; libs Island*9",
+            "cast 5; mode 0; t p1; pay 1; to_choice; opt n; settle; cast 7; t p1; pay 3,4; to_choice; opt y; settle; chk life 0=38; cast 6; mode 0; t p1; pay 2; settle",
+            "life 0=38; life 1=44; tok 0=1; pt T0=3/3",
+        ),
+        (
+            "CR 800.4i: Tymna's X counts the opponent her attack killed",
+            &[record!("d15642e4-e61c-4d29-af48-de837991245e")],
+            "any; life 1=2; 0B Tymna the Weaver; 0B Grizzly Bears; libs Island*9",
+            "atk 0->2,1->1; to_choice; chk live 1=n; opt y; settle",
+            "life 0=40; hand 0=2",
         ),
         (
             "CR 734.1: Cancel after choosing X declines Flameblast Dragon's payment",
@@ -171,6 +261,77 @@ fn core_cost_mechanics_table() {
             "any; 0G Salvation Colossus; 0H Aethertide Whale*2; 0B Island*12",
             "play 1 pay=3..=8; settle_stack; chk can_act 0=n; play 2 pay=9..=14; settle_stack; chk energy 0=12; act 0; req; recover; chk energy 0=4; settle",
             "zone 0=B; energy 0=4",
+        ),
+    ]);
+}
+
+#[test]
+fn a_payment_x_stops_at_its_maximum() {
+    // CR 107.3f: the player chooses X as the payment starts, up to the printed maximum.
+    for (cards, board, ask, max, answer, expected) in [
+        (
+            [record!("b0394cf2-12a0-4d4f-87e0-fe8937e6faff"), SALVE],
+            "any; 0B Well of Lost Dreams; 0B Plains*4; 0H Healing Salve*2; libs Island*9",
+            "cast 5; mode 0; t p0; pay 1; to_choice; opt y; req",
+            3,
+            "num 2; pay 2,3; settle; chk hand 0=3; cast 6; mode 0; t p0; pay 4; to_choice; opt n; settle",
+            "life 0=46; hand 0=2",
+        ),
+        (
+            // The pain land loses 1 more life while X is being paid.
+            [
+                record!("588eecbf-dcfc-4b97-b81c-8b9f3d39e08f"),
+                record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
+            ],
+            "any; 0B Mortarion, Daemon Primarch; 0B Swamp*3; 0B Caves of Koilos; 0H Sign in Blood; libs Island*9",
+            "cast 5; t p0; pay 1,2; settle; to_choice; opt y; req",
+            2,
+            "num 2; mana 4.1=1; restore; pay 3; settle",
+            "life 0=37; tok 0=2",
+        ),
+    ] {
+        let mut g = setup(&cards, board);
+        exec(&mut g, ask);
+        let d = g.expect_decision(0, Reason::AnnounceX);
+        assert!(
+            matches!(&d.shape, Shape::Number { min, max: Some(top), .. }
+                if *min == Quantity::zero() && *top == max.into()),
+            "{d:?}"
+        );
+        exec(&mut g, answer);
+        check(&g, expected);
+    }
+}
+
+/// CR 702.29e, 702.53a, 702.77a: hand abilities a keyword line prints.
+#[test]
+fn transmute_reinforce_and_typecycling_lists() {
+    run_cases(&[
+        (
+            // A land's mana value is 0 (CR 202.3a).
+            "transmute finds a card with the same mana value, as a sorcery",
+            &[
+                record!("0826cf7d-7ccc-459b-a92f-29dc169628f8"), // Muddle the Mixture
+                record!("46eefc72-2d9e-4389-8ae1-26d9ee472b5c"), // Tolaria West
+            ],
+            "step=Upkeep; 0H Muddle the Mixture; 0H Tolaria West; 0B Island*6; 0L Island; 0L Grizzly Bears; 0L Isamaru, Hound of Konda; 0L Forest; 0L Storm Crow; 0L Colossal Dreadmaw",
+            "chk can_act 0=n; to_main 0; act 0; pay 2,3,4; choice; restore; chk zone 0=G0; chk offer_objs=12,9; pickc 9; settle; \
+             act 1; pay 5,6,7; choice; chk offer_objs=11; pickc 11; settle",
+            "zone 1=G0; zone 9=H0; zone 11=H0; shuffles 0=2",
+        ),
+        (
+            "reinforce puts its counters on an attacker",
+            &[record!("66bf0c4b-0c36-4d63-a929-5a7427a07279")], // Hunting Triad
+            "0H Hunting Triad; 0B Forest*4; 0B Grizzly Bears",
+            "to Attackers; atk 5->1; act 0; t 5; pay 1..=4; recover; settle; to End",
+            "zone 0=G0; ctr 5:+1=3; life 1=35",
+        ),
+        (
+            "each typecycling of a list is its own ability",
+            &[record!("d0a3b261-3daf-4082-8bc5-e66326a6c382")], // Valley Rannet
+            "0H Valley Rannet*2; 0B Island*4; 0L Mountain; 0L Forest; 0L Island",
+            "act 0.0; pay 2,3; choice; chk offer_objs=6; pickc 6; settle; act 1.1; pay 4,5; choice; chk offer_objs=7; pickc 7; settle",
+            "zone 0=G0; zone 1=G0; zone 6=H0; zone 7=H0",
         ),
     ]);
 }
@@ -284,7 +445,7 @@ fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
                 .pays
                 .iter()
                 .copied()
-                .find(|pay| pay.symbol == TapSymbol::Generic),
+                .find(|pay| pay.symbol == CostPart::Generic),
         })
         .collect();
     g.reply(

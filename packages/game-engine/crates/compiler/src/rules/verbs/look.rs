@@ -67,6 +67,13 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
             let player = match owner.as_deref() {
                 Some(Owner::Your) => PlayerExpr::you(cx.context),
                 Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+                Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
+                Some(Owner::ThatPlayer | Owner::Their)
+                    if let Some(player) =
+                        crate::references::possessive(top.of.owner.as_deref()) =>
+                {
+                    referent::answer(cx, &player)?
+                }
                 _ => return Err(reject("library_owner")),
             };
             let count = prefix_count(cx, &player, &top.top)?;

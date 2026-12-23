@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
 import { bindingKey, candidateOption, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
+import { idlePicks, type TablePick } from '../web/src/decisions/table-choice.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
@@ -54,7 +55,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // Replacement choices
   const replacement: DecisionRequest = {
     ...base, reason: { reason: 'replacement', affected: { entity: 'player', player: 0 } },
-    candidates: [{ candidate: 'replacement', choice: { kind: 'source', object: 'copy-a' } }, { candidate: 'replacement', choice: { kind: 'damage', effect: 'shield', damage: 'hit' } }],
+    candidates: [{ candidate: 'replacement', choice: { kind: 'effect', effect: 'copying', source: 'copy-a' } }, { candidate: 'replacement', choice: { kind: 'damage', effect: 'shield', damage: 'hit' } }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1, 0], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const repCtx = { ...words, candidates: [{ text: 'Synthetic replacement text', source: { kind: 'effect' as const, oracle_id: 'synthetic', object: 'copy-a', text: 'Synthetic replacement text' } }, { text: 'Prevent damage to player 1' }] };
@@ -71,6 +72,8 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // Twin triggers that saw different defenders each name theirs.
   const twin = (player: number) => ({ text: 'Twin', source: { kind: 'triggered' as const, ability: 0, oracle_id: 'synthetic', object: 'copy-a', text: 'Trigger' }, event_reads: [{ kind: 'player' as const, label: 'Defending player', player, role: 'defending_player' as const }] });
   assert.deepEqual([0, 1].map((i) => candidateOption(replacement, labels, { ...words, candidates: [twin(1), twin(2)] }, i).detail), ['Defending player: Seat 2 · Trigger', 'Defending player: Seat 3 · Trigger']);
+  // What a trigger saw starts its line with a capital.
+  assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }] }] } as never, 0).detail, 'Saw Same label enter: Trigger');
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };
@@ -185,4 +188,10 @@ test('colours and seats read by name', () => {
   const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }] });
   assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');
   assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null]]);
+});
+
+test('an untap choice stops advertising untapped cards unless nothing is tapped', () => {
+  const pick = { options: ['a', 'b'].map((handle, index) => ({ index, handle, label: handle })) } as unknown as TablePick;
+  const idle = (fate: 'untapped' | 'destroyed', ...tapped: string[]) => [...idlePicks(pick, fate, (handle) => tapped.includes(handle))];
+  assert.deepEqual([idle('untapped', 'a'), idle('untapped'), idle('destroyed', 'a')], [['b'], [], []]);
 });

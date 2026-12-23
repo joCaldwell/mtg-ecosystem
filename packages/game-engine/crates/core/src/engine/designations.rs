@@ -1,8 +1,11 @@
-//! CR 701.15, 701.37: object designations. CR 726: the monarch and its inherent, source-independent triggered abilities.
+//! CR 701.15, 701.37: object designations. CR 726: the monarch. CR 729: rad
+//! counters. The monarch and rad counters bring inherent, source-independent
+//! triggered abilities.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Context, EventObjectRole, Node, PlayerDesignation, PlayerExpr, Ref, Verb,
+    Amount, Atom, Context, EventObjectRole, Node, PlayerCounterKind, PlayerDesignation, PlayerExpr,
+    Pred, Ref, SetExpr, Verb,
 };
 use std::sync::LazyLock;
 
@@ -11,6 +14,9 @@ use std::sync::LazyLock;
 pub enum RuleTriggeredAbility {
     DrawAtDesignatedEndStep,
     TransferDesignationOnCombatDamage,
+    /// CR 729.1: the active player's rad counters, as their precombat main
+    /// phase begins.
+    Radiation,
 }
 
 impl RuleTriggeredAbility {
@@ -20,37 +26,69 @@ impl RuleTriggeredAbility {
             Self::TransferDesignationOnCombatDamage => {
                 "The creature's controller becomes the monarch"
             }
+            Self::Radiation => "Rad counters: mill, then lose life for each nonland card",
         }
     }
 
     pub(super) fn program(self) -> &'static SpellProgram {
         static DRAW: LazyLock<SpellProgram> = LazyLock::new(|| {
-            program(Verb::Draw {
+            program(Node::Do(Verb::Draw {
                 player: PlayerExpr::you(Context::Triggered),
                 amount: Amount::fixed(1),
-            })
+            }))
         });
         static TRANSFER: LazyLock<SpellProgram> = LazyLock::new(|| {
-            program(Verb::SetDesignation {
+            program(Node::Do(Verb::SetDesignation {
                 designation: PlayerDesignation::Monarch,
                 holder: PlayerExpr::ControllerOf {
                     object: Ref::EventObject {
                         role: EventObjectRole::DealtDamage,
                     },
                 },
-            })
+            }))
+        });
+        // CR 603.4, 608.2h, 729.1: without rad counters as it resolves, the
+        // player mills nothing and every later number is zero.
+        static RADIATION: LazyLock<SpellProgram> = LazyLock::new(|| {
+            let player = || PlayerExpr::you(Context::Triggered);
+            let nonland_milled = || Amount::Count {
+                set: SetExpr::Result {
+                    step: 0,
+                    filter: Pred(vec![Atom::NotType {
+                        kind: CardKind::Land,
+                    }]),
+                    destination: None,
+                },
+            };
+            program(Node::Seq(vec![
+                Node::Do(Verb::Mill {
+                    player: player(),
+                    amount: Amount::PlayerCounters {
+                        player: player(),
+                        counter: Some(PlayerCounterKind::Rad),
+                    },
+                }),
+                Node::Do(Verb::LoseLife {
+                    player: player(),
+                    amount: nonland_milled(),
+                }),
+                Node::Do(Verb::RemovePlayerCounters {
+                    player: player(),
+                    counter: PlayerCounterKind::Rad,
+                    amount: nonland_milled(),
+                }),
+            ]))
         });
         match self {
             Self::DrawAtDesignatedEndStep => &DRAW,
             Self::TransferDesignationOnCombatDamage => &TRANSFER,
+            Self::Radiation => &RADIATION,
         }
     }
 }
 
-fn program(verb: Verb) -> SpellProgram {
+fn program(node: Node) -> SpellProgram {
     SpellProgram {
-        optional_additional_costs: vec![],
-        additional_costs: vec![],
         timing: SpellTiming::Instant,
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,
@@ -58,7 +96,7 @@ fn program(verb: Verb) -> SpellProgram {
         division: None,
         targets: vec![],
         instructions: vec![Instruction::Kernel {
-            node: Node::Do(verb),
+            node,
             source_block: 0,
         }],
     }
@@ -282,15 +320,32 @@ fn monarch_trigger(
         _ => None,
     }
 }
+/// CR 505.1, 729.1: the player whose precombat main phase began.
+fn precombat_main_player(witness: &TriggerEventWitness) -> Option<PlayerId> {
+    match witness {
+        TriggerEventWitness::StepBegan {
+            turn,
+            active: Some(active),
+            owner,
+        } if turn.step == TurnStep::PrecombatMain && active == owner => Some(*active),
+        _ => None,
+    }
+}
 fn validate_rule_trigger(
     txn: &RulesTxn,
     ability: RuleTriggeredAbility,
     controller: PlayerId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    if !txn.state.rules.original_seating.contains(&controller)
-        || RulesTxn::monarch_trigger(witness, controller) != Some(ability)
-    {
+    let matches = match ability {
+        // The counters it triggered on may have gone since (CR 603.4).
+        RuleTriggeredAbility::Radiation => precombat_main_player(witness) == Some(controller),
+        RuleTriggeredAbility::DrawAtDesignatedEndStep
+        | RuleTriggeredAbility::TransferDesignationOnCombatDamage => {
+            RulesTxn::monarch_trigger(witness, controller) == Some(ability)
+        }
+    };
+    if !txn.state.rules.original_seating.contains(&controller) || !matches {
         return Err("rule trigger does not match its occurrence".into());
     }
     match witness {
@@ -317,6 +372,19 @@ fn collect_designation_trigger(
     occurrence: &OccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
+    if let Some(player) = precombat_main_player(witness)
+        && txn
+            .player_counter_total(player, Some(PlayerCounterKind::Rad))
+            .is_positive()
+    {
+        return enqueue_rule_trigger(
+            txn,
+            occurrence,
+            RuleTriggeredAbility::Radiation,
+            player,
+            witness.clone(),
+        );
+    }
     let Some(monarch) = txn.state.rules.monarch else {
         return Ok(());
     };
@@ -335,10 +403,19 @@ fn collect_designation_trigger(
     let Some(ability) = RulesTxn::monarch_trigger(&witness, monarch) else {
         return Ok(());
     };
+    enqueue_rule_trigger(txn, occurrence, ability, monarch, witness)
+}
+fn enqueue_rule_trigger(
+    txn: &mut RulesTxn,
+    occurrence: &OccurrenceId,
+    ability: RuleTriggeredAbility,
+    controller: PlayerId,
+    witness: TriggerEventWitness,
+) -> Result<(), String> {
     let binding = txn.followup_event_binding(&witness)?;
     txn.enqueue_trigger(
         (EffectiveTriggerAbility::Rule { ability }, None),
-        monarch.into(),
+        controller.into(),
         None,
         None,
         None,
@@ -384,23 +461,23 @@ fn object_designations_with_sources(
     object: &Object,
     sources: Option<&[CardId]>,
 ) -> Result<mtg_view::ObjectDesignations, String> {
-    use mtg_contracts::kir::{CombatRequirement, ObjectDesignation, StaticRule};
+    use mtg_contracts::kir::{ObjectDesignation, StaticRule};
     let mut result = object.designations.clone();
     result.ring_bearer = object.ring_bearer();
     if object.present_on_battlefield() {
         debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
         let summary = txn.static_summary();
-        if summary.unresolved || summary.combat_rules {
+        if summary.unresolved || summary.designates {
             for (source, rule) in txn.static_declaration_rules_with_sources(sources, |rule| {
                 matches!(
                     rule,
-                    StaticRule::Combat {
-                        requirement: CombatRequirement::Designated(ObjectDesignation::Goaded),
+                    StaticRule::Designate {
+                        designation: ObjectDesignation::Goaded,
                         ..
                     }
                 )
             })? {
-                if let StaticRule::Combat { affects, .. } = rule
+                if let StaticRule::Designate { affects, .. } = rule
                     && txn.declaration_scope(affects, source, object.id)?
                     && let Err(i) = result.goaders.binary_search(&source.controller)
                 {

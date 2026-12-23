@@ -78,10 +78,9 @@ pub struct VisiblePtDelta {
 }
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
-    Cond, Destination, HandSizeChange, Layer, MoveSubject, Node, PlayAction, PlayZone, PlayerExpr,
-    Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb,
-    ZoneExpr,
+    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
+    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
+    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 
@@ -157,6 +156,10 @@ pub struct EffectOrigin {
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
+    /// CR 113.7a, 608.2h: the values the source was last known by, only when
+    /// another card, `source_key`, lent it the ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_key: Option<copiable_identity::ValuesKey>,
     /// CR 113.7a, 603.7: the face whose program created the effect, when it
     /// is neither the grantor's nor `source_key` (a follow-up a granted
     /// ability created).
@@ -173,6 +176,10 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
+    /// CR 608.2h: the source as last known, for an effect whose body still
+    /// has to read it ([`ResolvedEffectKind::body`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_facts: Option<Box<ObjectBefore>>,
 }
 impl EffectOrigin {
     /// CR 113.7a, 113.10a: the face whose program created the effect: its
@@ -233,14 +240,15 @@ impl ResolvedEffect {
         }
     }
 }
-/// The captured objects a resolved effect names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EffectObjects<'a> {
-    Each(&'a [ObjectId]),
-    One(ObjectId),
-    None,
-}
 impl ResolvedEffectKind {
+    /// CR 614.6, 615.5: what the effect does besides changing its event.
+    pub(super) fn body(&self) -> Option<&mtg_contracts::kir::Node> {
+        match self {
+            Self::Replacement { replacement, .. } => replacement.then.as_deref(),
+            _ => None,
+        }
+    }
+
     /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
     fn protects_player(&self, recipient: &DamageRecipient) -> bool {
         matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })
@@ -249,38 +257,24 @@ impl ResolvedEffectKind {
 
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
     /// their handles are captured with it.
-    pub(super) fn bound_objects(&self) -> EffectObjects<'_> {
+    pub(super) fn bound_objects(&self) -> std::borrow::Cow<'_, [ObjectId]> {
         match self {
             Self::Continuous { targets, .. }
             | Self::PlayPermission {
                 objects: targets, ..
-            } => EffectObjects::Each(targets),
-            Self::RegenerationShield { target }
-            | Self::MoveReplacement {
-                affects: MoveSubject::Target { target },
-                ..
+            } => targets.into(),
+            Self::Replacement { bound, .. } | Self::CantBeReplaced { bound, .. } => {
+                bound.objects().into()
             }
-            | Self::ActivationProhibition { target, .. }
+            Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Target { target },
+            | Self::Combat {
+                affects: CombatScope::Target { target },
                 ..
-            } => EffectObjects::One(*target),
-            kind @ Self::PreventDamage { .. } => match RulesTxn::prevention_object(kind) {
-                Some(object) => EffectObjects::One(object),
-                None => EffectObjects::None,
-            },
-            Self::MoveReplacement {
-                affects: MoveSubject::Captured { objects, .. },
-                ..
-            } => EffectObjects::Each(objects),
-            Self::MoveReplacement {
-                affects: MoveSubject::Matching { .. },
-                ..
-            }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Matching { .. },
+            } => std::slice::from_ref(target).into(),
+            Self::Combat {
+                affects: CombatScope::Matching { .. },
                 ..
             }
             | Self::AdditionalLandPlays { .. }
@@ -288,28 +282,29 @@ impl ResolvedEffectKind {
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
-            | Self::DamageCantBePrevented { .. } => EffectObjects::None,
+            | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
         }
     }
     /// The objects an effect-creation event's footprint records (`batch.rs`
     /// `facts`). Narrower than [`Self::bound_objects`]: it leaves out play
     /// permissions, move replacements and damage prevention.
-    pub(super) fn footprint_objects(&self) -> EffectObjects<'_> {
+    pub(super) fn footprint_objects(&self) -> std::borrow::Cow<'_, [ObjectId]> {
         match self {
-            Self::Continuous { targets, .. } => EffectObjects::Each(targets),
-            Self::RegenerationShield { target }
-            | Self::ActivationProhibition { target, .. }
+            Self::Continuous { targets, .. } => targets.into(),
+            Self::Replacement { .. } => match self.shields() {
+                Some(target) => vec![target].into(),
+                None => std::borrow::Cow::default(),
+            },
+            Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Target { target },
+            | Self::Combat {
+                affects: CombatScope::Target { target },
                 ..
-            } => EffectObjects::One(*target),
+            } => std::slice::from_ref(target).into(),
             Self::PlayPermission { .. }
-            | Self::MoveReplacement { .. }
-            | Self::PreventDamage { .. }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Matching { .. },
+            | Self::Combat {
+                affects: CombatScope::Matching { .. },
                 ..
             }
             | Self::AdditionalLandPlays { .. }
@@ -317,20 +312,33 @@ impl ResolvedEffectKind {
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
-            | Self::DamageCantBePrevented { .. } => EffectObjects::None,
+            | Self::CantBeReplaced { .. }
+            | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
+        }
+    }
+    /// CR 701.19a: the one permanent whose destruction this replaces.
+    pub(super) fn shields(&self) -> Option<ObjectId> {
+        match self {
+            Self::Replacement {
+                replacement, bound, ..
+            } if matches!(replacement.event, ReplacedEvent::Destroy { .. }) => {
+                bound.objects().first().copied()
+            }
+            _ => None,
         }
     }
     /// CR 400.7, 611.2c: the incarnation an effect acts on alone, so it ends
     /// as that incarnation moves (`regeneration.rs`).
     pub(super) fn ends_with_incarnation(&self) -> Option<ObjectId> {
         match self {
-            Self::RegenerationShield { target }
-            | Self::UntapSkip { target, .. }
-            | Self::Copy { target, .. } => Some(*target),
-            Self::MoveReplacement { .. }
-            | Self::Continuous { .. }
-            | Self::CombatProhibition { .. }
-            | Self::PreventDamage { .. }
+            Self::Replacement { .. } => self.shields(),
+            Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
+            Self::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
+            Self::Continuous { .. }
+            | Self::Combat { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
             | Self::PlayerKeywords { .. }
@@ -345,20 +353,23 @@ impl ResolvedEffectKind {
     /// effect; the sites that pair a step with its effect check the rest.
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
-            Self::Continuous { .. } if verb.entry_changes().is_some() => true,
+            Self::Continuous { .. }
+                if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) =>
+            {
+                true
+            }
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
-            Self::RegenerationShield { .. }
-            | Self::MoveReplacement { .. }
-            | Self::PreventDamage { .. } => matches!(verb, Verb::InstallReplacement { .. }),
+            Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
-            Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
+            Self::Combat { .. } => matches!(verb, Verb::SetCombatRules { .. }),
             Self::PlayerRestriction { .. }
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::UntapSkip { .. }
+            | Self::CantBeReplaced { .. }
             | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
@@ -382,15 +393,13 @@ impl ResolvedEffectKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolvedEffectKind {
-    RegenerationShield {
-        target: ObjectId,
-    },
-    /// CR 614.1a, 400.7: redirect a matching move.
-    MoveReplacement {
-        affects: MoveSubject<ObjectId>,
-        from: Option<ZoneExpr>,
-        to: ZoneExpr,
-        instead: Destination,
+    /// CR 614.1, 615.1: an installed replacement effect. `remaining` is what
+    /// is left of a CR 615.7 shield.
+    Replacement {
+        replacement: Box<mtg_contracts::kir::Replacement>,
+        bound: replacement::Bindings,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remaining: Option<Quantity>,
     },
     /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
     /// apply to the incarnations captured as it began, in the KIR verb's
@@ -410,23 +419,11 @@ pub enum ResolvedEffectKind {
         target: ObjectId,
         values: CopiedValues,
     },
-    CombatProhibition {
-        affects: CombatProhibitionScope<ObjectId>,
-        restriction: CombatRequirement<PlayerId>,
-    },
-    /// CR 615.1, 615.7: prevent matching damage this turn; `remaining` is
-    /// the CR 615.7 shield still left.
-    PreventDamage {
-        kind: mtg_contracts::kir::DamageKindFilter,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<Vec<TargetEntity>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<damage_rules::PreventedSources>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        remaining: Option<Quantity>,
-        /// CR 615.5: the follow-up run after each event it prevents damage in.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after: Option<Box<mtg_contracts::kir::Node>>,
+    /// CR 508.1c-d, 509.1b, 611.2c: combat rules in force on one captured
+    /// object, or on the current creatures of a class.
+    Combat {
+        affects: CombatScope<ObjectId, PlayerId, ObjectId>,
+        rules: Vec<combat::LiveRule>,
     },
     AdditionalLandPlays {
         count: Quantity,
@@ -463,6 +460,12 @@ pub enum ResolvedEffectKind {
     UntapSkip {
         target: ObjectId,
         next: bool,
+    },
+    /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
+    /// (`Verb::InstallRule`).
+    CantBeReplaced {
+        event: ReplacedEvent,
+        bound: replacement::Bindings,
     },
     /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
     /// casts from `from` while the effect lasts (`Verb::InstallRule`). A
@@ -569,6 +572,24 @@ pub struct DamageEffectCandidate {
     pub damage: DamageId,
 }
 
+impl DamageGroup {
+    /// Each application, with its hit and whom the damage would be dealt to
+    /// as it applied, in order.
+    pub(super) fn received(
+        &self,
+    ) -> impl Iterator<Item = (&PreparedDamage, DamageRecipient, &DamageApplication)> {
+        let mut moved = BTreeMap::new();
+        self.applications.iter().filter_map(move |application| {
+            let hit = self.entries.get(application.damage.0 as usize)?;
+            let to = *moved.get(&hit.id).unwrap_or(&hit.original_recipient);
+            if let Some(recipient) = application.recipient_after {
+                moved.insert(hit.id, recipient);
+            }
+            Some((hit, to, application))
+        })
+    }
+}
+
 impl DamageRecipient {
     pub(super) fn entity(&self) -> TargetEntity {
         match *self {
@@ -588,28 +609,12 @@ type Stamp = (u64, Option<u8>);
 type StaticChange<'a, S> = (u64, S, &'a Change, Option<u32>);
 
 // CR 613.7m: simultaneous objects of different controllers go in APNAP
-// order. CR 613.7n puts an entrant's own static effect before a
-// simultaneous resolved setter on it. Conflicting same-controller statics
-// still require a choice.
-fn latest_setter<T: PartialEq>(
-    setters: impl Iterator<Item = (Stamp, T)>,
-) -> Result<Option<T>, String> {
-    let all: Vec<_> = setters.collect();
-    let Some(time) = all.iter().map(|((time, _), _)| *time).max() else {
-        return Ok(None);
-    };
-    let mut latest: Vec<(Option<u8>, T)> = all
-        .into_iter()
-        .filter(|((t, _), _)| *t == time)
-        .map(|((_, rank), value)| (rank, value))
-        .collect();
-    let top = latest.iter().map(|(rank, _)| rank.unwrap_or(u8::MAX)).max();
-    latest.retain(|(rank, _)| Some(rank.unwrap_or(u8::MAX)) == top);
-    let (_, value) = latest.remove(0);
-    if latest.iter().any(|(_, other)| *other != value) {
-        return Err("simultaneous continuous setters require timestamp order".into());
-    }
-    Ok(Some(value))
+// order, one controller's in object-table order. CR 613.7n puts an entrant's
+// own static effect before a simultaneous resolved setter on it.
+fn latest_setter<T>(setters: impl Iterator<Item = (Stamp, T)>) -> Option<T> {
+    setters
+        .max_by_key(|((time, rank), _)| (*time, rank.unwrap_or(u8::MAX)))
+        .map(|(_, value)| value)
 }
 
 /// The duration a resolving instruction gives the effect it creates: its
@@ -622,7 +627,7 @@ fn instruction_until(instruction: &Instruction) -> Until {
                     Verb::Continuous { until, .. }
                     | Verb::InstallReplacement { until, .. }
                     | Verb::InstallRule { until, .. }
-                    | Verb::RestrictCombat { until, .. }
+                    | Verb::SetCombatRules { until, .. }
                     | Verb::GrantPlay { until, .. },
                 ),
             ..
@@ -630,7 +635,9 @@ fn instruction_until(instruction: &Instruction) -> Until {
         Instruction::Kernel {
             node: Node::Do(verb),
             ..
-        } if verb.entry_changes().is_some() => Until::Indefinite,
+        } if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) => {
+            Until::Indefinite
+        }
         _ => Until::EndOfTurn,
     }
 }

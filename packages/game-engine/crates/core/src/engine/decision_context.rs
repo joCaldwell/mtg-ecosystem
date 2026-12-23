@@ -1,12 +1,15 @@
 //! Permitted descriptions copied from offline compiler labels and the current frame.
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
-use mtg_contracts::ClauseAt;
+use mtg_contracts::{
+    ClauseAt,
+    kir::{Node, Ref, ReplacedEvent, SetExpr, Verb},
+};
 mod wording;
 #[cfg(feature = "testkit")]
 pub use wording::PickRoute;
 pub(in crate::engine) use wording::answer_words;
-pub use wording::requirement_reason;
+pub use wording::refusal_reason;
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -103,7 +106,7 @@ impl RulesTxn {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Result<Option<DecisionContext>, QueryRejection> {
+    ) -> Option<DecisionContext> {
         permitted_decision_context(self, viewer, request)
     }
 
@@ -133,15 +136,21 @@ fn trigger_order_source_label(
     trigger: &PendingTrigger,
 ) -> CandidateLabel {
     let source = trigger_candidate_source(txn, viewer, trigger);
+    let unnamed = std::borrow::Cow::Borrowed("Triggered ability");
     let fallback = match trigger.ability {
-        EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        EffectiveTriggerAbility::Rule { ability } => ability.label().into(),
         EffectiveTriggerAbility::Emblem { emblem, index } => {
-            txn.emblem_line(&emblem, index).unwrap_or("Emblem")
+            txn.emblem_line(&emblem, index).unwrap_or("Emblem").into()
         }
-        _ => "Triggered ability",
+        // CR 113.7a: another object's grant names its grantor, never the
+        // source this seat can't identify. Its own lines would name it.
+        ability @ EffectiveTriggerAbility::Granted { .. } if !trigger.own_grant() => {
+            trigger_source_label(txn, trigger.source_key, ability, false).unwrap_or(unnamed)
+        }
+        _ => unnamed,
     };
     CandidateLabel {
-        text: source_text(&source, fallback),
+        text: source_text(&source, &fallback),
         source,
         ..CandidateLabel::default()
     }
@@ -466,6 +475,12 @@ fn stack_ability_line<'txn>(
     use std::borrow::Cow;
     match entry.kind {
         StackKind::Spell => None,
+        StackKind::Replacement { ref program, .. } => {
+            let Instruction::Kernel { source_block, .. } = program.instructions.first()?;
+            let labels = txn.face_definition(entry.source_key?).ok()?;
+            let labels = labels.source_labels.as_ref()?;
+            (labels.blocks.get(*source_block as usize)).map(|line| Cow::Borrowed(line.as_str()))
+        }
         StackKind::Triggered { ability, .. } => trigger_source_label(
             txn,
             entry.source_key,
@@ -555,6 +570,9 @@ fn stack_description(
             });
         }
         StackKind::Spell => (DecisionSourceKind::Spell, None),
+        StackKind::Replacement { .. } => {
+            return recipient_description(txn, viewer, entry, DecisionSourceKind::Effect);
+        }
         StackKind::Activated {
             ability:
                 ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Exception { .. },
@@ -577,7 +595,10 @@ fn stack_description(
         true => None,
         false => Some(txn.face_definition(entry.program_key().ok()?).ok()?),
     };
-    txn.described_face_source(viewer, source, face, kind, ability)
+    Some(DecisionSource {
+        oracle_id: (txn.kept_ability_oracle_id(source, entry.source_facts.as_ref())).ok()?,
+        ..txn.described_face_source(viewer, source, face, kind, ability)?
+    })
 }
 /// CR 113.7: a triggered or granted ability on the stack is described by
 /// the object that has it, with the line it shows; a granted one shows its
@@ -590,7 +611,7 @@ fn recipient_description(
 ) -> Option<DecisionSource> {
     Some(DecisionSource {
         kind,
-        oracle_id: txn.visible_ability_oracle_id(entry.source?).ok()?.into(),
+        oracle_id: (txn.kept_ability_oracle_id(entry.source?, entry.source_facts.as_ref())).ok()?,
         object: txn.handle_for(viewer, entry.source?).ok(),
         ability: None,
         text: stack_ability_line(txn, entry)?.into_owned(),
@@ -611,10 +632,8 @@ fn permitted_decision_context(
     txn: &RulesTxn,
     viewer: PlayerId,
     request: Option<&Decision<Viewer>>,
-) -> Result<Option<DecisionContext>, QueryRejection> {
-    let Some(decision) = request.filter(|d| d.player == viewer) else {
-        return Ok(None);
-    };
+) -> Option<DecisionContext> {
+    let decision = request.filter(|d| d.player == viewer)?;
     let rules = txn.decision_for(viewer).ok().flatten();
     let mut context = provenance(txn, viewer, &decision.reason).unwrap_or_default();
     context.candidates = decision
@@ -626,25 +645,31 @@ fn permitted_decision_context(
             txn.candidate_label(viewer, c, rc)
         })
         .collect();
-    wording::describe(txn, decision, rules.as_ref(), &mut context)?;
-    context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
+    wording::describe(txn, decision, rules.as_ref(), &mut context);
+    context.among = play_pool(txn, viewer);
+    context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,
-    });
-    Ok(Some(context))
+    };
+    Some(context)
 }
 
-/// CR 601.2h: counts for the pending step of a fixed multi-object cost.
-/// Any failure reads as no progress; a context never fails on it.
-fn cost_step_progress(txn: &RulesTxn) -> Option<DecisionProgress> {
-    let Frame::ManaAbility { activation } = &txn.state.rules.frame else {
-        return None;
+/// CR 608.2g, 701.20e: the cards the chooser's open play offer is over, as far
+/// as the chooser may identify them.
+fn play_pool(txn: &RulesTxn, chooser: PlayerId) -> Vec<ObjectHandle> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return vec![];
     };
-    let (chosen, total) = activation.tap_progress()?;
-    (total > 1).then_some(DecisionProgress {
-        chosen: u32::try_from(chosen).ok()?,
-        total,
-    })
+    if task.play_chooser() != Some(chooser) {
+        return vec![];
+    }
+    let mut pool: Vec<_> = (task.play_pool().iter())
+        .filter(|&&id| identified_candidate_object(txn, chooser, id).is_some())
+        .filter_map(|&id| txn.handle_for(chooser, id).ok())
+        .collect();
+    // The step keeps its cards by internal id, which this seat must not learn.
+    pool.sort();
+    pool
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {
@@ -718,7 +743,7 @@ fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
             .or(merged)
             .map_or_else(
                 || "Face-down permanent".into(),
-                |d| rooms::label(txn, top.card, &d.name),
+                |d| rooms::label(txn, top, &d.name),
             ),
         departed_oracle_id: match merged {
             Some(d) => (!d.oracle_id.starts_with("token:")).then(|| d.oracle_id.clone()),
@@ -749,7 +774,7 @@ fn object_candidate_text(
         }
     });
     if let Some(definition) = definition {
-        return rooms::label(txn, id.card, &definition.name);
+        return rooms::label(txn, id, &definition.name);
     }
     match txn.current(id).ok().map(|object| object.zone) {
         Some(Zone::Battlefield) => "Face-down permanent",
@@ -839,30 +864,6 @@ fn effect_candidate_source(
     })
 }
 
-fn replacement_candidate_source(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    handle: &ObjectHandle,
-) -> Option<DecisionSource> {
-    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
-        return None;
-    };
-    let replacement::ReplacementChoice::Order { offered, .. } = &order.request.as_ref()?.choice
-    else {
-        return None;
-    };
-    let object = txn.resolve_handle(viewer, handle).ok()?;
-    let key = offered.iter().find(|key| key.source == object)?;
-    effect_candidate_source(
-        txn,
-        viewer,
-        &EffectKey::StaticAbility {
-            source: key.source,
-            ability: key.ability,
-        },
-    )
-}
-
 fn trigger_candidate_source(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -914,7 +915,7 @@ fn trigger_candidate_source(
                 EffectiveTriggerAbility::Granted { .. } | EffectiveTriggerAbility::Gained { .. }
             );
             let oracle_id = if granted || d.oracle_id.starts_with("token:") {
-                txn.visible_ability_oracle_id(source).ok()?.into()
+                (txn.kept_ability_oracle_id(source, trigger.source_facts.as_ref())).ok()?
             } else {
                 d.oracle_id.clone()
             };
@@ -981,11 +982,11 @@ fn stack_candidate_label(
     }
 }
 
-fn cost_label(cost: &OptionalCostDeclaration) -> Option<VisibleChosenCost> {
+fn cost_label((key, option): optional_costs::KeyedOption<'_>) -> Option<VisibleChosenCost> {
     Some(VisibleChosenCost {
-        id: cost.identity.clone(),
-        text: wording::cost_name(cost)?,
-        mana: cost.mana_term().cloned(),
+        id: option.wire_name(key),
+        text: wording::cost_name(option)?,
+        mana: option.mana.clone(),
     })
 }
 
@@ -1004,27 +1005,13 @@ pub(super) fn announced_costs(
         return Ok(Some(vec![]));
     }
     let declarations = txn.optional_cost_declarations(entry)?;
-    // The offer reads the base program; choosing an alternative can switch programs.
-    #[cfg(debug_assertions)]
-    {
-        let definition = txn.stack_definition(entry)?;
-        if let (Some(base), Some(alternative)) = (&definition.spell, &definition.alternative_spell)
-        {
-            debug_assert!(
-                base.optional_additional_costs
-                    .iter()
-                    .map(cost_label)
-                    .eq(alternative.optional_additional_costs.iter().map(cost_label))
-            );
-        }
-    }
     selected
         .iter()
-        .map(|id| {
+        .map(|selected| {
             declarations
                 .iter()
                 .copied()
-                .find(|cost| cost.identity == *id)
+                .find(|(key, _)| key == selected)
                 .and_then(cost_label)
                 .ok_or_else(|| "missing announced cost label".to_string())
         })
@@ -1043,7 +1030,7 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
         .optional_cost_declarations(entry)
         .ok()?
         .into_iter()
-        .find(|cost| cost.identity == id)?;
+        .find(|(key, option)| option.wire_name(*key) == id)?;
     let label = cost_label(cost)?;
     Some(CandidateLabel {
         text: label.text,
@@ -1053,7 +1040,8 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
 }
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
-/// A target-dependent reduction makes the pre-target quote a ceiling.
+/// A target-dependent reduction makes the pre-target quote a ceiling. A cast
+/// from hand or the command zone has only a cost that is not the printed one.
 struct ZoneCastOffer {
     keyword: Option<String>,
     mana: Option<ManaCost>,
@@ -1083,23 +1071,36 @@ fn zone_cast_offer(
     };
     let id = txn.resolve_handle(viewer, card).ok()?;
     let object = identified_candidate_object(txn, viewer, id)?;
-    if matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. }) {
-        return None;
-    }
+    let printed_route = matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. });
     let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
     let mana = offer.quote.ok().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
-            .is_ok_and(|d| !d.cost_announces_x() && d.characteristics.hybrid_mana.is_empty())
+            .is_ok_and(|d| {
+                !d.cost_announces_x()
+                    && d.characteristics.hybrid_mana.is_empty()
+                    && if printed_route {
+                        !same_mana(cost, &d.characteristics.mana_cost)
+                    } else {
+                        !mana_symbols(cost).is_empty()
+                    }
+            })
             && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
-            && !mana_symbols(cost).is_empty()
     });
+    if printed_route {
+        return Some(ZoneCastOffer {
+            keyword: None,
+            mana: Some(mana?),
+            terms: vec![],
+            permission_oracle_id: None,
+        });
+    }
     Some(ZoneCastOffer {
         keyword: wording::cast_route(offer.route)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         mana,
-        terms: wording::term_words(offer.terms).unwrap_or_default(),
+        terms: wording::offered_terms(offer.route, &offer.terms),
         permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
     })
 }
@@ -1317,11 +1318,12 @@ fn candidate_label(
             // CR 709.5e: the unlock names the door it opens.
             Action::UnlockDoor { permanent, half } => {
                 source = describe(permanent, DecisionSourceKind::Spell, None);
-                let face = match half {
-                    mtg_view::DoorHalf::Left => CardFace::Front,
-                    mtg_view::DoorHalf::Right => CardFace::Back,
-                };
-                let door = chosen_face(permanent, face).map_or("door", |d| d.name.as_str());
+                let door = txn
+                    .resolve_handle(viewer, permanent)
+                    .ok()
+                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
+                    .and_then(|id| rooms::door(txn, id, (*half).into()).ok())
+                    .map_or("door", |d| d.name.as_str());
                 format!("Unlock {door}")
             }
             Action::ActivateMana { object } => {
@@ -1347,10 +1349,18 @@ fn candidate_label(
             object_candidate_text(txn, viewer, object, false)
         }
         Candidate::Replacement {
-            choice: ReplacementOption::Source { object },
+            choice:
+                ReplacementOption::Effect {
+                    effect,
+                    source: object,
+                },
         } => {
-            source = replacement_candidate_source(txn, viewer, object);
-            object_candidate_text(txn, viewer, object, false)
+            source = (txn.resolve_effect_handle(viewer, effect).ok())
+                .and_then(|effect| effect_candidate_source(txn, viewer, &effect));
+            match object {
+                Some(object) => object_candidate_text(txn, viewer, object, false),
+                None => source_text(&source, "Replacement effect"),
+            }
         }
         Candidate::Stack { stack } => {
             if let Some(entry) = txn
@@ -1435,14 +1445,34 @@ fn candidate_label(
             }
             Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
                 source = effect_candidate_source(txn, viewer, &effect);
-                match destruction::static_result(txn, &effect) {
-                    Some(mtg_contracts::kir::DestroyedInstead::DestroySource) => {
+                let key = ReplacementKey::Effect { effect };
+                let applied = replacement::applied_replacement(txn, &key).ok().flatten();
+                let rule = applied.map(|applied| applied.replacement);
+                let destroys_source = |node: &Node| {
+                    matches!(
+                        node,
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::One {
+                                object: Ref::Source
+                            },
+                            ..
+                        })
+                    )
+                };
+                match rule.and_then(|rule| Some((&rule.event, rule.then.as_deref()?))) {
+                    Some((
+                        ReplacedEvent::Destroy {
+                            regeneration: true, ..
+                        },
+                        _,
+                    )) => "Regenerate".into(),
+                    Some((_, then)) if then.any_node(&mut |node| destroys_source(node)) => {
                         let aura = identified_candidate_object(txn, viewer, holder)
                             .and_then(|o| txn.copiable_definition(o.id).ok())
                             .map_or("this Aura", |d| d.name.as_str());
                         format!("Destroy {aura} instead")
                     }
-                    _ => "Regenerate".into(),
+                    _ => "Destruction replacement effect".into(),
                 }
             }
             Ok(effect) => {
@@ -1456,17 +1486,24 @@ fn candidate_label(
                 ReplacementOption::Move {
                     destination,
                     grants_play,
+                    effect,
                 },
-        } => match (destination, grants_play) {
-            (Zone::Exile, true) => "Exile and play".into(),
-            (Zone::Exile, false) => "Exile".into(),
-            (Zone::Hand { .. }, _) => "Put into hand".into(),
-            (Zone::Command { .. }, _) => "Put in the command zone".into(),
-            (Zone::Library { .. }, _) => "Put in the library".into(),
-            (Zone::Graveyard { .. }, _) => "Put in the graveyard".into(),
-            (Zone::Battlefield, _) => "Put onto the battlefield".into(),
-            (Zone::Stack, _) => "Put on the stack".into(),
-        },
+        } => {
+            source = (effect.as_ref())
+                .and_then(|effect| txn.resolve_effect_handle(viewer, effect).ok())
+                .and_then(|effect| effect_candidate_source(txn, viewer, &effect));
+            match (destination, grants_play) {
+                (Zone::Exile, true) => "Exile and play",
+                (Zone::Exile, false) => "Exile",
+                (Zone::Hand { .. }, _) => "Put into hand",
+                (Zone::Command { .. }, _) => "Put in the command zone",
+                (Zone::Library { .. }, _) => "Put in the library",
+                (Zone::Graveyard { .. }, _) => "Put in the graveyard",
+                (Zone::Battlefield, _) => "Put onto the battlefield",
+                (Zone::Stack, _) => "Put on the stack",
+            }
+            .into()
+        }
         Candidate::CreatureType { kind } => kind.clone(),
         Candidate::CounterKind { counter } => {
             if let Some(Candidate::CounterKind { counter }) = rules_candidate {
@@ -1692,6 +1729,16 @@ fn provenance(
                     ..Default::default()
                 });
         }
+        (Frame::UntapStep { choice }, _) if choice.player == viewer => {
+            let source = untap_step::limit_source(txn)
+                .filter(|&source| identified_candidate_object(txn, viewer, source).is_some())?;
+            return txn
+                .described_source(viewer, source, DecisionSourceKind::Effect, None)
+                .map(|source| DecisionContext {
+                    source: Some(source),
+                    ..Default::default()
+                });
+        }
         (Frame::ManaSourceChoice { player, source, .. }, _) if *player == viewer => {
             return txn
                 .described_source(viewer, *source, DecisionSourceKind::ManaAbility, None)
@@ -1843,24 +1890,36 @@ fn effect_decision_context(
     let definition = txn.face_definition(key).ok()?;
     let labels = definition.source_labels.as_ref()?;
     let text = block_line(labels, grant, source_block)?.to_owned();
+    let origin = (txn.effect_origin_view::<ObjectHandle>(viewer, effect)).ok()?;
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,
-            oracle_id: txn
-                .effect_origin_view::<ObjectHandle>(viewer, effect)
-                .ok()?
-                .oracle_id,
+            // CR 113.7a: the source, not the card that lent it the ability.
+            oracle_id: match origin.source_name {
+                Some(_) => String::new(),
+                None => origin.source_oracle_id.unwrap_or(origin.oracle_id),
+            },
             object: txn.handle_for(viewer, object).ok(),
             ability: None,
             text: text.clone(),
         }),
         instruction: Some(DecisionInstruction { source_block, text }),
+        name: origin.source_name.unwrap_or_default(),
         ..Default::default()
     })
 }
 
+/// Whether two costs ask for the same mana, in whatever order each lists it.
+fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
+    let colored = |cost: &ManaCost| {
+        let mut colored = cost.colored.clone();
+        colored.sort();
+        colored
+    };
+    a.generic == b.generic && colored(a) == colored(b)
+}
 /// Printed symbol text for a mana cost, generic first; empty for no mana.
-fn mana_symbols(mana: &ManaCost) -> String {
+pub(super) fn mana_symbols(mana: &ManaCost) -> String {
     let generic = (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
     generic
         .into_iter()

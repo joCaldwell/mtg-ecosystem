@@ -7,6 +7,7 @@ const WOODREADERS: &str = record!("a4555bd2-be42-442a-8ead-3398318e91c5");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const GARY: &str = record!("d9af0da0-5e10-40c5-afb2-3f44c016b927");
 const MARSHALS_ANTHEM: &str = record!("41fb2b0e-d0a0-4e47-a6f3-fc9860ade65a");
+const BATROC: &str = record!("ebbea7a7-c990-43fa-8f67-a5da17fbbb10");
 const MOGIS: &str = record!("7a8bfc6b-0a24-42ad-a2c5-ac8d29d4c1b9");
 
 #[test]
@@ -39,6 +40,20 @@ fn linked_entry_payments_copies_and_reanimation() {
             "0H Marshal's Anthem; 0B Plains*4; 0G Grizzly Bears",
             "cast 0; add_cost -; pay 1..=4; pass 4; req; chk reason=0:Priority; chk stack=1; recover; settle_stack",
             "zone 0=B; zone 5=G0",
+        ),
+        (
+            "batroc kicked twice deals his power with the counters to each of two targets",
+            &[BATROC],
+            "any; 0H Batroc the Leaper; 0B Mountain*6; 1B Vampire Nighthawk; libs Island*2",
+            "cast 0; add_cost kicker,kicker; pay 1..=6; to_choice; chk offer_slot 0=0..2; t p1,7; recover; settle",
+            "pt 0=4/4; life 1=36; zone 7=G1",
+        ),
+        (
+            "CR 603.3d: unkicked batroc has no target to choose and deals no damage",
+            &[BATROC],
+            "any; 0H Batroc the Leaper; 0B Mountain*2; 1B Grizzly Bears; libs Island*2",
+            "cast 0; add_cost -; pay 1,2; pass 4; req; chk reason=0:Priority; recover; settle",
+            "pt 0=2/2; life 1=40; zone 3=B",
         ),
         (
             "jin-gitaxias copying kicked skyclave relic creates tapped token copies for both",
@@ -74,6 +89,81 @@ fn linked_entry_payments_copies_and_reanimation() {
             "0H Thrill-Kill Disciple; 0H Grizzly Bears*2; 0B Mountain*5",
             "cast 0; chk offer_slot 0=0..2; add_cost squad,squad; req; chk cost=4+R; pay 3..=7; pickc 1,2; settle_stack; recover",
             "tok 0:Thrill-Kill Disciple=2; gy 0=2",
+        ),
+    ]);
+}
+
+#[test]
+fn an_entrant_is_given_something_or_goes_to_the_graveyard() {
+    const MOX: &str = record!("f3c5978a-70fa-431f-933b-b954bd0db0ea");
+    const VALE: &str = record!("01fc5bb3-ebd7-4ab4-8aef-2ece1e1d9b7c");
+    run_cases(&[
+        (
+            "CR 614.12a: the discard comes first, and only a land card pays",
+            &[MOX],
+            "any; 0H Mox Diamond; 0H Forest; 0H Grizzly Bears",
+            "cast 0; choice; chk prompt 0=Discard a land card?; chk offer_objs=1; restore; pickc 1; settle",
+            "zone 0=B; zone 1=G0; zone 2=H0",
+        ),
+        (
+            "CR 616.1: declined, its move to the graveyard is still open to other replacements",
+            &[MOX, record!("087f9ad7-e74f-40e2-8102-1ed2925d0418")],
+            "any; 0H Mox Diamond; 0H Forest; 1B Rest in Peace",
+            "cast 0; choice; opt n; settle",
+            "zone 0=E; zone 1=H0",
+        ),
+        (
+            "CR 614.12, 707.5: it is asked of what enters as a copy, which is asked only once",
+            &[MOX, record!("6c85271c-c711-49b0-a72e-9e576c33714d")],
+            "any; 0B Mox Diamond; 0H Sculpting Steel; 0H Forest; 0B Island*3",
+            "cast 1; pay 3..=5; choice; pickc 0; choice; chk prompt 0=Discard a land card?; pickc 2; settle",
+            "zone 1=B; zone 2=G0; mana_abils 1=W,U,B,R,G",
+        ),
+        (
+            "CR 614.12a: a played land takes two of the untapped lands",
+            &[VALE],
+            "any; 0H Lotus Vale; 0B Forest*3",
+            "land 0; choice; pickc 1,2; settle",
+            "zone 0=B; zone 1=G0; zone 2=G0; zone 3=B",
+        ),
+        (
+            "CR 609.3: too few lands are sacrificed all the same",
+            &[VALE],
+            "any; 0H Lotus Vale; 0B Forest",
+            "land 0; settle",
+            "zone 0=G0; zone 1=G0",
+        ),
+        (
+            "CR 614.12: a token copy takes them too",
+            &[VALE, record!("dd6601c6-810d-4883-89d2-5d31419fb1cc")],
+            "any; 0B Lotus Vale; 0H Relm's Sketching; 0B Island*4; 0B Forest*2",
+            "cast 1; t 0; pay 2..=5; choice; pickc 6,7; settle",
+            "tok 0:Lotus Vale=1; zone 0=B; zone 6=G0; zone 7=G0",
+        ),
+        (
+            "CR 303.4g: an Aura whose host is given up for another entrant stays where it is",
+            &[
+                VALE,
+                record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+                record!("6e880df6-fc00-43d2-a9c8-f575f40b78c6"),
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),
+            ],
+            "any; 0H Wild Growth; 0H Stone Rain; 0H Faith's Reward; 0B Lotus Vale; 0B Forest*4; 0B Mountain*3; 0B Plains*4",
+            "play 0 t=3 pay=4; play 1 t=3 pay=8..=10; chk zone 0=G0; cast 2; pay 11..=14; choice; pickc 5; choice; pickc 5,6; settle",
+            "zone 3=B; zone 5=G0; zone 0=G0",
+        ),
+        (
+            "CR 303.4g: it stays too when what is given up made its host legal",
+            &[
+                VALE,
+                record!("00d8efa6-a2d9-4249-8da7-b45173675329"),
+                record!("8dd5f5af-d2d8-4356-8617-8381081b930c"),
+                record!("6e880df6-fc00-43d2-a9c8-f575f40b78c6"),
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),
+            ],
+            "any; 0H Utopia Sprawl; 0H Stone Rain; 0H Faith's Reward; 0B Lotus Vale; 0B Yavimaya, Cradle of Growth; 0B Plains*6; 0B Mountain*3; 0B Forest",
+            "cast 0; t 3; pay 14; choice; col U; settle; cast 1; t 3; mana 11; col R; mana 12; col R; mana 13; col R; pay -; settle; chk zone 0=G0; cast 2; mana 7; col W; mana 8; col W; mana 9; col W; mana 10; col W; pay -; choice; pickc 5; choice; pickc 4,6; settle",
+            "zone 3=B; zone 4=G0; zone 5=B; zone 0=G0",
         ),
     ]);
 }

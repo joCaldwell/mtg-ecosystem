@@ -262,8 +262,7 @@ fn public_candidate_order(
                     }
                 })
                 .collect();
-            // Slots about one object each (attackers, blockers) follow
-            // their subjects' public order among the subject slots;
+            // Slots about one object each follow their subjects' public order among the subject slots;
             // other slots keep their places. Joint rules name slots by
             // ordinal and are remapped with them.
             let subjects: Vec<usize> = (0..slots.len())
@@ -295,11 +294,6 @@ fn public_candidate_order(
                                 min,
                             }
                         }
-                        JointRule::PickedAtLeast { candidates, count } => {
-                            let mut candidates: Vec<u32> = candidates.iter().map(m).collect();
-                            candidates.sort_unstable();
-                            JointRule::PickedAtLeast { candidates, count }
-                        }
                         JointRule::PickedAtMost { candidates, count } => {
                             let mut candidates: Vec<u32> = candidates.iter().map(m).collect();
                             candidates.sort_unstable();
@@ -310,25 +304,6 @@ fn public_candidate_order(
                             slots.sort_unstable();
                             JointRule::Distinct { slots }
                         }
-                        JointRule::Maximize {
-                            mut edges,
-                            default_picks,
-                        } => {
-                            for edge in &mut edges {
-                                edge.slot = s(&edge.slot);
-                                edge.candidate = m(&edge.candidate);
-                            }
-                            edges.sort_by_key(|e| (e.slot, e.candidate));
-                            let mut picks = vec![vec![]; default_picks.len()];
-                            for (old, row) in default_picks.iter().enumerate() {
-                                picks[slot_map[old] as usize] = row.iter().map(m).collect();
-                            }
-                            JointRule::Maximize {
-                                edges,
-                                default_picks: picks,
-                            }
-                        }
-                        rule @ JointRule::Total { .. } => rule,
                         // A slot listed twice counts twice: sort, no dedup.
                         JointRule::Filled { slots, min, max } => {
                             let mut slots: Vec<u32> = slots.iter().map(s).collect();
@@ -338,6 +313,45 @@ fn public_candidate_order(
                     })
                     .collect(),
             }
+        }
+        Shape::Declare(mut problem) => {
+            for row in &mut problem.rows {
+                row.subject = m(&row.subject);
+                row.allowed = row.allowed.iter().map(m).collect();
+                row.allowed.sort_unstable();
+            }
+            // Rows follow their creatures' public order.
+            let mut order: Vec<usize> = (0..problem.rows.len()).collect();
+            order.sort_by_key(|i| problem.rows[*i].subject);
+            let mut places = vec![0; order.len()];
+            for (place, old) in (0..).zip(&order) {
+                places[*old] = place;
+            }
+            problem.rows.sort_by_key(|row| row.subject);
+            for pair in &mut problem.pairs {
+                pair.row = places[pair.row as usize];
+                pair.candidate = m(&pair.candidate);
+            }
+            problem.pairs.sort_by_key(|p| (p.row, p.candidate));
+            // A charge number shows only which pairs are bought together.
+            for row in problem.pairs.chunk_by_mut(|a, b| a.row == b.row) {
+                let mut charges = BTreeMap::from([(0, 0)]);
+                for pair in row {
+                    let next = charges.len() as u32;
+                    pair.charge = *charges.entry(pair.charge).or_insert(next);
+                }
+            }
+            for end in &mut problem.ends {
+                end.candidate = m(&end.candidate);
+            }
+            problem.ends.sort_by_key(|end| end.candidate);
+            for limit in &mut problem.limits {
+                for candidate in limit.candidates.iter_mut().flatten() {
+                    *candidate = m(candidate);
+                }
+            }
+            (problem.limits).sort_by(|a, b| a.candidates.cmp(&b.candidates));
+            Shape::Declare(problem)
         }
         Shape::Order { items, min, max } => {
             let mut items: Vec<u32> = items.iter().map(m).collect();
@@ -403,8 +417,9 @@ fn public_candidate_order(
         Shape::Pay {
             anchor,
             cost,
-            tap_cost,
+            any_mana,
             life,
+            damage_due,
             pool,
             step:
                 PayStep::Produce {
@@ -428,8 +443,9 @@ fn public_candidate_order(
             Shape::Pay {
                 anchor,
                 cost,
-                tap_cost,
+                any_mana,
                 life,
+                damage_due,
                 pool,
                 step: PayStep::Produce {
                     sources,
@@ -630,8 +646,10 @@ fn beginning_candidates(
         if priority && (hand || command || graveyard || exile || library_top) {
             let root = txn.card_definition(id.card)?;
             cached_root = Some(root);
-            let check_graveyard_grants = graveyard
-                && (has_external_play_permissions
+            let resolved_grants = exile && !txn.state.rules.effects.is_empty();
+            let check_grants = (graveyard || resolved_grants)
+                && (resolved_grants
+                    || has_external_play_permissions
                     || root.static_abilities.iter().any(|a| {
                         a.functioning_zone == FunctioningZone::Graveyard
                             && matches!(
@@ -655,8 +673,8 @@ fn beginning_candidates(
                 {
                     actions.push(Action::cast(id, face));
                 }
-                if check_graveyard_grants {
-                    for source in txn.graveyard_cast_choices(player, obj, face)? {
+                if check_grants {
+                    for source in txn.granted_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
                             face: face.into(),
@@ -841,22 +859,40 @@ fn payment_decision(
 ) -> Result<Decision<Rules>, String> {
     let use_on = payments::payment_use(txn)?;
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
-    let mut tap_cost = None;
+    // CR 609.4b, 118.14, 702.51a: only mana is spent as though of another
+    // kind, so taps still pay the symbols the spell owes.
+    let any_mana = match &txn.state.rules.frame {
+        Frame::Mana { cast } | Frame::SpendMana { cast } if cast.origin.is_spell() => {
+            let entry = txn.top()?;
+            let owed = txn.mana_owed(entry, cast)?;
+            txn.permission_spend(entry.play_permission.as_ref())
+                .filter(|_| owed != cost)
+                .map(|spend| AnyMana { owed, spend })
+        }
+        _ => None,
+    };
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
         let mut sources = Vec::with_capacity(candidates.len());
         for (candidate, row) in (0..candidates.len() as u32).zip(&candidates) {
-            let options = match row {
+            let (creature, options) = match row {
                 Candidate::Action {
                     action: Action::ActivateMana { object },
                 } => {
                     plain &= plain_mana_source(txn, *object)?;
-                    txn.mana_options(player, *object, Some(&use_on))
+                    (
+                        creature_payer(txn, *object)?,
+                        txn.mana_options(player, *object, Some(&use_on)),
+                    )
                 }
-                _ => vec![],
+                _ => (None, vec![]),
             };
-            sources.push(ManaSource { candidate, options });
+            sources.push(ManaSource {
+                candidate,
+                creature,
+                options,
+            });
         }
         // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
         // is another way to pay. Tapping anything but a plain land may
@@ -870,14 +906,12 @@ fn payment_decision(
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
             let entry = txn.top()?;
             let eligible = txn.tap_payment_candidates(entry)?;
-            // CR 609.4b, 702.51a: only mana is spent as though of another
-            // kind, so taps still pay the symbols the spell owes.
-            tap_cost = Some(txn.mana_owed(entry, cast)?).filter(|owed| *owed != cost);
             // Use local indices until the full-cost domains have excluded
             // impossible payers. Each staged object still gets just one row.
-            for (candidate, (_, pays)) in eligible.iter().enumerate() {
+            for (candidate, (object, pays)) in eligible.iter().enumerate() {
                 tap_payers.push(TapPayer {
                     candidate: candidate as u32,
+                    creature: creature_payer(txn, *object)?,
                     pays: pays.clone(),
                 });
             }
@@ -891,7 +925,8 @@ fn payment_decision(
                     pay: Some(pay),
                 });
             }
-            TapPayer::retain_payable(&mut tap_payers, tap_cost.as_ref().unwrap_or(&cost), &tapped)?;
+            let owed = any_mana.as_ref().map_or(&cost, |any| &any.owed);
+            TapPayer::retain_payable(&mut tap_payers, owed, &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
             let mut candidate = |index: u32| {
@@ -930,6 +965,10 @@ fn payment_decision(
         )
     };
     let life = life.filter(|n| *n > Quantity::zero());
+    let damage_due = match source {
+        None if produce => triggers::witness::tap_damage_due(txn, player)?,
+        _ => None,
+    };
     Ok(txn.decision(
         player,
         reason,
@@ -937,12 +976,24 @@ fn payment_decision(
         Shape::Pay {
             anchor,
             cost,
-            tap_cost,
+            any_mana,
             life,
+            damage_due,
             pool,
             step,
         },
     ))
+}
+fn creature_payer(txn: &RulesTxn, object: ObjectId) -> Result<Option<CreaturePayer>, String> {
+    if !txn.characteristics(object)?.has_type(CardKind::Creature) {
+        return Ok(None);
+    }
+    let own = !txn.printed_mana_abilities(object)?.is_empty()
+        || !txn.intrinsic_mana_colors(object)?.is_empty();
+    Ok(Some(match own {
+        true => CreaturePayer::Own,
+        false => CreaturePayer::Other,
+    }))
 }
 /// CR 305.6: a noncreature land whose only mana is from its basic land
 /// types and with no activated or triggered ability, so tapping it changes
@@ -1003,12 +1054,15 @@ fn announced_target_bounds(
     let (min, max) = program
         .target_count_bounds(eligible, announced.as_ref())
         .ok_or("invalid X target count")?;
-    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) = variable else {
-        return Ok((min, max));
-    };
-    let count = txn.announcement_amount(entry, count)?;
-    let count = (count.to_u32()).unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
-    Ok((min, max.min(count)))
+    if let Some(count) = division::exact_target_count(txn, program, entry)? {
+        return Ok((count, count));
+    }
+    Ok(
+        match division::computed_target_count(txn, program, entry)? {
+            Some(count) => (min, max.min(count)),
+            None => (min, max),
+        },
+    )
 }
 fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;

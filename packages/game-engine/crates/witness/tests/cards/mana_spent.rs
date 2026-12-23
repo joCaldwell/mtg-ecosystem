@@ -10,6 +10,7 @@ const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const RIBBONS: &str = record!("f074c0d0-8455-484d-ae75-820fdfbc4740");
 const OPAL_PALACE: &str = record!("aa6723a2-75da-49f5-a1ba-cbfa82c55301");
 const GOGGLES: &str = record!("f76bcbfe-483f-4e63-8425-76feca1abf3e");
+const ETCHED_ORACLE: &str = record!("7ecfa47e-1165-46a6-884c-290b1c14d020");
 const GILANRA: &str = record!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0");
 
 fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>) {
@@ -80,7 +81,7 @@ fn settle_scries(g: &mut Game) -> Vec<usize> {
     scries
 }
 
-/// CR 106.6, 601.2h, 603.7a/e: Ribbons of Night, Path of Ancestry scry, stolen Scaled Nurturer,
+/// CR 106.6, 601.2h, 603.7a/e, 702.44: sunburst, Ribbons of Night, Path of Ancestry scry, stolen Scaled Nurturer,
 /// Opal Palace entry counters, Pyromancer's Goggles, and phased-out Gilanra.
 #[test]
 fn mana_spent_conditions_triggers_entry_counters_and_copies() {
@@ -98,6 +99,35 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
             "0B Gilanra, Caller of Wirewood; 0H Colossal Dreadmaw; 0H Slip Out the Back; 0B Island; 0B Forest*5; libs Forest*4",
             "mana 0; req; cast 2; t 0; pay 3; pass 4; req; chk phased 0=y; recover; cast 1; pay 4..=8; settle",
             "hand 0=1",
+        ),
+        (
+            // CR 702.44a, d: the printed card type picks the kind of counter.
+            "sunburst counts the colors spent on a creature and on another artifact",
+            &[
+                ETCHED_ORACLE,
+                record!("72e8d67a-41e6-4074-bcbd-b54ead995237"), // Pentad Prism
+            ],
+            "0H Etched Oracle; 0H Pentad Prism; 0B Island; 0B Swamp; 0B Forest*3; 0B Mountain",
+            "play 0 pay=2,3,4,5 check; play 1 pay=6,7 check",
+            "ctr 0:+1=3; pt 0=3/3; ctr 1:charge=2",
+        ),
+        (
+            "sunburst counts nothing on a permanent that was not cast",
+            &[
+                ETCHED_ORACLE,
+                record!("264f944b-386b-4378-9764-4a8bde246809"), // Evil Reawakened
+            ],
+            "0G Etched Oracle; 0H Evil Reawakened; 0B Swamp*5",
+            "play 1 t=0 pay=2..=6 check",
+            "zone 0=B; ctr 0:+1=2",
+        ),
+        (
+            // CR 602.2b, 608.2h: X is the number of counters the cost removed.
+            "Infused Arrows gives -X/-X for the charge counters removed",
+            &[record!(witness_only "942216f7-6803-4ab3-9239-463002590f6f")],
+            "0H Infused Arrows; 1B Colossal Dreadmaw; 0B Island; 0B Swamp; 0B Forest; 0B Mountain",
+            "play 0 pay=2..=5 check; chk ctr 0:charge=4; act 0; num 2; t 1; settle; recover",
+            "ctr 0:charge=2; pt 1=4/4",
         ),
     ]);
 

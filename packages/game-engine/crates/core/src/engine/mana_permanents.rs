@@ -9,8 +9,9 @@ mod chosen_sacrifice;
 mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
-pub(in crate::engine) use options::{bound_spend_rule, rider_effect};
+pub(in crate::engine) use options::{bound_spend_rule, damage_effect, rider_effect};
 mod query;
+pub(in crate::engine) use query::mana_root;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::CounterMana;
@@ -77,8 +78,6 @@ pub struct ManaActivation {
     pub(super) children: Vec<PendingTrigger>,
     decision_id: u64,
     pub stage: ManaStage,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    chosen_prefix: Vec<ObjectId>,
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
@@ -104,13 +103,6 @@ impl ManaActivation {
     /// CR 605.3: bind the selected subjects and announced quantities at the order choice.
     pub(super) fn order_payment(&self, txn: &RulesTxn) -> Result<BoundPayment, String> {
         txn.bound_mana_payment(self, self.order.as_ref().ok_or("missing mana cost order")?)
-    }
-
-    /// CR 601.2h: objects chosen of the locked count, only at the tap stage.
-    pub(super) fn tap_progress(&self) -> Option<(usize, u32)> {
-        let cost = self.ability.costs.chosen()?;
-        (self.stage == ManaStage::TapObject).then_some(())?;
-        Some((self.chosen_prefix.len(), cost.locked_count().ok()?))
     }
 
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
@@ -301,6 +293,10 @@ testkit_fields! {
         /// CR 734.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
+        /// CR 614.6, 734.1: what replaced one of its costs' events did
+        /// something else, which no inverse undoes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub replaced: bool,
         /// CR 734.1: the settled activation includes a change without an
         /// exact inverse, so reversal keeps the whole payment set.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -398,6 +394,7 @@ impl ManaActivationReceipt {
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
         ability.costs.life().is_some()
             || !ability.riders.is_empty()
+            || self.replaced
             // CR 731.3a: its cards were put in an order.
             || self.sacrificed && !self.source.merged.is_empty()
             || self

@@ -1,5 +1,9 @@
 import type { Answer, AutopilotRequest, AutopilotResult, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
+/** Reserve mana the player picked for one part of the payment. */
+export type ReservePick = NonNullable<NonNullable<AutopilotRequest['pay']>['reserve']>[number];
+/** One colored symbol of the cost, or its generic mana. */
+export type CostPart = NonNullable<PlannedMana['pays']>;
 /** Core's judgement of the staged plan (view/src/pay_staged.rs). */
 export type StagedPayment = NonNullable<PaymentAdviceResponse['staged']>;
 export type PaymentProgress = StagedPayment['paid'];
@@ -8,7 +12,7 @@ export type PaymentProgress = StagedPayment['paid'];
  * host's status. */
 export interface AutopilotAsk {
   readonly stops?: PassStops;
-  readonly pay?: { readonly revision: string; readonly token: string; readonly plan?: PlannedMana[]; readonly taps?: StagedPayment['taps'] };
+  readonly pay?: { readonly revision: string; readonly token: string; readonly plan?: PlannedMana[]; readonly taps?: StagedPayment['taps']; readonly reserve?: readonly ReservePick[] };
   readonly answer?: string;
 }
 
@@ -47,15 +51,17 @@ interface PaymentSource {
   readonly index: number;
   readonly options: readonly ManaOption[];
   readonly handle: string;
+  /** Core's word on a creature: `own` makes mana by itself, `other` only by a grant. */
+  readonly creature?: Produce['sources'][number]['creature'];
 }
 
 /** Each producing source names one permanent and all of its abilities. */
 export function paymentSources(request: Decision): PaymentSource[] | null {
   if (request.shape.shape !== 'pay' || request.shape.step.step !== 'produce') return null;
-  return request.shape.step.sources.flatMap(({ candidate: index, options }) => {
+  return request.shape.step.sources.flatMap(({ candidate: index, options, creature }) => {
     const c = request.candidates[index];
     return c?.candidate === 'action' && c.action.action === 'activate_mana'
-      ? [{ index, options, handle: c.action.object }] : [];
+      ? [{ index, options, handle: c.action.object, ...(creature && { creature }) }] : [];
   });
 }
 
@@ -64,31 +70,43 @@ export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
 }
 
-/** Core's remaining cost with the symbols it assigned to staged convoke or
- * improvise taps put back (CR 702.51a, 702.126a): colours in printed order,
- * each with its index in the remaining cost or null when a tap paid it, and
- * how many generic units taps paid. */
-export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed: readonly string[]) {
-  const order = (color: string) => { const i = printed.indexOf(color); return i < 0 ? printed.length : i; };
-  const colored = [...cost.colored.map((color, at) => ({ color, at: at as number | null })),
-    ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [{ color: pay.symbol.color, at: null }] : [])];
-  return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length) };
+/** A part of the cost as its symbol's token; generic is `generic`. */
+export const partSymbol = (part: CostPart, generic: string) => part === 'generic' ? generic : part.color;
+export const samePart = (a: CostPart, b: CostPart) => partSymbol(a, 'generic') === partSymbol(b, 'generic');
+/** The parts a cost still owes, colors first, each once. */
+export const costParts = (cost: ManaCost): CostPart[] => [...[...new Set(cost.colored)].map((color) => ({ color })), ...(cost.generic === '0' ? [] : ['generic' as const])];
+/** Mana core counted, and what it pays: a part of the cost, or a planned source's own cost. */
+export type PaidRow = PaymentProgress['left'][number] & { readonly pays: CostPart | { readonly source: string } };
+/** All that `progress` pays, by the parts of the `owed` cost it was told in. */
+export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
+  return [...progress.colored.flatMap((paid, i) => paid ? [{ ...paid, pays: { color: owed.colored[i]! } }] : []),
+    ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
+    ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
 }
-/** CR 609.4b: with `tap_cost`, core counts the symbols any mana pays as generic
- * in `cost`, and reports the mana paid the same way. Told on `owed`'s symbols
- * instead: each unit fills one, its own color's first, then the generic, then
- * any other. A symbol still in `cost.colored` ({C}, under any color) keeps
- * core's answer. */
-export function onOwedSymbols(cost: ManaCost, owed: ManaCost, progress: PaymentProgress): PaymentProgress {
-  const exact = [...progress.colored], units = progress.generic.map(({ color, amount }) => ({ color, left: BigInt(amount) }));
-  const spend = (color?: string) => { const unit = units.find(u => u.left > 0n && (!color || u.color === color)); if (unit) unit.left--; return !!unit; };
-  // Null: any mana pays it, and none of its own color has.
-  const own = owed.colored.map(color => cost.colored.includes(color) ? exact.shift()! : spend(color) || null);
-  let room = BigInt(owed.generic);
-  const generic = units.flatMap((unit) => { const n = unit.left < room ? unit.left : room; unit.left -= n; room -= n; return n ? [{ color: unit.color, amount: String(n) }] : []; });
-  // A covered projection counts proposed taps, which name no unit here.
-  const colored = own.map(paid => progress.covered || (paid ?? spend()));
-  return { ...progress, colored, generic, remaining: { generic: String(progress.covered ? 0n : room), colored: owed.colored.filter((_, i) => !colored[i]) } };
+/** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Restricted
+ * mana never pays a source's own cost by hand. */
+export function reservePicks(rows: readonly PaidRow[], made?: string): ReservePick[] {
+  return rows.flatMap(({ color, amount, from, pays }): ReservePick[] => {
+    if (!color || (made ? from.from !== 'step' || from.source !== made : from.from !== 'pool')) return [];
+    const bucket = from.from === 'pool' ? from.bucket : null;
+    return typeof pays === 'object' && 'source' in pays ? bucket == null ? [{ color, amount, pays: { use: 'source', source: pays.source } }] : []
+      : [{ color, amount, ...(bucket != null && { bucket }), pays: { use: 'part', part: pays } }];
+  });
+}
+/** Picks of one kind of mana for one use, added up. */
+export function mergeReserve(picks: readonly ReservePick[]): ReservePick[] {
+  const merged = new Map<string, ReservePick>();
+  for (const pick of picks) {
+    const key = JSON.stringify([pick.color, pick.bucket ?? null, pick.pays]), same = merged.get(key);
+    merged.set(key, same ? { ...pick, amount: String(BigInt(same.amount) + BigInt(pick.amount)) } : pick);
+  }
+  return [...merged.values()];
+}
+/** CR 609.4b, 118.14, 106.1b: which mana pays the owed symbols, when not only their own.
+ * Colorless is no color, so a {C} core still counts apart needs its own. */
+export function anyManaText({ any_mana, cost }: PayShape): string | null {
+  if (!any_mana) return null;
+  return any_mana.spend === 'any_type' ? 'Any type can pay' : `Any color can pay${cost.colored.includes('C') ? ' all but {C}' : ''}`;
 }
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
@@ -149,23 +167,45 @@ export function poolText(pool: ManaPool): string {
 export interface AdviceRead {
   readonly revision: string;
   readonly token: string;
-  /** The staged plan read, as `stagedKey` states it. */
+  /** The staged plan and reserve picks read, as `stagedKey` states them. */
   readonly staged: string;
   readonly advice: PaymentAdviceResponse | 'failed';
+  /** `countFallsShort` for this decision: the player may continue on a short count. */
+  readonly uncounted?: boolean;
 }
 export interface AdviceRequest {
   readonly revision: string;
   readonly token: string;
   readonly staged: readonly PlannedMana[];
+  /** The reserve mana the player picked: present, even empty, when paying by hand, and core then spends no other. */
+  readonly reserve?: readonly ReservePick[] | undefined;
 }
-export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? []]));
+export const stagedKey = (staged: readonly PlannedMana[], reserve?: readonly ReservePick[]) =>
+  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]), reserve?.map(p => [p.color, p.bucket ?? null, p.pays, p.amount]) ?? null]);
+/** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
+ * its count of those sources falls short, because it leaves out mana that a
+ * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the
+ * plan taps breaks the plan, and so does another order once a source costs mana
+ * (CR 605.3a): there the count is right. */
+export function countFallsShort({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[], { candidates, shape }: Decision): boolean {
+  const count = staged?.projected ?? staged?.paid;
+  if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding || shape.shape !== 'pay' || shape.step.step !== 'produce') return false;
+  const laid = [...picks, ...staged.fill].map(({ pays: _, ...p }) => stagedKey([p]));
+  const plan = advice.activations.map(({ source, option, output, hybrid }) => stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }]));
+  if (shape.step.sources.some(s => s.options.some(o => o.cost || o.hybrid?.length))) return laid.join() === plan.join();
+  return plan.every(step => laid.includes(step)) && !advice.taps.some(t => { const c = candidates[t.candidate]; return c?.candidate === 'object' && picks.some(p => p.source === c.object); });
+}
 /** Reads the advice for one decision and staged plan. The read is aborted
  * when either changes or the table closes, and a late answer is dropped. */
 export type Advise = (request: AdviceRequest, signal: AbortSignal) => Promise<PaymentAdviceResponse | null>;
-export function loadAdvice(advise: Advise, request: AdviceRequest, done: (read: AdviceRead) => void): () => void {
+export function loadAdvice(advise: Advise, request: AdviceRequest, decision: Decision, done: (read: AdviceRead) => void): () => void {
   const abort = new AbortController();
-  const staged = stagedKey(request.staged);
-  const finish = (advice: PaymentAdviceResponse | 'failed') => { if (!abort.signal.aborted) done({ revision: request.revision, token: request.token, staged, advice }); };
+  const staged = stagedKey(request.staged, request.reserve);
+  const finish = (advice: PaymentAdviceResponse | 'failed') => {
+    if (abort.signal.aborted) return;
+    const uncounted = advice !== 'failed' && countFallsShort(advice, request.staged, decision);
+    done({ revision: request.revision, token: request.token, staged, uncounted, advice });
+  };
   advise(request, abort.signal).then(
     (advice) => finish(advice && advice.token === request.token && advice.revision === request.revision ? advice : 'failed'),
     () => finish('failed'),
@@ -195,6 +235,8 @@ export interface AutoPayRun {
   readonly token: string;
   readonly plan: readonly PlannedMana[];
   readonly taps: StagedPayment['taps'];
+  /** The reserve mana picked by hand; absent, core spends what it advised. */
+  readonly reserve?: readonly ReservePick[] | undefined;
 }
 
 /** A run from advice for the current decision at `revision`, or null when
@@ -230,24 +272,42 @@ export interface Production {
   plan: PlannedMana;
   mana: ManaColor[];
   ability: ManaOption;
+  /** The source's name, as its effects say it. */
+  name: string;
   effect: string;
+}
+
+type ManaEffect = NonNullable<ManaOption['effects']>[number];
+function effectText(e: ManaEffect, name: string): string {
+  switch (e.effect) {
+    case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
+    case 'life': return e.amount ? `${e.amount} life` : 'life';
+    case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
+    case 'tap_other': return 'tap another';
+    case 'remove_counters': return 'remove counters';
+    case 'energy': return `${e.amount} energy`;
+    case 'other': return 'additional effect';
+  }
 }
 
 export function productions(source: PaymentSource, name: string): Production[] {
   return source.options.flatMap((ability, option) => {
-    const effects = ability.effects?.map((e) => {
-      switch (e.effect) {
-        case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
-        case 'life': return e.amount ? `${e.amount} life` : 'life';
-        case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
-        case 'tap_other': return 'tap another';
-        case 'remove_counters': return 'remove counters';
-        case 'other': return 'additional effect';
-      }
-    });
-    const effect = effects?.join(', ') || (ability.reversible ? '' : 'irreversible');
+    const effect = ability.effects?.map((e) => effectText(e, name)).join(', ') || (ability.reversible ? '' : 'irreversible');
     return (ability.outputs.length ? ability.outputs : [[]]).map((mana, output) => ({
-      plan: { source: source.handle, option, ...(ability.outputs.length && { output }) }, mana, ability, effect,
+      plan: { source: source.handle, option, ...(ability.outputs.length && { output }) }, mana, ability, name, effect,
     }));
   });
+}
+
+/** What a whole plan does besides its mana: one total each of the damage,
+ * life and energy its sources name, every other effect source by source. */
+export function planEffects(plan: readonly Production[]): string[] {
+  const totals = new Map<string, bigint>();
+  const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
+    if ((e.effect !== 'damage' && e.effect !== 'life' && e.effect !== 'energy') || !e.amount) return [() => effectText(e, p.name)];
+    const { effect } = e, sum = totals.get(effect);
+    totals.set(effect, (sum ?? 0n) + BigInt(e.amount));
+    return sum === undefined ? [() => effectText({ ...e, amount: String(totals.get(effect)) }, p.name)] : [];
+  }) : [() => p.effect]);
+  return said.map((say) => say());
 }

@@ -6,7 +6,9 @@ use super::BoardRefusalCode as Code;
 use super::inspect::Lookup;
 use super::*;
 use crate::engine::tokens::{TOKEN_ID_START, TokenIdentity, TokenTemplate, token_copy_definition};
-use mtg_contracts::kir::{Amount, Node, StaticEffect, StaticRule, TokenChange, TokenSpec, Verb};
+use mtg_contracts::kir::{
+    Amount, EventChange, Node, Replacement, StaticEffect, StaticRule, TokenSpec, Verb,
+};
 use mtg_contracts::{PredefinedToken, PrintedAbilities, TokenRecipe};
 use serde::de::value::{Error as NameError, StrDeserializer};
 
@@ -16,8 +18,14 @@ pub(super) struct Found<'a> {
     maker: Option<&'a str>,
 }
 
-/// A token the board put on the battlefield, in every game it starts.
+/// A token the board put on the battlefield, in every game it starts, or the
+/// values one of its cards is a copy of.
 pub(in crate::engine) struct LoadedToken {
+    /// The token, or the card.
+    pub(super) handle: BoardHandle,
+    /// CR 707.2: a card is a copy of it. No object is it, as once a token a
+    /// permanent copied has ceased to exist.
+    pub(super) copied: bool,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub identity: TokenIdentity,
@@ -34,25 +42,30 @@ impl LoadedBoard {
     pub(in crate::engine) fn token_count(&self) -> usize {
         self.tokens.len()
     }
+
+    /// The identity with the values the card `handle` is a copy of.
+    pub(super) fn copied(&self, handle: &BoardHandle) -> Option<CardId> {
+        let mut copied = self.tokens.iter().filter(|token| token.copied);
+        let found = copied.find(|token| token.handle == *handle)?;
+        Some(found.identity.source.card)
+    }
 }
 
-/// The Oracle IDs of the catalog `board` plays with: its cards, each card a
-/// token copies, and each maker a token's recipe comes from.
+/// The Oracle IDs of the catalog `board` plays with: its cards, each card one
+/// of them or a token copies, and each maker a token's recipe comes from.
 pub(super) fn catalog_ids<'a>(board: &'a BoardStart, lookup: &Lookup<'_>) -> BTreeSet<&'a str> {
     let mut ids = board.oracle_ids();
-    ids.extend(tokens(board).filter_map(|(_, _, token)| match token {
+    ids.extend(identities(board).filter_map(|(_, _, token)| match token {
         BoardTokenIs::Described(token) => find(token, lookup).ok()?.maker,
         BoardTokenIs::CopyOf(id) => Some(id),
     }));
     ids
 }
 
-/// The board's tokens with their ids, in battlefield order.
-pub(super) fn loaded(
-    board: &BoardStart,
-    lookup: &Lookup<'_>,
-) -> Result<Vec<(BoardHandle, CardId, LoadedToken)>, String> {
-    let rows = tokens(board).zip(TOKEN_ID_START..);
+/// The board's tokens in battlefield order, then what each of its copying
+/// cards is a copy of.
+pub(super) fn loaded(board: &BoardStart, lookup: &Lookup<'_>) -> Result<Vec<LoadedToken>, String> {
+    let rows = identities(board).zip(TOKEN_ID_START..);
     rows.map(|((permanent, part, token), id)| {
         let card = CardId(id);
         let (definition, spec, maker) = match token {
@@ -74,7 +87,9 @@ pub(super) fn loaded(
                 )
             }
         };
-        let loaded = LoadedToken {
+        Ok(LoadedToken {
+            handle: part.handle.clone(),
+            copied: part.kind.copying().is_some(),
             owner: part.owner,
             controller: permanent.controller,
             identity: TokenIdentity {
@@ -89,21 +104,23 @@ pub(super) fn loaded(
                 replaced_by: None,
             },
             maker,
-        };
-        Ok((part.handle.clone(), card, loaded))
+        })
     })
     .collect()
 }
 
-/// Each token, with the permanent it is or is part of.
-fn tokens(
+/// Each token, then what each copying card is a copy of, with the permanent
+/// the token or card is or is part of.
+fn identities(
     board: &BoardStart,
 ) -> impl Iterator<Item = (&BoardPermanent, Part<'_>, BoardTokenIs<'_>)> {
-    let parts = board
-        .battlefield
-        .iter()
-        .flat_map(|p| p.parts().map(move |part| (p, part)));
-    parts.filter_map(|(permanent, part)| Some((permanent, part, part.kind.token()?)))
+    let parts = || {
+        let permanents = board.battlefield.iter();
+        permanents.flat_map(|p| p.parts().map(move |part| (p, part)))
+    };
+    let tokens = parts().filter_map(|(p, part)| Some((p, part, part.kind.token()?)));
+    let copied = parts().filter_map(|(p, part)| Some((p, part, part.kind.copying()?)));
+    tokens.chain(copied)
 }
 
 /// The one recipe with exactly `token`'s facts: a maker's, else the rules'
@@ -333,7 +350,7 @@ fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
             .flat_map(|program| &program.instructions);
         let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
         let mut found = vec![];
-        for node in nodes.chain(&face.rebound) {
+        for node in nodes.chain(&face.rebound).chain(face.replacement_bodies()) {
             node.each_node(&mut |node| {
                 if let Node::Do(Verb::CreateTokens { parts, .. }) = node {
                     found.extend(parts.iter().filter_map(|part| match &part.token {
@@ -346,15 +363,17 @@ fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
         for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
             if let StaticEffect::Rule {
                 rule:
-                    StaticRule::ModifyTokens {
-                        change:
-                            TokenChange::Substitute { recipe } | TokenChange::Augment { recipe, .. },
-                        ..
+                    StaticRule::Replacement {
+                        replacement:
+                            Replacement {
+                                change: EventChange::Tokens { change },
+                                ..
+                            },
                     },
                 ..
             } = &ability.effect
             {
-                found.push(recipe);
+                found.extend(change.recipes());
             }
         }
         for recipe in found {

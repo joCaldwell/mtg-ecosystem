@@ -122,8 +122,7 @@ pub enum ProposedEvent {
     },
     GivePlayerCounters {
         player: PlayerId,
-        poison: Quantity,
-        energy: Quantity,
+        counters: mtg_contracts::kir::PlayerCounters,
     },
     /// CR 122.1, 701.34a: one atomic placement of one or more kinds on a
     /// permanent, in strictly increasing kind order.
@@ -220,6 +219,10 @@ pub enum ProposedEvent {
         objects: Vec<ObjectId>,
         marked: bool,
     },
+    /// CR 506.4: `objects` stop attacking, blocking and being attacked.
+    RemoveFromCombat {
+        objects: Vec<ObjectId>,
+    },
     StateBasedGraveyard {
         object: ObjectId,
         reason: CreatureLossReason,
@@ -234,8 +237,7 @@ pub enum ProposedEvent {
         player: PlayerId,
     },
     TurnTransition {
-        next: TurnState,
-        owner: PlayerId,
+        advance: Box<TurnAdvance>,
     },
     Tap {
         object: ObjectId,
@@ -268,24 +270,27 @@ pub enum ProposedEvent {
 pub struct ZoneRedirect {
     pub proposed_destination: Zone,
     pub destination: Zone,
-    pub applied: Vec<MoveReplacementKey>,
+    pub applied: Vec<ReplacementKey>,
+    /// The printed ability of the static rule among `applied`. One at most
+    /// applies: each replaces a move to a graveyard with one elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed: Option<PrintedStatic>,
 }
 
-/// CR 614.5: identify each rule in a move's lineage independently.
+/// The values whose static ability `ability` indexes (CR 113.7a, 707.2), a
+/// copied static's included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintedStatic {
+    pub key: crate::engine::copiable_identity::ValuesKey,
+    pub ability: u32,
+}
+
+/// The game rules that replace a zone change.
 #[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MoveReplacementKey {
-    /// `key`: the values whose static ability `ability` indexes (CR 113.7a,
-    /// 707.2), a copied static's included.
-    Static {
-        source: ObjectId,
-        key: crate::engine::copiable_identity::ValuesKey,
-        ability: u32,
-    },
-    Resolved {
-        effect: EffectId,
-    },
+pub enum MoveRule {
     StackDeparture {
         stack: StackId,
     },
@@ -299,7 +304,6 @@ pub enum MoveReplacementKey {
     Rebound {
         stack: StackId,
     },
-    ExileOnLeave,
     /// CR 122.1h: a finality counter exiles it instead.
     Finality,
     Commander,

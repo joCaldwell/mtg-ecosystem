@@ -2,8 +2,9 @@
 //! are menu labels only; an optional question keeps its own words.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Change, ColorsValue, CombatRequirement, DestroyedInstead, FaceChange, PlayAction,
-    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule, ZoneExpr,
+    Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
+    EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
+    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -15,7 +16,7 @@ pub(super) fn loyalty(change: &Quantity) -> String {
     }
 }
 
-fn and_list(words: &[String]) -> String {
+pub(super) fn and_list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [one] => one.clone(),
@@ -23,17 +24,48 @@ fn and_list(words: &[String]) -> String {
     }
 }
 
+/// CR 107.3, 613.4c: "+2/+0", "-X/-X" for an announced X, or "+X/+X" for
+/// one other number on both sides whose sign is known.
+fn size_change(power: &Amount, toughness: &Amount) -> Option<String> {
+    let announced = |amount: &Amount| {
+        matches!(
+            amount,
+            Amount::Var {
+                of: Ref::AnnouncedX
+            }
+        )
+    };
+    let side = |amount: &Amount| match amount {
+        x if announced(x) => Some("+X".to_owned()),
+        Amount::Times { factor, of } if *factor == Quantity::from(-1) && announced(of) => {
+            Some("-X".to_owned())
+        }
+        _ => Some(format!("{:+}", amount.as_fixed()?)),
+    };
+    if let (Some(power), Some(toughness)) = (side(power), side(toughness)) {
+        return Some(format!("{power}/{toughness}"));
+    }
+    let (sign, number) = match power {
+        Amount::Times { factor, of } if factor.is_negative() => ("-X", &**of),
+        Amount::Times { of, .. } => ("+X", &**of),
+        _ => ("+X", power),
+    };
+    let either_sign = matches!(
+        number,
+        Amount::SignedStatOf { .. }
+            | Amount::Sum { .. }
+            | Amount::Difference { .. }
+            | Amount::Fraction { .. }
+            | Amount::Times { .. }
+    );
+    (power == toughness && !either_sign).then(|| format!("{sign}/{sign}"))
+}
+
 /// CR 613.1f: what a grant gives, every keyword named; a chosen colour or
 /// a quality reads "protection".
 fn given(change: &Change) -> Option<Vec<String>> {
     Some(match change {
-        Change::PowerToughness { power, toughness } => {
-            vec![format!(
-                "{:+}/{:+}",
-                power.as_fixed()?,
-                toughness.as_fixed()?
-            )]
-        }
+        Change::PowerToughness { power, toughness } => vec![size_change(power, toughness)?],
         Change::AddKeywords { keywords } => keywords.iter().map(keyword_name).collect(),
         Change::ColorProtection {
             colors: ColorsValue::Listed { .. },
@@ -76,8 +108,7 @@ fn set_size(what: &SetExpr, changes: &[Change], targets: &[TargetSpec]) -> Optio
             object: Ref::Target { slot },
         } => {
             let noun = nouns::target_noun(targets.get(*slot as usize)?)?;
-            let noun = noun.label().to_ascii_lowercase();
-            Some(format!("Target {noun} becomes {size}"))
+            Some(title(&format!("{} becomes {size}", noun.target())))
         }
         _ => None,
     }
@@ -135,55 +166,87 @@ fn player_action(
                 return None;
             }
             let noun = nouns::target_noun(target)?;
-            return Some(format!(
-                "Target {} {verb}",
-                noun.label().to_ascii_lowercase()
-            ));
+            return Some(title(&format!("{} {verb}", noun.target())));
         }
         _ => return None,
     };
     Some(format!("{subject} {verb}"))
 }
 
+/// CR 608.2c-d: "Put a land card from your hand into play": the cards you
+/// choose from your own hand or graveyard, then without "card" after a type.
+pub(super) fn chosen_cards(
+    player: &PlayerExpr,
+    search: &SearchSpec,
+    to: &str,
+) -> Option<[Option<String>; 2]> {
+    let to = to.strip_prefix("Put ")?;
+    let from = match search.from {
+        SelectionZone::Hand => "hand",
+        SelectionZone::Graveyard => "graveyard",
+        SelectionZone::Library => return None,
+    };
+    let max = search.maximum.as_fixed()?.to_u32()?;
+    if !player.is_you() || search.group.is_some() {
+        return None;
+    }
+    let min = if search.optional && max > 1 { 0 } else { max };
+    let words = |base| {
+        let noun = nouns::object_noun(&search.filter, base)?;
+        Some(format!(
+            "Put {} from your {from} {to}",
+            noun.between(min, max)
+        ))
+    };
+    let typed = (search.filter.0.iter())
+        .any(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
+    Some([words("card"), typed.then(|| words("permanent")).flatten()])
+}
+
 /// The menu words for one instruction, or `None` when no short words are
 /// true of it (the menu then reads "Use effect").
 pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    // A move says where to after what it moves.
+    let (moves, tail) = match verb {
+        Verb::Move { to, .. } => {
+            let to = offers::destination(to);
+            to.split_at(to.find(' ').unwrap_or(to.len()))
+        }
+        _ => ("", ""),
+    };
     // Use only this verb's operand, and leave room for the activation cost.
-    let fits = |words: &String| words.chars().count() <= limit;
+    let fits = |words: &String| words.chars().count() + tail.chars().count() <= limit;
     let target = |action: &str, slot: u32| {
         let spec = targets.get(slot as usize)?;
-        let words =
-            |noun: nouns::Noun| format!("{action} target {}", noun.label().to_ascii_lowercase());
-        nouns::target_noun(spec)
-            .map(words)
-            .filter(fits)
-            .or_else(|| nouns::target_type(spec).map(words).filter(fits))
+        [nouns::target_noun, nouns::target_short, nouns::target_type]
+            .into_iter()
+            .filter_map(|noun| Some(format!("{action} {}", noun(spec)?.target())))
+            .find(fits)
     };
-    let objects = |action: &str, what: &SetExpr| {
-        match what {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => target(action, *slot),
-            SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
-            SetExpr::Matching { zone, filter } => {
-                let base = match zone {
-                    ZoneExpr::Battlefield => "permanent",
-                    ZoneExpr::Stack | ZoneExpr::Anywhere => return action.to_owned(),
-                    _ => "card",
-                };
-                let words = |noun: nouns::Noun| format!("{action} {}", noun.plural());
-                nouns::object_noun(filter, base)
-                    .map(words)
-                    .filter(fits)
-                    .or_else(|| {
-                        let kind = offers::noun(filter, base, false);
-                        Some(words(nouns::Noun::plain(&kind))).filter(fits)
-                    })
-            }
-            _ => None,
+    let named = |action: &str, what: &SetExpr| match what {
+        SetExpr::One {
+            object: Ref::Target { slot },
+        } => target(action, *slot),
+        SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
+        SetExpr::Matching { zone, filter } => {
+            let base = match zone {
+                ZoneExpr::Battlefield => "permanent",
+                ZoneExpr::Stack | ZoneExpr::Anywhere => return None,
+                _ => "card",
+            };
+            let words = |noun: nouns::Noun| format!("{action} {}", noun.plural());
+            nouns::object_noun(filter, base)
+                .map(words)
+                .filter(fits)
+                .or_else(|| {
+                    let kind = offers::noun(filter, base, false);
+                    Some(words(nouns::Noun::plain(&kind))).filter(fits)
+                })
         }
-        .unwrap_or_else(|| action.to_owned())
+        _ => None,
     };
+    let objects =
+        |action: &str, what: &SetExpr| named(action, what).unwrap_or_else(|| action.to_owned());
     let one = |amount: &Amount| amount.as_fixed() == Some(&Quantity::from(1));
     Some(match verb {
         Verb::CopyStackObject { .. } | Verb::CopyCard { .. } => "Copy".into(),
@@ -198,8 +261,17 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             player_action(player, targets, words, "draws")?
         }
         Verb::GainLife { player, .. } => player_action(player, targets, "Gain life", "gains life")?,
-        Verb::LoseLife { player, .. } if player.is_you() => "Lose life".into(),
-        Verb::LoseLife { .. } => "Make a player lose life".into(),
+        // A fixed amount is always said, even past `limit`.
+        Verb::LoseLife { player, amount } => {
+            let loses = match amount.as_fixed() {
+                Some(n) => format!("loses {n} life"),
+                None => "loses life".into(),
+            };
+            player_action(player, targets, "Lose life", &loses)
+                .unwrap_or_else(|| "Make a player lose life".into())
+        }
+        Verb::SetLife { .. } => "Set a life total".into(),
+        Verb::ExchangeLife { .. } => "Exchange life total".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,
@@ -210,21 +282,55 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         } if !player.is_you() => "Make a player lose".into(),
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
+        Verb::EndTurn {} => "End the turn".into(),
+        Verb::AddTurns { player, count } => match (player.is_you(), count) {
+            (true, 1) => "Take an extra turn".into(),
+            (true, _) => "Take extra turns".into(),
+            (false, 1) => "Give an extra turn".into(),
+            (false, _) => "Give extra turns".into(),
+        },
+        Verb::Skip { player, what, .. } => {
+            let part = match what {
+                TurnPart::Turn | TurnPart::ExtraTurn => "turn",
+                TurnPart::Combat => "combat phase",
+                TurnPart::Untap => "untap step",
+                TurnPart::Upkeep => "upkeep step",
+                TurnPart::Draw => "draw step",
+            };
+            if player.is_you() {
+                format!("Skip your {part}")
+            } else {
+                format!("Make a player skip a {part}")
+            }
+        }
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
         Verb::Destroy { what, .. } => objects("Destroy", what),
-        Verb::Move { what, to } => match offers::destination(to) {
-            "Exile" => objects("Exile", what),
-            other => other.into(),
-        },
+        Verb::Move { what, .. } => {
+            let this = match what {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => Some(format!("{moves} this")).filter(fits),
+                // One card of several goes elsewhere, so no noun fits between.
+                _ if tail.contains(" one ") => None,
+                _ => named(moves, what),
+            };
+            format!("{}{tail}", this.unwrap_or_else(|| moves.into()))
+        }
         Verb::Tap { what } => objects("Tap", what),
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
+        Verb::ClearStatus { what, status } => match status {
+            ClearedStatus::Damage => objects("Remove damage from", what),
+            ClearedStatus::Combat => format!("{} from combat", objects("Remove", what)),
+        },
         Verb::GiveCounters { counter, .. } => match counter {
-            PlayerCounterKind::Poison => "Give poison counters",
-            PlayerCounterKind::Energy => "Give energy",
+            PlayerCounterKind::Energy => "Give energy".into(),
+            _ => format!("Give {} counters", counter.name()),
+        },
+        Verb::RemovePlayerCounters { counter, .. } => {
+            format!("Remove {} counters", counter.name())
         }
-        .into(),
         Verb::PutCounters { parts } => match parts.as_slice() {
             [part] if one(&part.amount) => format!("Put a {} counter", counter_name(&part.counter)),
             [part] => format!("Put {} counters", counter_name(&part.counter)),
@@ -251,7 +357,15 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
-        Verb::Search { search, .. } => super::offers::destination(&search.to).into(),
+        Verb::Search { player, search } => {
+            let to = offers::destination(&search.to);
+            chosen_cards(player, search, to)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .find(fits)
+                .unwrap_or_else(|| to.into())
+        }
         Verb::Counter { what } => match what {
             Ref::Target { slot } => target("Counter", *slot),
             _ => None,
@@ -265,27 +379,77 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         .unwrap_or_else(|| "Attach".into()),
         Verb::Continuous { what, changes, .. } => {
-            return set_size(what, changes, targets)
-                .filter(fits)
-                .or_else(|| continuous(changes))
-                .or_else(|| first_change(changes));
+            // CR 707.2: the source itself takes the copied values.
+            if let (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Some(Change::Copy { of, .. }),
+            ) = (what, changes.first())
+            {
+                let copied = match of {
+                    Ref::Target { slot } => target("Become a copy of", *slot),
+                    _ => None,
+                };
+                return Some(copied.unwrap_or_else(|| "Become a copy".into()));
+            }
+            return set_size(what, changes, targets).filter(fits).or_else(|| {
+                let gives = continuous(changes).or_else(|| first_change(changes))?;
+                let to = format!("{gives} to");
+                let named = match what {
+                    _ if !(gives.starts_with("Give ") || gives.starts_with("Grant ")) => None,
+                    // A set loses its owner with its other words: say all or none.
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } => nouns::object_noun(filter, "permanent")
+                        .map(|noun| format!("{to} {}", noun.plural()))
+                        .filter(fits),
+                    SetExpr::Matching { .. } => None,
+                    _ => named(&to, what),
+                };
+                Some(named.unwrap_or(gives))
+            });
         }
-        Verb::RestrictCombat { restriction, .. } => match restriction {
-            CombatRequirement::CantAttack => "Can't attack",
-            CombatRequirement::CantAttackPlayer { .. } => "Can't attack you",
-            CombatRequirement::CantBlock => "Can't block",
-            CombatRequirement::CantAttackOrBlock => "Can't attack or block",
-            CombatRequirement::CantBeBlocked => "Can't be blocked",
-            CombatRequirement::AttackEachCombat => "Must attack",
-            _ => return None,
+        Verb::SetCombatRules { rules, .. } => match CombatRule::restrictions(rules).next() {
+            Some(CreatureRestriction::CantAttack) => "Can't attack",
+            Some(CreatureRestriction::CantBlock) => "Can't block",
+            Some(CreatureRestriction::CantAttackOrBlock) => "Can't attack or block",
+            Some(CreatureRestriction::CantBeBlocked) => "Can't be blocked",
+            None => match rules.first()? {
+                CombatRule::Declare {
+                    act: CombatAct::Attack,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must attack",
+                CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must block",
+                CombatRule::Declare {
+                    act: CombatAct::BeBlocked,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must be blocked",
+                CombatRule::Declare {
+                    act: CombatAct::Attack,
+                    other:
+                        CombatOther::Defender {
+                            player:
+                                Some(PlayerExpr::Is {
+                                    who: Ref::Controller { .. },
+                                }),
+                            ..
+                        },
+                    says: CombatSays::Cant,
+                } => "Can't attack you",
+                _ => return None,
+            },
         }
         .into(),
-        Verb::InstallReplacement { rule, .. } => match rule {
-            ReplacementRule::Damage { .. } => "Prevent damage",
-            ReplacementRule::Destroyed {
-                instead: DestroyedInstead::Regenerate,
-                ..
-            } => "Regenerate",
+        Verb::InstallReplacement { replacement, .. } => match replacement.change {
+            EventChange::Prevent { .. } => "Prevent damage",
             _ => return None,
         }
         .into(),

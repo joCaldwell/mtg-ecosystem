@@ -45,16 +45,17 @@ mod ward_grants;
 
 pub(super) use activated::{
     counter_activation, crew, cycling, encore, equip, graveyard_copy, graveyard_copy_kind,
-    ninjutsu, typecycling, unearth,
+    ninjutsu, reinforce, scavenge, transmute, typecycling, unearth,
 };
 use activated::{equip_ability, equip_filter, equip_spelling};
 use affinity::only;
 pub(super) use affinity::{affinity, affinity_atoms, undaunted};
 pub(super) use cast_costs::{
-    alternative_mana, buyback, dash, escape, evoke, face_down, flashback, foretell, keyword_mana,
-    linked_cost, madness, miracle, mode_cost, mode_cost_instance, mutate, overload, suspend,
+    alternative_mana, announced_zones, cast_option, dash, discard_to_cast, escape, evoke,
+    face_down, flashback, foretell, keyword_mana, madness, miracle, mode_cost, mode_cost_instance,
+    optional_cost, suspend,
 };
-use cast_costs::{casualty, printed_mana, single_mana};
+use cast_costs::{casualty, printed_mana, single_mana, spelled_keyword_mana};
 use catalog::{LANDWALK, TABLE, TRIGGERED, amount};
 pub(super) use catalog::{
     admit, deck_construction, deck_construction_line, is_triggered, lower, missing_machinery,
@@ -76,7 +77,8 @@ pub(super) use triggered_death::echo;
 use triggered_death::lower_death_trigger;
 use triggered_entry::lower_entry_trigger;
 pub(super) use triggered_entry::{
-    exiles_linked, paid_tokens, partner_with, token_equipment, triggered_static,
+    exiles_linked, paid_tokens, partner_with, sunburst, token_equipment, triggered_static,
+    vanishing,
 };
 pub(crate) use ward_grants::Holder;
 pub(super) use ward_grants::{granted, ward, ward_printed};
@@ -140,15 +142,15 @@ fn source_copy(
 }
 
 /// CR 603.4: "if its [keyword] cost was paid", of the cast that made the event.
-fn was_paid(cost: &OptionalCostDeclaration) -> kir::Cond {
-    kir::HistoryQuery::paid_cost(&cost.identity).compare(kir::Cmp::AtLeast, 1.into())
+fn was_paid(keyword: CastKeyword) -> kir::Cond {
+    turn_facts::own_paid(keyword).compare(kir::Cmp::AtLeast, 1.into())
 }
 
 /// How many times a paid cost was paid: one unless it is repeatable.
-fn payments(cost: &OptionalCostDeclaration) -> Amount {
-    if cost.repeatable {
+fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
+    if cost.repeats() {
         Amount::CostPayments {
-            identity: cost.identity.clone(),
+            options: cast_options::own(keyword),
         }
     } else {
         Amount::fixed(1)
@@ -159,7 +161,7 @@ fn payments(cost: &OptionalCostDeclaration) -> Amount {
 fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
-            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, false),
+            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
             capture_from: Some(0),
             capture_event_object: None,
             capture_target: None,

@@ -1,13 +1,19 @@
-//! CR 500.8, 505.1a–b, 603.7b, 614.10: added combat and main phases, second-main triggers, end-of-combat sacrifice, and skipped draw steps.
+//! CR 500.8, 501.1, 505.1a–b, 603.7b, 614.10: added beginning, combat and main phases, second-main triggers, end-of-combat sacrifice, and skipped draw steps.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
-const CARDS: [&str; 5] = [
+const CARDS: [&str; 11] = [
     record!("20129459-a386-41eb-899d-1aede3427300"), // Aggravated Assault
     record!("d4f28a4b-d821-4132-bdec-4c528318f8e2"), // Hellkite Charger
     record!("28eb696f-a42c-4444-8139-dfd62029e020"), // Cautious Survivor
     record!("b7f72e54-7e3a-4720-be69-fc8c5eb4c190"), // Crumbling Colossus
     record!("eb7ae3e8-0489-4f3a-8343-7e7ec2fe3f01"), // Damia, Sage of Stone
+    record!("037355be-71e7-4866-80a6-80352c304970"), // Karlach, Fury of Avernus
+    record!("516101be-be39-4d84-8fee-d8a79930dd0a"), // Sphinx of the Second Sun
+    record!("91520db8-2d50-4c17-9f0e-2f92f63285f7"), // Avizoa
+    record!("6f8bf968-0571-4582-8c04-9791e44d5df0"), // Nyx Weaver
+    record!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40"), // Carrier Pigeons
+    record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"), // Reality Ripple
 ];
 
 fn phases(g: &Game) -> Vec<(Phase, bool)> {
@@ -22,11 +28,11 @@ fn phases(g: &Game) -> Vec<(Phase, bool)> {
 }
 
 fn play(g: &mut Game, atks: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Game) -> bool) {
-    let mut seen = g.state.rules.turn.position();
+    let mut seen = g.state.rules.turn.clone();
     for _ in 0..400 {
         let d = Driver::request(g, 1);
-        if g.state.rules.turn.position() != seen {
-            seen = g.state.rules.turn.position();
+        if g.state.rules.turn != seen {
+            seen = g.state.rules.turn.clone();
             assert_restorable(g);
             assert_recoverable_pending(g);
         }
@@ -151,7 +157,45 @@ fn added_phases_are_whole_phases() {
         check(&g, if paid { "life 1=23" } else { "life 1=28" });
     }
 
+    // CR 603.4: Karlach asks for the first combat phase, so the added one adds no third.
+    let mut g = setup(&CARDS, "0B Karlach, Fury of Avernus; libs Island*8");
+    play(&mut g, &[0], &mut vec![], |g| {
+        g.turn().step == TurnStep::End
+    });
+    let once = [(C, false), (C, true), (M, false), (E, false)];
+    assert_eq!(phases(&g)[2..], once);
+    check(&g, "life 1=30");
+
     // CR 500.11, 614.10: Damia's upkeep refills the hand, then no draw step adds an eighth card.
     let mut g = setup(&CARDS, "0B Damia, Sage of Stone; libs Island*12");
     exec(&mut g, "to_main 0; chk hand 0=7");
+}
+
+/// CR 501.1, 502.1–3, 602.5b, 603.7b, 614.10: an added beginning phase has all
+/// its steps, a skip of the next untap step takes its one, and the turn is
+/// still the same.
+#[test]
+fn an_added_beginning_phase_untaps_and_draws_again_in_the_same_turn() {
+    for skip in [false, true] {
+        let mut g = setup(
+            &CARDS,
+            "0B Sphinx of the Second Sun; 0B Avizoa; 0B Nyx Weaver; 0B Plains; 0B Island*5; 0H Carrier Pigeons; 0H Reality Ripple; 0H Mountain; libs Island*20",
+        );
+        exec(&mut g, "play 9 check; play 10 t=3 check; land 11");
+        if skip {
+            exec(&mut g, "use 1; settle");
+        }
+        exec(&mut g, "to PostcombatMain; settle; chk hand 0=0; to Upkeep");
+        assert_eq!(g.state.rules.turn.lands_played, 1);
+        let (yes, no) = if skip { ("n", "y") } else { ("y", "n") };
+        exec(
+            &mut g,
+            &format!("restore; chk turn=1; chk phased 3={no}; chk tap 4={no}; chk can_act 1={yes}"),
+        );
+        // Nyx Weaver triggers again; Carrier Pigeons waits for the next turn.
+        exec(&mut g, "chk stack=1; settle; chk gy 0=3; to Draw; restore");
+        exec(&mut g, "chk hand 0=1; to End; to Upkeep; chk turn=2");
+        exec(&mut g, "settle; chk hand 0=2; to_turn 0");
+        check(&g, "phased 3=n; tap 4=n");
+    }
 }

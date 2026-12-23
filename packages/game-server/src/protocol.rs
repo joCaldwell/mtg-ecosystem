@@ -1,5 +1,5 @@
 //! Rust DTOs are the wire authority; core projections are embedded directly.
-use mtg_core::{Answer, DecisionToken, Observation};
+use mtg_core::{Answer, DecisionToken, Observation, Reason, Staging};
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_COMMAND_BYTES: usize = 65_536;
 /// A resume carries one full view (`store::MAX_VIEW_BYTES`) plus metadata.
-pub const MAX_RESUME_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_RESUME_BYTES: usize = 7 * 1024 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
-/// 32 staged activations of about 120 bytes each, plus the envelope.
-pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 8192;
+/// 32 staged activations and 32 reserve picks of up to 200 bytes each, plus
+/// the envelope.
+pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 16_384;
 /// Most staged activations one advice read judges.
-const MAX_STAGED: usize = 32;
+pub(crate) const MAX_STAGED: usize = 32;
 pub const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 /// Shared endpoint authority for the Rust router and generated client adapter.
@@ -259,6 +260,11 @@ pub struct PaymentAdviceRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 32))] // MAX_STAGED
     pub staged: Vec<PlannedMana>,
+    /// The reserve mana the seat picked. When present, even empty, the seat
+    /// pays by hand and no other reserve mana is spent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 32))] // MAX_STAGED
+    pub reserve: Option<Vec<ReservePick>>,
 }
 
 /// Bind a read to the acting seat's committed public decision, without stepping it.
@@ -304,14 +310,30 @@ pub struct DraftCheckResponse {
     pub token: DecisionToken,
     pub admissible: bool,
     pub gates_met: Vec<bool>,
-    /// CR 508.1d: why an attack draft that breaks only requirements falls short.
+    /// CR 508.1c-d, 509.1b-c: why an attack or block draft is refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// `Observation.combat_forecast` as if this attack or block were declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub forecast: Vec<mtg_core::CombatForecast>,
+}
+
+/// An attack or block being picked, for the worker to forecast.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatDraft {
+    pub seat: u8,
+    pub expected_revision: Counter,
+    pub token: DecisionToken,
+    pub picks: Vec<Vec<u32>>,
 }
 
 impl DraftCheckRequest {
+    /// The verdict without its forecast, and the draft to forecast.
     #[doc(hidden)]
-    pub fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
+    pub fn check(self, resume: SeatResume) -> Option<(DraftCheckResponse, Option<CombatDraft>)> {
+        let seat = resume.viewer.0;
         let revision = self.expected_revision;
         let token = self.token;
         let observation = current_observation(resume, &revision, &token)?;
@@ -320,18 +342,26 @@ impl DraftCheckRequest {
             Draft::Pick { picks } => Answer::Pick { picks },
             Draft::Distribute { amounts } => Answer::Distribute { amounts },
         };
-        Some(DraftCheckResponse {
+        let combat = match (&decision.reason, &answer) {
+            (Reason::Attackers | Reason::Blockers, Answer::Pick { picks }) => Some(CombatDraft {
+                seat,
+                expected_revision: revision.clone(),
+                token: token.clone(),
+                picks: picks.clone(),
+            }),
+            _ => None,
+        };
+        let verdict = DraftCheckResponse {
             protocol_version: PROTOCOL_VERSION,
             revision,
             token,
             admissible: decision.check(&answer).is_ok(),
             gates_met: decision.shape.gates_met(&answer),
-            reason: decision
-                .shape
-                .unmet_requirements(&answer)
-                .zip(observation.decision_context.as_ref())
-                .map(|(unmet, context)| mtg_core::requirement_reason(context, &unmet)),
-        })
+            reason: (observation.decision_context.as_ref())
+                .and_then(|context| mtg_core::refusal_reason(context, &decision.shape, &answer)),
+            forecast: vec![],
+        };
+        Some((verdict, combat))
     }
 }
 
@@ -379,7 +409,9 @@ pub struct PaymentAdviceResponse {
     pub token: DecisionToken,
     pub advice: PaymentAdvice,
     /// The request's staged activations judged, for the viewer's own
-    /// producing step whatever `advice` is.
+    /// producing step whatever `advice` is. Absent when a pick can't pay the
+    /// part it was picked for, or when they surely leave too few untapped
+    /// permanents for a cost that taps ones the seat chooses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged: Option<mtg_core::StagedPayment>,
 }
@@ -390,20 +422,25 @@ impl PaymentAdviceResponse {
         request: PaymentAdviceRequest,
         resume: SeatResume,
     ) -> Option<Self> {
-        use mtg_core::mana_advice::{PaymentAdvice as Core, payment_advice};
+        use mtg_core::mana_advice::{
+            PaymentAdvice as Core, advice_around, payment_advice, starves_taps, surely_made,
+        };
         let revision = request.expected_revision;
         let observation = current_observation(resume, &revision, &request.token)?;
         let decision = observation.decision.as_ref()?;
-        if request.staged.len() > MAX_STAGED {
+        let reserved = request.reserve.as_ref().map_or(0, Vec::len);
+        if request.staged.len() > MAX_STAGED || reserved > MAX_STAGED {
             return None;
         }
-        let advice = match payment_advice(catalog, &observation) {
+        let whole = payment_advice(catalog, &observation);
+        let advice = match whole.clone() {
             None => PaymentAdvice::None,
             Some(Core::Answer { anchor, answer }) => PaymentAdvice::Answer { anchor, answer },
             Some(Core::Plan {
                 anchor,
                 activations,
                 taps,
+                ..
             }) => PaymentAdvice::Plan {
                 taps,
                 anchor,
@@ -419,27 +456,40 @@ impl PaymentAdviceResponse {
                     .collect(),
             },
         };
-        let (suggested, taps) = match &advice {
-            PaymentAdvice::Plan {
-                activations, taps, ..
-            } => (
-                activations
-                    .iter()
-                    .map(|row| PlannedMana {
-                        source: row.source.clone(),
-                        option: row.option,
-                        output: row.output,
-                        hybrid: row.hybrid.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-                taps.as_slice(),
-            ),
-            _ => (vec![], &[][..]),
+        let judge = || {
+            let made = surely_made(catalog, &observation);
+            let reserve = request.reserve.as_deref();
+            let staging = Staging::new(decision, &request.staged, &[], reserve, &made)?;
+            // Around the seat's picks the rest is planned anew.
+            let suggested = if staging.picked() {
+                advice_around(catalog, &observation, &staging)
+            } else {
+                // Steps that name no part aren't counted against a chosen tap.
+                whole.filter(|advice| {
+                    request.staged.is_empty()
+                        || !matches!(
+                            advice,
+                            Core::Plan {
+                                seat_taps: true,
+                                ..
+                            }
+                        )
+                })
+            };
+            let (fill, taps) = match suggested {
+                Some(Core::Plan {
+                    activations, taps, ..
+                }) => (activations.into_iter().map(Into::into).collect(), taps),
+                _ => (vec![], vec![]),
+            };
+            staging.judge(&fill, &taps)
         };
         let own = decision.player == observation.view.viewer;
-        let staged = own
-            .then(|| mtg_core::staged_payment(decision, &request.staged, &suggested, taps))
-            .flatten();
+        let staged = own.then(judge).flatten().filter(|judged| {
+            let mut used = request.staged.clone();
+            used.retain(|step| !judged.paid.idle.contains(&step.source));
+            starves_taps(catalog, &observation, &used) != Some(true)
+        });
         Some(Self {
             protocol_version: PROTOCOL_VERSION,
             revision,
@@ -479,8 +529,13 @@ pub struct AutoPay {
     /// Explicit reservations for this plan. Empty keeps the current choices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taps: Vec<mtg_core::TapPick>,
+    /// The reserve mana the seat picked. When present, even empty, the seat
+    /// pays by hand and no other reserve mana is spent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 32))] // MAX_STAGED
+    pub reserve: Option<Vec<ReservePick>>,
 }
-pub use mtg_core::PlannedMana;
+pub use mtg_core::{PlannedMana, ReservePick};
 /// The seat's priority stops: the steps it keeps priority at with an empty
 /// stack on its own and others' turns, the stack rule, whether others'
 /// blocks and damage stop only when it is attacked, whether an idle stop
@@ -750,9 +805,10 @@ pub struct PilotNamed {
     pub source_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
-    /// CR 201.2: the visible object's names, which tell the faces it showed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub names: Vec<String>,
+    /// CR 201.2: the visible object's names, which tell the faces it showed;
+    /// none for a fully locked Room (CR 709.5), absent when no object is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
     /// A rule trigger's label, or an anonymous trigger's line (CR 708.2).
@@ -801,6 +857,10 @@ pub enum CommandBody {
         answer: Answer,
     },
     Concede,
+    /// Raises the game's room to `to` and goes on (`GoOnOffer`).
+    GoOn {
+        to: u32,
+    },
 }
 
 #[mtg_de::via_value]
@@ -890,7 +950,46 @@ pub enum Publication {
     },
     Lifecycle {
         status: ExecutionStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<LimitStop>,
     },
+}
+/// The limit play stopped at, as one seat may know it. With a `running` status
+/// the game is going on past it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LimitStop {
+    pub limit: LimitKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// What would have passed the limit, only as the seat's own view shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<PilotNamed>,
+    /// Absent at a last stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_on: Option<GoOnOffer>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitKind {
+    Tokens,
+    ThingsAtOnce,
+    Damage,
+    View,
+    TokensMade,
+    Effects,
+    Stack,
+    History,
+    Repeats,
+    Other,
+}
+/// `player` may send `CommandBody::GoOn { to }`; this limit is then `next`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GoOnOffer {
+    pub to: u32,
+    pub next: u32,
+    pub player: mtg_core::PlayerId,
 }
 /// Applied in this order to the previous observation: drop `remove`, write
 /// `set`; the same for its `view` with `view_remove` and `view_set`; then
@@ -966,6 +1065,9 @@ pub struct SeatResume {
     pub state: ResumeState,
     /// Last published lifecycle, not the worker's private scheduling phase.
     pub lifecycle: Option<ExecutionStatus>,
+    /// That lifecycle's `stop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<LimitStop>,
     pub outcome: Option<RulesResult>,
 }
 #[mtg_de::via_value]

@@ -22,6 +22,7 @@ mod alternate_spell;
 mod anchor_words;
 pub(crate) mod attached_player;
 mod block_account;
+pub(crate) mod cast_options;
 mod class;
 mod clauses;
 pub(crate) mod condition;
@@ -46,7 +47,7 @@ mod room;
 mod sagas;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, departures, history_amount, player_history, reads_player_history,
+    departure, history_amount, moves_this_turn, player_history, reads_player_history,
 };
 pub(crate) mod vars;
 
@@ -58,6 +59,7 @@ use abilities::{
 use face::compose_face;
 use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
+    replaced_draw,
 };
 pub(crate) use quoted::{resolving_quoted, token_labels};
 
@@ -284,7 +286,7 @@ fn control_env<'a>(
     kir::Env {
         // Definition admission decides it, as for X.
         in_combat: true,
-        linked_costs: &[],
+        cast_options: &[],
         linked_type: true,
         // Definition admission decides it, as for X.
         aura: true,

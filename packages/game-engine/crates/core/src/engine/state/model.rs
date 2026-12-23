@@ -1,6 +1,7 @@
 //! The objects a rules state is made of: identities, zones, players,
 //! physical cards, object rows and stack entries.
 use crate::engine::*;
+use mtg_contracts::kir::{PlayerCounterKind, PlayerCounters};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,18 +36,44 @@ impl AttachmentHost {
     }
 }
 
+/// How many of each step have begun in one player's turns, in
+/// `BeginningStep` order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StepCounts([u64; BeginningStep::ALL.len()]);
+impl StepCounts {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+    pub(in crate::engine) fn of(&self, step: BeginningStep) -> u64 {
+        self.0[step as usize]
+    }
+    /// CR 503.1a, 702.30a.
+    pub(in crate::engine) fn upkeeps(&self) -> u64 {
+        self.of(BeginningStep::Upkeep)
+    }
+    pub(in crate::engine) fn with_upkeeps(count: u64) -> Self {
+        let mut steps = Self::default();
+        steps.0[BeginningStep::Upkeep as usize] = count;
+        steps
+    }
+    /// Count the steps that begin as the turn enters `turn`.
+    pub(in crate::engine) fn begin(&mut self, turn: &TurnState) {
+        for step in BeginningStep::ALL {
+            self.0[step as usize] += u64::from(triggers::step_begins(step, turn));
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub temptations: Quantity,
-    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
-    pub poison_counters: Quantity,
-    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
-    pub energy_counters: Quantity,
-    /// CR 503.1a, 702.30a: how many of this player's upkeep steps have begun.
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub upkeeps: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counters: PlayerCounters,
+    #[serde(default, skip_serializing_if = "StepCounts::is_empty")]
+    pub steps: StepCounts,
     pub failed_draw: bool,
     pub life: Quantity,
     pub mana: BTreeMap<Color, Quantity>,
@@ -61,6 +88,26 @@ pub struct Player {
     pub last_known: Option<PlayerLastKnown>,
 }
 impl Player {
+    pub(in crate::engine) fn counter_count(&self, counter: PlayerCounterKind) -> Quantity {
+        self.counters.get(&counter).cloned().unwrap_or_default()
+    }
+
+    /// CR 122.1: the caller checked that the player has this many. A kind
+    /// with none left has no entry.
+    pub(in crate::engine) fn remove_counters(
+        &mut self,
+        counter: PlayerCounterKind,
+        amount: &Quantity,
+    ) {
+        let mut left = self.counter_count(counter);
+        left.subtract(amount);
+        if left.is_positive() {
+            self.counters.insert(counter, left);
+        } else {
+            self.counters.remove(&counter);
+        }
+    }
+
     /// CR 106.4, 500.5, 514.2: the unrestricted mana the next `ClearMana`
     /// empties as `ending` ends: every unit as a cleanup step ends, otherwise
     /// the units beyond the kept mark. Restricted mana always empties.
@@ -253,10 +300,6 @@ pub struct Object {
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
-    /// CR 702.84a: this incarnation returned by its unearth ability; it has
-    /// haste and is exiled instead of leaving the battlefield.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) exile_on_leave: bool,
     /// CR 702.109a, 608.3: haste granted to this incarnation by the resolving spell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::engine) entry_haste: bool,
@@ -480,9 +523,6 @@ pub(crate) fn is_zero_rank(rank: &u8) -> bool {
 pub(crate) fn is_zero_count(count: &u32) -> bool {
     *count == 0
 }
-pub(crate) fn is_zero_u64(count: &u64) -> bool {
-    *count == 0
-}
 /// CR 614.1a, 702.34a, 702.133a: where a spell goes instead when it would
 /// leave the stack, fixed as it is cast.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -578,7 +618,7 @@ pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_colors: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_additional_costs: Option<Vec<String>>,
+    pub selected_additional_costs: Option<Vec<CastOptionKey>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     /// CR 601.2d, 608.2d: the announced share of each bound target, in
@@ -674,6 +714,60 @@ pub(in crate::engine) struct CounterRemoval {
 }
 
 impl StackInstance {
+    /// An ability that targets nothing and costs nothing, as it is created.
+    pub(in crate::engine) fn ability(
+        id: StackId,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+        kind: StackKind,
+    ) -> Self {
+        let zero = zero_mana_cost();
+        Self {
+            target_update: None,
+            target_triggers: vec![],
+            mode_mask: None,
+            mode_condition: None,
+            alternative_condition: None,
+            hybrid_colors: vec![],
+            cost_lock: None,
+            selected_additional_costs: None,
+            x: None,
+            divided: vec![],
+            counter_removal: None,
+            death_controller: None,
+            chosen_payment: vec![],
+            bound: None,
+            paid_costs: None,
+            convoked_by: vec![],
+            effect_source_handles: vec![],
+            source_facts: None,
+            entity_targets: vec![],
+            announced_entity_targets: vec![],
+            stack_targets: vec![],
+            announced_stack_targets: vec![],
+            source_key: None,
+            source_transforms: 0,
+            kind,
+            player_targets: vec![],
+            target_players: vec![],
+            id,
+            source,
+            controller,
+            copy_of: None,
+            targets: vec![],
+            announced_targets: vec![vec![]; 4],
+            paid: Some(zero.clone()),
+            mana_uncounterable: false,
+            mana_entry_counters: Vec::new(),
+            play_cost: PlayCost::Printed,
+            cast_children: vec![],
+            departure: StackDeparture::Unchanged,
+            total_cost: zero,
+            play_permission: None,
+            cast_from: Zone::Stack,
+        }
+    }
+
     pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
         matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_none()
     }

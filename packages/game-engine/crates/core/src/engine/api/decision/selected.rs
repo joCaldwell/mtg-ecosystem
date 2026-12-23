@@ -57,6 +57,19 @@ impl PendingInput {
             })
             .collect()
     }
+    /// The objects picked for each slot.
+    pub(in crate::engine) fn objects_by_slot(&self) -> Result<Vec<Vec<ObjectId>>, String> {
+        let Answer::Pick { picks } = &self.answer else {
+            return Err("expected a pick".into());
+        };
+        let object = |i: &u32| match self.decision.candidate(*i)? {
+            Candidate::Object { object } => Ok(*object),
+            _ => Err("expected an object".into()),
+        };
+        (picks.iter())
+            .map(|slot| slot.iter().map(object).collect())
+            .collect()
+    }
     /// CR 601.2c: the player each picked target was picked for, in pick
     /// order; empty when no target slot names a player.
     pub(in crate::engine) fn pick_players(&self) -> Result<Vec<PlayerId>, String> {
@@ -161,23 +174,18 @@ impl PendingInput {
     pub(in crate::engine) fn declarations(
         &self,
     ) -> Result<Vec<(ObjectId, &Candidate<Rules>)>, String> {
-        let (Shape::Pick { slots, .. }, Answer::Pick { picks }) =
+        let (Shape::Declare(problem), Answer::Pick { picks }) =
             (&self.decision.shape, &self.answer)
         else {
             return Err("expected combat declarations".into());
         };
         let mut result = vec![];
-        for (slot, picked) in slots.iter().zip(picks) {
-            if !picked.is_empty() {
-                let Candidate::Object { object } = self
-                    .decision
-                    .candidate(slot.subject.ok_or("missing combat subject")?)?
-                else {
-                    return Err("expected combat creature".into());
-                };
-                for &index in picked {
-                    result.push((*object, self.decision.candidate(index)?));
-                }
+        for (row, picked) in problem.rows.iter().zip(picks) {
+            let Candidate::Object { object } = self.decision.candidate(row.subject)? else {
+                return Err("expected combat creature".into());
+            };
+            for &index in picked {
+                result.push((*object, self.decision.candidate(index)?));
             }
         }
         Ok(result)
@@ -222,7 +230,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     pending.decision.check(&pending.answer)?;
     let original = &pending.decision;
     let unchanged = current.shape == original.shape && current.candidates == original.candidates;
-    // CR 508.1d: the shape includes exact defender weights and costs.
+    // CR 508.1d: the shape includes the exact requirements and prices.
     // A restored answer must have used that same complete offer.
     if matches!(txn.state.rules.frame, Frame::Attackers) && !unchanged {
         return Err("attack offer changed".into());
@@ -249,6 +257,12 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_public_object_choice());
     if object_choice && (!unchanged || original.id != pending.decision_id) {
         return Err("resolution object choice offer changed".into());
+    }
+    // CR 608.2d, 800.4a: a type's slot can go while every pick stays offered.
+    let each_choice =
+        matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_each_choice());
+    if each_choice && !unchanged {
+        return Err("choice for each player offer changed".into());
     }
     if !unchanged
         && matches!(
@@ -312,6 +326,19 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
                     .iter()
                     .position(|s| s.role == slot.role && s.subject == subject)
                     .ok_or("selected slot no longer available")?;
+                remapped[target] = pick.iter().copied().map(index).collect::<Result<_, _>>()?;
+            }
+            Answer::Pick { picks: remapped }
+        }
+        (Shape::Declare(old), Shape::Declare(new), Answer::Pick { picks }) => {
+            let mut remapped = vec![vec![]; new.rows.len()];
+            for (row, pick) in old.rows.iter().zip(picks) {
+                if pick.is_empty() {
+                    continue;
+                }
+                let subject = index(row.subject)?;
+                let target = (new.rows.iter().position(|r| r.subject == subject))
+                    .ok_or("declared creature no longer available")?;
                 remapped[target] = pick.iter().copied().map(index).collect::<Result<_, _>>()?;
             }
             Answer::Pick { picks: remapped }

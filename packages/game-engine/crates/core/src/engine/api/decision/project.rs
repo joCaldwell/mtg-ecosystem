@@ -162,9 +162,11 @@ fn viewer_reason(
             action: action.map_counter(|c| mtg_view::counter_kind_label(&c)),
         },
         Reason::ForcedSacrifice => Reason::ForcedSacrifice,
-        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach {
+        Reason::ChooseForEach { member, types } => Reason::ChooseForEach {
             member,
-            slot: slot.map(mtg_view::card_type_name_label),
+            types: (types.into_iter())
+                .map(mtg_view::card_type_name_label)
+                .collect(),
         },
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
@@ -178,6 +180,7 @@ fn viewer_reason(
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
         },
         Reason::AdditionalCosts => Reason::AdditionalCosts,
+        Reason::OptionalAttackCosts => Reason::OptionalAttackCosts,
         Reason::ChooseModes => Reason::ChooseModes,
         Reason::ManaCostChoices => Reason::ManaCostChoices,
         Reason::ManaAbility { source } => Reason::ManaAbility {
@@ -227,8 +230,9 @@ fn viewer_candidate(
         },
         Candidate::Replacement { choice } => Candidate::Replacement {
             choice: match choice {
-                ReplacementOption::Source { object } => ReplacementOption::Source {
-                    object: handle(object)?,
+                ReplacementOption::Effect { effect, source } => ReplacementOption::Effect {
+                    effect: txn.effect_handle(viewer, &effect)?,
+                    source: source.and_then(|source| handle(source).ok()),
                 },
                 ReplacementOption::Damage { effect, damage } => {
                     let pair = txn.visible_damage_effect_candidate(
@@ -243,9 +247,12 @@ fn viewer_candidate(
                 ReplacementOption::Move {
                     destination,
                     grants_play,
+                    effect,
                 } => ReplacementOption::Move {
                     destination,
                     grants_play,
+                    effect: (effect.map(|effect| txn.effect_handle(viewer, &effect)))
+                        .transpose()?,
                 },
                 ReplacementOption::Destroy { effect } => ReplacementOption::Destroy {
                     effect: txn.effect_handle(viewer, &effect)?,

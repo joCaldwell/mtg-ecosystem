@@ -22,28 +22,27 @@ fn mark_effect_dirty(
             true
         }
         ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::CombatProhibition {
-            affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
+        | ResolvedEffectKind::Combat {
+            affects: mtg_contracts::kir::CombatScope::Target { target },
             ..
         } => {
             dirty.insert(target.card);
             effect_dirty.insert(target.card);
             false
         }
-        ResolvedEffectKind::CombatProhibition {
-            affects: mtg_contracts::kir::CombatProhibitionScope::Matching { .. },
+        ResolvedEffectKind::Combat {
+            affects: mtg_contracts::kir::CombatScope::Matching { .. },
             ..
         }
         | ResolvedEffectKind::PlayerRestriction { .. }
         | ResolvedEffectKind::PlayerKeywords { .. }
         | ResolvedEffectKind::MaximumHandSize { .. }
         | ResolvedEffectKind::SpellRule { .. } => true,
-        ResolvedEffectKind::RegenerationShield { .. }
-        | ResolvedEffectKind::MoveReplacement { .. }
-        | ResolvedEffectKind::PreventDamage { .. }
+        ResolvedEffectKind::Replacement { .. }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. }
         | ResolvedEffectKind::UntapSkip { .. }
+        | ResolvedEffectKind::CantBeReplaced { .. }
         | ResolvedEffectKind::PlayPermission { .. } => false,
     }
 }
@@ -141,8 +140,8 @@ pub(super) fn compute_board_clean(
     let mut matching_combat_reads_pt = false;
     let mut matching_combat_reads_board = false;
     for effect in rules.effects.iter().chain(old.rules.effects.iter()) {
-        if let ResolvedEffectKind::CombatProhibition {
-            affects: mtg_contracts::kir::CombatProhibitionScope::Matching { filter },
+        if let ResolvedEffectKind::Combat {
+            affects: mtg_contracts::kir::CombatScope::Matching { filter, .. },
             ..
         } = &effect.kind
         {
@@ -168,8 +167,8 @@ pub(super) fn compute_board_clean(
         || rules.effects.iter().any(|effect| {
             matches!(
                 effect.kind,
-                ResolvedEffectKind::CombatProhibition {
-                    affects: mtg_contracts::kir::CombatProhibitionScope::Matching { .. },
+                ResolvedEffectKind::Combat {
+                    affects: mtg_contracts::kir::CombatScope::Matching { .. },
                     ..
                 }
             )
@@ -183,7 +182,7 @@ pub(super) fn compute_board_clean(
                 .players
                 .iter()
                 .zip(old.rules.players.iter())
-                .all(|(new, old)| new.life == old.life)
+                .all(|(new, old)| new.life == old.life && new.counters == old.counters)
             && rules.combat == old.rules.combat
             && rules.blocking_creatures == old.rules.blocking_creatures
             && dirty.is_some_and(BTreeSet::is_empty)

@@ -137,8 +137,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         monarch: txn.state.rules.monarch == Some(player),
         citys_blessing: txn.state.rules.citys_blessing.contains(&player),
         temptations: p.temptations.clone(),
-        poison_counters: p.poison_counters.clone(),
-        energy_counters: p.energy_counters.clone(),
+        counters: p.counters.clone(),
         exile: vec![],
         graveyard: txn
             .graveyard(player)
@@ -301,7 +300,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
         viewer,
         active: txn.state.rules.active,
         turn_owner: txn.state.rules.turn_owner,
-        turn: (*txn.state.rules.turn).clone(),
+        turn: turns::order::visible_turn(txn)?,
         live_turn_order,
         commanders: if include_commanders {
             txn.state
@@ -335,9 +334,9 @@ fn order_view_objects(view: &mut PermittedView) {
     // CR 406.3: this index groups exiled cards by owner without giving
     // their positions in the physical object table.
     for player in &mut view.players {
-        player.exile.sort_by(|a, b| a.0.cmp(&b.0));
+        player.exile.sort();
     }
-    view.objects.sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
+    view.objects.sort_by(|a, b| a.handle.cmp(&b.handle));
 }
 
 #[cfg(debug_assertions)]
@@ -385,6 +384,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         faces: _,
         face_down: _,
         face_down_abilities: _,
+        exiled_until_it_leaves: _,
         exile_permission: _,
         phased_out: _,
         entry_selection: _,
@@ -400,6 +400,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         restrictions: _,
         activation_ban: _,
         token: _,
+        mana_text: _,
         plus_one_counters: _,
         loyalty_counters: _,
         loyalty_used_this_turn: _,

@@ -10,12 +10,12 @@
   border-radius: 50%;
   background: var(--game-mana);
 }
-:is(.symbol, .pip i, .indicator i)[data-color='W'] { --game-mana: #efe6c2; }
-:is(.symbol, .pip i, .indicator i)[data-color='U'] { --game-mana: #74b0e8; }
-:is(.symbol, .pip i, .indicator i)[data-color='B'] { --game-mana: #17131c; box-shadow: inset 0 0 0 1.5px #c9bcd6; }
-:is(.symbol, .pip i, .indicator i)[data-color='R'] { --game-mana: #e8806c; }
-:is(.symbol, .pip i, .indicator i)[data-color='G'] { --game-mana: #78bd86; }
-:is(.symbol, .pip i, .indicator i)[data-color='C'] { --game-mana: #b9bec6; }
+:is(.symbol, .indicator i)[data-color='W'] { --game-mana: #efe6c2; }
+:is(.symbol, .indicator i)[data-color='U'] { --game-mana: #74b0e8; }
+:is(.symbol, .indicator i)[data-color='B'] { --game-mana: #17131c; box-shadow: inset 0 0 0 1.5px #c9bcd6; }
+:is(.symbol, .indicator i)[data-color='R'] { --game-mana: #e8806c; }
+:is(.symbol, .indicator i)[data-color='G'] { --game-mana: #78bd86; }
+:is(.symbol, .indicator i)[data-color='C'] { --game-mana: #b9bec6; }
 .symbol > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; }
 .symbol[data-loaded] { background: none; box-shadow: none; }
 .symbol[data-loaded] > img { opacity: 1; }
@@ -30,15 +30,17 @@
 }
 
 /* The viewer's pool: six fixed slots on the shelf right of the hand, under
-   the rail, where the hand leaves room (PlayTable.module.css .handRow). */
+   the rail, where the hand leaves room (PlayTable.module.css .handRow). A host
+   that keeps something over it sets --game-shelf-below to 0px: it sits low. */
 .shelf {
   grid-area: hand;
   position: absolute;
   inset-inline-end: 0;
   inset-block: 0;
-  inline-size: 9.375rem;
+  /* Two digits a slot; more widen it. */
+  min-inline-size: 9.375rem;
   block-size: fit-content;
-  margin-block: auto;
+  margin-block: auto var(--game-shelf-below, auto);
   z-index: 2;
 }
 .pool {
@@ -61,16 +63,15 @@
 }
 .empty:hover:not(:disabled), .empty:focus-visible { background: rgb(255 255 255 / .09); color: var(--game-text); }
 .empty:disabled { visibility: hidden; }
-.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(max-content, 1fr)); gap: .25rem; }
 .slot {
   --game-mana-size: 1.125rem;
   position: relative;
   display: flex;
   align-items: center;
-  gap: .3125rem;
-  min-inline-size: 0;
+  gap: .1875rem;
   block-size: 1.625rem;
-  padding: 0 .3125rem;
+  padding: 0 .125rem;
   border: 0;
   border-radius: .375rem;
   background: none;
@@ -84,7 +85,7 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   content: '';
   position: absolute;
   inset-block-start: .125rem;
-  inset-inline-start: calc(.3125rem + var(--game-mana-size) - .1875rem);
+  inset-inline-start: calc(var(--game-mana-size) - .0625rem);
   inline-size: .3125rem;
   block-size: .3125rem;
   border-radius: 50%;
@@ -103,6 +104,14 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 }
 .chip[data-restricted] { cursor: help; }
 .chip[data-restricted]::after { inset-block-start: -.0625rem; inset-inline-start: calc(var(--game-mana-size) - .1875rem); }
+/* The viewer's reserve while paying: each kind a button at the cost's size. */
+.reserve { --game-mana-size: 1.375rem; padding: .25rem; border: 0; border-radius: .5rem; background: none; color: inherit; cursor: pointer; }
+.reserve > .count { min-inline-size: 1ch; }
+.reserve:not([aria-disabled]):is(:hover, :focus-visible), .reserve[data-lit] { background: rgb(255 255 255 / .12); }
+.reserve:focus-visible { outline: 2px solid var(--game-text); }
+.reserve[aria-disabled] { cursor: default; }
+.reserve[data-zero] > * { opacity: .3; }
+.reserve[data-restricted]::after { inset-block-start: .1875rem; inset-inline-start: calc(var(--game-mana-size) + .0625rem); }
 
 .symbol:not([data-loaded])::after {
   content: attr(data-color);
@@ -119,16 +128,6 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 .indicator { display: inline-flex; flex: none; vertical-align: -.08em; }
 .indicator i { --game-mana: #9aa1ab; inline-size: .82em; block-size: .82em; border-radius: 50%; background: var(--game-mana); box-shadow: 0 0 0 1px rgb(0 0 0 / .5); }
 .indicator i + i { margin-inline-start: -.28em; }
-.pip {
-  display: inline-flex;
-  flex: none;
-  position: relative;
-  border-radius: 999px;
-}
-.pip[data-suggested] { outline: 1px dashed var(--game-accent); outline-offset: 2px; }
-/* A generic symbol paid in part: its contributions as a bar under it. */
-.fill { position: absolute; inset: auto 8% -3px; block-size: 2px; display: flex; border-radius: 1px; overflow: hidden; background: rgb(255 255 255 / .2); }
-.fill > i { background: var(--game-mana); }
 /* A token the vendored set lacks, written on its disc. */
 .number { position: absolute; inset: 0; display: grid; place-items: center; color: #17131c; font: 650 calc(var(--game-mana-size, 1rem) * .55)/1 var(--game-sans); }
 /* Symbol states on the symbol itself (Josh 2026-12-12). */

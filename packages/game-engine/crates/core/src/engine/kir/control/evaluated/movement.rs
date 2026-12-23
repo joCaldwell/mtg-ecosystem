@@ -312,19 +312,17 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             while binder.path.pop().is_some() {
                 if let Node::Choose {
                     var,
-                    domain:
-                        ChoiceDomain::Objects {
-                            set: SetExpr::Matching { zone, .. },
-                            ..
-                        },
+                    domain: ChoiceDomain::Objects { set, .. },
                     ..
                 } = txn.node_at(&binder)?.0
                     && var == id
                 {
-                    return Ok(matches!(
-                        zone,
-                        ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }
-                    ));
+                    return match set {
+                        SetExpr::Matching { .. } | SetExpr::Targets { .. } => {
+                            moves_graveyard_cards(txn, &binder, set)
+                        }
+                        _ => Ok(false),
+                    };
                 }
             }
             false
@@ -949,7 +947,10 @@ fn commit_moves(
     // an enclosing inspection showed it to; a linked look grant adds its
     // source's controller once it is linked (`grant_linked_looks`).
     let face_down: BTreeMap<ObjectId, FaceDownExile> = match to {
-        Destination::ExileLinkedToSource { face_down: true } => live
+        Destination::ExileLinkedToSource { face_down: true }
+        | Destination::Exile {
+            face_down: true, ..
+        } => live
             .iter()
             .map(|object| (*object, task.inspection_lookers(*object)))
             .collect(),
@@ -1097,7 +1098,7 @@ fn commit_moves(
             }
             group
                 .map(|group| match &to {
-                    Destination::Exile { counters } => crate::engine::kir::commit_exile_moves(
+                    Destination::Exile { counters, .. } => crate::engine::kir::commit_exile_moves(
                         txn, cause, group, &live, counters, &face_down,
                     ),
                     Destination::ExileLinkedToSource { face_down: true } => {

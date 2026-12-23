@@ -160,7 +160,9 @@ fn pt_modifier(
                     }
                     *reads_member = true;
                     crate::operands::lower_counter_amount(count, |_| {
-                        Ok(Ref::BoundVar { id: member_id })
+                        Ok(crate::operands::CounterHolder::Object(Ref::BoundVar {
+                            id: member_id,
+                        }))
                     })
                     .map_err(|_| gap("modifier:member-counter"))?
                 }
@@ -510,7 +512,7 @@ pub(super) fn modify(
                     FunctioningZone::Battlefield,
                     StaticRule::Combat {
                         affects: affects.clone(),
-                        requirement: prohibition(&m.action)?,
+                        rules: prohibition(&m.action)?,
                     },
                     condition.clone(),
                 ));
@@ -520,9 +522,9 @@ pub(super) fn modify(
                 plain!(m);
                 rules.push(rule(
                     FunctioningZone::Battlefield,
-                    StaticRule::Combat {
+                    StaticRule::Designate {
                         affects: affects.clone(),
-                        requirement: CombatRequirement::Designated(kir::ObjectDesignation::Goaded),
+                        designation: kir::ObjectDesignation::Goaded,
                     },
                     condition.clone(),
                 ));
@@ -593,7 +595,7 @@ pub(in crate::rules) fn bare_keyword_ability(
 }
 
 /// The keyword alone, with no cost, amount, filter or other parameter.
-pub(super) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bool {
+pub(in crate::rules) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bool {
     let ast::KeywordInstance {
         keyword,
         cost,

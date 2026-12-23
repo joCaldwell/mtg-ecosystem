@@ -1,6 +1,6 @@
 //! Resolution-time free casts (hand, graveyard with exile rider, libraries), exile card copies,
 //! suspend, and time travel.
-//! CR 107.3b, 108.3, 110.2, 118.9, 406.3, 601.3e, 608.2g, 614.1a, 701.56a, 702.62, 704.5e, 707.12.
+//! CR 107.3b, 108.3, 110.2, 118.9, 402.3, 406.3, 601.3e, 608.2g, 614.1a, 701.56a, 702.62, 704.5e, 707.12.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -58,6 +58,16 @@ fn resolution_free_casts_exile_copies_suspend_and_time_travel() {
     cast_card(&mut g, &d, 8);
     exec(&mut g, "choice; t p1; settle");
     check(&g, "life 1=37; zone 8=G0; zone 9=H0");
+
+    // CR 402.3: seat 0 is asked whatever it holds, so nobody learns whether it could cast.
+    crate::assert_pool_hidden(
+        &[RISHKARS_EXPERTISE],
+        [("Colossal Dreadmaw", 1), ("Lightning Bolt", 2)].map(|(held, offers)| {
+            (format!("any; empty; 0H Rishkar's Expertise; 0B Forest*6; 0B Grizzly Bears; 0H {held}; 0H Forest; 0L Island*4"), offers)
+        }),
+        "play 0 pay=1..=6 prio; choice",
+        "hand 0=4; zone 8=H0; zone 0=G0",
+    );
 
     // Goblin Dark-Dwellers casts from graveyard with exile rider.
     let mut g = setup(
@@ -172,6 +182,28 @@ fn casts_from_among_exiled_and_looked_at_cards() {
             "any; step=BeginCombat; 0B Velomachus Lorehold; 0B Sphere of Resistance; 0B Forest*3; 0H Giant Growth; 1B Grizzly Bears; 0L Lightning Bolt; 0L Brazen Borrower; 0L Rishkar's Expertise; 0L Storm Crow; 0L Island*4",
             "atk 0->1; cast 5; t 0; pay 2,3; choice; chk private 0=7; chk offer_count=4; chk can_cast 9=y; chk can_cast 8=n; chk can_cast_back 8=y; cast 7; t p1; chk reason=Pay; recover; finish; chk private 0=7; chk offer_count=4; chk lib_order 0=7,8,9,10,11,12,13,14; recover; cast 7; t p1; pay 4; settle",
             "life 1=37; zone 7=G0; lib 0=7",
+        ),
+    ]);
+}
+
+/// CR 400.3, 508.5, 601.2c, 608.2g, 614.1a: only cards in the named player's graveyard are offered,
+/// and the spell goes to its owner's graveyard unless a rider exiles it.
+#[test]
+fn casts_a_target_from_a_named_players_graveyard() {
+    run_cases(&[
+        (
+            "an opponent's graveyard, no rider",
+            &[record!("36b67014-0507-4976-ad52-a2a36676197d")],
+            "any; 0H Memory Plunder; 0B Swamp*4; 0G Lightning Bolt; 1G Lightning Bolt; 1G Grizzly Bears; 2G Lightning Bolt; libs Island*4",
+            "cast 0; hyb B,B,B,B; chk offer_objs=6,8; t 6; pay 1..=4; choice; recover; restore; cast 6; t p1; settle",
+            "life 1=37; zone 6=G1; zone 0=G0",
+        ),
+        (
+            "the damaged player's graveyard, then exile",
+            &[record!("fd36cc16-d3d9-4c9d-9d28-bbe7e5459d75")],
+            "any; step=BeginCombat; 0B Wrexial, the Risen Deep; 0G Lightning Bolt; 1G Lightning Bolt; 2G Lightning Bolt; 2G Grizzly Bears; libs Island*4",
+            "atk 0->2; to_choice; chk offer_objs=3; t 3; choice; recover; restore; cast 3; t p1; settle",
+            "life 1=37; life 2=35; zone 3=E; zone 2=G1",
         ),
     ]);
 }

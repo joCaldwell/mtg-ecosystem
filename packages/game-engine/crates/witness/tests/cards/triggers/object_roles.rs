@@ -21,6 +21,7 @@ fn move_to(g: &mut Game, object: ObjectId, destination: Zone) -> ObjectId {
         },
     )
     .unwrap();
+    g.refresh_visibility().unwrap();
     let next = g.obj(object.card.0);
     assert_ne!(next, object);
     next
@@ -28,10 +29,10 @@ fn move_to(g: &mut Game, object: ObjectId, destination: Zone) -> ObjectId {
 
 #[test]
 fn object_roles_blocking_pairs_counterparts_and_departure_facts() {
-    // Ashmouth Hound (granted UnlimitedBlocks) + Skewer Slinger: 4 distinct (source, subject) triggers.
+    // Ashmouth Hound (granted unlimited blocks) + Skewer Slinger: 4 distinct (source, subject) triggers.
     use mtg_contracts::{
         StaticAbility,
-        kir::{CombatRequirement, Scope, StaticEffect, StaticRule},
+        kir::{CombatAct, CombatRule, CombatSays, Scope, StaticEffect, StaticRule},
     };
     let mut defs = compiled(&[ASHMOUTH_HOUND, SKEWER_SLINGER], false);
     defs[0].static_abilities.push(StaticAbility {
@@ -40,7 +41,10 @@ fn object_roles_blocking_pairs_counterparts_and_departure_facts() {
             condition: None,
             rule: StaticRule::Combat {
                 affects: Scope::Source,
-                requirement: CombatRequirement::UnlimitedBlocks,
+                rules: vec![CombatRule::any(
+                    CombatAct::Block,
+                    CombatSays::More { creatures: None },
+                )],
             },
         },
     });

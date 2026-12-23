@@ -195,7 +195,10 @@ pub(super) fn lower(
         set
     } else if let Some(set) = referent::event_members(on)? {
         set
-    } else if matches!(on, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+    } else if matches!(
+        on,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::PreventionEventObject(_)
+    ) {
         // CR 608.2c: the one permanent the pronoun names.
         match referent::permanent(cx, on)? {
             Ref::Target { slot } => SetExpr::target(slot),
@@ -213,11 +216,8 @@ pub(super) fn player(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectGetCounters,
 ) -> Result<Instruction, Failure> {
-    let counter = match effect.counter.r#type.as_str() {
-        "poison" => kir::PlayerCounterKind::Poison,
-        "energy" => kir::PlayerCounterKind::Energy,
-        _ => return Err(step("get-counters", "counter_kind")),
-    };
+    let counter = kir::PlayerCounterKind::named(&effect.counter.r#type)
+        .ok_or_else(|| step("get-counters", "counter_kind"))?;
     let player = pilot_player(cx, &effect.who)?;
     let amount = match &effect.for_each {
         Some(filter) => pilot_each_filter(cx, filter, &effect.count, Some(&player))?,

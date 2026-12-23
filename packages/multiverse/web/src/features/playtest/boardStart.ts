@@ -1,4 +1,4 @@
-import { FACE_DOWN_COPY, heldSinceTurnBegan } from "@mtg-ecosystem/deck-builder/playtest";
+import { FACE_DOWN_COPY, heldSinceTurnBegan, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import type { BoardStart, KnownToken, Opponents, PlaytestView, TableCard, TableObject, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
 
@@ -27,24 +27,25 @@ export interface Deal {
   library: DealtCard[];
 }
 export interface DealtCard { handle: string; oracle_id: string; name: string }
+export const dealtCards = ({ commanders, hand, library }: Deal): DealtCard[] => [...commanders, ...hand, ...library];
 /** What the player settled in the panel. None of it changes the playtest. */
 export interface BoardChoices {
   /** Cards left out of this game, by object id or handle; one in a pile takes the pile along. */
   removed: ReadonlySet<string>;
-  /** Copies sent as the card they copy. */
-  printed: ReadonlySet<string>;
-  faceDown: Readonly<Record<string, FaceDownKind>>;
   /** Whether an Adventure card in exile is on an adventure. */
   adventure: Readonly<Record<string, boolean>>;
   /** What a permanent remembers, and what it showed (`shownBy`) when the engine asked. */
   remembered: Readonly<Record<string, { answer: Remembered; shown: string }>>;
   /** The cards a permanent exiled, and what it showed when the engine asked. */
   exiledWith: Readonly<Record<string, NonNullable<TableObject["exiled_with"]>>>;
+  /** The permanents with no effect of theirs still going on, by what they showed
+   * (`effectAsked`) when the player said so. Never saved. */
+  noEffect: Readonly<Record<string, string>>;
   lands?: number;
   modes: Readonly<Record<number, Opponents[number]>>;
   deals: Readonly<Record<number, Deal>>;
 }
-export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
+export const NO_CHOICES: BoardChoices = { removed: new Set(), adventure: {}, remembered: {}, exiledWith: {}, noEffect: {}, modes: {}, deals: {} };
 
 /** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
  * deck may hold it. */
@@ -75,7 +76,10 @@ export const pileCards = (f: Pick<Frame, "objects">, id: string): string[] => [i
 export const permanentOf = (f: Frame, id: string): string => f.zones.battlefield.find((top) => f.objects[top]!.covered?.includes(id)) ?? id;
 export const leftOut = (f: Frame, { removed }: BoardChoices, id: string): boolean => pileCards(f, permanentOf(f, id)).some((card) => removed.has(card));
 /** Each card of a permanent as it lies: what an answer about it was given for. */
-export const shownBy = (f: Pick<Frame, "objects">, id: string): string => JSON.stringify(pileCards(f, id).map((card) => [card, f.objects[card]!.face, f.objects[card]!.face_down]));
+export const shownBy = (f: Pick<Frame, "objects">, id: string): string => JSON.stringify(pileCards(f, id).map((card) => {
+  const { face, face_down, copied } = f.objects[card]!;
+  return [card, face, face_down, ...(copied === undefined ? [] : [copied])];
+}));
 
 /** The playtest seats still in the game, you first. */
 export const liveSeats = (f: Frame): number[] => [0, ...f.opponents.flatMap((o, i) => o.defeated_turn === null ? [i + 1] : [])];
@@ -153,11 +157,17 @@ export function exiledBy(f: Frame, choices: BoardChoices, id: string): string[] 
   return pick.cards.filter((card) => f.zones.exile.includes(card) && !leftOut(f, choices, card) &&
     !f.objects[card]!.face_down && !f.objects[card]!.on_adventure && !choices.adventure[card]);
 }
-/** The tokens whose facts a board needs: any it does not name is a copy. */
+/** What "No" to a running effect was said of: a card that shows the same may start
+ * one later, so it holds for that turn only. The newest permanent may leave and
+ * return with the same timestamp, and is not asked again that turn. */
+export const effectAsked = (f: Frame, id: string): string => JSON.stringify([f.turn, f.active, f.objects[id]!.timestamp ?? 0, shownBy(f, id)]);
+export const saidNoEffect = (f: Frame, { noEffect }: BoardChoices, id: string): boolean =>
+  noEffect[id] !== undefined && f.zones.battlefield.includes(id) && noEffect[id] === effectAsked(f, id);
+/** The tokens, and what cards copy, whose facts a board needs: any it does not name is a card. */
 export const tokenIds = ({ frame: f, cards }: Session): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => pileCards(f, id)).flatMap((id) => {
-    const { token, oracle_id } = f.objects[id]!;
-    return token && oracle_id !== FACE_DOWN_COPY.oracle_id && !cards[oracle_id]?.made ? [oracle_id] : [];
+    const { token, oracle_id, copied = token ? oracle_id : null } = f.objects[id]!;
+    return copied !== null && copied !== FACE_DOWN_COPY.oracle_id && !cards[copied]?.made ? [copied] : [];
   }))].sort();
 
 /** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
@@ -188,18 +198,18 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
   });
   const dealtOut = new Set(liveSeats(f).flatMap((seat) => dealFor(f, seat, choices)?.commanders.map((c) => commanderOut(seat, c.oracle_id)) ?? []));
 
+  const isCard = (obj: TableObject) => !obj.token || dealtOut.has(obj.id);
   function kind(obj: TableObject): Permanent["kind"] {
-    const { oracle_id } = obj;
-    if (!obj.token || choices.printed.has(obj.id) || dealtOut.has(obj.id)) return { card: { oracle_id } };
-    if (oracle_id === FACE_DOWN_COPY.oracle_id) return { token: NAMELESS };
-    const known = Object.hasOwn(tokens, oracle_id) ? tokenFacts(tokens[oracle_id]!) : madeFacts(cards[oracle_id]!);
-    return known ? { token: known }
-      : { copy: { of: { card: { oracle_id } }, card: null } };
+    const own = isCard(obj) ? obj.oracle_id : null, { oracle_id } = playedCard(cards, obj);
+    if (own && obj.copied === undefined) return { card: { oracle_id } };
+    const token = oracle_id === FACE_DOWN_COPY.oracle_id ? NAMELESS
+      : Object.hasOwn(tokens, oracle_id) ? tokenFacts(tokens[oracle_id]!) : madeFacts(cards[oracle_id]!);
+    return token && !own ? { token } : { copy: { of: token ? { token } : { card: { oracle_id } }, card: own } };
   }
   /** What one card of a permanent is; the rest is the permanent's (CR 731.2). */
   function component(id: string): NonNullable<Permanent["merged"]>[number] {
     const obj = f.objects[id]!;
-    return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null };
+    return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? obj.face_down_kind ?? "unknown" : null };
   }
   function permanent(id: string): Permanent {
     const obj = f.objects[id]!, answer = rememberedBy(f, choices, id), exiled = exiledBy(f, choices, id);
@@ -209,8 +219,8 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
-      unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(cards[f.objects[card]!.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}),
+      unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
@@ -223,8 +233,10 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     // The Ring's emblem says its owner was tempted at least once (CR 701.54c).
     const ring = emblems.filter((id) => /^The Ring\b/.test(cards[f.objects[id]!.oracle_id]!.name));
     const list = (zone: Zone) => own(zone).filter((id) => !emblems.includes(id)).map((id) => card(id, zone));
-    const dealt = (cards: readonly DealtCard[]): Card[] => cards.filter((c) => !choices.removed.has(c.handle))
-      .map(({ handle, oracle_id }) => ({ handle, oracle_id, counters: [], exiled: null, unexplained: [] }));
+    const inGame = (c: DealtCard) => !choices.removed.has(c.handle);
+    const dealt = (cards: readonly DealtCard[]): Card[] => cards.map(({ handle, oracle_id }) => ({ handle, oracle_id, counters: [], exiled: null, unexplained: [] }));
+    // A card left out of a dealt hand is replaced from the top of its library.
+    const drawn = deal ? [...deal.hand, ...deal.library].filter(inGame) : [], size = deal?.hand.length ?? 0;
     const took = (id: string) => Object.fromEntries(seats.flatMap((other, i) => {
       const damage = other === null ? 0 : stateOf(other).commander_damage[id];
       return damage ? [[i, amount(damage)]] : [];
@@ -233,16 +245,16 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     const commanders: Playing["commanders"] = Object.values(f.objects)
       .filter((obj) => obj.role === "commander" && obj.owner === seat && (onField.includes(obj.id) || (["hand", "library", "graveyard", "exile", "command"] as const).some((zone) => held(zone).includes(obj.id))))
       .map((obj) => ({ card: obj.id, casts: amount(obj.cast_count), damage: took(obj.id) }));
-    const inCommand = (deal?.commanders ?? []).filter((c) => !choices.removed.has(c.handle) && !commanderOut(seat, c.oracle_id));
+    const inCommand = (deal?.commanders ?? []).filter((c) => inGame(c) && !commanderOut(seat, c.oracle_id));
     for (const c of deal?.commanders ?? []) {
       const out = commanderOut(seat, c.oracle_id);
       if (out || inCommand.includes(c)) commanders.push({ card: out ?? c.handle, casts: "0", damage: {} });
     }
-    const zones = { hand: [...list("hand"), ...dealt(deal?.hand ?? [])], library: [...list("library"), ...dealt(deal?.library ?? [])],
+    const zones = { hand: [...list("hand"), ...dealt(drawn.slice(0, size))], library: [...list("library"), ...dealt(drawn.slice(size))],
       graveyard: list("graveyard"), exile: list("exile"), command: [...list("command"), ...dealt(inCommand)] };
     if (seat && !zones.library.length && seatMode(f, seat, choices) === "passive") {
       // A player who can't draw loses (CR 104.3c), so a seat that does nothing gets lands to draw.
-      const owned = Object.values(zones).flat().length + onField.filter((id) => f.objects[id]!.owner === seat && "card" in kind(f.objects[id]!)).length;
+      const owned = Object.values(zones).flat().length + onField.filter((id) => f.objects[id]!.owner === seat && isCard(f.objects[id]!)).length;
       zones.library = Array.from({ length: Math.max(0, OWNED_LIMIT - owned) }, (_, n) => ({ handle: `${ADDED_WASTES}${seat}:${n}`, oracle_id: WASTES, counters: [], exiled: null, unexplained: [] }));
     }
     const unexplained: Fact[] = [...noted((effect) => effect.seats.includes(seat))];
@@ -253,10 +265,8 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     say(emblems.length > ring.length, "emblem");
     say(own("companion").length, "companion");
     say(state.initiative, "initiative");
-    say(state.counters.experience, "experience");
-    say(state.counters.rad, "rad");
     return {
-      life: amount(opponent ? opponent.life : f.life), starting_life: "40", poison: amount(state.counters.poison), energy: amount(state.counters.energy),
+      life: amount(opponent ? opponent.life : f.life), starting_life: "40", counters: Object.fromEntries(Object.entries(state.counters).flatMap(([name, n]) => (n ? [[name, amount(n)]] : []))),
       mana: Object.fromEntries(Object.entries(state.mana ?? {}).map(([color, n]) => [color, amount(n)])),
       citys_blessing: !!state.citys_blessing, ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
       commanders, ...zones, unexplained,

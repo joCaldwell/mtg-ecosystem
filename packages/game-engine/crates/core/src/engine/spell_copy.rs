@@ -44,7 +44,7 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
 pub struct SpellAnnouncement {
     mode_mask: Option<u8>,
     x: Option<Quantity>,
-    costs: Option<Vec<String>>,
+    costs: Option<Vec<CastOptionKey>>,
     hybrid: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     paid: Vec<chosen_cost::PaidObject>,
@@ -514,15 +514,25 @@ fn validate_frozen_announcement(
     let mana_value = definition
         .characteristics
         .stack_mana_value(announcement.x.as_ref());
+    // The cast's own record adds the option that opened its zone, which a
+    // copy never announces.
+    let announced = (receipt.paid_costs.iter()).filter(|key| {
+        definition
+            .cast_option(**key)
+            .is_none_or(|option| option.opens.is_empty())
+    });
     if mana_value != receipt.mana_value
         || announcement.x.is_some() != definition.cost_announces_x()
         || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
-        || announcement.costs.as_deref().unwrap_or_default() != receipt.paid_costs
-        || !txn.valid_copied_payment(program, cast.caster, &announcement.paid)?
+        || !announced.eq(announcement.costs.iter().flatten())
+        || !txn.valid_copied_payment(definition, cast.caster, &announcement.paid)?
     {
         return Ok(false);
     }
-    let expected = match (announcement.paid.as_slice(), program.printed_cost_object()) {
+    let expected = match (
+        announcement.paid.as_slice(),
+        definition.printed_cost_object(),
+    ) {
         ([paid], Some(cost)) => paid.bound_reads(
             txn,
             program,
@@ -687,6 +697,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
                 program: txn.program_for(live)?,
                 characteristics: txn.targeting_characteristics(live)?,
             },
+            StackKind::Replacement { .. } => return Err("a replacement is not on the stack".into()),
         };
         (copied, txn.freeze_spell_announcement(live)?)
     } else {

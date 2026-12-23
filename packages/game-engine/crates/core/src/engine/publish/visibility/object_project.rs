@@ -190,6 +190,7 @@ pub(super) fn project_or_reuse_stored_object(
         merged,
         face_down,
         exiled_by,
+        exiled_until_it_leaves,
         exile_permission,
         phased_out,
         entry_selection,
@@ -209,6 +210,7 @@ pub(super) fn project_or_reuse_stored_object(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
@@ -277,6 +279,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *restrictions == core.restrictions
         && *activation_ban == core.activation_ban
         && *token == core.token
+        && *mana_text == core.mana_text
         && *designations == core.designations
         && characteristics.as_ref() == Some(&core.characteristics)
         && (if identified {
@@ -315,12 +318,15 @@ pub(super) fn project_or_reuse_stored_object(
         };
         let exiled_by_matches =
             if object.zone == Zone::Exile && object.face_down.is_none() && identified {
-                match txn.readable_link_source(object.id) {
-                    None => exiled_by.is_none(),
-                    Some(src) => exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?),
+                match txn.exile_link_source(object.id) {
+                    None => exiled_by.is_none() && !exiled_until_it_leaves,
+                    Some((src, until)) => {
+                        exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?)
+                            && *exiled_until_it_leaves == until
+                    }
                 }
             } else {
-                exiled_by.is_none()
+                exiled_by.is_none() && !exiled_until_it_leaves
             };
         let granted_match = if core.granted.is_empty() {
             granted_abilities.is_empty()
@@ -383,6 +389,8 @@ fn project_exiled_face_down<H, E>(
     handle: &impl Fn(ObjectId) -> Result<H, String>,
 ) -> Result<VisibleObject<H, E>, String> {
     let identified = txn.object_identity_visible(viewer, object);
+    // CR 607.2a, 610.3, 406.3: the permanent it is linked to is public.
+    let link = txn.exile_link_source(object.id);
     Ok(VisibleObject {
         entry_selection: None,
         entered_this_turn: false,
@@ -393,11 +401,8 @@ fn project_exiled_face_down<H, E>(
         },
         face_down: true,
         exile_permission: visible_exile_permission(object),
-        // CR 607.2a, 406.3: the permanent it is linked to is public.
-        exiled_by: txn
-            .readable_link_source(object.id)
-            .map(handle)
-            .transpose()?,
+        exiled_by: link.map(|(source, _)| handle(source)).transpose()?,
+        exiled_until_it_leaves: link.is_some_and(|(_, until)| until),
         oracle_id: if identified {
             physical.oracle_id.clone()
         } else {
@@ -414,6 +419,7 @@ fn project_exiled_face_down<H, E>(
         names: Some(vec![]),
         mana_ability_used: None,
         token: None,
+        mana_text: None,
         keywords: vec![],
         face_down_abilities: vec![],
         protection_qualities: vec![],
@@ -500,6 +506,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         copied_oracle_id,
         copy_exceptions,
         gained,
@@ -531,15 +538,11 @@ fn project_visible_object<H: Clone + Ord, E>(
         Some((*grant, id.grantor().cloned()))
     });
     let identified = txn.object_identity_visible(viewer, object);
-    // CR 607.2a, 406.3: a face-up exiled card names the permanent it is
+    // CR 607.2a, 610.3, 406.3: a face-up exiled card names the permanent it is
     // linked to; a face-down or unidentified row leaks nothing.
-    let exiled_by = if object.zone == Zone::Exile && object.face_down.is_none() && identified {
-        txn.readable_link_source(object.id)
-            .map(&handle)
-            .transpose()?
-    } else {
-        None
-    };
+    let link = (object.zone == Zone::Exile && object.face_down.is_none() && identified)
+        .then(|| txn.exile_link_source(object.id))
+        .flatten();
     Ok(VisibleObject {
         entry_selection: object
             .entry_selection
@@ -547,7 +550,8 @@ fn project_visible_object<H: Clone + Ord, E>(
             .map(EntrySelection::to_visible),
         faces: faces.filter(|_| identified),
         face_down: object.face_down.is_some(),
-        exiled_by,
+        exiled_by: link.map(|(source, _)| handle(source)).transpose()?,
+        exiled_until_it_leaves: link.is_some_and(|(_, until)| until),
         exile_permission: visible_exile_permission(object),
         phased_out: object.phased_out.is_some(),
         entered_this_turn: object.battlefield_entry_turn == Some(txn.state.rules.turn.number),
@@ -574,6 +578,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),

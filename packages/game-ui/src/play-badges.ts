@@ -1,5 +1,5 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
-import type { PlayAmount, PlayBadge, PlayCard, PlayFace, PlayTableModel } from './play-model.ts';
+import { spokenMana, type PlayAmount, type PlayBadge, type PlayCard, type PlayFace, type PlayTableModel } from './play-model.ts';
 export { attachedKind, attackedShort, commanderShort, MANA_NAMES } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
@@ -21,6 +21,12 @@ export function counterBadge(key: string, label: string, value: PlayAmount, adju
  * locked tax; none while it is zero. */
 export function commanderTaxMark(tax: PlayAmount): PlayBadge | null {
   return Number(tax) > 0 ? { key: 'tax', short: 'Tax', label: 'Commander tax', value: tax, icon: 'tax', tone: 'accent' } : null;
+}
+
+/** What casting a card costs now, as the host states it where that is not its
+ * printed cost (CR 601.2f). `{0}` is free. */
+export function castCostMark(cost: string): PlayBadge {
+  return { key: 'cost', short: cost, label: cost === '{0}' ? 'Free to cast now' : `Costs ${spokenMana(cost)} to cast now`, tone: 'accent' };
 }
 
 /** Commander damage one commander dealt a player (CR 903.10a), named by the
@@ -52,6 +58,12 @@ export const MONSTROUS: PlayBadge = { key: 'monstrous', short: 'Monstrous', labe
 /** The players who goaded a permanent (CR 701.15), by name; its label is its fact too. */
 export function goadedBadge(names: readonly string[]): PlayBadge {
   return { key: 'goaded', short: 'Goaded', label: `Goaded by ${names.join(', ')}` };
+}
+
+/** The players who exerted a permanent, by name: it stays tapped through the
+ * next untap step of each (CR 701.43a). */
+export function exertedBadge(names: readonly string[]): PlayBadge {
+  return { key: 'exerted', short: 'Exerted', label: `Exerted by ${names.join(', ')}` };
 }
 
 /** What both logs say as a permanent is goaded (before its name) or becomes

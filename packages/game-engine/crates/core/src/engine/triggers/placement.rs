@@ -106,6 +106,15 @@ impl RulesTxn {
         remove_departed_pending_triggers(self)
     }
 
+    /// Triggers not yet on the stack that never will be.
+    #[inline]
+    pub(in crate::engine) fn drop_pending_triggers(
+        &mut self,
+        gone: impl Fn(&PendingTrigger) -> bool,
+    ) {
+        drop_pending_triggers(self, gone)
+    }
+
     #[inline]
     pub(crate) fn begin_trigger_placement(
         &mut self,
@@ -599,9 +608,13 @@ fn retire_frozen_cast(txn: &mut RulesTxn, cast: StackId) {
 
 fn remove_departed_pending_triggers(txn: &mut RulesTxn) {
     let live = txn.live_players();
+    txn.drop_pending_triggers(|trigger| !live.contains(&trigger.controller));
+}
+
+fn drop_pending_triggers(txn: &mut RulesTxn, gone: impl Fn(&PendingTrigger) -> bool) {
     let mut frozen_casts = Vec::new();
     txn.rules_mut().pending_triggers.retain(|trigger| {
-        if live.contains(&trigger.controller) {
+        if !gone(trigger) {
             return true;
         }
         frozen_casts.extend(RulesTxn::frozen_cast_id(&trigger.witness));
@@ -761,10 +774,6 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         .is_empty(),
                     EffectiveTriggerAbility::Rule { .. } => false,
                 };
-                let zero = ManaCost {
-                    generic: Quantity::zero(),
-                    colored: vec![],
-                };
                 // CR 701.27g: the transform count as an ability is put on
                 // the stack, or as a delayed trigger was created.
                 let source_transforms = match trigger.ability {
@@ -784,65 +793,33 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     | EffectiveTriggerAbility::Emblem { .. } => 0,
                 };
                 let bound = trigger.order_reads.into_stack_bound(txn, id);
+                let kind = StackKind::Triggered {
+                    match_condition: trigger.match_condition,
+                    ability: trigger.ability,
+                    grantor: trigger.grantor,
+                    enchanted_player: trigger.enchanted_player,
+                    source_handles: trigger.source_handles,
+                    trigger_id: id,
+                    event: trigger.event,
+                    witness: trigger.witness,
+                    binding: trigger.binding,
+                    repeat: trigger.repeat,
+                    action_use,
+                };
+                let placed =
+                    StackInstance::ability(stack_id, trigger.controller, trigger.source, kind);
                 txn.rules_mut().stack.push(StackInstance {
-                    target_update: None,
-                    target_triggers: vec![],
-                    mode_mask: None,
-                    mode_condition: None,
-                    alternative_condition: None,
-                    hybrid_colors: vec![],
-                    cost_lock: None,
-                    selected_additional_costs: None,
-
-                    x: None,
-                    divided: vec![],
-                    counter_removal: None,
                     death_controller: trigger.death_controller,
-                    chosen_payment: vec![],
                     bound,
-                    paid_costs: None,
-                    convoked_by: vec![],
-                    effect_source_handles: vec![],
-                    source_facts: trigger.source_facts.clone(),
-                    entity_targets: vec![],
-                    announced_entity_targets: vec![],
-                    stack_targets: vec![],
-                    announced_stack_targets: vec![],
-                    source_key: trigger.source_key,
-                    source_transforms,
-                    kind: StackKind::Triggered {
-                        match_condition: trigger.match_condition,
-                        ability: trigger.ability,
-                        grantor: trigger.grantor,
-                        enchanted_player: trigger.enchanted_player,
-                        source_handles: trigger.source_handles,
-                        trigger_id: id,
-                        event: trigger.event,
-                        witness: trigger.witness,
-                        binding: trigger.binding,
-                        repeat: trigger.repeat,
-                        action_use,
-                    },
-                    player_targets: vec![],
-                    target_players: vec![],
-                    id: stack_id,
-                    source: trigger.source,
-                    controller: trigger.controller,
-                    copy_of: None,
-                    targets: vec![],
-                    announced_targets: vec![vec![]; 4],
-                    paid: (!targeted).then_some(zero.clone()),
-                    mana_uncounterable: false,
-                    mana_entry_counters: Vec::new(),
-                    play_cost: PlayCost::Printed,
-                    cast_children: vec![],
-                    departure: StackDeparture::Unchanged,
-                    total_cost: zero,
-                    play_permission: None,
                     cast_from: trigger
                         .source_facts
                         .as_ref()
                         .map_or(Zone::Stack, |f| f.zone),
+                    source_facts: trigger.source_facts,
+                    source_key: trigger.source_key,
+                    source_transforms,
+                    paid: (!targeted).then_some(zero_mana_cost()),
+                    ..placed
                 });
                 placement.changed |= placement.cleanup;
                 if let Some(events) = &mut txn.table_events {

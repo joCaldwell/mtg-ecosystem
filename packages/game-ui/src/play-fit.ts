@@ -2,7 +2,8 @@
  * The hand gets its height first. The battlefield's rows split the rest
  * evenly whatever they hold, so no row grows or shrinks as cards come and
  * go. Battlefield cards start at the largest size a row holds, never past a
- * base size for the table width (about 120px at 1440, 140px at 1920); as
+ * base size for the table width (about 120px at 1440, 140px at 1920, 183px
+ * at 2560, 274px at 3840); as
  * lanes fill they shrink smoothly toward FIT.min, then a lane that still
  * overflows overlaps its cards, keeping each card's left edge (an untapped
  * card's title) in view; a tapped card hides as large a share. The hand is never larger than the base battlefield card. Lengths are
@@ -42,6 +43,14 @@ export interface FitInput {
   /** Battlefield rows of lanes, front first. */
   readonly rows: readonly (readonly FitLane[])[];
   readonly hand: number;
+  /** The most rows any player's board has or is about to have
+   * (PlayTableModel.rowsAhead), and the most attachments tucked
+   * under one host on any of them: they bound how far the hand grows
+   * (grownHand). Absent, as `rows`. */
+  readonly table?: { readonly rows: number; readonly tucked: number };
+  /** The front row is attackers come onto the player's board: however wide,
+   * it takes no growth from the hand. */
+  readonly attacked?: boolean;
   /** Choosing an opening hand: large cards in the middle, no battlefield. */
   readonly opening: boolean;
   /** Every player's chip, side by side above the battlefield. */
@@ -88,6 +97,7 @@ export const FIT = {
   min: 72,
   least: 56, // a battlefield card's smallest, only so that a row need not wrap
   readable: 100, // auto shows two rows when the host's rows, empty, would hold cards narrower than this
+  card: 150, // a card wider than this, in hand or in play, only uses room the table has over
   overlapShown: .38, // the least of each overlapped battlefield card shown
   handMin: 64,
   pad: 12, // .layout padding and column gap
@@ -95,6 +105,7 @@ export const FIT = {
   shelf: 12, // the shelf above the hand, under the felt's rim
   rail: 150,
   fieldTop: 16, // room above the top row for counter buttons and attachments
+  promptTall: 128, // a prompt of two rows, which the hand's growth past FIT.card leaves room for
   rowGap: 8, // between field rows, and between the field and the hand
   laneGap: 8,
   laneInline: 10, // lane inline padding and border
@@ -121,18 +132,20 @@ export const FIT = {
   seatGap: 6, // between seats, and the band's inset at its sides: one unit
   seatTop: 4, // the field's top room under the band
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
+  drawer: 308, // the side drawer with its gap (PlayTable.module.css .drawer)
   wide: 8, // hand cards shown whole, side by side; more overlap
   handOverlap: .35, // a longer hand overlaps each card by this share
   handShare: .215, // the in-play hand row's share of the table height
   openingShare: .6, // the opening hand's share of the free height
 } as const;
 
-/** The battlefield's largest card for this table: about 120px at 1440 and 140px at 1920. */
+/** The battlefield's largest card for this table: about 120px at 1440 and
+ * 140px at 1920; past 2100, a fourteenth of its width. */
 export function baseCard(width: number): number {
-  return Math.round(Math.max(100, Math.min(150, 120 + (width - 1440) / 24)));
+  return Math.round(Math.max(100, Math.min(FIT.card, 120 + (width - 1440) / 24), width / 14));
 }
 
-/** The in-play hand's card width: the base battlefield card, with the hand
+/** The in-play hand's card width before grownHand: the base battlefield card, with the hand
  * row held to FIT.handShare of the table's height (about 160px at 800px tall). */
 export function handCard(width: number, height: number): number {
   return Math.floor(Math.min(baseCard(width), height * FIT.handShare / RATIO));
@@ -180,7 +193,9 @@ function handLayout(input: FitInput, band = 0, most = Infinity): { hand: number;
   const room = fieldWidth(input.width) - (opening ? 0 : FIT.handCount);
   const sized = opening ? input.width : input.handWidth ?? input.width;
   const sizedRoom = fieldWidth(sized) - (opening ? 0 : FIT.handCount);
-  const inPlay = Math.min(most, handCard(sized, input.height));
+  // A long hand grows only while its cards overlap no more for it, a drawer open or not.
+  const long = n > FIT.wide ? Math.max(FIT.card, (sizedRoom - FIT.drawer) / (1 + (1 - FIT.handOverlap) * (n - 1))) : Infinity;
+  const inPlay = Math.min(most, long, handCard(sized, input.height));
   // The opening seven fill about 60% of the free height under the band in
   // one row across the board; on most screens the board's width binds first.
   const cap = opening ? (input.height - (band ? FIT.pad : FIT.pad * 2) - FIT.promptRoom - band) * FIT.openingShare / RATIO : inPlay;
@@ -298,6 +313,14 @@ function bandHeight(seats: readonly FitSeat[], frame: SeatFrame): number {
   return frame.rows.length * (FIT.seatStrip + FIT.seatGap) - FIT.seatGap + FIT.rowGap;
 }
 
+/** The widest hand card for `height` px of rows and hand: past FIT.card it
+ * takes only what `rows` rows of FIT.card cards, `tucked` attachments under
+ * one in each, leave over, so a larger hand never shrinks a crowded board. */
+function grownHand(height: number, rows: number, tucked: number): number {
+  const row = FIT.laneBlock + slotHeight({ slots: 1, tapped: 0, tucked, attached: tucked, stacked: 1 }, FIT.card);
+  return Math.max(FIT.card, Math.floor((height - rows * row - FIT.rowGap * Math.max(0, rows - 1)) / RATIO));
+}
+
 /** A board with a card in each of its rows: what the band's wrapping leaves
  * room for, whichever board the field shows. */
 const NOMINAL: FitInput['rows'] = [0, 1, 2].map(() => [{ slots: 1, tapped: 0, tucked: 0, attached: 0, stacked: 0 }]);
@@ -316,7 +339,7 @@ export function fitCards(input: FitInput): FitResult {
   // hand's length decides it (the hand counts as FIT.wide cards), so
   // showing another board or drawing never rewraps the band.
   // Nor does a prompt that comes and goes: its row counts as free.
-  const nominal = handLayout({ ...input, hand: FIT.wide, opening: false }).hand;
+  const nominal = handLayout({ ...input, hand: FIT.wide, opening: false }, 0, FIT.card).hand;
   const unprompted = room + (input.prompt ? input.prompt + FIT.rowGap : 0);
   const holds = (frame: SeatFrame) => frame.rows.length < 2
     || fits(NOMINAL, width, unprompted - nominal * RATIO - bandHeight(seats, frame), FIT.min);
@@ -324,8 +347,6 @@ export function fitCards(input: FitInput): FitResult {
   const frame = holds(wrapped) && wrapped.rows.length <= cells.rows.length ? wrapped : cells;
   const band = bandHeight(seats, frame);
   const seatResult = { seatWidths: frame.widths, seatCells: frame.cells };
-  // The opening hand sits under the band.
-  let hand = handLayout(input, input.opening ? band : 0);
   // Auto shows two rows when three empty ones would hold cards narrower
   // than FIT.readable. Only the table's size decides it, never the cards
   // in play or in hand (the hand counts as FIT.wide cards, as for the band)
@@ -333,7 +354,15 @@ export function fitCards(input: FitInput): FitResult {
   const setting = input.rowSetting ?? 'auto';
   const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
-  const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
+  const two = setting === 2 || (setting === 'auto' && plain < FIT.readable);
+  const joined = (list: FitInput['rows']) => joinRows(list, two ? 2 : list.length);
+  const rows = joined(input.rows);
+  // The shown board and a prompt that comes and goes never resize the hand:
+  // every board's rows and a tall prompt bound it.
+  const table = input.table ?? { rows: input.rows.length, tucked: Math.max(0, ...input.rows.flat().map((lane) => lane.tucked)) };
+  const most = grownHand(unprompted - FIT.promptTall - FIT.rowGap - band, setting === 2 ? Math.min(2, table.rows) : table.rows, table.tucked);
+  // The opening hand sits under the band.
+  let hand = input.opening ? handLayout(input, band) : handLayout(input, 0, most);
   if (input.opening) return { card: base, spare: 0, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   // The prompt's row comes out of the board first; once the board's rows
   // at FIT.min are still too tall, out of the hand, by at most the prompt's
@@ -344,10 +373,16 @@ export function fitCards(input: FitInput): FitResult {
   const least = rowsHeight(rows, FIT.min);
   if (input.prompt && least > board(hand.hand) + notice) {
     const floor = Math.max(FIT.handMin, hand.hand - Math.ceil((input.prompt + FIT.rowGap) / RATIO));
-    let most = hand.hand;
-    while (most > floor && least > board(most) + notice) most -= 1;
-    hand = handLayout(input, 0, most);
+    let held = hand.hand;
+    while (held > floor && least > board(held) + notice) held -= 1;
+    hand = handLayout(input, 0, held);
   }
+  // Whatever else takes room (a reveal, a taller prompt), the hand's growth
+  // past FIT.card goes before the board's cards drop under FIT.card, or under
+  // the size the attackers' row's width alone holds them to.
+  const widest = (list: FitInput['rows']) => largest(joined(list), width, Infinity, base);
+  const wanted = input.attacked && widest(input.rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(input.rows)) : FIT.card;
+  while (hand.hand > FIT.card && largest(rows, width, board(hand.hand), base) < wanted) hand = handLayout(input, 0, hand.hand - 1);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);
   // A row overlapped all it may that still wraps pushes the rows under it

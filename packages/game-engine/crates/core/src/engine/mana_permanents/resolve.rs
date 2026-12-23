@@ -640,23 +640,36 @@ fn perform_mana_riders(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
     txn.finish_mana_ability(a)
 }
 
+/// CR 120.3a: the hit a rider of `source` deals its controller, before any
+/// replacement. `source_handles` is empty when an offer only reads it.
+pub(super) fn mana_rider_damage(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    amount: Quantity,
+    source_handles: Vec<publish::StoredObjectHandle>,
+) -> Result<effects::PreparedDamage, String> {
+    Ok(effects::PreparedDamage {
+        source_appearance: None,
+        source_handles,
+        id: DamageId(0),
+        source: txn.object_before(source)?,
+        controller: player,
+        original_recipient: DamageRecipient::Player { player },
+        recipient: DamageRecipient::Player { player },
+        original_amount: amount.clone(),
+        amount,
+        applied: vec![],
+    })
+}
+
 fn begin_mana_rider_damage(
     txn: &mut RulesTxn,
     a: ManaActivation,
     amount: Quantity,
 ) -> Result<(), String> {
-    let damage = effects::PreparedDamage {
-        source_appearance: None,
-        source_handles: txn.capture_trigger_source_handles(a.source)?,
-        id: DamageId(0),
-        source: txn.object_before(a.source)?,
-        controller: a.player,
-        original_recipient: DamageRecipient::Player { player: a.player },
-        recipient: DamageRecipient::Player { player: a.player },
-        original_amount: amount.clone(),
-        amount,
-        applied: vec![],
-    };
+    let handles = txn.capture_trigger_source_handles(a.source)?;
+    let damage = mana_rider_damage(txn, a.player, a.source, amount, handles)?;
     let cause = a.cause();
     txn.propose_damage(
         DamageKind::Noncombat,
@@ -987,7 +1000,11 @@ fn apply_mana_reversal(
     // CR 734.1. Undo runs in reverse, so a later sacrifice has already
     // been undone. Restore the payer's balance without a placement event.
     if let Some(paid) = &r.energy_payment {
-        payer.energy_counters.add(&paid.amount);
+        payer
+            .counters
+            .entry(mtg_contracts::kir::PlayerCounterKind::Energy)
+            .or_default()
+            .add(&paid.amount);
     }
     for unit in &r.spent_restricted {
         restricted_mana::credit(&mut payer.restricted_mana, unit);
@@ -1054,7 +1071,7 @@ fn apply_mana_reversal(
     let rules = txn.rules_mut();
     for (player, account) in accounts {
         let current = &mut rules.players[player.0 as usize];
-        current.energy_counters = account.energy_counters;
+        current.counters = account.counters;
         current.mana = account.mana;
         current.kept_mana = account.kept_mana;
         current.restricted_mana = account.restricted_mana;
@@ -1229,20 +1246,12 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
         }
     }
     // CR 800.4a: a departed permanent no longer pays the written tap
-    // cost. Ask again when another eligible permanent remains.
+    // cost. Ask again unless the whole answer still stands.
     if let Frame::ManaAbility { activation } = &txn.state.rules.frame
         && activation.stage == ManaStage::TapObject
     {
-        let choices = txn.next_mana_cost_objects(activation)?;
-        if choices.is_empty() {
-            let mut activation = ManaActivation::clone(activation);
-            activation.chosen_prefix.clear();
-            let rules = txn.rules_mut();
-            rules.pending = None;
-            rules.frame = Frame::ManaAbility { activation: Box::new(activation) };
-        } else if txn.state.rules.pending.as_ref().is_some_and(|input| {
-            !matches!(input.one(), Ok(Candidate::Object { object }) if choices.contains(object))
-        }) {
+        let pending = txn.state.rules.pending.as_ref();
+        if pending.is_some_and(|input| txn.mana_cost_picks(activation, input).is_err()) {
             txn.rules_mut().pending = None;
         }
     }
@@ -1327,8 +1336,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
             || (a.stage == ManaStage::TapObject)
                 != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
-            || (a.stage != ManaStage::TapObject && !a.chosen_prefix.is_empty())
-            || (a.stage == ManaStage::TapObject && txn.next_mana_cost_objects(a)?.is_empty())
+            || (a.stage == ManaStage::TapObject && txn.mana_cost_request(a)?.is_none())
             || (a.stage == ManaStage::Hybrid && !a.receipts.is_empty())
             || a.receipts.iter().any(|r| r.player != a.player)
         {

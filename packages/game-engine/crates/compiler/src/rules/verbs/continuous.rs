@@ -25,7 +25,10 @@ pub(super) fn until(
     match duration {
         None | Some(ast::Duration::RestOfGame(_)) => Some(Until::Indefinite),
         Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
-        Some(ast::Duration::EndOfCombat(_)) => Some(Until::EndOfCombat),
+        // CR 511.2, 511.3: "this combat" ends with the combat phase.
+        Some(ast::Duration::EndOfCombat(_) | ast::Duration::ThisCombat(_)) => {
+            Some(Until::EndOfCombat)
+        }
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
         Some(ast::Duration::EndOfYourNextTurn(_)) => Some(Until::EndOfControllerNextTurn),
         Some(ast::Duration::AsLongAs(d)) => {
@@ -657,11 +660,7 @@ pub(super) fn on_entry(
     if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
         return Err(step("modify-characteristics", "entry_haste"));
     }
-    *to = kir::Destination::BattlefieldWithEffects {
-        changes,
-        haste: false,
-        exile_on_leave: false,
-    };
+    *to = kir::Destination::BattlefieldWithEffects { changes };
     Ok(())
 }
 

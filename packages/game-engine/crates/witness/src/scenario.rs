@@ -16,12 +16,12 @@
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
-//!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
+//!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `refuse <pairs>`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
+//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -35,7 +35,8 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind};
+use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity};
 use mtg_core::testkit::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -153,6 +154,16 @@ pub fn exec(g: &mut Game, script: &str) {
 pub fn check(g: &Game, expected: &str) {
     for raw in parts(expected) {
         check_one(g, raw);
+    }
+}
+
+/// The answer declaring `attacker->seat` or `blocker->attacker` pairs (`-` for none).
+fn declaration(g: &Game, d: &Decision<Rules>, pairs: &str) -> Answer {
+    let pairs = items(pairs).filter_map(|pair| pair.split_once("->"));
+    let pairs = pairs.map(|(card, to)| (resolve_obj(g, card), to));
+    match d.reason {
+        Reason::Attackers => d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect()),
+        _ => d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect()),
     }
 }
 
@@ -841,9 +852,8 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 .into_iter()
                 .map(|c| {
                     let object = g.obj(c);
-                    let source = ReplacementOption::Source { object };
                     d.index(&Candidate::Object { object })
-                        .or_else(|| d.index(&Candidate::Replacement { choice: source }))
+                        .or_else(|| d.index(replacement_from(&d, object)?))
                         .unwrap()
                 })
                 .collect();
@@ -995,28 +1005,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     && game.state.rules.stack.is_empty()
             });
         }
-        "atk" | "blk" => {
-            let reason = if cmd == "atk" {
-                Reason::Attackers
-            } else {
-                Reason::Blockers
-            };
-            let Some(d) = advance_auto(g, |_, d| d.reason == reason) else {
+        "atk" | "blk" | "refuse" => {
+            let Some(d) = advance_auto(g, |_, d| {
+                d.reason == Reason::Attackers && cmd != "blk"
+                    || d.reason == Reason::Blockers && cmd != "atk"
+            }) else {
                 return;
             };
             assert_restorable(g);
-            let pairs = items(if rest == "-" { "" } else { rest }).map(|pair| {
-                let (card, to) = pair
-                    .split_once("->")
-                    .unwrap_or_else(|| panic!("bad {cmd} pair {pair:?}"));
-                (resolve_obj(g, card), to)
-            });
-            let answer = if cmd == "atk" {
-                d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect())
-            } else {
-                d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect())
-            };
-            g.reply(&d, answer);
+            let answer = declaration(g, &d, rest);
+            match cmd {
+                "refuse" => assert!(g.respond(d.player, d.id, answer).is_err(), "legal: {rest}"),
+                _ => g.reply(&d, answer),
+            }
         }
         "dmg_dist" => {
             let d = next_checked(g);
@@ -1073,12 +1074,12 @@ fn check_one(g: &Game, raw: &str) {
     let kw_wire = |s| values(s).map(|k| keyword_wire(parse_keyword(k)));
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
-        "life" | "poison" | "energy" => {
+        "life" | "poison" | "energy" | "experience" | "rad" => {
             let player = &g.state.rules.players[usize::from(parse_u8(arg))];
-            let balance = match key {
-                "energy" => &player.energy_counters,
-                "poison" => &player.poison_counters,
-                _ => &player.life,
+            let zero = Quantity::zero();
+            let balance = match PlayerCounterKind::named(key) {
+                Some(kind) => player.counters.get(&kind).unwrap_or(&zero),
+                None => &player.life,
             };
             assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
@@ -1123,6 +1124,7 @@ fn check_one(g: &Game, raw: &str) {
         "phased" => assert_eq!(obj().phased_out.is_some(), parse_bool(rhs), "{raw}"),
         "depth" => assert_eq!(context().depth, Some(parse_u32(rhs)), "{raw}"),
         "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
+        "fate" => assert_eq!(json!(context().fate).as_str().unwrap_or("-"), rhs, "{raw}"),
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
@@ -1536,16 +1538,15 @@ fn check_one(g: &Game, raw: &str) {
         }
         "offer_slot" => {
             let d = g.next_test_decision();
-            let Shape::Pick { slots, .. } = &d.shape else {
-                panic!("{raw}: expected Shape::Pick, got {:?}", d.shape);
-            };
             let idx = parse_u32(arg) as usize;
+            let needed = |rows: &Vec<Vec<u32>>| rows[idx].len() as u32;
+            let offered = match &d.shape {
+                Shape::Pick { slots, .. } => (slots[idx].min, slots[idx].max),
+                Shape::Declare(p) => (p.default.as_ref().map_or(0, needed), p.rows[idx].most),
+                other => panic!("{raw}: got {other:?}"),
+            };
             let (min_s, max_s) = rhs.split_once("..").expect("min..max");
-            assert_eq!(
-                (slots[idx].min, slots[idx].max),
-                (parse_u32(min_s), parse_u32(max_s)),
-                "{raw}"
-            );
+            assert_eq!(offered, (parse_u32(min_s), parse_u32(max_s)), "{raw}");
         }
         "has_offer" | "no_offer" => {
             let d = g.next_test_decision();

@@ -4,7 +4,8 @@
 use crate::{
     Definition, FaceLayout, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventPattern, HistoryWindow, SetExpr, StaticRule, TapCost, Until, Verb,
+        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, SetExpr,
+        StaticRule, TapCost, Until, Verb,
     },
 };
 use crate::{
@@ -111,6 +112,17 @@ fn reads_its_own_event(ability: &TriggeredAbility) -> bool {
     }
 }
 
+/// CR 601.2h, 702.44a: whether a rule in `value`, an ability or a whole card,
+/// reads which colors of mana were spent.
+pub fn reads_colors_spent(value: &impl Serialize) -> bool {
+    let value = json(value);
+    let spent = json(&HistoryField::ManaSpent { color: None });
+    has_form(&value, "aggregate", &HistoryAggregate::Colors {})
+        || any_object(&value, &|object| {
+            object.get("field") == spent.get("field") && object.contains_key("color")
+        })
+}
+
 fn json(value: &impl Serialize) -> Value {
     serde_json::to_value(value).expect("an ability serializes")
 }
@@ -158,13 +170,7 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
 fn collect_paid(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
     let window = json(&HistoryWindow::CommittedCast);
     if any_object(value, &|object| object.get("window") == Some(&window))
-        || has_form(
-            value,
-            "amount",
-            &Amount::CostPayments {
-                identity: String::new(),
-            },
-        )
+        || has_form(value, "amount", &Amount::CostPayments { options: vec![] })
         || has_form(
             value,
             "set",
@@ -205,9 +211,12 @@ fn lends_linked(value: &Value) -> bool {
     !linked.is_empty() && any_object(value, &lends)
 }
 
-/// CR 702.84a: unearth returns the card with an exile replacement.
+/// CR 614.1a, 702.84a: whether it returns the card with a replacement
+/// effect that lasts, as unearth does.
 fn unearths(value: &Value) -> bool {
     any_object(value, &|object| {
-        object.get("exile_on_leave") == Some(&Value::Bool(true))
+        object
+            .get("verb")
+            .is_some_and(|verb| verb == "install_replacement")
     })
 }

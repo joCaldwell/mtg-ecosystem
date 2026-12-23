@@ -1,5 +1,6 @@
 //! Stateless rollout policy. Each call receives only the simulated chooser's
 //! current permitted observation and the immutable public catalog.
+use super::announced::{ability_program, spell_program};
 use super::search_candidates::{self, ActionPlan, TargetPlan};
 use mtg_contracts::{Catalog, Quantity, SpellProgram};
 use mtg_core::{
@@ -13,36 +14,33 @@ fn selected_program<'a>(
     observation: &Observation,
 ) -> Option<&'a SpellProgram> {
     let entry = observation.view.stack.last()?;
-    let program = if let Some(trigger) = &entry.triggered {
+    if let Some(trigger) = &entry.triggered {
         let mtg_core::VisibleTriggerAbility::Intrinsic { index } = &trigger.ability else {
             return None;
         };
-        &search_candidates::definition(catalog, trigger.oracle_id.as_deref()?)
+        let ability = search_candidates::definition(catalog, trigger.oracle_id.as_deref()?)
             .ok()?
             .triggered
-            .get(usize::try_from(*index).ok()?)?
-            .program
+            .get(usize::try_from(*index).ok()?)?;
+        ability_program(entry, &ability.program, ability.modal.as_ref())
     } else if let Some(ability) = &entry.ability {
         let ActivatedAbilityIdentity::Printed { index } = ability.ability else {
             return None;
         };
-        &search_candidates::definition(catalog, &ability.oracle_id)
+        let ability = search_candidates::definition(catalog, &ability.oracle_id)
             .ok()?
             .activated
-            .get(usize::try_from(index).ok()?)?
-            .program
+            .get(usize::try_from(index).ok()?)?;
+        ability_program(entry, &ability.program, ability.modal.as_ref())
     } else {
         let object = observation
             .view
             .objects
             .iter()
             .find(|o| Some(&o.handle) == entry.spell.as_ref())?;
-        search_candidates::definition(catalog, object.values_oracle_id())
-            .ok()?
-            .spell
-            .as_ref()?
-    };
-    Some(program)
+        let definition = search_candidates::definition(catalog, object.values_oracle_id()).ok()?;
+        spell_program(entry, definition)
+    }
 }
 pub fn initial_action(plan: &ActionPlan) -> Action<Viewer> {
     match plan {
@@ -96,6 +94,10 @@ pub fn choose(
         }
         (Reason::CommanderReturn { .. }, _) => crate::policy::flag(d, Flag::CommandZone)?,
         (Reason::OpeningHand { .. }, _) => crate::policy::flag(d, Flag::Keep)?,
+        // CR 508.1g: exert every attacker that can be.
+        (Reason::OptionalAttackCosts, Shape::Pick { slots, .. }) => Answer::Pick {
+            picks: slots.iter().map(|s| s.allowed.clone()).collect(),
+        },
         // CR 103.6: take every opening-hand action, first offered card first.
         (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {
             picks: slots
@@ -174,24 +176,20 @@ pub fn choose(
             }
             Answer::Pick { picks }
         }
-        (Reason::Attackers, Shape::Pick { slots, rules }) => Answer::Pick {
-            picks: crate::policy::plan_attacks(
-                slots,
-                rules,
-                |n| {
-                    slots[n].subject.is_some_and(|i|matches!(&d.candidates[i as usize],Candidate::Object{object} if view.objects.iter().any(|o|o.handle==*object && o.characteristics.as_ref().and_then(|c|c.power.as_ref()).is_some_and(|p|p>&Quantity::zero()))))
-                },
-                |n| {
-                    let mut defenders = slots[n].allowed.clone();
-                    defenders.sort_by_key(|i| match d.candidates[*i as usize] {
-                        Candidate::Player { player } => (player.0 + 4 - view.viewer.0) % 4,
-                        _ => u8::MAX,
-                    });
-                    defenders
-                },
-                |_| true,
-            ),
-        },
+        (Reason::Attackers, Shape::Declare(problem)) => crate::policy::plan_attacks(
+            problem,
+            |n| matches!(&d.candidates[problem.rows[n].subject as usize],Candidate::Object{object} if view.objects.iter().any(|o|o.handle==*object && o.characteristics.as_ref().and_then(|c|c.power.as_ref()).is_some_and(|p|p>&Quantity::zero()))),
+            |n| {
+                let mut defenders = problem.rows[n].allowed.clone();
+                defenders.sort_by_key(|i| match d.candidates[*i as usize] {
+                    Candidate::Player { player } => (player.0 + 4 - view.viewer.0) % 4,
+                    _ => u8::MAX,
+                });
+                defenders
+            },
+            |_| true,
+        ),
+        (Reason::Blockers, Shape::Declare(problem)) => problem.default_answer(),
         (
             Reason::Discard
             | Reason::ResolveDiscard
@@ -212,7 +210,7 @@ pub fn choose(
                 .collect(),
         },
         (
-            Reason::Replacement { .. } | Reason::OrderCosts | Reason::Sacrifice | Reason::Blockers,
+            Reason::Replacement { .. } | Reason::OrderCosts | Reason::Sacrifice,
             Shape::Pick { slots, .. },
         ) => Answer::Pick {
             picks: slots

@@ -37,6 +37,7 @@ pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {
                 a.effect,
                 kir::StaticEffect::PayLifeOrEnterTapped { .. }
                     | kir::StaticEffect::RevealOrEnterTapped { .. }
+                    | kir::StaticEffect::GiveToEnter { .. }
                     | kir::StaticEffect::ChooseOnEntry { .. }
             )
         })
@@ -58,7 +59,7 @@ pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {
             || matches!(
                 &a.effect,
                 kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::Block { .. },
+                    rule: kir::StaticRule::Combat { .. },
                     ..
                 }
             )

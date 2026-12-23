@@ -18,6 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::ops::Deref;
+use std::rc::Rc;
 
 use crate::ast;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
@@ -132,13 +133,33 @@ struct Table {
     /// [player] pays {X}" reads the sentence's bound X, and that X once its
     /// steps have lowered it ([`payment_reads_x`]).
     payment_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
-    /// CR 107.3f: each "If you do" sentence (an archive path) whose X only
-    /// its optional payment prints, that payment's step path, and the
-    /// variable the payment binds once the sentence has lowered
-    /// ([`payment_binds_x`]).
-    paid_x: HashMap<String, (String, Option<u32>)>,
+    /// CR 107.3: each "If you do" sentence (an archive path) that reads the
+    /// X of its optional payment ([`payment_binds_x`]).
+    paid_x: HashMap<String, PaidX>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
+}
+
+/// CR 107.3: what fixes the X of an optional payment that its "If you do"
+/// sentence reads.
+#[derive(Clone)]
+pub(crate) enum PaymentX<A> {
+    /// CR 107.3f: the payer chooses it, up to any printed maximum.
+    Chosen { maximum: Option<A> },
+    /// CR 107.3c: the payment's text defines it.
+    Defined { amount: A },
+}
+
+/// A printed maximum or definition the table owns for as long as it lives.
+type HeldAmount = Rc<Copied<ast::Amount>>;
+
+struct PaidX {
+    /// The payment's step path.
+    payment: String,
+    printed: PaymentX<HeldAmount>,
+    /// The variable the payment binds and its lowered maximum or
+    /// definition, once the reading sentence has lowered.
+    bound: Option<mtg_contracts::kir::PaidX>,
 }
 
 impl Table {
@@ -519,9 +540,10 @@ pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
     lookup(Node::Filter(node))
 }
 
-/// CR 401.1: the account's player for a possessive printed directly on a zone.
-pub(crate) fn possessive(zone: &ast::ZoneRef) -> Option<Resolved> {
-    lookup(Node::ZoneOwner(zone.owner.as_deref()?))
+/// CR 401.1: the account's player for a possessive printed directly on a
+/// zone, the zone's own `owner` node.
+pub(crate) fn possessive(owner: Option<&Owner>) -> Option<Resolved> {
+    lookup(Node::ZoneOwner(owner?))
 }
 
 /// CR 401.2: the owner printed in "the top N cards of their library".
@@ -566,6 +588,12 @@ impl Operands for ast::Effect {
 }
 
 impl Operands for ast::Sentence {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
+impl Operands for ast::Amount {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
         self.visit_operands(node);
     }
@@ -669,6 +697,10 @@ impl<T> Deref for Copied<T> {
 
 impl<T> Drop for Copied<T> {
     fn drop(&mut self) {
+        // The table frees what it holds itself ([`held_amount`]).
+        if self.addresses.is_empty() {
+            return;
+        }
         BLOCK.with(|block| {
             if let Some(table) = block.borrow_mut().as_mut()
                 && table.id == self.table
@@ -687,6 +719,14 @@ pub(crate) fn copied<N: Operands>(original: &N, copy: N) -> Copied<N> {
     let mut copied = Copied::new(copy);
     copied.register(original, |copy| copy);
     copied
+}
+
+/// A copy of `original` whose registrations last as long as the table that
+/// is to hold it.
+fn held_amount(original: &ast::Amount) -> HeldAmount {
+    let mut held = copied(original, original.clone());
+    held.addresses.clear();
+    Rc::new(held)
 }
 
 /// `copy` of the sentences `original`, each registered against the
@@ -864,14 +904,14 @@ pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
 /// The instructions from `from` on were joined into the one instruction at
 /// `from`: a step lowered to one of them now lies inside it, so it is no
 /// longer an instruction of its own.
-pub(crate) fn joined(from: usize) {
+pub(crate) fn joined(from: usize, ends: usize) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
             let Table {
                 lowered, joined, ..
             } = table;
             lowered.retain(|step, instruction| {
-                if *instruction < from {
+                if !(from..ends).contains(instruction) {
                     return true;
                 }
                 joined.insert(step.clone(), (from, *instruction - from));
@@ -945,41 +985,59 @@ pub(crate) fn defer_x_to_payment(sentence: &ast::Sentence, x: &mtg_contracts::ki
     })
 }
 
-/// CR 107.3f: the "If you do" sentence `body` (an archive path) reads the
-/// X that only the optional payment at `payment` prints; its payer chooses
-/// it as they start to pay.
-pub(crate) fn payment_binds_x(body: String, payment: String) {
+/// CR 107.3: the "If you do" sentence `body` (an archive path) reads the
+/// X of the optional payment at `payment`, which `x` fixes.
+pub(crate) fn payment_binds_x(body: String, payment: String, x: PaymentX<&ast::Amount>) {
+    let printed = match x {
+        PaymentX::Chosen { maximum } => PaymentX::Chosen {
+            maximum: maximum.map(held_amount),
+        },
+        PaymentX::Defined { amount } => PaymentX::Defined {
+            amount: held_amount(amount),
+        },
+    };
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.paid_x.insert(body, (payment, None));
+            table.paid_x.insert(
+                body,
+                PaidX {
+                    payment,
+                    printed,
+                    bound: None,
+                },
+            );
         }
     });
 }
 
-/// The variable `sentence` reads as the X its payment's payer chooses,
-/// taken from `bind` and recorded for the payment's `IfPays`; `None` when
-/// no payment defines the sentence's X ([`payment_binds_x`]).
-pub(crate) fn bind_payment_x(sentence: &ast::Sentence, bind: impl FnOnce() -> u32) -> Option<u32> {
+fn with_paid_x<R>(sentence: &ast::Sentence, read: impl FnOnce(&mut PaidX) -> R) -> Option<R> {
     BLOCK.with(|block| {
         let mut block = block.borrow_mut();
         let table = block.as_mut()?;
         let path = placed(table, sentence.steps.first()?)?;
         let (sentence, _) = path.rsplit_once("/steps/")?;
-        let (_, var) = table.paid_x.get_mut(sentence)?;
-        Some(*var.insert(bind()))
+        table.paid_x.get_mut(sentence).map(read)
     })
 }
 
-/// The variable [`bind_payment_x`] recorded for the payment at `payment`
-/// (an archive step path).
-pub(crate) fn payment_x_var(payment: &str) -> Option<u32> {
+/// What fixes the X `sentence` reads from its payment; `None` when no
+/// payment prints the sentence's X ([`payment_binds_x`]).
+pub(crate) fn printed_payment_x(sentence: &ast::Sentence) -> Option<PaymentX<HeldAmount>> {
+    with_paid_x(sentence, |paid| paid.printed.clone())
+}
+
+/// Record the lowered X of the payment `sentence` reads, for its `IfPays`.
+pub(crate) fn bind_payment_x(sentence: &ast::Sentence, x: mtg_contracts::kir::PaidX) {
+    with_paid_x(sentence, |paid| paid.bound = Some(x));
+}
+
+/// The X [`bind_payment_x`] recorded for the payment at `payment` (an
+/// archive step path).
+pub(crate) fn bound_payment_x(payment: &str) -> Option<mtg_contracts::kir::PaidX> {
     BLOCK.with(|block| {
         let block = block.borrow();
-        block
-            .as_ref()?
-            .paid_x
-            .values()
-            .find_map(|(at, var)| (at == payment).then_some(*var)?)
+        let mut paid = block.as_ref()?.paid_x.values();
+        paid.find(|paid| paid.payment == payment)?.bound.clone()
     })
 }
 

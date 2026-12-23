@@ -274,16 +274,6 @@ fn try_off_battlefield_activation(
     }
     // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
     // exact hand card, then draw one or search, reveal and shuffle.
-    if a.program
-        .instructions
-        .iter()
-        .any(Instruction::is_entry_effect_move)
-    {
-        return Some(cell(
-            "activated",
-            "entry_effect_move_requires_graveyard_source",
-        ));
-    }
     if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
         return Some(program(
             &a.program,
@@ -333,9 +323,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
-                d.spell
-                    .as_ref()
-                    .map_or(&[], |spell| &spell.optional_additional_costs),
+                &d.cast_options,
                 p,
                 Context::Activated,
                 a.functioning_zone,

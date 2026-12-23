@@ -2722,6 +2722,9 @@ export interface ReplacementInstruction {
      * exile. With an each-token event, count applies to EACH matching token.
      * Fisher's Talent: https://magic.wizards.com/en/news/feature/bloomburrow-release-notes */
     | { replacement: "replace-token-spec"; count: Amount; token: TokenSpec }
+    /** "Instead create one of each", "instead create a Food token and a
+     * Treasure token": EACH matching token becomes one of every listed token. */
+    | { replacement: "replace-token-specs"; tokens: TokenSpec[] }
     /** The watched damage reduces the player's life total to this value. */
     | { replacement: "reduce-life-to"; amount: Amount }
     /** CR 705, 706.6: the player rolls (flips) the watched number of dice
@@ -3235,7 +3238,9 @@ export type DamageHistoryPredicate = {
   damage?: "combat" | "noncombat";
   window: { during: "this-turn" | "this-combat" } | { event: "this-way" };
 } & (
-  | { role: "recipient"; source?: ObjectRef }
+  /** A printed list of sources ("by ~ or a Dragon") admits damage from any
+   * one of them. */
+  | { role: "recipient"; source?: ObjectRef | ObjectRef[] }
   | { role: "source"; to?: ObjectRef | PlayerRef }
 );
 
@@ -3530,9 +3535,10 @@ export interface ObjectFilter {
    * "Card in your graveyard that was put there …" repeats that zone as `to`.
    * The predicate does not say where the object is now: a selection can only
    * take objects that still exist as the same object (400.7), while a count
-   * ("for each creature that died this turn") looks back at every one. */
+   * ("for each creature that died this turn") looks back at every one.
+   * `negated`: the object made no such move ("that didn't enter this turn"). */
   zoneChangeHistory?: { event: "dies" | "enters" | "put-into-zone"; from?: ZoneRef | "anywhere"; to?: ZoneRef;
-    controllerAtMove?: PlayerRef; during: "this-turn" };
+    controllerAtMove?: PlayerRef; during: "this-turn"; negated?: true };
   anyOf?: ObjectFilter[];
   /** Printed "except for <A>, <B>, and <C>": the object matches none of
    * these descriptions, each read in the enclosing instruction's context.

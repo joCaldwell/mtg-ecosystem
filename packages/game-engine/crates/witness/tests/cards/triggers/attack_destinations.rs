@@ -17,19 +17,7 @@ const LICH: &str = record!("7264d3b3-fd46-4ea3-a85d-f0b068c331ad");
 
 fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
     let d = g.pass_until(|_, d| d.reason == Reason::Attackers);
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("expected attacker pick")
-    };
-    let picks = slots
-        .iter()
-        .map(|s| {
-            attacks
-                .iter()
-                .find(|(a, _)| s.subject == d.index(&Candidate::Object { object: *a }))
-                .map_or_else(Vec::new, |(_, t)| vec![d.index(t).unwrap()])
-        })
-        .collect();
-    g.reply(&d, Answer::Pick { picks });
+    g.reply(&d, d.assign(attacks.iter().cloned()));
 }
 
 fn triggers_from(g: &Game, source: ObjectId) -> usize {
@@ -297,4 +285,34 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
     );
     let token = g.state.rules.combat.last().unwrap();
     assert_eq!(token.defender, PlayerId(2));
+}
+
+/// CR 510.1c, 704.5g, 704.5i: it takes damage as a blocker only, and dies once.
+#[test]
+fn an_attacked_planeswalker_blocks() {
+    const COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
+    const ENSOUL: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
+    const BEHEMOTH: &str = record!("cadf7be1-4a74-4163-bb2f-6bfbbb557973");
+    let split = "blk 1->0,6->0; to_choice; dmg_dist 1=3,6=3; settle; chk zone 6=G1";
+    let alone = "blk 1->0; to Main2";
+    // CR 702.19b: the Bears that attack Jace deal it 2 of its 5 toughness.
+    let over = "blk 1->0; to_choice; div 1,1,1,p1,p1,p1; settle; chk life 1=37";
+    for (attacker, at_jace, script) in [
+        ("Colossal Dreadmaw", 0, split),
+        ("Siege Behemoth", 0, alone),
+        ("Colossal Dreadmaw", 7, over),
+    ] {
+        let board = format!(
+            "any; 0B {attacker}; 1B Jace Beleren; 0B Liquimetal Coating; 0H Ensoul Artifact; 0B Island*2; 1B Grizzly Bears; 0B Grizzly Bears; libs Forest*6"
+        );
+        let mut g = setup(&[JACE, COATING, ENSOUL, BEHEMOTH], &board);
+        exec(&mut g, "use 2 t=1 check; play 3 t=1 pay=4,5 check");
+        let mut attacks = vec![(g.obj(at_jace), Candidate::Object { object: g.obj(1) })];
+        if at_jace != 0 {
+            let player = PlayerId(1);
+            attacks.push((g.obj(0), Candidate::Player { player }));
+        }
+        declare(&mut g, &attacks);
+        exec(&mut g, &format!("{script}; chk zone 1=G1; recover"));
+    }
 }

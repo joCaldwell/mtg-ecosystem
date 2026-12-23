@@ -297,7 +297,7 @@ impl Walk<'_, '_> {
         // CR 607.2a: a face-up linked exile is admitted as a plain one.
         let to = self.linked_as_plain(&search.to);
         let to = to.as_ref().unwrap_or(&search.to);
-        let exile = matches!(to, Destination::Exile { counters } if counters.is_empty())
+        let exile = *to == Destination::exile()
             && search.from == SelectionZone::Graveyard
             && !search.optional;
         let admitted = if exile {
@@ -358,7 +358,14 @@ impl Walk<'_, '_> {
 
     /// CR 701.24a: a player shuffles their own library.
     fn audit_shuffle(&self, player: &PlayerExpr) -> Result<(), KirError> {
-        self.library_player(player).map(drop)
+        match player {
+            // CR 108.3, 701.24a: an object put into its owner's library has
+            // that library shuffled, whoever controlled the object.
+            PlayerExpr::OwnerOf {
+                object: Ref::Source,
+            } => self.audit_evaluated_player(player),
+            _ => self.library_player(player).map(drop),
+        }
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a
@@ -489,13 +496,27 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Whether `body` only puts every card the inspection `var` revealed into
-/// its owner's graveyard. With several libraries revealed, "that card" and
-/// "the rest" would each be one per player, which no binding holds.
-pub(super) fn moves_every_revealed_card(var: u32, body: &Node) -> bool {
-    matches!(body, Node::Seq(steps) if matches!(steps.as_slice(),
-        [Node::Do(Verb::Move {
-            what: SetExpr::Revealed { var: moved, filter, except: None },
-            to: Destination::OwnerGraveyard,
-        })] if *moved == var && filter.is_empty()))
+/// Whether `body` begins by moving every card the inspection `var` showed to
+/// `to`, and never reads those cards again. With several libraries shown,
+/// "that card" and "the rest" would each be one per player, which no binding
+/// holds; what follows may read only the move's result.
+pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination) -> bool {
+    match body {
+        Node::Seq(steps) => steps.split_first().is_some_and(|(first, rest)| {
+            moves_every_revealed_card(var, first, to)
+                && rest
+                    .iter()
+                    .all(|step| bound_reads(step).is_some_and(|reads| !reads.contains(&var)))
+        }),
+        Node::Do(Verb::Move {
+            what:
+                SetExpr::Revealed {
+                    var: moved,
+                    filter,
+                    except: None,
+                },
+            to: destination,
+        }) => *moved == var && filter.is_empty() && destination == to,
+        _ => false,
+    }
 }

@@ -187,16 +187,21 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
   return { name: source.source_name, image: print?.image_normal ? images(print.image_normal, 'stack') : null, text: print?.oracle_text ?? null };
 }
 
-/** The card of an ability's source. Core names it apart from `oracle_id`, the
- * card the ability is printed on, only when the two differ (CR 113.7a, 113.10);
- * a face-down source and a token that copies no card have none. */
-export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null } | null | undefined): string | null | undefined =>
-  row?.source_oracle_id ?? row?.oracle_id;
+/** The card of an ability's or effect's source. Core names it apart from
+ * `oracle_id`, the card the ability is printed on, only when the two differ
+ * (CR 113.7a, 113.10); a token `source_name` names has none. */
+export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null; readonly source_name?: string | null } | null | undefined): string | null | undefined =>
+  row?.source_oracle_id ?? (row?.source_name ? null : row?.oracle_id);
 
 /** What names a stack entry once its object may have left: its ability's
  * source, or what the host kept with a pass (`PilotNamed`). */
 export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
-  & { readonly names?: readonly string[]; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
+  & { readonly names?: readonly string[] | null; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
+
+/** A Room with neither door unlocked has no name (CR 709.5). */
+export const LOCKED_ROOM = 'Locked Room';
+/** Whether a card's printed faces are a Room's two halves. */
+export const isRoom = (faces: readonly { readonly type_line: string | null }[]) => faces.length === 2 && faces.every((half) => half.type_line?.includes('Room'));
 
 /** The face of an ability's source without its object, which may have left:
  * its printed card's faces by the names it had (all, joined and with no text,
@@ -208,15 +213,13 @@ export function departedSource(source: NamedSource, printed: Printings, images: 
   const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];
   if (!first) return departedToken(source, printed.tokens, images);
   const url = first.image_url ?? all[0]?.image_url;
-  return { name: faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+  const locked = source.names?.length === 0 && isRoom(all);
+  return { name: locked ? LOCKED_ROOM : faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }
 
 /** Whether core names an ability's or effect's source as a card other than
  * the one `object` shows: the source has become a copy of something else
  * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face
- * says it better, as a double-faced card's active one does. An effect of a
- * borrowed ability, and an ability a token borrows, are named for the card
- * it is printed on, and `object` is still their source (CR 607.2a). */
+ * says it better, as a double-faced card's active one does. */
 export const namedApart = (object: VisibleObject, oracleId: string | null | undefined): boolean =>
-  !!oracleId && (object.face_down || ((object.copied_oracle_id ?? object.oracle_id) !== oracleId
-    && !object.granted_abilities?.some((g) => g.id.grant === 'borrowed' && g.grantor_oracle_id === oracleId)));
+  !!oracleId && (object.face_down || (object.copied_oracle_id ?? object.oracle_id) !== oracleId);

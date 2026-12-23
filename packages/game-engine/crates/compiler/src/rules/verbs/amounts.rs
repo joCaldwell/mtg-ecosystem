@@ -184,7 +184,7 @@ pub(super) fn pilot_amount_relative(
                 return Err(operand("amount", "unlinked-kicker-count"));
             }
             Ok(Amount::CostPayments {
-                identity: mtg_contracts::KICKER_COST.into(),
+                options: crate::compose::cast_options::own(CastKeyword::Kicker),
             })
         }
         // CR 702.140d: the ability's own permanent, merged once per mutation.
@@ -203,6 +203,30 @@ pub(super) fn pilot_amount_relative(
             card_result::counters_removed(cx, removed)
         }
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
+        // CR 615.12: the damage that would have been dealt is still read
+        // when it can't be prevented, which the event does not record.
+        ast::Amount::PreventionEventQuantity(q)
+            if q.quantity != ast::AmountPreventionEventQuantityQuantity::Prevented =>
+        {
+            Err(operand("amount", "prevention:incoming"))
+        }
+        // CR 614.1a, 615.5: "that much" of the event the replacement is
+        // replacing, or the damage it prevented.
+        ast::Amount::ReplacementEventQuantity(_) | ast::Amount::PreventionEventQuantity(_) => cx
+            .event
+            .supplies_amount(kir::EventAmountRole::Occurrence)
+            .then_some(Amount::Var {
+                of: Ref::EventAmount,
+            })
+            .ok_or_else(|| operand("amount", "quantity_event_unavailable")),
+        // CR 603.2: "the amount of life you gained", where the account names
+        // the trigger's own life change.
+        ast::Amount::Variant(event)
+            if matches!(event.as_ref(), ast::AmountVariant::LifeChange(_))
+                && crate::references::amount(amount).is_some() =>
+        {
+            card_result::counted(cx, amount)
+        }
         ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
@@ -230,12 +254,24 @@ pub(super) fn pilot_amount_relative(
         ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
         | ast::Amount::ManaSpent(_)
-        | ast::Amount::PlayerActionCount(_) => {
+        | ast::Amount::PlayerActionCount(_)
+        | ast::Amount::AttackedPlayerCount(_)
+        | ast::Amount::CombatHistoryCount(_) => {
             crate::operands::lower_history_amount(amount, "amount")
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
         ast::Amount::CounterCount(count) => {
-            crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
+            use crate::operands::CounterHolder;
+            crate::operands::lower_counter_amount(count, |on| {
+                Ok(match on {
+                    ast::AmountCounterCountOn::ObjectRef(on) => {
+                        CounterHolder::Object(pilot_object(cx, on)?)
+                    }
+                    ast::AmountCounterCountOn::PlayerRef(who) => {
+                        CounterHolder::Player(pilot_player(cx, who)?)
+                    }
+                })
+            })
         }
         ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
@@ -279,20 +315,46 @@ pub(super) fn pilot_amount_relative(
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
         }),
-        // CR 107.1a: half of a number, rounded as printed.
-        ast::Amount::Half(half) => {
-            let round_up = match half.round {
-                ast::AmountHalfRound::Up => true,
-                ast::AmountHalfRound::Down => false,
-                ast::AmountHalfRound::Exact => return Err(operand("amount", "half:exact")),
-            };
-            Ok(Amount::Half {
-                of: Box::new(pilot_amount_relative(cx, &half.of, subject)?),
-                round_up,
+        // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
+        ast::Amount::LifeTotalExtremum(highest)
+            if highest.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
+        {
+            let players = pilot_player(cx, &highest.among)?;
+            let var = cx.vars.bind();
+            Ok(Amount::Greatest {
+                var: var.id(),
+                over: kir::Domain::Players { players },
+                of: Box::new(Amount::LifeOf {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { id: var.id() },
+                    },
+                }),
             })
         }
+        ast::Amount::Half(half) => fraction(cx, &half.of, 2, half.round, subject),
+        ast::Amount::Third(third) => fraction(cx, &third.of, 3, third.round, subject),
         _ => Err(operand("amount", variant(amount))),
     }
+}
+
+/// CR 107.1a: a half or a third of a number, rounded as printed.
+fn fraction(
+    cx: &mut StepCx<'_>,
+    of: &ast::Amount,
+    divisor: u8,
+    round: ast::AmountHalfRound,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    let round_up = match round {
+        ast::AmountHalfRound::Up => true,
+        ast::AmountHalfRound::Down => false,
+        ast::AmountHalfRound::Exact => return Err(operand("amount", "fraction:exact")),
+    };
+    Ok(Amount::Fraction {
+        of: Box::new(pilot_amount_relative(cx, of, subject)?),
+        divisor,
+        round_up,
+    })
 }
 
 /// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the

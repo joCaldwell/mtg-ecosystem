@@ -426,8 +426,8 @@ pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
             })
         }
         ast::Amount::Count(count) => {
-            if let Some(died) = crate::compose::departures(&count.of)? {
-                return Ok(died);
+            if let Some(moves) = crate::compose::moves_this_turn(&count.of)? {
+                return Ok(moves);
             }
             if all_hands(&count.of) {
                 return Ok(Amount::Count {
@@ -446,6 +446,12 @@ pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
             Ok(Some(query)) if query.read_once() => Ok(query.amount()),
             _ => Err(gap("amount:life-change")),
         },
+        ast::Amount::AttackedPlayerCount(_) | ast::Amount::CombatHistoryCount(_) => {
+            match crate::compose::history_amount(value) {
+                Ok(Some(query)) if query.read_once() => Ok(query.amount()),
+                _ => Err(gap("amount:attackers")),
+            }
+        }
         other => amount(other),
     }
 }

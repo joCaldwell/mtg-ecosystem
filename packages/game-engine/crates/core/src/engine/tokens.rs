@@ -9,7 +9,6 @@ use mtg_contracts::{
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
-pub const TOKEN_CAPACITY: u32 = capacities::TOKEN_CAPACITY;
 pub(super) const TOKEN_ID_START: u32 = 1 << 31;
 pub(super) fn quantity_is_zero(n: &Quantity) -> bool {
     *n == Quantity::zero()
@@ -376,30 +375,16 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
 
 /// See [`RulesTxn::token_copy_view`].
 fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, String> {
-    let view = |values: CopiableValues<'_, '_>, face_down, copy| {
-        Ok(TokenCopyView {
-            copied_oracle_id: txn.copied_oracle_id(&values)?,
-            definition: values.changed_definition(),
-            face: values.face,
-            face_down,
-            copy,
-        })
-    };
-    if txn.is_battlefield_object(original) {
+    let (transforms, face_down, copy) = if txn.is_battlefield_object(original) {
         let live = txn.current(original)?;
-        return view(
-            txn.copiable_values(CopiableView::Live(original))?,
-            live.face_down,
-            txn.effective_copy(live)
-                .map(|copy| txn.frozen_copy(CopiableView::Live(original), copy))
-                .transpose()?,
-        );
-    }
-    // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
-    // original's last appearance on the battlefield, never the object it
-    // became (CR 400.7).
-    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let (transforms, face_down, copy) = if entry.source_id()? == original {
+        let copy = txn.effective_copy(live).cloned();
+        (live.transforms, live.face_down, copy)
+    } else if let entry = txn.entry(txn.kernel_root()?.stack_id)?
+        && entry.source_id()? == original
+    {
+        // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
+        // original's last appearance on the battlefield, never the object it
+        // became (CR 400.7).
         let facts = txn.source_facts(entry)?;
         if facts.object != original {
             return Err("token copy source facts name another object".into());
@@ -425,7 +410,14 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
     let kept = (copy.as_ref())
         .map(|copy| txn.frozen_copy(values, copy))
         .transpose()?;
-    view(txn.copiable_values(values)?, face_down, kept)
+    let values = txn.copiable_values(values)?;
+    Ok(TokenCopyView {
+        copied_oracle_id: txn.copied_oracle_id(&values)?,
+        definition: values.changed_definition(),
+        face: values.face,
+        face_down,
+        copy: kept,
+    })
 }
 
 /// What a token copy of an original takes (CR 707.2, 707.8a, 707.9): the
@@ -453,11 +445,11 @@ pub(super) fn creator_program_holds(
         return Ok(false);
     };
     let face = txn.face_definition(origin.key)?;
-    Ok(face
-        .spell_programs()
-        .chain(face.triggered.iter().flat_map(|a| a.programs()))
-        .chain(face.activated.iter().flat_map(|a| a.programs()))
-        .any(holds))
+    Ok(face.face_programs().into_iter().any(&mut *holds)
+        || face
+            .replacement_bodies()
+            .into_iter()
+            .any(|body| holds(&SpellProgram::body(body.clone(), 0))))
 }
 impl RulesTxn {
     /// CR 707.2, 608.2b, 608.2h, 400.7: what a token copy's original is
@@ -653,8 +645,8 @@ fn check_stack_capacity(txn: &mut RulesTxn, additional: usize) -> Result<(), Str
     }
     Ok(())
 }
-fn token_capacity(_txn: &RulesTxn) -> u32 {
-    capacities::TOKEN_CAPACITY
+fn token_capacity(txn: &RulesTxn) -> u32 {
+    txn.state.rules.room
 }
 fn allocated_capacity_count(txn: &RulesTxn) -> usize {
     {
@@ -667,8 +659,8 @@ fn allocated_capacity_count(txn: &RulesTxn) -> usize {
             .count()
     }
 }
-fn event_group_limit(_txn: &RulesTxn) -> usize {
-    capacities::EVENT_GROUP_LIMIT
+fn event_group_limit(txn: &RulesTxn) -> usize {
+    capacities::PER_ROOM * txn.state.rules.room as usize
 }
 fn check_token_capacity(txn: &mut RulesTxn, requested: u32) -> Result<(), String> {
     let created =
@@ -749,10 +741,7 @@ fn ask_token_entry(
 ) -> Result<bool, RuleError> {
     let (id, controller) = (draft.id, draft.controller);
     // CR 707.8a: the face the copy enters with up.
-    let definition = identity
-        .generated_definition()?
-        .face(id.face)
-        .ok_or("token has no entered face")?;
+    let definition = entered_face(identity, id)?;
     let choice = RulesTxn::printed_entry_choice(definition);
     if definition.characteristics.has_subtype("Aura") {
         let preview = battlefield_entry::entry_preview(prior, draft, Some(identity))?;
@@ -817,6 +806,13 @@ fn ask_token_entry(
     Ok(true)
 }
 
+fn entered_face(identity: &TokenIdentity, id: ObjectId) -> Result<&Definition, String> {
+    identity
+        .generated_definition()?
+        .face(id.face)
+        .ok_or_else(|| "token has no entered face".into())
+}
+
 fn enter_token(
     txn: &mut RulesTxn,
     (prior, timestamp): (&RulesTxn, u64),
@@ -862,12 +858,29 @@ fn enter_token(
         Some(timestamp),
         &modifiers,
     );
-    let copied =
-        match txn.defer_replacement(prior.enter_as_copy(id, &mut entrant, Some(&identity)))? {
-            battlefield_entry::EntryCopy::Entered(copied) => copied,
-            // CR 303.4g: a token that would enter as a hostless Aura is not created.
-            battlefield_entry::EntryCopy::Hostless => return Ok(None),
-        };
+    let settled = match entry_gift::take(txn, id) {
+        Some(settled) => settled,
+        None => {
+            let entered = prior.enter_as_copy(id, &mut entrant, Some(&identity));
+            let battlefield_entry::EntryCopy::Entered(copied) = txn.defer_replacement(entered)?
+            else {
+                // CR 303.4g: a token that would enter as a hostless Aura is
+                // not created.
+                return Ok(None);
+            };
+            let settled = entry_gift::settle(txn, (id, &entrant), Some(&identity), copied, &[]);
+            let settled = txn.defer_replacement(settled)?;
+            if entry_gift::may_ask(entered_face(&identity, id)?) {
+                txn.settled_entries.push(settled.clone());
+            }
+            settled
+        }
+    };
+    // CR 614.6, 111.1: a token only ever exists on the battlefield.
+    if !settled.paid {
+        return Ok(None);
+    }
+    let copied = settled.enter(&mut entrant);
     let replacements =
         prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity), copied);
     for placed in txn.defer_replacement(replacements)? {
@@ -1015,17 +1028,18 @@ fn create_evaluated_tokens(
     });
     let mut group = EventGroup::Simultaneous { occurrences };
     // CR 119.4, 614.12a: life a copy pays as it enters is lost before it is
-    // created, in the same batch, as for a moved card. A trial creation asks
+    // created, in the same batch, as for a moved card; what it is given
+    // leaves in the batch before. A trial creation asks
     // the questions; the batch applies exactly those answers.
     let trial = match copy {
         Some(original)
             if txn.token_copy_view(original).and_then(|view| {
-                Ok(RulesTxn::printed_entry_choice(
-                    view.definition
-                        .face(view.face)
-                        .ok_or("card has no selected face")?,
-                )
-                .is_some())
+                let entered = view
+                    .definition
+                    .face(view.face)
+                    .ok_or("card has no selected face")?;
+                Ok(RulesTxn::printed_entry_choice(entered).is_some()
+                    || entry_gift::may_ask(entered))
             })? =>
         {
             let mut trial = txn.fork();
@@ -1057,6 +1071,8 @@ fn create_evaluated_tokens(
                         children.push(group);
                         group = EventGroup::Ordered { children };
                     }
+                    txn.settled_entries = std::mem::take(&mut trial.settled_entries);
+                    entry_gift::give(txn, &cause)?;
                     Some(created_tokens(&batch))
                 }
                 Err(error) => {
@@ -1304,7 +1320,7 @@ fn replacement_made(
     key: copiable_identity::ValuesKey,
     created: &TokenRecipe,
 ) -> Result<bool, String> {
-    use mtg_contracts::kir::{StaticEffect, StaticRule, TokenChange};
+    use mtg_contracts::kir::{EventChange, Replacement, StaticEffect, StaticRule};
     Ok(txn
         .face_definition(key)?
         .static_abilities
@@ -1312,13 +1328,15 @@ fn replacement_made(
         .any(|ability| match &ability.effect {
             StaticEffect::Rule {
                 rule:
-                    StaticRule::ModifyTokens {
-                        change:
-                            TokenChange::Substitute { recipe } | TokenChange::Augment { recipe, .. },
-                        ..
+                    StaticRule::Replacement {
+                        replacement:
+                            Replacement {
+                                change: EventChange::Tokens { change },
+                                ..
+                            },
                     },
                 ..
-            } => recipe.made(created),
+            } => change.recipes().iter().any(|recipe| recipe.made(created)),
             _ => false,
         }))
 }
@@ -1342,7 +1360,35 @@ fn stamp_token_replacement(
     }
     Ok(())
 }
+/// The counters one object row holds, live or saved with a cast.
+pub(super) fn validate_row_counters(txn: &RulesTxn, o: &Object) -> Result<(), String> {
+    // CR 122.1a, 122.2: counters remain on a permanent after a
+    // layer-4 animation ends. Replay proves the original placement.
+    if o.plus_one_counters.is_negative()
+        || (o.plus_one_counters > Quantity::zero()
+            && !matches!(o.zone, Zone::Battlefield | Zone::Exile))
+    {
+        return Err("snapshot counter invariant".into());
+    }
+    // CR 122.1, 122.2: other kinds are positive, in kind order, and
+    // exist on permanents (even phased out) and exiled cards.
+    if !counter_kinds_admitted(&o.counters) {
+        return Err("snapshot counter kind admission".into());
+    }
+    if !counter_stacks_valid(&o.counters)
+        || o.counters.iter().any(|stack| {
+            !matches!(o.zone, Zone::Battlefield | Zone::Exile)
+                || !txn.state.rules.timestamps.contains(stack.timestamp)
+        })
+    {
+        return Err("snapshot counter invariant".into());
+    }
+    Ok(())
+}
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
+    if !capacities::ROOMS.contains(&txn.state.rules.room) {
+        return Err("snapshot room invariant".into());
+    }
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
         || txn.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
     {
@@ -1686,27 +1732,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         }
     }
     for (id, o) in &txn.state.rules.objects {
-        // CR 122.1a, 122.2: counters remain on a permanent after a
-        // layer-4 animation ends. Replay proves the original placement.
-        if o.plus_one_counters.is_negative()
-            || (o.plus_one_counters > Quantity::zero()
-                && !matches!(o.zone, Zone::Battlefield | Zone::Exile))
-        {
-            return Err("snapshot counter invariant".into());
-        }
-        // CR 122.1, 122.2: other kinds are positive, in kind order, and
-        // exist on permanents (even phased out) and exiled cards.
-        if !counter_kinds_admitted(&o.counters) {
-            return Err("snapshot counter kind admission".into());
-        }
-        if !counter_stacks_valid(&o.counters)
-            || o.counters.iter().any(|stack| {
-                !matches!(o.zone, Zone::Battlefield | Zone::Exile)
-                    || !txn.state.rules.timestamps.contains(stack.timestamp)
-            })
-        {
-            return Err("snapshot counter invariant".into());
-        }
+        validate_row_counters(txn, o)?;
         if txn.state.rules.tokens.contains_key(&id)
             && (o.id.card != id
                 || o.controller.0 >= 4

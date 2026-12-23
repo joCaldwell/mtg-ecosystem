@@ -32,6 +32,11 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         if super::super::control::exile_payment(prior, sentence) {
             return true;
         }
+        // CR 107.3c: "where X is ..." defines the X of a payment this
+        // sentence reads; no other decision prints one.
+        if prior.bindings.is_some() && !super::super::control::pays_defined_x(prior, sentence) {
+            return false;
+        }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
         decider_field(prior, outcome).is_some()
@@ -64,7 +69,7 @@ pub(super) fn decider_field(
         condition_kind,
         condition_position: None,
         otherwise: None,
-        bindings: None,
+        bindings: _,
         after_conditional: None,
         steps,
     } = prior
@@ -213,6 +218,13 @@ pub(super) fn trigger_object_mentions(
         }
         T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
         T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
+        // The source named as the subject stays the source.
+        T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
+            &[("what", Role::Attacked)]
+        }
+        T::AttacksAndIsntBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
+            &[("what", Role::Attacked)]
+        }
         T::DealsDamage(event)
             if matches!(
                 event.to.as_deref(),
@@ -229,6 +241,14 @@ pub(super) fn trigger_object_mentions(
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
         .collect()
+}
+
+/// CR 201.5: the printed words name the ability's own source.
+fn is_source(node: &ast::ObjectRef) -> bool {
+    matches!(
+        node,
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    )
 }
 
 /// CR 608.2h: the player a target object's description relates to it: the
@@ -252,52 +272,93 @@ pub(super) fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRel
         .map(|_| PlayerRelation::Owner)
 }
 
-/// CR 614.1a: the affected object of the source's proposed move or
-/// destruction is the source itself ("if this would die, exile it instead",
-/// "if this would be destroyed, regenerate it"). The static lowerer proves
-/// the complete replacement.
-pub(super) fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
-    if path != "/effect/replacement/replace/effects/0/steps/0/what" {
-        return None;
+/// The event whose replacement, a static ability's or one an instruction
+/// creates, performs the instructions `path` is in.
+fn replaced_event<'a>(
+    paths: &AbilityPaths<'a>,
+    ability: &'a ast::Ability,
+    path: &str,
+) -> Option<&'a ast::ReplacementEvent> {
+    let (step, _) = path.split_once("/replacement/replace/effects/")?;
+    match paths.effect(step) {
+        Some(ast::Effect::CreateReplacement(created)) => Some(&created.replacement.event),
+        _ => static_body(ability, path),
     }
+}
+
+/// The replacement a static ability states, when `path` is in the
+/// instructions it performs instead.
+fn static_body<'a>(ability: &'a ast::Ability, path: &str) -> Option<&'a ast::ReplacementEvent> {
+    path.strip_prefix("/effect/replacement/replace/effects/")?;
     let ast::Ability::Static(block) = ability else {
         return None;
     };
     let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
         return None;
     };
-    let ast::ReplacementInstructionReplace::Effects(effect) =
-        replacement.replacement.replace.as_ref()
-    else {
+    Some(&replacement.replacement.event)
+}
+
+/// CR 614.1a: the object a replaced move or destruction affects: the source
+/// ("if this would die, exile it instead"), or the one permanent or card the
+/// event names. The static lowerer proves the complete replacement.
+pub(super) fn affected_move(
+    ability: &ast::Ability,
+    affected: &ast::ObjectRefReplacementEventObject,
+    path: &str,
+) -> Option<ResolvedRef> {
+    if affected.role != ast::ObjectRefReplacementEventObjectRole::Affected {
         return None;
+    }
+    // CR 614.1a: "... and it wasn't cast" asks about the same object.
+    let asked = "/effect/replacement/condition/of/what";
+    let first = "/effect/replacement/replace/effects/0/steps/0/what";
+    let path = if path == asked { first } else { path };
+    let (subject, moved) = match static_body(ability, path)? {
+        ast::ReplacementEvent::MoveZone(event) => (&*event.what, Some(event)),
+        ast::ReplacementEvent::Destroy(event) => (&*event.what, None),
+        ast::ReplacementEvent::Discard(event) => (&*event.what, None),
+        _ => return None,
     };
-    let step = effect.effects.first()?.steps.first()?;
-    let (subject, what) = match (replacement.replacement.event.as_ref(), step) {
-        (ast::ReplacementEvent::MoveZone(event), ast::Effect::Exile(exile)) => {
-            (event.what.as_ref(), exile.what.as_ref())
+    match subject {
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
+        ast::ObjectRef::Filter(_) => {
+            use ast::ObjectFilterZoneChangeHistoryFrom as From;
+            let event = moved?;
+            if path.ends_with("/effects/0/steps/0/what") {
+                return Some(bound_var("/effect/replacement/event/what"));
+            }
+            // CR 603.10a, 608.2h: a later step reads the permanent as it
+            // last existed on the battlefield.
+            matches!(event.from.as_deref(), Some(From::ZoneRef(from))
+                if from.zone == ast::Zone::Battlefield)
+            .then(|| event_object(mtg_contracts::kir::EventObjectRole::LeftBattlefield))
         }
-        // Only the source's own destruction has a result here.
-        (ast::ReplacementEvent::Destroy(event), ast::Effect::Regenerate(regenerate))
-            if matches!(
-                &*event.what,
-                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-            ) =>
+        _ => None,
+    }
+}
+
+/// CR 608.2h, 614.1a: the player whose event is replaced.
+pub(super) fn affected_player(
+    paths: &AbilityPaths<'_>,
+    ability: &ast::Ability,
+    affected: &ast::PlayerRefReplacementEventPlayer,
+    path: &str,
+) -> Option<ResolvedRef> {
+    use mtg_contracts::kir::EventPlayerRole as Role;
+    if affected.role != ast::PlayerRefReplacementEventPlayerRole::Actor {
+        return None;
+    }
+    let role = match replaced_event(paths, ability, path)? {
+        ast::ReplacementEvent::Draw(_) => Role::DrawingPlayer,
+        ast::ReplacementEvent::Variant4(event)
+            if event.event == ast::ReplacementEventVariant4Event::GainLife =>
         {
-            (event.what.as_ref(), regenerate.what.as_ref())
+            Role::GainingPlayer
         }
         _ => return None,
     };
-    let ast::ObjectRef::ReplacementEventObject(object) = what else {
-        return None;
-    };
-    if object.role != ast::ObjectRefReplacementEventObjectRole::Affected {
-        return None;
-    }
-    match subject {
-        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
-        ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
-        _ => None,
-    }
+    Some(kernel_player_ref(role))
 }
 
 impl Walker<'_> {
@@ -402,6 +463,19 @@ impl Walker<'_> {
             return Err(no("player_result:group"));
         }
         Ok(prior)
+    }
+
+    /// CR 603.2: the trigger is `change`'s own player gaining or losing life.
+    pub(super) fn trigger_changes_life(&self, change: &ast::AmountVariantLifeChange) -> bool {
+        use ast::PlayerFilterLifeChangeChange::{Gained, Lost};
+        let changed = match self.trigger {
+            Some(ast::Trigger::GainsLife(gains)) => (Gained, &gains.who),
+            Some(ast::Trigger::LosesLife(loses)) => (Lost, &loses.who),
+            _ => return false,
+        };
+        change.scope == ast::AmountVariantLifeChangeScope::Contextual
+            && (change.change, change.who.as_ref()) == (changed.0, Some(changed.1))
+            && matches!(**changed.1, ast::PlayerRef::You(_))
     }
 
     /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
@@ -616,18 +690,11 @@ impl Walker<'_> {
             return Some(bound_var(&subject));
         }
         self.out.iter().find_map(|entry| match entry {
-            RefEntry::Ref(row)
-                if row.path == subject && matches!(row.r#ref.as_ref(), ResolvedRef::Target(_)) =>
-            {
-                Some(row.r#ref.as_ref().clone())
-            }
+            RefEntry::Ref(row) if row.path == subject => Some(row.r#ref.as_ref().clone()),
             _ => None,
         })
     }
 
-    /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
-    /// exile it instead." right after a sentence that casts a card while
-    /// resolving, "that spell" is the spell that cast made.
     /// The one copy-card step of `path`'s mode before `path`.
     /// The one top-level step of `path`'s mode before it whose effect
     /// `matches`.
@@ -659,6 +726,10 @@ impl Walker<'_> {
         Ok(step)
     }
 
+    /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
+    /// exile it instead." right after a sentence that casts a card while
+    /// resolving, or one for each player, "that spell" is the spell that
+    /// cast made.
     pub(super) fn cast_spell(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/event/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {
@@ -671,10 +742,17 @@ impl Walker<'_> {
             .map(|k| format!("{previous}/steps/{k}"))
             .take_while(|step| self.paths.effect(step).is_some())
             .last()?;
-        (matches!(
-            crate::rules::move_exile(replacement),
-            Ok(crate::rules::MoveExile::CastSpell)
-        ) && matches!(self.paths.effect(&last), Some(ast::Effect::PlayCard(_))))
+        let casts = match self.paths.effect(&last)? {
+            ast::Effect::PlayCard(_) => true,
+            ast::Effect::ForEach(each) => matches!(each.effects.as_slice(), [sentence]
+                if matches!(sentence.steps.as_slice(), [ast::Effect::PlayCard(_)])),
+            _ => false,
+        };
+        (casts
+            && matches!(
+                crate::rules::move_exile(replacement),
+                Ok(crate::rules::MoveExile::CastSpell)
+            ))
         .then_some(last)
     }
 }

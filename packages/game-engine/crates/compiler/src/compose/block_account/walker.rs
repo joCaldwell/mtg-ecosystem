@@ -1,5 +1,6 @@
 //! Block-level reference walker (`refs` and `Walker`).
 use super::*;
+use crate::references::PaymentX;
 
 /// CR 109.5: the player "you" names in the part of the block being walked.
 pub(super) type You = ControllerRole;
@@ -65,8 +66,8 @@ pub(super) struct Walker<'a> {
     pub(super) result_x: Option<String>,
     /// The sentence binding that defines X ("where X is ..."), in scope.
     pub(super) bound_x: Option<String>,
-    /// CR 107.3f: the optional payment (a step path) whose printed {X} is
-    /// the block's only X, which its "If you do" sentence reads.
+    /// CR 107.3: the optional payment (a step path) whose X is the block's
+    /// only X, which its "If you do" sentence reads.
     pub(super) payment_x: Option<String>,
     /// A keyword cost's or a condition's payer other than a controller.
     pub(super) payer: Option<Payer>,
@@ -119,7 +120,7 @@ pub(super) struct Walker<'a> {
     pub(super) permanent_targets: Vec<i64>,
     /// Pronouns whose proved antecedent is a target: (pronoun, target path).
     pub(super) target_pronouns: Vec<(String, String)>,
-    /// The object of a "kicked" condition.
+    /// The object of a "kicked" condition or kick count.
     pub(super) kicked: Option<String>,
     /// The accounted references of quoted abilities the block grants.
     pub(super) granted: Vec<RefEntry>,
@@ -162,7 +163,8 @@ pub(super) fn refs(
         }
         "static" => ControllerRole::StaticController,
         // CR 614.12a: the permanent's controller-to-be chooses the word.
-        "class-level-bar" | "anchor-words" => ControllerRole::StaticController,
+        // CR 508.1g: the attacking player chooses an optional cost to attack.
+        "class-level-bar" | "anchor-words" | "exert-on-attack" => ControllerRole::StaticController,
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
         "additional-cost" => ControllerRole::ProspectiveCaster,
@@ -217,21 +219,20 @@ pub(super) fn refs(
         },
         _ => false,
     };
-    let payment_x = match (
-        typed,
-        evidence.x_symbols.iter().collect::<Vec<_>>().as_slice(),
-    ) {
-        (ast::Ability::Triggered(block), [carrier]) if !x_announced && result_x.is_none() => {
-            carrier
-                .strip_prefix("/effects/")
-                .and_then(|rest| rest.strip_suffix("/steps/0/costs/0"))
-                .and_then(|index| index.parse::<usize>().ok())
-                .filter(|index| {
-                    block.effects.get(*index).is_some_and(|sentence| {
-                        super::super::control::pays_x(sentence, block.effects.get(index + 1))
-                    })
-                })
-                .map(|index| format!("/effects/{index}/steps/0"))
+    let payment_x = match typed {
+        ast::Ability::Triggered(block) if !x_announced && result_x.is_none() => {
+            super::super::control::sole_payment_x(&block.effects).and_then(|(index, x)| {
+                let payment = format!("/effects/{index}/steps/0");
+                let symbol = match x {
+                    PaymentX::Chosen { .. } => Some(format!("{payment}/costs/0")),
+                    PaymentX::Defined { .. } => None,
+                };
+                evidence
+                    .x_symbols
+                    .iter()
+                    .eq(symbol.as_ref())
+                    .then_some(payment)
+            })
         }
         _ => None,
     };
@@ -317,7 +318,12 @@ pub(super) fn refs(
         slots: vec![],
         out: vec![],
     };
-    if !decisions_linked(paths) {
+    // CR 614.12a: "if you don't" after "if you do" reads what the entrant's
+    // controller gave, not the sentence before it.
+    let gift = matches!(typed, ast::Ability::Static(block)
+        if matches!(&*block.effect, ast::StaticEffect::Replacement(x)
+            if crate::rules::entry_gift(&x.replacement).is_some()));
+    if !gift && !decisions_linked(paths) {
         return Err(no("decision:unlinked"));
     }
     walker.walk(0, role)?;
@@ -336,7 +342,7 @@ pub(super) fn refs(
 }
 
 impl<'a> Walker<'a> {
-    /// CR 107.3f: `path` lies in the "If you do" sentence after the payment
+    /// CR 107.3: `path` lies in the "If you do" sentence after the payment
     /// whose X is the block's only X.
     pub(super) fn payment_reader(&self, path: &str) -> bool {
         self.payment_x
@@ -652,6 +658,10 @@ impl<'a> Walker<'a> {
         if matches!(self.paths.condition(path), Some(ast::Condition::Kicked(_))) {
             self.kicked = Some(format!("{path}/what"));
         }
+        let count = |node| matches!(node, AbilityNode::Amount(ast::Amount::KickerCount(_)));
+        if tree.nodes(path).any(count) {
+            self.kicked = Some(format!("{path}/of"));
+        }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
         if let Some(event) = evidence::selected_event(cost, effect) {
@@ -665,6 +675,9 @@ impl<'a> Walker<'a> {
                 && tree.nodes(path).any(|node| ability_node(node).is_some())
             {
                 return self.quoted(path);
+            }
+            if let Some(body) = super::nested::draw_body(self.paths, path) {
+                return self.replaced_draw(path, body);
             }
             // CR 113.10: a nested ability has its own scope.
             if tree

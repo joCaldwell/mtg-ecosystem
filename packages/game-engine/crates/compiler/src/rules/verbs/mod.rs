@@ -7,8 +7,10 @@ use super::*;
 use crate::step_shape::{PlainMove, plain_move, reads_x};
 
 mod add_phases;
+mod add_turns;
 mod amounts;
 mod attach;
+pub(in crate::rules) mod skip;
 pub(crate) use attach::attach_to_result;
 pub(crate) mod card_result;
 mod choices;
@@ -37,6 +39,7 @@ pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
 pub(crate) use gain_abilities::keyword as gained_keyword;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
+pub(crate) use move_zone::fixed_entry_counters;
 mod emblem;
 mod for_each;
 mod gain_abilities;
@@ -54,11 +57,12 @@ mod piles;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
-pub(crate) use play_card::{MoveExile, move_exile};
 pub(crate) use prevention::damage_kind;
 mod pump;
 mod random;
 mod regenerate;
+mod replacement;
+pub(crate) use replacement::{MoveExile, creates_replacement, move_exile};
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
@@ -94,7 +98,8 @@ use sentences::lower_step;
 use tap::choose_permanents;
 pub(crate) use tap::tap_x;
 use targets::{
-    graveyard_target, printed_set, printed_target, printed_target_zone, target_reads, zoned_target,
+    graveyard_target, owned_graveyard_target, printed_set, printed_target, printed_target_zone,
+    target_reads, zoned_target,
 };
 
 /// What every verb lowerer reads besides its own step.
@@ -181,6 +186,14 @@ impl<'a> StepCx<'a> {
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
         Instruction::act(verb, self.source_block)
+    }
+
+    /// `verb` right after `first`, whose results it reads as step 0.
+    pub(crate) fn after(&self, first: kir::Node, verb: Verb) -> Instruction {
+        Instruction::Kernel {
+            node: kir::Node::Seq(vec![first, kir::Node::Do(verb)]),
+            source_block: self.source_block,
+        }
     }
     /// The bound X, marking it consumed. A caller uses it for every X of
     /// its step.

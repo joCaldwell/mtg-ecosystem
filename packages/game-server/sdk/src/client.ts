@@ -28,6 +28,7 @@ export type {
   PaymentAdviceRequest, PaymentAdviceResponse, PaymentActivation,
   AutopilotRequest, PassStops,
   AutopilotResult, PilotNamed, PilotPass, PilotStatus, PilotWhy, StopWhy, Verdict,
+  LimitStop,
   BoardStart, BoardRefusal, BoardAnswer, BoardExport, BoardDrop, DropKind, NotNow,
 } from '../generated/protocol-types.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';
@@ -134,7 +135,7 @@ export class GameClient {
       if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
       query = new URLSearchParams({ after: counter(options.after), wait_ms: String(waitMs) });
     } else if (options.waitMs !== undefined) throw new Error('Invalid long-poll bounds');
-    const result = resume(await this.#request('get_resume', undefined, options.signal, { maximumBytes: 131_072, ...(query ? { query } : {}) }));
+    const result = resume(await this.#request('get_resume', undefined, options.signal, query && { query }));
     if (result.match_id !== this.#matchId) throw new ProtocolError('Seat resume has a different match identifier');
     return result;
   }
@@ -158,7 +159,7 @@ export class GameClient {
   /** Read a preview or exact next answer for the authenticated committed
    * decision, and core's judgement of the `staged` plan. */
   paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
-    return this.#decisionRead('get_payment_advice', request, 8192, paymentAdviceRequest, paymentAdviceResponse, options.signal);
+    return this.#decisionRead('get_payment_advice', request, 16_384, paymentAdviceRequest, paymentAdviceResponse, options.signal);
   }
   /** Replace the seat's priority stops the host passes with, and start
    * auto-pay of the named payment decision (game-server/src/autopilot.rs). */

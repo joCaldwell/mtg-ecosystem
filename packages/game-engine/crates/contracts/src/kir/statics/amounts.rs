@@ -109,11 +109,19 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
+        | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => false,
     }
+}
+
+/// CR 122.1: a static ability counts the counters its controller has, or
+/// those the controller's opponents have among them.
+fn counted_players(player: &PlayerExpr) -> bool {
+    let you = PlayerExpr::static_controller();
+    *player == you || *player == PlayerExpr::opponents_of(you)
 }
 
 pub(in crate::kir) fn condition_amount(amount: &Amount) -> bool {
@@ -129,6 +137,7 @@ pub(in crate::kir) fn condition_amount(amount: &Amount) -> bool {
         Amount::Count { set } => condition_set(set),
         // CR 119.1: the static controller's current life total is public.
         Amount::LifeOf { player } => *player == PlayerExpr::static_controller(),
+        Amount::PlayerCounters { player, .. } => counted_players(player),
         Amount::Devotion { player, colors } => {
             *player == PlayerExpr::static_controller()
                 && !colors.is_empty()
@@ -262,19 +271,28 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
     })
 }
 
-/// The CR 208.2a values a characteristic-defining ability can define:
-/// nonnegative fixed terms, counts, multiples and sums of those, the
-/// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
-/// of distinct card types, basic land types or colors among a set.
+/// The CR 208.2a values a characteristic-defining ability can define: your
+/// own life total (CR 119.1), or a [`counted_amount`].
 #[doc(hidden)]
 pub fn cda_amount(amount: &Amount) -> bool {
+    matches!(amount, Amount::LifeOf { player } if *player == PlayerExpr::static_controller())
+        || counted_amount(amount)
+}
+
+/// The values a layer 7 static counts from public facts: nonnegative fixed
+/// terms, counts, multiples and sums of those, the greatest mana value among
+/// permanents or graveyard cards, devotion (CR 700.5), the counters players
+/// have (CR 122.1) and the number of distinct card types, basic land types or
+/// colors among a set.
+fn counted_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
         Amount::Count { set } => {
             attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s))
         }
-        Amount::Times { factor, of } => *factor > Quantity::zero() && cda_amount(of),
-        Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(cda_amount),
+        Amount::PlayerCounters { player, .. } => counted_players(player),
+        Amount::Times { factor, of } => *factor > Quantity::zero() && counted_amount(of),
+        Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(counted_amount),
         greatest @ Amount::Greatest { .. }
             if let Some((set @ SetExpr::Matching { zone, .. }, Stat::ManaValue)) =
                 greatest.greatest_stat() =>
@@ -311,10 +329,9 @@ pub fn cda_amount(amount: &Amount) -> bool {
         | Amount::Least { .. }
         | Amount::LifeOf { .. }
         | Amount::CommanderIdentityColors { .. }
-        | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }
-        | Amount::Half { .. }
+        | Amount::Fraction { .. }
         | Amount::UpkeepsInControl { .. }
         | Amount::Votes { .. }
         | Amount::Share { .. } => false,
@@ -335,10 +352,16 @@ pub(super) fn pt_operand(mut amount: &Amount) -> &Amount {
 #[doc(hidden)]
 pub fn pt_modifier_amount(amount: &Amount) -> bool {
     match pt_operand(amount) {
-        Amount::History { query } => query.static_read(),
+        Amount::History { query } => query.static_read() && !query.counts_arrivals(),
         source @ Amount::CountersOn { .. } => condition_amount(source),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
-        other => cda_amount(other),
+        // CR 607.2a, 613.4c, 613.8a: an exiled card's stats read no other
+        // permanent's layer-7 result.
+        Amount::Total {
+            set: SetExpr::LinkedExile { filter },
+            ..
+        } => filter.is_empty(),
+        other => counted_amount(other),
     }
 }
 

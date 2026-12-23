@@ -6,7 +6,7 @@
 pub use crate::engine::costs::total_cost;
 pub use crate::engine::events::{FactKey, independent_footprints};
 pub use crate::engine::history_query::HistoryContext;
-pub use crate::engine::layers::types::{apply_type_change, change_takes_effect};
+pub use crate::engine::layers::types::apply_type_change;
 pub use crate::engine::match_admission::BANNED_LISTS;
 pub use crate::engine::publish::handles::{HYPOTHESIS, HandleId};
 pub use crate::engine::search::projection::CopyOrigins;
@@ -572,7 +572,6 @@ pub trait GameTestkit {
         destination: Zone,
         cause: BatchCause,
     ) -> Result<MoveOutcome, String>;
-    fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String>;
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String>;
     fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a>;
     fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool;
@@ -590,15 +589,6 @@ pub trait GameTestkit {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool;
-    fn permitted_decision_context(
-        &self,
-        viewer: PlayerId,
-        request: Option<&Decision<Viewer>>,
-    ) -> Result<Option<DecisionContext>, QueryRejection>;
-    fn phase_in_for_next_untap(
-        &mut self,
-        previous_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String>;
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String>;
     fn player_entity(
         &self,
@@ -809,7 +799,9 @@ impl GameTestkit for Game {
         RulesTxn::blank_view(self, viewer)
     }
     fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
-        RulesTxn::can_block(self, blocker, attacker).unwrap()
+        let live = self.combat_rules(None, combat::Asked::Declaration).unwrap();
+        let ruled = |object| combat::Ruled::read(self, &live, object).unwrap();
+        RulesTxn::can_block(self, &ruled(blocker), &ruled(attacker)).unwrap()
     }
     fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {
         RulesTxn::can_pay(self, player, cost)
@@ -967,6 +959,7 @@ impl GameTestkit for Game {
                 activated_ability: None,
                 granted: None,
                 source_key,
+                own_key: None,
                 face: None,
                 stack_id: StackId(0),
                 source: object,
@@ -975,6 +968,7 @@ impl GameTestkit for Game {
                 cursor: 0,
                 path: Vec::new(),
                 source_block: 0,
+                source_facts: None,
             },
             duration: EffectDuration {
                 until: mtg_contracts::kir::Until::Indefinite,
@@ -1137,7 +1131,8 @@ impl GameTestkit for Game {
         RulesTxn::has_land_play_allowance(self, player).unwrap()
     }
     fn has_restriction(&self, object: ObjectId, restriction: CreatureRestriction) -> bool {
-        RulesTxn::has_restriction(self, object, restriction).unwrap()
+        let restrictions = self.creature_restrictions(object, None).unwrap();
+        restrictions.contains(&restriction)
     }
     fn has_target_domain(
         &self,
@@ -1216,9 +1211,6 @@ impl GameTestkit for Game {
     ) -> Result<MoveOutcome, String> {
         RulesTxn::move_object_for(self, object, destination, cause)
     }
-    fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
-        RulesTxn::next_turn_state(self)
-    }
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String> {
         RulesTxn::object_before(self, object)
     }
@@ -1259,19 +1251,6 @@ impl GameTestkit for Game {
             crate::engine::removal::TargetBinding::default(),
         )
         .unwrap()
-    }
-    fn permitted_decision_context(
-        &self,
-        viewer: PlayerId,
-        request: Option<&Decision<Viewer>>,
-    ) -> Result<Option<DecisionContext>, QueryRejection> {
-        RulesTxn::permitted_decision_context(self, viewer, request)
-    }
-    fn phase_in_for_next_untap(
-        &mut self,
-        previous_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String> {
-        RulesTxn::phase_in_for_next_untap(self, previous_owner)
     }
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String> {
         RulesTxn::phase_out_permanents(self, objects)

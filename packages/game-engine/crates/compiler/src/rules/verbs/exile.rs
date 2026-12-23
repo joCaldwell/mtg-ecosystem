@@ -69,9 +69,22 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     {
         return Err(step("exile", "qualified"));
     }
-    // CR 406.3, 708: plain exile is face up.
-    if face_down.is_some() || pile.is_some() {
+    if pile.is_some() {
         return Err(step("exile", "exiled_state"));
+    }
+    if face_down.is_some() {
+        let plain = decided_by.is_none()
+            && who.is_none()
+            && from.is_none()
+            && counters.is_none()
+            && optional.is_none();
+        return match inspected_library(what).filter(|_| plain) {
+            Some(what) => Ok(cx.act(Verb::Move {
+                what,
+                to: face_down_exile(),
+            })),
+            None => Err(step("exile", "exiled_state")),
+        };
     }
     if decided_by.is_some() || (who.is_some() && (optional.is_some() || counters.is_some())) {
         return Err(step("exile", "mover"));
@@ -115,7 +128,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
                 group: None,
                 filter: chosen.filter,
                 maximum: Amount::fixed(i64::from(chosen.count)),
-                to: Destination::Exile { counters: vec![] },
+                to: Destination::exile(),
                 reveal: false,
                 from: chosen.from,
                 optional: chosen.up_to || optional.is_some(),
@@ -126,6 +139,25 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     Ok(match optional {
         None => movement,
         Some(_) => optional_step(cx, movement)?,
+    })
+}
+
+/// CR 406.3: where cards you looked at go when they are exiled face down.
+pub(super) fn face_down_exile() -> Destination {
+    Destination::Exile {
+        counters: vec![],
+        face_down: true,
+    }
+}
+
+/// CR 608.2c, 701.20e: every card an earlier look at the top of a library
+/// showed, when `what` names them.
+fn inspected_library(what: &ast::ObjectRef) -> Option<SetExpr> {
+    let (var, _) = crate::references::inspection(what)?;
+    crate::references::is_prefix(var).then(|| SetExpr::Revealed {
+        var,
+        filter: Pred::default(),
+        except: None,
     })
 }
 
@@ -152,7 +184,10 @@ fn with_counters(
             })
         })
         .collect::<Result<_, Failure>>()?;
-    let to = Destination::Exile { counters };
+    let to = Destination::Exile {
+        counters,
+        face_down: false,
+    };
     let what = if cx.context == Context::Spell
         && (matches!(what, ast::ObjectRef::SelfObject(_))
             || matches!(what, ast::ObjectRef::This(this) if this.noun == "spell"))
@@ -180,7 +215,7 @@ fn exile_object(
     {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let Some((owner, count)) = library_prefix(what)? {
@@ -210,7 +245,7 @@ fn exile_object(
         };
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let ast::ObjectRef::ZoneCards(zone) = what {
@@ -248,7 +283,7 @@ fn exile_object(
                             zone: kir::ZoneExpr::Graveyards,
                             filter: Pred(vec![kir::Atom::OwnedBy { player: of }]),
                         },
-                        to: Destination::Exile { counters: vec![] },
+                        to: Destination::exile(),
                     }));
                 }
                 of => kir::ZoneExpr::Graveyard { of },
@@ -259,7 +294,7 @@ fn exile_object(
                 zone,
                 filter: Pred::default(),
             },
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if is_set(what) {
@@ -269,13 +304,13 @@ fn exile_object(
         };
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::Exile { counters: vec![] })? {
+    if let Some(object) = referent::successor(cx, what, &Destination::exile())? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     // CR 113.7a, 400.7: an ability's source exiles itself while it is still
@@ -283,25 +318,25 @@ fn exile_object(
     if cx.context != Context::Spell && crate::references::names_source(what) {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     let what = zoned_target(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move {
         what,
-        to: Destination::Exile { counters: vec![] },
+        to: Destination::exile(),
     }))
 }
 
@@ -525,8 +560,10 @@ pub(super) fn printed_until(
         library::zone_is(zone, ast::Zone::Library, Some(word), position)
             && match word {
                 Owner::Your => player.is_you(),
-                Owner::Their | Owner::ThatPlayer => crate::references::possessive(zone)
-                    .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player)),
+                Owner::Their | Owner::ThatPlayer => {
+                    crate::references::possessive(zone.owner.as_deref())
+                        .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player))
+                }
                 _ => false,
             }
     };

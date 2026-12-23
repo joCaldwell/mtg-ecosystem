@@ -1,7 +1,6 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::BeginningStep;
 use std::borrow::Cow;
 
 mod amounts;
@@ -17,17 +16,15 @@ mod spells;
 pub use amounts::{cda_amount, pt_modifier_amount};
 pub(super) use amounts::{condition_amount, condition_set};
 use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
+use combat::validate_combat_rule;
 pub use combat::{
-    BlockRestriction, CombatRequirement, ContributionValue, CostContribution, CostDeclaration,
-    Declaration, UntapStepRule,
+    CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
+    ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-use combat::{block_restriction_valid, validate_combat_rule};
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
-use damage::validate_damage_rule;
+use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, PreventionAmount,
-    PreventionShield, PreventionSources, ResolvedPrevention, damage_recipient_types_proved,
-    damage_source_pred_valid, prevention_follow_up_valid,
+    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
 };
 pub(crate) use entry::entry_choice;
 pub(super) use entry::entry_pred;
@@ -41,11 +38,10 @@ pub use grants::{
     emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
     granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
-pub(super) use grants::{held_trigger_supported, reads_linked};
-use replacement::validate_replacement_rule;
-pub use replacement::{
-    CounterRecipients, QuantityEvent, ReplacementOrigin, TokenAugmentCount, TokenChange,
-};
+pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
+use replacement::validate_replacement;
+pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
+pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
@@ -129,6 +125,14 @@ pub enum StaticEffect {
     RevealOrEnterTapped {
         filter: Pred,
     },
+    /// CR 614.1c, 614.12a, 614.13: as the source would enter, its controller
+    /// sacrifices or discards what `cost` names, or may when `optional`.
+    /// Unless they do, it is put into its owner's graveyard instead.
+    GiveToEnter {
+        cost: crate::ChosenObjectCost,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
+    },
     /// CR 122.6, 614.1c–d, 614.12: the source's own entry or a group
     /// of entrants matched by an existing permanent. One placement per kind.
     EntersWithCounters {
@@ -173,16 +177,27 @@ pub enum StaticRule {
     CostContribution {
         contribution: CostContribution,
     },
+    /// CR 508-510, 613.11: what the affected creatures can, can't and must
+    /// do in combat, read from current characteristics (including keywords
+    /// and power) at each declaration and damage assignment.
     Combat {
         affects: Scope,
-        requirement: CombatRequirement,
+        rules: Vec<CombatRule>,
+    },
+    /// CR 701.15d: a designation the affected permanents have for as long
+    /// as the rule applies, given by its controller.
+    Designate {
+        affects: Scope,
+        designation: ObjectDesignation,
     },
     CantBeCountered {
         affects: Scope,
     },
     RestrictStackActions,
+    /// CR 614.1, 615.1: each instance applies once to each event (CR 614.5);
+    /// the affected player or controller orders several (CR 616.1).
     Replacement {
-        effect: ReplacementRule,
+        replacement: Replacement,
     },
     SpellCost {
         affects: Scope,
@@ -249,84 +264,6 @@ pub enum StaticRule {
         affects: Scope,
         caster: PlayerExpr,
     },
-    /// CR 509.1b, 613.11: a block restriction on the affected creatures,
-    /// read from current characteristics (including keywords and power) of
-    /// the affected creature and its counterpart at each declaration.
-    Block {
-        affects: Scope,
-        restriction: BlockRestriction,
-    },
-    /// CR 508.1b-c: the affected creatures can't attack `defender` or,
-    /// when printed, planeswalkers that player controls.
-    AttackRestriction {
-        #[serde(default, skip_serializing_if = "crate::is_false")]
-        planeswalkers: bool,
-        affects: Scope,
-        defender: PlayerExpr,
-    },
-    /// CR 508.1c, 509.1b: no more than `maximum` creatures can be declared
-    /// attacking or blocking in each player's declaration. With `defender`
-    /// (attacks only), it counts only creatures attacking that player, not
-    /// that player's planeswalkers (CR 802.3a). CR 802.4b: a block limit
-    /// counts one defending player's blockers, each creature once.
-    DeclarationLimit {
-        declaration: Declaration,
-        maximum: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        defender: Option<PlayerExpr>,
-    },
-    /// CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,
-    /// even if it blocks several attackers. Read the multiplier at lock.
-    DeclarationCost {
-        declaration: CostDeclaration,
-        affects: Scope,
-        mana: crate::ManaCost,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        hybrid_mana: Vec<crate::ColorHybridSymbol>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multiplier: Option<Amount>,
-    },
-    /// CR 615.1, 615.10: a static prevention effect applied to each matching
-    /// damage event once, under the affected recipient's choice (CR 616.1).
-    PreventDamage {
-        event: DamageEvent,
-        prevent: PreventionAmount,
-        /// CR 615.5: what this prevention does after it prevents damage.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after: Option<Box<Node>>,
-    },
-    /// CR 614.9: redirect the whole event to the source or its attached host.
-    RedirectDamage {
-        event: DamageEvent,
-        to: Ref,
-    },
-    /// CR 614.1a, 120.8: "deals double/that much plus N damage instead" for
-    /// each matching nonzero damage event, ordered with prevention under
-    /// CR 616.1.
-    ModifyDamage {
-        event: DamageEvent,
-        change: DamageModification,
-    },
-    /// CR 614.1a, 614.16: "If [an effect] would create one or more tokens
-    /// / put one or more counters ..., [it creates/puts] [changed] that many
-    /// instead." Each instance applies once to each event (CR 614.5); the
-    /// affected player or controller orders several (CR 616.1).
-    ModifyQuantity {
-        event: QuantityEvent,
-        change: crate::QuantityModification,
-    },
-    /// CR 111.1, 614.1a, 614.16: "If one or more [`tokens`] tokens would be
-    /// created under your control, [change] instead." `tokens` admits only
-    /// `Type`/`Subtype` atoms, read on the proposed token's copiable values;
-    /// empty matches every token. Each instance applies once to each
-    /// creation (CR 614.5); the creator orders instances that don't commute
-    /// (CR 616.1).
-    ModifyTokens {
-        origin: ReplacementOrigin,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tokens: Vec<Atom>,
-        change: TokenChange,
-    },
     /// CR 615.12: matching damage can't be prevented. No admitted
     /// prevention effect has an additional effect, so none applies and no
     /// prevention shield is reduced.
@@ -370,13 +307,31 @@ pub enum StaticRule {
     UntapStep {
         step: UntapStepRule,
     },
-    /// CR 614.10, 500.11: each of these players' turns proceeds past `step`
-    /// as though it didn't exist. Read only as a turn would proceed into the
-    /// step, so a step that has begun is never skipped.
-    SkipStep {
+    /// CR 614.10, 500.11: the game goes past `what` of each of these players
+    /// as though it didn't exist. Read only as it would begin, so nothing
+    /// that has begun is skipped.
+    Skip {
         player: PlayerExpr,
-        step: BeginningStep,
+        what: TurnPart,
     },
+}
+
+/// What a player can skip (CR 614.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnPart {
+    /// CR 500.7: a turn an effect added.
+    ExtraTurn,
+    /// Any turn, an added one too.
+    Turn,
+    /// CR 506.
+    Combat,
+    /// CR 502.
+    Untap,
+    /// CR 503.
+    Upkeep,
+    /// CR 504.
+    Draw,
 }
 
 /// The member variable of [`PlayerExpr::each_other_than`].
@@ -398,6 +353,19 @@ impl PlayerExpr {
                 }),
             }),
         }
+    }
+
+    /// The player this names and, for [`Self::each_other_than`] them,
+    /// whether it means everyone else.
+    pub fn all_but(&self) -> (&Self, bool) {
+        if let Self::Where { condition, .. } = self
+            && let Cond::Not { condition } = &**condition
+            && let Cond::Among { players, .. } = &**condition
+            && *self == Self::each_other_than(players.clone())
+        {
+            return (players, true);
+        }
+        (self, false)
     }
 
     /// Whether this is [`Self::each_other_than`] the static's controller.
@@ -466,6 +434,34 @@ impl Scope {
         }
     }
 
+    /// CR 400.7, 611.2c: one object or captured set an instruction names.
+    pub fn one(object: Ref) -> Self {
+        Self::matching(Pred(vec![Atom::Is { object }]))
+    }
+
+    /// The reference this scope's first atom names ([`Self::one`],
+    /// [`Self::attached`]), and the facts a member of it must also have.
+    pub fn named(&self) -> Option<(&Ref, &[Atom])> {
+        match self.predicate()?.0.split_first() {
+            Some((Atom::Is { object }, rest)) => Some((object, rest)),
+            _ => None,
+        }
+    }
+
+    /// CR 608.2h: whose permanents the scope reads, other than those of the
+    /// effect's own controller: "permanents that player controls".
+    pub fn controllers(&self) -> impl Iterator<Item = &Ref> {
+        let atoms = self.predicate().map_or(&[][..], |filter| &filter.0);
+        atoms.iter().filter_map(Atom::named_controller)
+    }
+
+    fn predicate(&self) -> Option<&Pred> {
+        match self {
+            Self::Matching { filter, .. } => Some(filter),
+            Self::Source => None,
+        }
+    }
+
     /// Whether this scope is every object matching its filter: neither the
     /// source nor the object it is attached to.
     pub fn is_set(&self) -> bool {
@@ -504,17 +500,14 @@ impl StaticRule {
             | Self::CantBeCountered { affects }
             | Self::PlayPermission { affects, .. }
             | Self::CastAsThoughFlash { affects, .. }
-            | Self::Block { affects, .. }
-            | Self::AttackRestriction { affects, .. }
-            | Self::DeclarationCost { affects, .. }
+            | Self::Designate { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. },
-            }
-            | Self::DeclarationLimit { .. } => vec![],
+            } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
             }
@@ -522,15 +515,8 @@ impl StaticRule {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
-            Self::Replacement { effect } => match effect {
-                ReplacementRule::Move { affects, .. }
-                | ReplacementRule::Destroyed { affects, .. } => vec![affects],
-                ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
-            },
-            Self::PreventDamage { event, .. }
-            | Self::RedirectDamage { event, .. }
-            | Self::ModifyDamage { event, .. }
-            | Self::DamageCantBePrevented { event } => event.scopes().collect(),
+            Self::Replacement { replacement } => replacement.event.scopes(),
+            Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
@@ -538,9 +524,7 @@ impl StaticRule {
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
-            | Self::SkipStep { .. }
-            | Self::ModifyQuantity { .. }
-            | Self::ModifyTokens { .. }
+            | Self::Skip { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
@@ -573,6 +557,7 @@ impl StaticEffect {
             | Self::EntersDesignated { .. }
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
+            | Self::GiveToEnter { .. }
             | Self::EntersWithAnnouncedXCounters { .. } => true,
             Self::EntersTapped { affects, .. } | Self::EntersWithCounters { affects, .. } => {
                 matches!(affects, Scope::Source)
@@ -580,9 +565,12 @@ impl StaticEffect {
             Self::Rule { rule, .. } => matches!(
                 rule,
                 StaticRule::Replacement {
-                    effect: ReplacementRule::Move {
-                        affects: Scope::Source,
-                        to: ZoneExpr::Battlefield,
+                    replacement: Replacement {
+                        event: ReplacedEvent::Move {
+                            object: Scope::Source,
+                            to: Some(ZoneExpr::Battlefield),
+                            ..
+                        },
                         ..
                     }
                 }
@@ -598,6 +586,7 @@ impl StaticEffect {
             } => Capability::ConditionalEntryTappedV1,
             Self::PayLifeOrEnterTapped { .. } => Capability::EntryLifePaymentV1,
             Self::RevealOrEnterTapped { .. } => Capability::EntryRevealV1,
+            Self::GiveToEnter { .. } => Capability::EntryGiftV1,
             Self::EntersTapped {
                 condition: None, ..
             } => Capability::EntersTappedV1,
@@ -643,10 +632,12 @@ impl StaticEffect {
                 rule:
                     StaticRule::Combat {
                         affects: Scope::Source,
-                        requirement: CombatRequirement::CantBlock,
+                        rules,
                     },
                 condition: None,
-            } if kind == CardKind::Creature => Capability::SacrificeV1,
+            } if kind == CardKind::Creature && *rules == [CombatRule::cant(CombatAct::Block)] => {
+                Capability::SacrificeV1
+            }
             Self::Continuous { changes, .. }
                 if changes.iter().any(|c| {
                     matches!(
@@ -701,13 +692,26 @@ impl StaticEffect {
             }
             Self::Continuous { .. } => Capability::ContinuousStaticsV1,
             Self::Rule {
-                rule: StaticRule::PreventDamage { .. },
+                rule: StaticRule::Replacement { replacement },
                 ..
-            } => Capability::DamagePreventionV1,
-            Self::Rule {
-                rule: StaticRule::ModifyDamage { .. } | StaticRule::RedirectDamage { .. },
-                ..
-            } => Capability::StaticDamageReplacementV1,
+            } => match (&replacement.event, &replacement.change) {
+                (ReplacedEvent::Damage(_), EventChange::Prevent { .. }) => {
+                    Capability::DamagePreventionV1
+                }
+                (ReplacedEvent::Damage(_), _) => Capability::StaticDamageReplacementV1,
+                (ReplacedEvent::Destroy { .. }, _) => Capability::StaticDestructionReplacementV1,
+                (ReplacedEvent::Move { .. }, _) => Capability::RuleStaticsV1,
+                (
+                    ReplacedEvent::DrawCard { .. }
+                    | ReplacedEvent::GainLife { .. }
+                    | ReplacedEvent::LoseLife { .. }
+                    | ReplacedEvent::Mill { .. }
+                    | ReplacedEvent::PutCounters { .. }
+                    | ReplacedEvent::ProduceMana
+                    | ReplacedEvent::CreateTokens { .. },
+                    _,
+                ) => Capability::QuantityReplacementV1,
+            },
             Self::Rule {
                 rule: StaticRule::DamageCantBePrevented { .. },
                 ..
@@ -724,17 +728,6 @@ impl StaticEffect {
                 rule: StaticRule::PlayerKeywords { .. },
                 ..
             } => Capability::PlayerKeywordsV1,
-            Self::Rule {
-                rule: StaticRule::ModifyQuantity { .. } | StaticRule::ModifyTokens { .. },
-                ..
-            } => Capability::QuantityReplacementV1,
-            Self::Rule {
-                rule:
-                    StaticRule::Replacement {
-                        effect: ReplacementRule::Destroyed { .. },
-                    },
-                ..
-            } => Capability::StaticDestructionReplacementV1,
             Self::Rule { .. } => Capability::RuleStaticsV1,
             Self::DefinePowerToughness { .. } => Capability::CharacteristicPowerToughnessV1,
         }
@@ -771,6 +764,7 @@ impl crate::StaticAbility {
             | StaticEffect::EntersDesignated { .. }
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
+            | StaticEffect::GiveToEnter { .. }
             | StaticEffect::EntersWithAnnouncedXCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
@@ -844,23 +838,18 @@ fn validate_rule(
     let supported = match rule {
         StaticRule::CostContribution { .. }
         | StaticRule::Combat { .. }
-        | StaticRule::Block { .. }
-        | StaticRule::AttackRestriction { .. }
-        | StaticRule::DeclarationLimit { .. }
-        | StaticRule::DeclarationCost { .. }
+        | StaticRule::Designate { .. }
         | StaticRule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }
-        StaticRule::RedirectDamage { .. }
-        | StaticRule::PreventDamage { .. }
-        | StaticRule::ModifyDamage { .. }
-        | StaticRule::DamageCantBePrevented { .. } => {
-            validate_damage_rule(rule, definition, on_battlefield)?
+        StaticRule::DamageCantBePrevented { event } => {
+            on_battlefield
+                && !event.each_source
+                && !event.each_recipient
+                && damage_event_valid(event, definition)
         }
-        StaticRule::Replacement { .. }
-        | StaticRule::ModifyQuantity { .. }
-        | StaticRule::ModifyTokens { .. } => validate_replacement_rule(
-            rule,
+        StaticRule::Replacement { replacement } => validate_replacement(
+            replacement,
             functioning_zone,
             condition,
             definition,
@@ -871,7 +860,7 @@ fn validate_rule(
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::AdditionalLandPlays { .. }
-        | StaticRule::SkipStep { .. }
+        | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }
         | StaticRule::RevealAsDrawn
         | StaticRule::LinkedExileLook

@@ -44,6 +44,11 @@ pub(in crate::engine) enum Exit {
 pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
     EffectStarted,
+    /// CR 500.1: a turn's owner, number and round, and whether it is an extra
+    /// turn.
+    TurnBegan(PlayerId, u64, u64, bool),
+    /// CR 614.10: the player went past this turn or step.
+    Skipped(PlayerId, mtg_contracts::kir::TurnPart),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
@@ -76,11 +81,22 @@ pub(in crate::engine) enum Beat {
     Kept(ObjectId, Undestroyed),
     /// CR 110.2: object, previous and new controller.
     Control(ObjectId, PlayerId, PlayerId),
+    /// CR 708.8, 701.27a.
+    Face(ObjectId, mtg_view::VisibleFaceChange),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
     Draw(PlayerId),
-    Life(LifeChange),
+    /// A life change, and whether an effect set the total (CR 119.5).
+    Life(LifeChange, bool),
+    /// CR 106.4: recipient, the adding ability's or spell's controller, its
+    /// source with the zone it was in, and the mana by color.
+    Mana(
+        PlayerId,
+        PlayerId,
+        (ObjectId, Option<Zone>),
+        Vec<VisibleAddedMana>,
+    ),
     Reveal(Reveal),
     /// CR 701.1: who completed the action, and the objects it names.
     KeywordAction(
@@ -104,6 +120,53 @@ pub(in crate::engine) struct Reveal {
     from: Zone,
     cards: Vec<String>,
     source: Option<ObjectId>,
+}
+
+/// CR 119.5, 701.12a: commit the gains and losses that take players to a set
+/// total, and mark each one that did exactly that. A replaced change, or any
+/// other in the same batch, stays a gain or loss.
+pub(in crate::engine) fn commit_set_life(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+) -> Result<CommittedBatch, String> {
+    let Some(from) = txn.table_events.as_ref().map(|e| e.pending.len()) else {
+        return txn.commit_batch(cause, group);
+    };
+    let proposed = match &group {
+        EventGroup::Occurrence { proposed } => std::slice::from_ref(proposed),
+        EventGroup::Simultaneous { occurrences } => occurrences,
+        _ => &[],
+    };
+    let mut set = Vec::new();
+    for event in proposed {
+        let (player, amount, gain) = match event {
+            ProposedEvent::GainLife { player, amount } => (*player, amount, true),
+            ProposedEvent::LoseLife { player, amount } => (*player, amount, false),
+            _ => continue,
+        };
+        let previous = txn.state.rules.players[usize::from(player.0)].life.clone();
+        let mut total = previous.clone();
+        if gain {
+            total.add(amount);
+        } else {
+            total.subtract(amount);
+        }
+        set.push((player, previous, total));
+    }
+    let batch = txn.commit_batch(cause, group)?;
+    for queued in txn
+        .table_events
+        .iter_mut()
+        .flat_map(|e| &mut e.pending[from..])
+    {
+        if let Beat::Life(life, mark) = &mut queued.beat {
+            *mark = set.iter().any(|(player, previous, total)| {
+                (life.player, &life.previous, &life.current) == (*player, previous, total)
+            });
+        }
+    }
+    Ok(batch)
 }
 
 /// CR 701.20a, 701.20e, 708.9: queue one reveal action of `player`'s
@@ -323,6 +386,16 @@ impl TableEvents {
                     Prepared => {}
                 }
             }
+            if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
+                use mtg_contracts::kir::FaceChange;
+                push(Beat::Face(
+                    object,
+                    match change {
+                        FaceChange::RevealFront => mtg_view::VisibleFaceChange::TurnedFaceUp,
+                        FaceChange::OtherPrintedFace => mtg_view::VisibleFaceChange::Transformed,
+                    },
+                ));
+            }
             for beat in facts::beats(facts)
                 .into_iter()
                 .chain(library::beats(before, cause, facts, occurrence))
@@ -432,7 +505,15 @@ impl TableEvents {
                             Beat::Token(*creator, id)
                         }
                         Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
-                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone(), false),
+                        Facet::ManaProduced {
+                            recipient,
+                            production,
+                        } => {
+                            let beat = facts::mana(before, cause, *recipient, production);
+                            let Some(beat) = beat else { continue };
+                            beat
+                        }
                         // CR 701.17c: a milled card is found in the public zone
                         // it reached, which a replacement may have changed.
                         Facet::Mill { player, count } if *count > 0 => {
@@ -471,6 +552,9 @@ impl TableEvents {
                                             entry.convoked_by.iter().find(|row| row.object == id)
                                         });
                                     (Some(id), row.map(|row| Box::new(row.handles.clone())))
+                                }
+                                Some(CompletedAction::Paid { object, .. }) => {
+                                    (Some(object.object), None)
                                 }
                                 Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
                                 None => (None, None),
@@ -658,7 +742,6 @@ fn visible_cause(
         | BatchCause::Departure { .. }
         | BatchCause::SpecialAction { .. }
         | BatchCause::ControlReconciliation
-        | BatchCause::PreventionFollowUp { .. }
         | BatchCause::RevealAsDrawn { .. }
         | BatchCause::Fixture => Cause::Other,
     }
@@ -674,6 +757,13 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) | Self::EffectStarted => return None,
+            Self::TurnBegan(player, number, round, extra) => Event::TurnBegan {
+                player,
+                number,
+                round,
+                extra,
+            },
+            Self::Skipped(player, what) => Event::Skipped { player, what },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;
@@ -685,6 +775,7 @@ impl Beat {
                     spell,
                     ability: ability.map(Box::new),
                     triggered: triggered.map(Box::new),
+                    event_reads: super::visibility::event_reads(after, seat, entry),
                     copy,
                 }
             }
@@ -838,6 +929,10 @@ impl Beat {
                 previous,
                 controller,
             },
+            Self::Face(object, change) => Event::FaceChanged {
+                object: new(object).or_else(|| old(object))?,
+                change,
+            },
             // CR 400.2: phasing happens on the battlefield, so every seat
             // reads it; a member with no handle is dropped.
             Self::Phased(ref ids, out) => {
@@ -859,11 +954,24 @@ impl Beat {
                 player,
                 count: 1.into(),
             },
-            Self::Life(ref l) => Event::LifeChanged {
+            Self::Life(ref l, set) => Event::LifeChanged {
                 player: l.player,
                 previous: l.previous.clone(),
                 current: l.current.clone(),
+                set,
             },
+            Self::Mana(player, controller, (id, zone), ref mana) => {
+                let named =
+                    zone.and_then(|zone| facts::source_names(before, after, seat, id, zone));
+                let (source, oracle_id) = named.unzip();
+                Event::ManaAdded {
+                    player,
+                    controller,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                    mana: mana.clone(),
+                }
+            }
             // A row missing any handle is dropped whole; an empty event is not
             // sent. The planeswalker follows view.combat's filter.
             Self::Attacks(ref rows) => {
@@ -992,26 +1100,24 @@ impl Beat {
     }
 }
 
-/// CR 122.1h, 702.84a, 903.9b name their rule. An effect's source goes
+/// CR 122.1h, 903.9b name their rule. An effect's source goes
 /// through the decision wording's mapping and the viewer's handles.
 fn move_reason(
     before: &RulesTxn,
     after: &RulesTxn,
     seat: PlayerId,
-    key: &MoveReplacementKey,
+    key: &ReplacementKey,
 ) -> VisibleMoveReason {
     let effect = match *key {
-        MoveReplacementKey::Finality => return VisibleMoveReason::Finality,
-        MoveReplacementKey::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
-        MoveReplacementKey::Commander => return VisibleMoveReason::Commander,
-        MoveReplacementKey::Static {
-            source, ability, ..
-        } => Some(EffectKey::StaticAbility { source, ability }),
-        MoveReplacementKey::Resolved { effect } => Some(EffectKey::Resolved { id: effect }),
-        MoveReplacementKey::StackDeparture { .. }
-        | MoveReplacementKey::Buyback { .. }
-        | MoveReplacementKey::Adventure { .. }
-        | MoveReplacementKey::Rebound { .. } => None,
+        ReplacementKey::Rule { rule } => match rule {
+            MoveRule::Finality => return VisibleMoveReason::Finality,
+            MoveRule::Commander => return VisibleMoveReason::Commander,
+            MoveRule::StackDeparture { .. }
+            | MoveRule::Buyback { .. }
+            | MoveRule::Adventure { .. }
+            | MoveRule::Rebound { .. } => None,
+        },
+        ReplacementKey::Effect { effect } => Some(effect),
     };
     VisibleMoveReason::Effect {
         source: effect.and_then(|effect| {

@@ -113,12 +113,18 @@ impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
     }
 }
 
-/// CR 101.4c, 400.2: public fate of an announced pick.
+/// What happens to a pick: another player's announced one (CR 101.4c, 400.2:
+/// only `kept` or `sacrificed`), or one this seat is asked for (CR 608.2c-d:
+/// never `sacrificed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisiblePickFate {
     Kept,
     Sacrificed,
+    Untapped,
+    Tapped,
+    Destroyed,
+    Proliferated,
 }
 
 impl From<mtg_contracts::PickFate> for VisiblePickFate {
@@ -907,10 +913,7 @@ pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
 
 /// Display name for a `PlayerCounterKind`.
 pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> String {
-    match counter {
-        mtg_contracts::kir::PlayerCounterKind::Poison => "poison".into(),
-        mtg_contracts::kir::PlayerCounterKind::Energy => "energy".into(),
-    }
+    counter.name().into()
 }
 
 /// CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.
@@ -1092,6 +1095,7 @@ pub fn event_object_role_display(
         R::Chosen => "Chosen",
         R::ZoneChangeSuccessor => "Became",
         R::TurnedFaceUp => "Turned face up",
+        R::Spared => "Not destroyed",
     };
     let saw = match role {
         R::Entered => Some("saw {} enter"),
@@ -1104,6 +1108,7 @@ pub fn event_object_role_display(
         R::LeftBattlefield => Some("saw {} leave the battlefield"),
         R::ManaProducer => Some("saw {} tapped for mana"),
         R::TurnedFaceUp => Some("saw {} turned face up"),
+        R::Spared => Some("kept {} from being destroyed"),
         R::AbilitySource | R::CombatCounterpart | R::Chosen | R::ZoneChangeSuccessor => None,
     };
     (key, label.into(), saw.map(str::to_owned))
@@ -1118,6 +1123,7 @@ pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (
         R::ActivatingPlayer => "Activating player",
         R::DamagedPlayer => "Damaged player",
         R::DrawingPlayer => "Drawing player",
+        R::GainingPlayer => "Player gaining life",
         R::DefendingPlayer => "Defending player",
         R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
         R::ActivePlayer => "Active player",

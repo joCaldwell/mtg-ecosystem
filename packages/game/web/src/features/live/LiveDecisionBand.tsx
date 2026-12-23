@@ -13,10 +13,10 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
   const { trigger, menu } = useTableMenu();
   return <>
     <TableAction {...trigger} disabled={busy} aria-pressed={group.members.some(member => member.pressed)}>
-      {group.media}{group.label}
+      {group.media}<PlayManaText text={group.label} />
     </TableAction>
     <TableMenu {...menu} label={group.label} placement="above" items={group.members.map(member => ({
-      kind: 'action', id: member.id, label: member.label, media: member.media,
+      kind: 'action', id: member.id, label: <PlayManaText text={member.label} />, media: member.media,
       detail: member.pressed ? 'Chosen' : null, disabled: busy || !!member.disabled, onSelect: member.onSelect,
     }))} />
   </>;
@@ -25,6 +25,8 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
 export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly scope: RefObject<HTMLDivElement | null>;
   readonly status?: ReactNode;
+  /** The bar of a game held at a limit, in place of any decision. */
+  readonly limit?: ReactNode;
   readonly inFlight: boolean;
   readonly pressed: RefObject<string>;
   readonly bar: LiveBarState;
@@ -40,7 +42,7 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
 export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
-    status, inFlight, answeredFor, pressed, cardAt, state, respond,
+    status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
     autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold,
   } = input;
 
@@ -54,7 +56,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   // Ctrl steps through stops.
   const spacePass = bar.primary.kind === 'pass' && !bar.primary.disabled ? bar.primary.onPass : null;
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
-  const space = payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
+  const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
   useSpaceAction(scope, catching || beatHurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
@@ -70,7 +72,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   const yieldNote = bar.yieldPrimary && !bar.holding && <TableActionNote key="yield">{yieldLabel(bar.yieldPrimary.held)}
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(bar.yieldPrimary.held)}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
-  const notes = yieldNote || status || refusalNote ? <>{yieldNote}{status}{refusalNote}</> : null;
+  // It comes with core's answer: above the bar, where it moves none of its buttons.
+  const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't pay this</span></TableActionNote>;
+  const notes = yieldNote || status || refusalNote || autoNote ? <>{yieldNote}{status}{refusalNote}{autoNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
     ...(request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !payment.ready, onSelect: payment.cancel }] : []),
@@ -81,7 +85,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
     const keyed = main || !!row!.keyed?.includes(action.id);
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy} card={action.card}
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
       title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
@@ -92,10 +96,10 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
-    shape={payment.shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} plan={payment.plan} pool={model.player.pool}
-    entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers} tapped={payment.produce.tapped}
-    pay={payment.payable ? payment.pay : null} auto={payment.answered && payment.suggested.length ? () => payment.stage(payment.fill) : null}
+  const strip = limit ? limit : !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+    shape={payment.shape} payment={payment} label={payment.payLabel} clearable={payment.plan.length > 0 || !!payment.edited?.picks?.length} pool={model.player.pool}
+    entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
+    pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
     insufficient={payment.insufficient} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
       label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
@@ -104,9 +108,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
-      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
+      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name && <PlayManaText text={row.name} />} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={barAlert} options={rowOptions} note={row.note && <span className={row.steadyNote ? styles.steadyNote : undefined}><PlayManaText text={row.note} /></span>} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
-      find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
+      find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack /> : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;

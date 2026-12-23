@@ -128,6 +128,17 @@ impl RulesTxn {
         evaluated_players(self, task, player)
     }
 
+    /// CR 800.4i: how many players who have left the game a counted group still
+    /// includes, because its test is something that happened to them this turn.
+    #[inline]
+    pub(in crate::engine::kir::control) fn departed_members(
+        &self,
+        task: &Task,
+        players: &PlayerExpr,
+    ) -> Result<usize, String> {
+        departed_members(self, task, players)
+    }
+
     // CR 608.2b, 800.4i: a reference still denotes a player who was a legal
     // target at resolution start. Information reads can use departure LKI.
     #[inline]
@@ -220,10 +231,29 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_add_phases(
         &mut self,
         task: Task,
-        during: Option<mtg_contracts::kir::AddedPhase>,
-        phases: &[mtg_contracts::kir::AddedPhase],
+        phases: &[mtg_contracts::kir::PhaseKind],
     ) -> Result<(), String> {
-        nested_add_phases(self, task, during, phases)
+        nested_add_phases(self, task, phases)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_add_turns(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        count: u32,
+    ) -> Result<(), String> {
+        nested_add_turns(self, task, player, count)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_add_skips(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        skip: turns::NewSkip,
+    ) -> Result<(), String> {
+        nested_add_skips(self, task, player, skip)
     }
 
     #[inline]
@@ -754,19 +784,15 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
             else {
                 return Err("missing owner binding".into());
             };
-            let [object] = objects.as_slice() else {
-                return Err("expected one owned object".into());
-            };
             // CR 108.3: the card's owner is fixed even if the object leaves
             // during an entry choice. Move membership is checked separately.
-            vec![
-                txn.state
-                    .rules
-                    .cards
-                    .get(&object.card)
-                    .ok_or("missing owned card")?
-                    .owner,
-            ]
+            // CR 608.2f: an owner of several bound cards acts once.
+            let owners = objects
+                .iter()
+                .map(|object| txn.state.rules.cards.get(&object.card).map(|c| c.owner))
+                .collect::<Option<BTreeSet<_>>>()
+                .ok_or("missing owned card")?;
+            txn.apnap_seats().filter(|p| owners.contains(p)).collect()
         }
         PlayerExpr::OwnerOf {
             object: Ref::EventObject { role },
@@ -830,6 +856,34 @@ fn evaluated_players(
         }
     }
     Ok(Resolved::Present(players))
+}
+
+fn departed_members(txn: &RulesTxn, task: &Task, players: &PlayerExpr) -> Result<usize, String> {
+    let mut count = 0;
+    if let PlayerExpr::Where {
+        players: group,
+        var,
+        condition,
+    } = players
+        && let Cond::Compare {
+            left: Amount::History { .. },
+            cmp: mtg_contracts::kir::Cmp::AtLeast,
+            right: Amount::Fixed { value },
+        } = condition.as_ref()
+        && *value > Quantity::default()
+        && (group.is_opponents_of_you() || **group == PlayerExpr::EachPlayer)
+    {
+        let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+        for seat in txn.apnap_seats() {
+            if !txn.is_live(seat)
+                && (seat != you || **group == PlayerExpr::EachPlayer)
+                && txn.condition(&task.with_player(*var, seat)?, condition)?
+            {
+                count += 1;
+            }
+        }
+    }
+    Ok(count)
 }
 
 /// CR 508.4a: a named player that denotes nothing gives no attack. CR
@@ -1077,6 +1131,7 @@ fn evaluated_objects(
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         SetExpr::Matching { zone, filter } => return txn.evaluated_set(task, zone, filter),
+        SetExpr::DamageSources { .. } => txn.control_objects(task, set)?,
         SetExpr::Pool {
             pool:
                 Ref::StepResult {
@@ -1400,16 +1455,19 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     let (kinds, until) = match verb {
         // CR 608.2b, 611.2c: one restriction per legal member of a target
         // set, as at top level.
-        Verb::RestrictCombat {
+        Verb::SetCombatRules {
             affects,
-            restriction,
+            rules,
             until,
         } => (
-            txn.combat_prohibition_kinds(&frame, Some(&task), affects, *restriction)?,
+            txn.combat_rule_kinds(&frame, Some(&task), affects, rules)?,
             until,
         ),
-        Verb::InstallReplacement { rule, until } => (
-            Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), rule)?),
+        Verb::InstallReplacement {
+            replacement: rule,
+            until,
+        } => (
+            replacement::installed(txn, &frame, Some(&task), rule)?,
             until,
         ),
         Verb::InstallRule { rule, until } => {
@@ -1430,15 +1488,40 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     txn.complete_evaluated(&task, None, outcomes)
 }
 
-/// CR 500.8: "if you do, ... after this phase, there is an additional
-/// combat phase".
+/// CR 500.8: "if you do, ... after this phase" or "after this main phase,
+/// there is an additional combat phase".
 fn nested_add_phases(
     txn: &mut RulesTxn,
     task: Task,
-    during: Option<mtg_contracts::kir::AddedPhase>,
-    phases: &[mtg_contracts::kir::AddedPhase],
+    phases: &[mtg_contracts::kir::PhaseKind],
 ) -> Result<(), String> {
-    txn.add_phases(during, phases);
+    txn.add_phases(phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 500.7: "if you do, take an extra turn after this one".
+fn nested_add_turns(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    count: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_turns(&players, count)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 614.10: "if you do, you skip your next turn".
+fn nested_add_skips(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    skip: turns::NewSkip,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_skips(&players, skip)?;
+    }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
@@ -1606,11 +1689,6 @@ fn evaluated_amount(
 ) -> Result<Resolved<Quantity>, String> {
     let frame = txn.kernel_root()?;
     let value = match amount {
-        Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
-        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?)?,
         Amount::Count {
             set:
                 SetExpr::Result {
@@ -1770,12 +1848,16 @@ fn evaluated_amount(
             value.multiply(factor);
             value
         }
-        // CR 107.1a: the printed rounding of an exact half.
-        Amount::Half { of, round_up } => {
+        // CR 107.1a: the printed rounding of an exact half or third.
+        Amount::Fraction {
+            of,
+            divisor,
+            round_up,
+        } => {
             let Resolved::Present(value) = txn.evaluated_amount(task, of)? else {
                 return Ok(Resolved::Absent(AbsentReason::NotPerformed));
             };
-            value.halved(*round_up)
+            value.divided(*divisor, *round_up)
         }
         Amount::Var {
             of:
@@ -1865,9 +1947,12 @@ fn evaluated_amount(
         {
             Quantity::from(txn.control_objects(task, set)?.len() as i64)
         }
-        // CR 102.2-102.3, 800.4a: the players of the set still in the game.
+        // CR 102.2-102.3, 800.4a: the players of the set still in the game,
+        // and those who left whom the turn's history still places in it.
         Amount::CountPlayers { players } => match txn.evaluated_players(task, players)? {
-            Resolved::Present(players) => Quantity::from(players.len() as i64),
+            Resolved::Present(live) => {
+                Quantity::from((live.len() + txn.departed_members(task, players)?) as i64)
+            }
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         Amount::LifeOf { player } => {
@@ -1881,7 +1966,14 @@ fn evaluated_amount(
                 .map_or(&player.life, |last| &last.life)
                 .clone()
         }
-        // CR 122.1: the counters a player has; one who has left has none.
+        // CR 122.1: the counters a player has, or a group's added together;
+        // one who has left has none.
+        Amount::PlayerCounters { player, counter } if player.is_group() => {
+            match txn.evaluated_players(task, player)? {
+                Resolved::Present(players) => txn.player_counter_sum(&players, *counter),
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            }
+        }
         Amount::PlayerCounters { player, counter } => match txn.measured_player(task, player)? {
             Resolved::Present(player) => txn.player_counter_total(player, *counter),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
@@ -1974,7 +2066,12 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     }
     let amount = match operands.amount() {
         Some(amount) => match txn.evaluated_amount(task, amount)? {
-            Resolved::Present(n) if n > Quantity::zero() => Some(n),
+            // CR 119.5: a life total can become zero or less.
+            Resolved::Present(n)
+                if n > Quantity::zero() || signature.verb == EvaluatedVerb::SetLife =>
+            {
+                Some(n)
+            }
             _ => return Ok(false),
         },
         None => None,
@@ -2027,9 +2124,21 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                         object.present_on_battlefield() && object.tapped != tap)))
         }
         // CR 702.26b: a present permanent can still phase out.
-        Evaluated::PhaseOut { what } => {
+        Evaluated::PhaseOut { what }
+        | Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Damage,
+        } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
+        }
+        // CR 506.4: a permanent in combat can still leave it.
+        Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Combat,
+        } => {
+            matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| combat::in_combat(txn, id)))
         }
         // CR 701.27d-g: the source can still turn over.
         Evaluated::ChangeFace { .. } => {
@@ -2152,6 +2261,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if matches!(
         operands,
         Evaluated::PhaseOut { .. }
+            | Evaluated::ClearStatus { .. }
             | Evaluated::ChangeFace { .. }
             | Evaluated::Counter { .. }
             | Evaluated::Destroy { .. }
@@ -2164,7 +2274,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         .find(|slot| slot.quantity.is_some())
         .ok_or("invalid evaluated signature")?;
     let empty_outcome = match signature.verb {
-        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife => {
+        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife => {
             InstructionOutcome::Life { actual: None }
         }
         EvaluatedVerb::Damage => InstructionOutcome::Damage { actual: None },
@@ -2176,7 +2286,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::PlayerAmount { player, amount } = operands
         && matches!(
             signature.verb,
-            EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife
+            EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
         )
         && amount.as_fixed().is_none()
         && let Some(members) = txn.player_action_members(&task)?
@@ -2188,11 +2298,8 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 continue;
             };
             let each = quantity_rule(quantity, each)?;
-            if each == Quantity::zero() {
-                continue;
-            }
             if let Resolved::Present(players) = txn.evaluated_players(&member, player)? {
-                changes.extend(players.into_iter().map(|player| (player, each.clone())));
+                changes.extend(life_changes(txn, signature.verb, players, &each));
             }
         }
         let result = StepResult {
@@ -2226,6 +2333,16 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
+    if matches!(
+        signature.verb,
+        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
+    ) {
+        let changes = life_changes(txn, signature.verb, players, &amount);
+        if changes.is_empty() {
+            return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
+        }
+        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
+    }
     if amount == Quantity::zero() || players.is_empty() {
         return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
     }
@@ -2258,13 +2375,6 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         Distribution::EachSequential => {
             txn.begin_draw_sequence(task, players, amount, Vec::new(), result)
         }
-        Distribution::EachSimultaneous => {
-            let changes = players
-                .into_iter()
-                .map(|player| (player, amount.clone()))
-                .collect();
-            commit_life_changes(txn, &task, signature.verb, changes, result, block)
-        }
         _ => Err("unsupported evaluated distribution".into()),
     }
 }
@@ -2295,8 +2405,35 @@ fn quantity_rule(quantity: &OperandSlot, amount: Quantity) -> Result<Quantity, S
         Some(QuantityDomain::NonNegative | QuantityDomain::Positive) => {
             Ok(amount.max(Quantity::zero()))
         }
-        _ => Err("invalid evaluated quantity policy".into()),
+        // CR 107.1b: the effect sets a life total.
+        Some(QuantityDomain::Signed) => Ok(amount),
+        None => Err("invalid evaluated quantity policy".into()),
     }
+}
+
+/// CR 119.3, 119.5: the change `verb` makes to each player's life total,
+/// none where it stays the same. A set total is compared with each player's
+/// own, so one instruction can hold gains and losses.
+fn life_changes(
+    txn: &RulesTxn,
+    verb: EvaluatedVerb,
+    players: Vec<PlayerId>,
+    amount: &Quantity,
+) -> Vec<ProposedEvent> {
+    let change = |player: PlayerId| {
+        let amount = amount.clone();
+        match verb {
+            EvaluatedVerb::SetLife => super::super::super::exec::exchange_life::life_change(
+                player,
+                &txn.state.rules.players[usize::from(player.0)].life,
+                &amount,
+            ),
+            _ if amount == Quantity::zero() => None,
+            EvaluatedVerb::GainLife => Some(ProposedEvent::GainLife { player, amount }),
+            _ => Some(ProposedEvent::LoseLife { player, amount }),
+        }
+    };
+    players.into_iter().filter_map(change).collect()
 }
 
 /// CR 119.3, 608.2f: each player's life change, all in one event.
@@ -2304,17 +2441,10 @@ fn commit_life_changes(
     txn: &mut RulesTxn,
     task: &Task,
     verb: EvaluatedVerb,
-    changes: Vec<(PlayerId, Quantity)>,
+    proposed: Vec<ProposedEvent>,
     result: StepResult,
     block: u32,
 ) -> Result<(), String> {
-    let proposed = changes
-        .into_iter()
-        .map(|(player, amount)| match verb {
-            EvaluatedVerb::GainLife => ProposedEvent::GainLife { player, amount },
-            _ => ProposedEvent::LoseLife { player, amount },
-        })
-        .collect::<Vec<_>>();
     let group = match proposed.as_slice() {
         [only] => EventGroup::Occurrence {
             proposed: only.clone(),
@@ -2324,7 +2454,11 @@ fn commit_life_changes(
         },
     };
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let batch = txn.commit_batch(cause, group)?;
+    let batch = if verb == EvaluatedVerb::SetLife {
+        publish::table_events::commit_set_life(txn, cause, group)?
+    } else {
+        txn.commit_batch(cause, group)?
+    };
     let mut result = result;
     let mut outcomes = Vec::new();
     for event in batch.occurrences {

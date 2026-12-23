@@ -49,10 +49,12 @@ pub(crate) use mana::{
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 use queries::scan_env;
 pub use queries::{
-    bound_reads, member_amount, node_capabilities, reads_capture, references_moved_object,
-    step_reads, target_slots, uses_links, visit_verbs,
+    bound_reads, member_amount, needs_target, node_capabilities, reads_capture,
+    references_moved_object, step_reads, target_slots, uses_links, visit_verbs,
 };
-pub(crate) use queries::{requires_target, source_free_condition, target_free_condition};
+pub(crate) use queries::{
+    reads_linked_cards, requires_target, source_free_condition, target_free_condition,
+};
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
 };
@@ -72,8 +74,8 @@ use union::union_shape;
 /// Everything outside a node that its references may read.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
-    /// CR 607.2i: optional costs declared on the same printed face.
-    pub linked_costs: &'a [crate::OptionalCostDeclaration],
+    /// CR 607.2i: the cast options of the same printed face.
+    pub cast_options: &'a [crate::CastOption],
     pub context: Context,
     /// Where the source's ability functions, distinct from its stack entry (CR 113.6).
     pub source_zone: FunctioningZone,
@@ -240,6 +242,8 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
+    /// Scan only: a body read [`SetExpr::LinkedExile`] ([`reads_linked_cards`]).
+    linked_cards: bool,
     /// Scan only: a body read [`Cond::DeclaredAttackers`].
     reads_declaration: bool,
     /// CR 110.2a: the member variable of the enclosing owner return.
@@ -276,12 +280,19 @@ struct Walk<'a, 'e> {
     graveyard_pools: Vec<u32>,
     /// The enclosing public count, scoped to its body.
     counted_pool: Option<u32>,
+    /// The enclosing binding of the source's linked exiled cards, whose
+    /// owners ([`PlayerExpr::OwnerOf`]) its one creation names.
+    linked_pool: Option<u32>,
     /// Singleton choices binding one side of this attachment (CR 608.2d).
     attachment_choices: Vec<u32>,
     /// Inspected variables whose cards are the controller's own library
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 406.3: inspected variables whose library cards only the
+    /// controller looked at, and choices among them. The controller may go on
+    /// looking at one exiled face down.
+    looked: Vec<u32>,
     /// CR 700.3: public prefix and the partition in scope (pool, subset).
     public_prefix: Option<(u32, u32)>,
     partition: Option<(u32, u32)>,
@@ -508,6 +519,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             capture: false,
             reads_capture: false,
             reads_links: false,
+            linked_cards: false,
             reads_declaration: false,
             returned_member: None,
             captured_facts: None,
@@ -526,8 +538,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             permanent_choices: vec![],
             graveyard_pools: vec![],
             counted_pool: None,
+            linked_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            looked: vec![],
             public_prefix: None,
             partition: None,
             chosen_opponent: None,

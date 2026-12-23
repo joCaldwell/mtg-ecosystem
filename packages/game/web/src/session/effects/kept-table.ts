@@ -4,9 +4,10 @@ import type { HeldPasses } from '../../decisions/priority-stops.ts';
 export type { HeldPasses };
 
 /** What only the open page knows of a running game, kept for its tab so a
- * reload, Resume or a return from Play carries on: the log it read, and the
- * passes held. The tab keeps one game's; the next game's replace them. */
-const LOG = 'multiverse-game-log', PASSES = 'multiverse-game-passes';
+ * reload, Resume or a return from Play carries on: the log it read, the
+ * passes held and the order the hand was dragged into. The tab keeps one
+ * game's; the next game's replace them. */
+const LOG = 'multiverse-game-log', PASSES = 'multiverse-game-passes', HAND = 'multiverse-game-hand';
 function keep(key: string, scope: string, value: unknown) {
   try { sessionStorage.setItem(key, JSON.stringify({ scope, value })); } catch { forget(key); }
 }
@@ -19,10 +20,13 @@ function take<T>(key: string, scope: string): T | null {
     return kept?.scope === scope ? kept.value : null;
   } catch { return null; }
 }
-export const keepLog = (log: LiveLog) => keep(LOG, log.scope, { ...log, called: [...log.called] });
+export const keepLog = (log: LiveLog) => keep(LOG, log.scope, { ...log, called: [...log.called], begun: null });
 export function takeLog(scope: string): LiveLog | null {
   const kept = take<Omit<LiveLog, 'called'> & { readonly called: Iterable<[string, never]> }>(LOG, scope);
   return kept && { ...kept, called: new Map(kept.called) };
 }
 export const keepPasses = (scope: string, held: HeldPasses) => keep(PASSES, scope, held);
 export const takePasses = (scope: string) => take<HeldPasses>(PASSES, scope);
+/** An empty order, as of a finished game, keeps nothing. */
+export const keepHand = (scope: string, order: readonly string[]) => order.length ? keep(HAND, scope, order) : forget(HAND);
+export const takeHand = (scope: string) => take<readonly string[]>(HAND, scope);

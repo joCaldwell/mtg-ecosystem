@@ -31,7 +31,7 @@ pub mod testkit;
 // The public API is this explicit list. Engine internals are `pub` only where
 // external test binaries need them; they stay unreachable unless `testkit`
 // re-exports them (see testkit.rs).
-pub use engine::decision_context::requirement_reason;
+pub use engine::decision_context::refusal_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
 #[allow(unused_imports)]
 pub(crate) use engine::*;
@@ -70,12 +70,12 @@ pub use engine::{
     SampledWorldProjection, ScenarioConfig, ScenarioInitial, SearchCapture, SearchCaptureData,
     SearchContext, SearchRejection, SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape,
     Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle,
-    StackId, StackTargetList, StackTargetRef, StepRef, TOKEN_CAPACITY, TableKeywordAction,
-    TargetEntity, TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
+    StackId, StackTargetList, StackTargetRef, StepRef, TableKeywordAction, TargetEntity,
+    TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
     TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
-    TriggerSourceRef, TurnBefore, TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer,
-    VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound, VisibleChoosing,
-    VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
+    TriggerSourceRef, TurnAdvance, TurnBefore, TurnState, TurnStep, ValidatedPod,
+    ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound,
+    VisibleChoosing, VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
     VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
     VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts,
     VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer,
@@ -95,7 +95,7 @@ pub use engine::{
     BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardPermanent,
     BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart,
     BoardSubject, BoardToken, ChoiceAsk, DropKind, EntrySelection, NotNow, UnexplainedFact,
-    board_catalog, export_board, inspect_board,
+    board_catalog, board_ready, export_board, inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
@@ -106,11 +106,15 @@ pub use engine::{
     VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
     counter_kind_label, event_object_role_display, keyword_wire,
 };
+pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, pick_feasible, pick_permits,
 };
 pub use mtg_view::{
-    ManaAmount, PaymentAnchor, PaymentProgress, PlannedMana, StagedPayment, TapPick, staged_payment,
+    CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUses, PaidMana, PaymentAnchor,
+    PaymentProgress, PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, TapPick,
+    UsableMana,
 };
+pub use mtg_view::{Declare, DeclareRow, declare};

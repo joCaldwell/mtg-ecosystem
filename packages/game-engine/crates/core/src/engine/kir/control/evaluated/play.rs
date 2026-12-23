@@ -32,6 +32,15 @@ impl Task {
         }
     }
 
+    /// The cards the open play step is still over, by internal id: an order
+    /// that must not be published.
+    pub(in crate::engine) fn play_pool(&self) -> &[ObjectId] {
+        match &self.stage {
+            Stage::Step(StepProgress::Plays { play }) => &play.remaining,
+            _ => &[],
+        }
+    }
+
     /// The sole play subject, including a face-down card offered only for
     /// decline (CR 406.3). Its identity still requires viewer permission.
     pub(in crate::engine) fn sole_play_card(&self) -> Option<ObjectId> {
@@ -77,9 +86,10 @@ impl RulesTxn {
         play_offers(self, task, play)
     }
 
-    /// CR 406.3, 701.20e: while a face-down card or a card of a privately
-    /// looked-at pool remains, its chooser is always asked, so whether a
-    /// choice appears reveals nothing about the card.
+    /// CR 402.3, 406.3, 701.20e: while a face-down card, a card of a
+    /// privately looked-at pool or a card in the chooser's own hand remains,
+    /// its chooser is always asked, so whether a choice appears reveals
+    /// nothing about the card.
     #[inline]
     fn play_prompted(&self, task: &Task, play: &PlayProgress) -> Result<bool, String> {
         play_prompted(self, task, play)
@@ -176,14 +186,27 @@ fn play_spell(txn: &RulesTxn, task: &Task) -> Result<Resolved<Pred>, String> {
     };
     txn.measured_filter(task, &bound_values(task, spell)?)
 }
-/// CR 701.20e: whether a card of a pool only its looker saw is still there.
+/// CR 402.3, 701.20e: whether a card of a pool only the chooser sees, their
+/// own hand or cards only they looked at, is still there. An empty hand is public.
 fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
     let Node::Do(Verb::Play { what, .. }) = txn.node_at(task)?.0 else {
         return Err("missing admitted resolution play".into());
     };
-    Ok(matches!(what, SetExpr::Revealed { var, .. }
-        if matches!(task.bindings.get(var),
-            Some(Binding::Inspected { shown_to: Shown::Only(_), .. })))
+    let private = match what {
+        SetExpr::Matching {
+            zone: ZoneExpr::Hand { of },
+            ..
+        } => of.is_you(),
+        SetExpr::Revealed { var, .. } => matches!(
+            task.bindings.get(var),
+            Some(Binding::Inspected {
+                shown_to: Shown::Only(_),
+                ..
+            })
+        ),
+        _ => false,
+    };
+    Ok(private
         && play
             .remaining
             .iter()

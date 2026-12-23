@@ -15,7 +15,7 @@ import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { joinRows } from './play-fit.ts';
 import { useRailNames } from './play-table-motion.ts';
-import { Battlefield, HandView, laneOrder, LaneView, moveFocus, PlayTableRail } from './PlayTableZones.tsx';
+import { Battlefield, HandView, laneOrder, LaneView, moveFocus, OpeningField, PlayTableRail } from './PlayTableZones.tsx';
 import { PlayTableDrawer, PlayTableNotices, PlayTablePopups } from './PlayTablePanels.tsx';
 import { useOverlayBox, usePreviewDock, useStageBox, useTableStage } from './use-play-placements.ts';
 import { useStackDrawer, useTableLayout, useTableSeats } from './use-play-layout.ts';
@@ -70,6 +70,8 @@ export interface PlayTableProps {
    * only: the table never asks the host to keep it. */
   focus?: string | null | undefined;
   onFocusChange?: ((seat: string | null) => void) | undefined;
+  /** Esc leaves the shown board open for the host, which has a newer step to take back. */
+  keepFocus?: boolean | undefined;
   /** An effect to light: its source and the cards it applies to stand out
    * and the rest of the table dims; a seat whose board is not shown lights
    * its chip when it holds one of them or the effect applies to its player. */
@@ -92,7 +94,8 @@ export interface PlayStage {
   readonly content: ReactNode;
   readonly open: boolean;
   /** Esc: closes an open stage to show the table, or opens it again; a
-   * browse, which only shows a pile, closes whole instead. */
+   * browse, which only shows a pile, closes whole instead, and a host that
+   * keeps the stage's steps takes one back first. */
   readonly onToggle: () => void;
   /** The stage's decision bar, for a host with no prompt row (the
    * playtester): it floats where the prompt row sits, the board unchanged. */
@@ -105,7 +108,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
@@ -118,11 +121,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
   });
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
-    if (!actable(target.id) || !target.ids.every(actable) || !adapter.menu(target).length) return;
+    if (!adapter.menu(target).length) return;
     if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
-  }, [actable, adapter]);
+  }, [adapter]);
   const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
     if (!adapter.pileMenu?.(id).length) return;
     setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
@@ -192,7 +195,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !e.defaultPrevented && overlay && onOverlayDismiss) { e.preventDefault(); onOverlayDismiss(); }
         else if (e.key === 'Escape' && !e.defaultPrevented && listed) { e.preventDefault(); closeList(); }
-        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || board)) {
+        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || (board && !keepFocus))) {
           e.preventDefault();
           if (selected.size) select([], 'replace');
           else setFocus(null);
@@ -210,10 +213,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
-        {opening ? <div className={styles.opening}>
+        {opening ? <OpeningField drops={Boolean(model.openingSeats)}>
           {hand}
           {prompt && <div className={styles.openingPrompt} data-play-opening-prompt=""><TableVoid>{prompt}</TableVoid></div>}
-        </div> : <>
+        </OpeningField> : <>
           <Battlefield seat={board} order={[front, ...rest].flat().map((lane) => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|')}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
               .map((row, r) => <div key={r} className={styles.row} data-play-row="">

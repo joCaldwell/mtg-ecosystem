@@ -91,7 +91,9 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         return Err("only a Room triggers on an unlocked door".into());
     }
     let Some(back) = &d.back_face else {
-        if d.aftermath || d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d)
+        if d.only_from_graveyard
+            || d.characteristics.front_face_mana_value.is_some()
+            || adventure_subtype(d)
         {
             return Err("single-face definition has two-part characteristics".into());
         }
@@ -113,8 +115,8 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         .transpose()
         .map_err(|e| e.to_string())?;
     // CR 702.127a: at most one half of a split spell has aftermath.
-    if (d.aftermath && back.aftermath)
-        || (layout != FaceLayout::Split && (d.aftermath || back.aftermath))
+    if (d.only_from_graveyard && back.only_from_graveyard)
+        || (layout != FaceLayout::Split && (d.only_from_graveyard || back.only_from_graveyard))
     {
         return Err("aftermath requires a single marked split half".into());
     }
@@ -128,10 +130,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         || [d, back].into_iter().enumerate().any(|(i, face)| {
             printed.is_some_and(|printed| printed[i]["name"] != face.name)
                 || face.source_labels.is_none()
-                || face.flashback.is_some()
-                || !face.graveyard_costs.is_empty()
-                || face.retrace
-                || face.escape.is_some()
+                || face.opening(CastZone::Graveyard).is_some()
         })
         || d.characteristics.front_face_mana_value.is_some()
         || adventure_subtype(d)
@@ -159,7 +158,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
             permanent(d)
                 && permanent(back)
                 && (d.supports_permanent_face_change()
-                    || (d.transformed_cast_cost().is_some()
+                    || (d.transformed_cast().is_some()
                         && c.is_attachment()
                         && !d.capabilities.contains(&Capability::TransformSourceV1)
                         && !back.capabilities.contains(&Capability::TransformSourceV1)))
@@ -350,18 +349,14 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
         || fused.modal_spell.is_some()
         || fused.cost_announces_x()
         || program(fused) != halves.map(|((t, i), (bt, bi))| (t + bt, i + bi))
-        || fused
-            .spell
-            .as_ref()
-            .is_some_and(|p| !p.optional_additional_costs.is_empty())
+        || !fused.cast_options.iter().all(CastOption::required)
         || !fused.activated.is_empty()
         || !fused.triggered.is_empty()
         || !fused.static_abilities.is_empty()
         || !fused.mana_abilities.is_empty()
         || !fused.keywords.is_empty()
         || !fused.protection_qualities.is_empty()
-        || fused.alternative_cost.is_some()
-        || fused.aftermath
+        || fused.only_from_graveyard
     {
         return Err("inconsistent fused split definition".into());
     }
@@ -447,10 +442,12 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             ),
             _ => false,
         },
-        crate::ClauseAt::Step { step, change } => matches!(
-            d.grant_steps().get(step as usize),
-            Some((_, Verb::Continuous { changes, .. })) if grant(changes, change)
-        ),
+        crate::ClauseAt::Step { step, change } => match d.grant_steps().get(step as usize) {
+            Some((_, Verb::Continuous { changes, .. })) => grant(changes, change),
+            // CR 114.2: an emblem's one quote.
+            Some((_, Verb::CreateEmblem { .. })) => change == 0,
+            _ => false,
+        },
     }
 }
 
@@ -478,8 +475,7 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
                 node: kir::Node::Delayed {
                     event: kir::DelayedEvent {
                         pattern: kir::EventPattern::StepBegins { .. },
-                        next_turn_only: false,
-                        this_turn: false,
+                        turn: None,
                     },
                     capture_from: None,
                     capture_event_object: None,
@@ -637,10 +633,10 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 p.targets.is_empty()
             })
             && p.instructions.is_empty()
-            && spell_costs(p, Context::Spell)
-            && p.optional_additional_costs
+            && spell_costs(d)
+            && d.cast_options
                 .iter()
-                .all(|cost| cost.identity != crate::BUYBACK_COST)
+                .all(|option| option.then != Some(CastDeparture::OwnerHand))
     };
     let shell = match c.kind {
         CardKind::Kindred => false,
@@ -680,6 +676,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 && c.power.is_none()
                 && c.toughness.is_none()
                 && d.spell.is_none()
+                && d.cast_options.is_empty()
                 && d.intrinsic_zone == Some(FunctioningZone::Battlefield)
         }
         CardKind::Instant | CardKind::Sorcery => {

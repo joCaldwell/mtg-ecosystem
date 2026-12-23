@@ -2,7 +2,9 @@
 //! as generated `crates/core/formats/*.shape` files.
 //! Observation's wire is the SDK schema snapshot (`sdk_schema_export`).
 use super::*;
-use mtg_contracts::{ModeCost, canonical};
+use mtg_contracts::{
+    CastDeparture, CastForm, CastKeyword, CastOption, CastRole, CastZone, ModeCost, canonical,
+};
 use mtg_core::testkit::formats::*;
 use serde_json::{Value, json};
 
@@ -391,7 +393,7 @@ fn suspended_land_play_rejects_rehashed_tampering() {
                 "resume" => f.state.rules.frames[0] = Frame::Transition,
                 "timing" => {
                     f.state.rules.turn.step = TurnStep::Upkeep;
-                    f.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+                    f.state.rules.turn.schedule = PhaseSchedule::printed_at(TurnStep::Upkeep);
                 }
                 "allowance" => f.state.rules.turn.lands_played = 1,
                 _ => unreachable!(),
@@ -405,8 +407,8 @@ fn suspended_land_play_rejects_rehashed_tampering() {
 
 fn qty_repl_cat() -> Catalog {
     let mut cat = W.get().clone();
-    let add = r#"{"effect":{"rule":{"rule":{"change":{"amount":"1","operation":"add"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
-    let mul = r#"{"effect":{"rule":{"rule":{"change":{"factor":"2","operation":"multiply"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
+    let add = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"amount":"1","operation":"add"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","on":{"permanents":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"origin":"any"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let mul = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","on":{"permanents":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"origin":"any"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
     patch_def(&mut cat, "Darksteel Relic", |d| {
         d.static_abilities = vec![j(add)]
     });
@@ -416,9 +418,9 @@ fn qty_repl_cat() -> Catalog {
 
 fn suspended_declaration(block: bool) -> Game {
     let raw = if block {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"},"declaration":{"kind":"block"},"mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}],"rule":"declaration_cost"}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
     } else {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"declaration":{"kind":"attack","defender":{"player":{"test":"player","who":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}},"mana":{"colored":[],"generic":"1"},"rule":"declaration_cost"}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
     };
     let cat = add_sa(W, "Darksteel Relic", raw);
     let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic;1:Grizzly Bears";
@@ -516,9 +518,21 @@ fn suspended_cast_order() -> Game {
     let mut cat = qty_repl_cat();
     let sac = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}"#;
     patch_def(&mut cat, "Unsummon", |s| {
-        s.flashback = Some(s.characteristics.mana_cost.clone());
-        s.graveyard_costs = vec![CostTerm::PayLife { amount: 3.into() }];
-        s.spell.as_mut().unwrap().additional_costs = vec![j(sac)];
+        let mut extra = CastOption::new(
+            None,
+            CastRole::Extra {
+                required: true,
+                repeat: false,
+            },
+        );
+        extra.terms = vec![j(sac)];
+        let mut flashback = CastOption::new(Some(CastKeyword::Flashback), CastRole::Instead);
+        flashback.mana = Some(s.characteristics.mana_cost.clone());
+        flashback.terms = vec![j(r#"{"term":"pay_life","amount":{"fixed":"3"}}"#)];
+        flashback.opens = vec![CastZone::Graveyard];
+        flashback.usable_from = flashback.opens.clone();
+        flashback.then = Some(CastDeparture::Exile);
+        s.cast_options = vec![extra, flashback];
     });
     let gy = Zone::Graveyard { owner: PlayerId(0) };
     let bf = "0:Grizzly Bears;1:Grizzly Bears;0:Island;0:Darksteel Relic;0:Forest";
@@ -538,7 +552,12 @@ fn suspended_cast_order() -> Game {
 
 fn stack_target_and_shields() -> Game {
     let mut cat = W.get().clone();
-    let i0 = r#"[{"node":{"do":{"rule":{"event":"destruction","what":{"object":{"ref":"target","slot":0},"set":"one"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
+    let shield = kir::Replacement {
+        uses: kir::ReplacementUses::Next,
+        ..kir::Replacement::regeneration(kir::Scope::one(kir::Ref::Target { slot: 0 }))
+    };
+    let i0 = json!([{"node": {"do": {"replacement": shield, "until": "end_of_turn", "verb": "install_replacement"}}, "op": "kernel", "source_block": 0}]).to_string();
+    let i0 = i0.as_str();
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
         ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
@@ -633,7 +652,7 @@ fn registered_move_capture() -> Game {
 }
 
 fn registered_death_watch() -> Game {
-    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"turn":"this"},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
     });
@@ -667,9 +686,9 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
 
 fn installed_move_replacement_shape(nested: bool) -> Game {
     let raw = if nested {
-        r#"[{"node":{"if":{"condition":{"cond":"satisfies","filter":[{"atom":"type","kind":"artifact"}],"object":{"ref":"target","slot":0}},"then":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}}}},"op":"kernel","source_block":0}]"#
+        r#"[{"node":{"if":{"condition":{"cond":"satisfies","filter":[{"atom":"type","kind":"artifact"}],"object":{"ref":"target","slot":0}},"then":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}}}},"op":"kernel","source_block":0}]"#
     } else {
-        r#"[{"node":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
+        r#"[{"node":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
     };
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
@@ -876,11 +895,10 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         g
     };
     let mut g = sol("tap", 2);
-    for c in [0, 1] {
-        assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
-        push_r(&mut out, g.fork());
-        pick_obj(&mut g, c);
-    }
+    assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
+    push_r(&mut out, g.fork());
+    let picks = vec![vec![0, 1]];
+    ans(&mut g, Answer::Pick { picks });
     assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
     push_r(&mut out, g);
     let mut g = sol("sacrifice", 1);
@@ -1076,8 +1094,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let mut reb = repl0.fork();
     reb.concede(PlayerId(2)).unwrap();
     susp1(&mut reb);
-    let choice = ReplacementOption::Source { object: g.obj(3) };
-    g.reply(&d, d.pick_one(&Candidate::Replacement { choice }).unwrap());
+    let offered = replacement_from(&d, g.obj(3)).unwrap();
+    g.reply(&d, d.pick_one(offered).unwrap());
     let acc = g.fork();
     g.req();
     assert_eq!(g.current(bears).unwrap().plus_one_counters, 5.into());
@@ -1160,10 +1178,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Repeatable kicker + targetless overload + dash permanent completion
-    let kick = r#"{"identity":"kicker","source_block":0,"terms":[{"term":"mana","cost":{"generic":"1","colored":[]}}],"repeatable":true}"#;
-    let cat = edit_sp(B, "Grizzly Bears", |p| {
-        p.optional_additional_costs.push(j(kick))
-    });
+    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{"repeat":true}},"mana":{"generic":"1","colored":[]}}"#;
+    let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(kick)));
     let mut g = g4(cat, "Grizzly Bears", "", "Forest");
     Driver::cast(&mut g, CardId(0));
     let d = g.req();
@@ -1178,11 +1194,13 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     out.push(g);
 
     let ov_i = r#"[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"filter":[{"atom":"type","kind":"creature"}],"set":"matching","zone":{"zone":"battlefield"}}}},"op":"kernel","source_block":0}]"#;
-    let ov_c = r#"{"identity":"overload","source_block":0,"terms":[{"cost":{"colored":["U"],"generic":"2"},"term":"mana"}]}"#;
     let cat = edit_def(B, "Unsummon", |s| {
         let mut alt = s.spell.clone().unwrap();
         (alt.targets, alt.instructions) = (vec![], j(ov_i));
-        (s.alternative_spell, s.alternative_cost) = (Some(alt), Some(j(ov_c)));
+        let mut overload = CastOption::new(Some(CastKeyword::Overload), CastRole::Instead);
+        overload.mana = Some(j(r#"{"generic":"2","colored":["U"]}"#));
+        overload.becomes = Some(CastForm::Program(Box::new(alt)));
+        s.cast_options.push(overload);
     });
     let mut g = g4(cat, "Unsummon", "", "Island");
     Driver::cast(&mut g, CardId(0));
@@ -1190,8 +1208,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"identity":"dash","permanent_completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true},"source_block":0,"terms":[{"cost":{"colored":["G"],"generic":"0"},"term":"mana"}]}"#;
-    let cat = edit_def(B, "Grizzly Bears", |b| b.alternative_cost = Some(j(dash)));
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","usable_from":["hand","command"],"mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
+    let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));
     ans(&mut g, pass_pick());
@@ -1277,13 +1295,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Turn draw + damage step + member damage step + source grouped damage
-    let td_sa = r#"{"effect":{"rule":{"rule":{"change":{"amount":"1","operation":"add"},"event":{"event":"draw_cards","max_hand_size":1},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
-    let mut draws = add_sa(B, "Grizzly Bears", td_sa);
-    patch_def(&mut draws, "Grizzly Bears", |d| {
-        d.static_abilities.push(j(
-        r#"{"effect":{"rule":{"rule":{"change":{"factor":"2","operation":"multiply"},"event":{"event":"draw_card","except_first_in_draw_step":false},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#,
-    ))
-    });
+    let td_sa = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"event":"draw_card","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}},"except_first_in_draw_step":false}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let draws = add_sa(B, "Grizzly Bears", td_sa);
     let p = step_p(
         draws,
         TurnStep::Upkeep,
@@ -1292,7 +1305,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     );
     let mut g = Game::with_trace(p, TraceMode::Detailed);
     for _ in 0..64 {
-        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if remaining.originals == 2.into())
+        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if remaining.originals == 1.into())
         {
             break;
         }
@@ -1319,7 +1332,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     Driver::prepare_damage_activation(&mut g, src, ab, rec);
     out.push(g);
 
-    let md_i = r#"{"op":"kernel","source_block":0,"node":{"for_each":{"var":0,"over":{"over":"players","players":{"player":"each_player"}},"body":{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"bound_var","id":0}}],"amount":{"amount":"half","of":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}}}}]}}}}}"#;
+    let md_i = r#"{"op":"kernel","source_block":0,"node":{"for_each":{"var":0,"over":{"over":"players","players":{"player":"each_player"}},"body":{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"bound_var","id":0}}],"amount":{"amount":"fraction","of":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}},"divisor":2}}]}}}}}"#;
     let cat = edit_def(W, "Grizzly Bears", |b| {
         Driver::add_damage_activation(b, 2.into());
         let p = &mut b.activated[0].program;
@@ -1495,7 +1508,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         add_sa(
             W,
             "Darksteel Relic",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"declaration_limit","declaration":"attack","maximum":1}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
         ),
         TurnStep::BeginningCombat,
         "0:Grizzly Bears;0:Darksteel Relic",
@@ -1527,8 +1540,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
 
     // CR 508.1d: a resolved attack requirement retains its named seat.
     moves["state"]["effects"][0]["kind"] = json!({
-        "effect":"combat_prohibition", "affects":{"scope":"target","target":obj},
-        "restriction":{"attack_player":{"player":2}}
+        "effect":"combat", "affects":{"scope":"target","target":obj},
+        "rules":[{"combat":"declare","act":"attack","says":{"says":"must"},
+            "other":{"kind":"defender","player":{"is":2}}}]
     });
     out.push(jstr(&moves));
 
@@ -1615,7 +1629,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let receipt = json!(history_query::CompletionCosts {
         oracle_id: oracle_id(&lg.prepared.catalog, "Darksteel Relic").to_owned(),
         face: mtg_contracts::CardFace::Front,
-        selected: vec![mtg_contracts::KICKER_COST.into()],
+        selected: vec![mtg_contracts::CastOptionKey::Printed(0)],
     });
     facts.insert("completion_costs".into(), receipt.clone());
     ls["state"]["objects"]["0"]["completion_costs"] = receipt;
@@ -1756,10 +1770,10 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "discard_card", "object": obj, "player": 0}, disc],
         [{"proposal": "untap", "object": obj}, {"object": obj, "tapped": false}],
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true, "undestroyed": "regenerated"}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"aura_destroyed": {"aura": obj}}}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"kind": "static", "source": obj, "key": {"card": obj.card}, "ability": 0}]}}}]
+        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
     let outs: Vec<InstructionOutcome> =
@@ -1974,7 +1988,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     let units = (6 + g.state.rules.objects.len() + g.state.rules.stack.len()) as u64;
     samples.push(obs_work(&g, PlayerId(0), units));
 
-    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"block","affects":{"scope":"source"},"restriction":{"restriction":"at_most","count":1}}}}}"#;
+    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"source"},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
     let bf = "0:Grizzly Bears;1:Grizzly Bears;1:Grizzly Bears";
     let cat = add_sa(W, "Grizzly Bears", blk_sa);
     let mut bg = Game::new(step_p(cat, TurnStep::BeginningCombat, bf, None));
@@ -1984,7 +1998,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     let blks = pass_to(&mut bg, Reason::Blockers);
     let bw: Value = j(&obs_work(&bg, blks.player, 1));
     let dec = bw["data"]["task"]["builder"]["decision"].clone();
-    assert_eq!(dec["shape"]["rules"][0]["rule"], "picked_at_most");
+    assert_eq!(dec["shape"]["ends"][0]["most"], 1);
     let mut root = g0(W.get().clone(), "", "0:Grizzly Bears");
     let prio = root.req();
     let u = root.observation_work_units(prio.player).unwrap() + 1;

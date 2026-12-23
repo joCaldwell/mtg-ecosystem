@@ -13,6 +13,7 @@ pub mod bulk_catalog;
 mod canonical;
 mod capability;
 mod card_layout;
+mod cast_option;
 pub mod cast_subtype;
 mod catalog;
 mod characteristics;
@@ -58,6 +59,10 @@ pub use card_layout::{
     HandExileTiming, HandExiled, OpeningHandAction, RoomStates, SourceClause, SourceLabels,
     SourceProvenance,
 };
+pub use cast_option::{
+    CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastZone,
+    PaidOptions, PermanentCompletion,
+};
 pub use catalog::{
     CURRENT_IR_VERSION, Catalog, RULES_EDITION, RULES_SHA256, SCENARIO_PROFILE, Sha256Sink,
     canonical, catalog_schema, check_unique_json, digest, sha256, strict_read,
@@ -84,13 +89,10 @@ pub use kir::StaticEffect;
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
-pub use remembered::RememberedFact;
+pub use remembered::{RememberedFact, reads_colors_spent};
 pub(crate) use spell::modal_programs;
 pub use spell::{
-    BUYBACK_COST, CASUALTY_COST, ConditionalModeCount, DASH_COST, DISTURB_COST, ESCAPE_COST,
-    EVOKE_COST, EscapeCost, KICKER_COST, MUTATE_COST, ModalCountCondition, ModalSpell, ModeCost,
-    OFFSPRING_COST, OVERLOAD_COST, OptionalCostDeclaration, PRINTED_ALTERNATIVE_COST,
-    PermanentCompletion, REPLICATE_COST, SPECTACLE_COST, SQUAD_COST, SpellProgram, SpellResolution,
+    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,
     SpellTiming,
 };
 pub use strict_io::{

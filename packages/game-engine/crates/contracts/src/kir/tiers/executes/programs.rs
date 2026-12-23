@@ -31,7 +31,7 @@ pub(in crate::kir::tiers) fn program(
     )
 }
 
-fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(), String> {
+fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
     let followups: Vec<_> = p
         .instructions
         .iter()
@@ -42,6 +42,18 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
                 .map(|(followup, program)| (offset, followup, program, *source_block)),
         })
         .collect();
+    // CR 603.7c: "that turn" is the one the instruction just before added.
+    let names_added_turn = |offset: usize| {
+        offset
+            .checked_sub(1)
+            .is_some_and(|before| p.instructions[before].adds_own_turn())
+    };
+    if followups.iter().any(|(offset, node, ..)| {
+        matches!(node, kir::Node::Delayed { event, .. }
+            if event.turn == Some(kir::NamedTurn::That) && !names_added_turn(*offset))
+    }) {
+        return cell("program", "delayed_trigger_names_no_added_turn");
+    }
     if let [(offset, node, body, source_block)] = followups.as_slice() {
         // CR 400.7, 603.7c: only a plain battlefield move may have
         // intervening continuous effects. Other captures stay adjacent.
@@ -51,16 +63,6 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
         } = node
         {
             let producer = *producer as usize;
-            let exiles = matches!(
-                body.instructions.as_slice(),
-                [Instruction::Kernel {
-                    node: kir::Node::Do(kir::Verb::Move {
-                        what: kir::SetExpr::Captured {},
-                        to: kir::Destination::Exile { .. },
-                    }),
-                    ..
-                }]
-            );
             let returns = matches!(body.instructions.as_slice(),
                 [Instruction::Kernel { node, .. }] if node.returns_captured_members());
             let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
@@ -74,10 +76,7 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
                     && (if returns {
                         instruction.battlefield_exile_set(&p.targets)
                     } else {
-                        (instruction.is_entry_effect_move()
-                            && context == Context::Activated
-                            && exiles)
-                            || instruction.controller_creation().is_some()
+                        instruction.controller_creation().is_some()
                     })
             });
             if !admitted {
@@ -123,7 +122,7 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
 }
 
 pub(super) fn validate_program(
-    linked_costs: &[crate::OptionalCostDeclaration],
+    own: &[CastOption],
     p: &SpellProgram,
     context: Context,
     source_zone: FunctioningZone,
@@ -141,7 +140,6 @@ pub(super) fn validate_program(
         || p.resolution != SpellResolution::Instructions
         // CR 608.2: a spell with only casting keywords resolves doing nothing.
         || p.instructions.is_empty() && !(context == Context::Spell && !modal && p.targets.is_empty())
-        || !spell_costs(p, context)
         // CR 602.5d: only an activated ability may carry sorcery timing.
         || (context == Context::Triggered && p.timing != SpellTiming::Instant)
     {
@@ -159,11 +157,9 @@ pub(super) fn validate_program(
     }
     // CR 702.33d: a triggered program reads its card's costs; `triggered` checks those.
     if context != Context::Triggered
-        && paid.iter().any(|id| {
-            !p.optional_additional_costs
-                .iter()
-                .any(|c| c.identity == **id)
-        })
+        && paid
+            .iter()
+            .any(|paid| context == Context::Activated || modal || !names_extras(own, paid))
     {
         return cell("program", "undeclared_cost_condition");
     }
@@ -195,19 +191,31 @@ pub(super) fn validate_program(
     if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
-    // CR 601.2c, 603.3d: a computed bound is read once, as the targets are
+    // CR 601.2c, 603.3d: a computed count is read once, as the targets are
     // announced; it may read nothing that exists only later.
-    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count()
-        && !count.announcement_readable(context == Context::Triggered)
-    {
-        return cell("target", "computed_count_reads_resolution");
+    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count() {
+        let own = if modal && context == Context::Spell {
+            &[]
+        } else {
+            own
+        };
+        if !count.announcement_readable(context, own) {
+            return cell("target", "computed_count_reads_resolution");
+        }
+        // An exact count is checked against the payments the spell keeps, so
+        // it reads nothing else, and it is never zero (CR 115.6).
+        if p.minimum_target_count() > 0
+            && !(context == Context::Spell && count.per_payment().is_some_and(|n| n.base > 0))
+        {
+            return cell("target", "exact_computed_count");
+        }
     }
     if let Some(division) = &p.division {
         validate_division(p, division)?;
     }
     validate_target_bindings(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
-        linked_costs,
+        cast_options: own,
         in_combat,
         linked_type,
         aura,
@@ -239,7 +247,7 @@ pub(super) fn validate_program(
     {
         return cell("program", "resolving_spell_departure_must_be_final");
     }
-    validate_resolution_followups(p, context)?;
+    validate_resolution_followups(p)?;
     let mut used = BTreeSet::new();
     for Instruction::Kernel { node, source_block } in &p.instructions {
         used.extend(
@@ -268,6 +276,7 @@ pub(super) fn check_spell_programs(
                 modal,
                 Context::Spell,
             )?;
+            modal_costs(d, modal)?;
             for &mask in modal.selections.keys() {
                 if modal
                     .selected_cost_terms(mask, false)?
@@ -279,17 +288,20 @@ pub(super) fn check_spell_programs(
                 }
             }
         }
+        if d.modal_spell.is_none() && !spell_costs(d) {
+            return cell("program", "extra_costs_or_resolution");
+        }
         for variant in d.spell_programs() {
             if d.modal_spell.as_ref().and_then(|m| m.selections.get(&0)) != Some(variant) {
                 validate_program(
-                    &[],
+                    &d.cast_options,
                     variant,
                     Context::Spell,
                     FunctioningZone::Stack,
                     None,
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
-                    super::super::spell_cost_object(variant),
+                    super::super::spell_cost_object(d),
                     false,
                     false,
                     false,
@@ -300,6 +312,91 @@ pub(super) fn check_spell_programs(
         }
     }
     Ok(())
+}
+
+/// CR 607.2i, 702.33d: `paid` names additional costs the spell's caster may
+/// announce, of a card with these cast options.
+fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
+    matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
+    && keys.iter().all(|CastOptionKey::Printed(index)| {
+        own.get(usize::from(*index)).is_some_and(CastOption::optional)
+    }))
+}
+
+/// CR 601.2b, 700.2a: a modal spell takes additional costs only as one
+/// optional cost that sets how many modes its caster chooses.
+fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
+    let extras: Vec<_> = d
+        .keyed_cast_options()
+        .filter(|(_, option)| option.optional() || option.required())
+        .collect();
+    let Some((range, keys)) =
+        modal
+            .conditional_count
+            .as_ref()
+            .and_then(|range| match &range.condition {
+                ModalCountCondition::ChosenOption { chosen_options } => {
+                    Some((range, chosen_options))
+                }
+                ModalCountCondition::Board(_) => None,
+            })
+    else {
+        return if extras.is_empty() {
+            Ok(())
+        } else {
+            cell("modal", "announcement_shape")
+        };
+    };
+    let valid = matches!(extras.as_slice(), [(key, option)]
+    if keys.as_slice() == [*key]
+        && option.optional()
+        && if option.keyword == Some(CastKeyword::Kicker) {
+            // This engine offers the kicker before the modes, so paying
+            // it must keep every choice that made the spell castable.
+            range.min <= modal.min && range.max >= modal.max
+        } else {
+            (modal.min, modal.max) == (1, 1)
+                && (range.min, range.max) == (2, 2)
+                && modal.labels.len() == 2
+                && matches!(option.terms.as_slice(), [term]
+                    if term.chosen_counter_placement().is_some())
+        });
+    if !valid || !spell_costs(d) {
+        return cell("modal", "conditional-count-cost");
+    }
+    Ok(())
+}
+
+/// CR 608.2b: whether an instruction of a selection with several targets
+/// resolves correctly while any of them is illegal. An action that loses its
+/// target does nothing, and the other steps of a sequence still act (CR
+/// 608.2c).
+fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
+    let action = |node: &kir::Node| {
+        let slots = kir::target_slots(node);
+        // A single action can read multiple targets when it needs all of
+        // them (both fighters, or a damage source and its recipient). Only
+        // spells admit general joint actions; a trigger retains its existing
+        // two-fighter limit (CR 701.14b).
+        let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
+        slots.is_empty()
+            || matches!(node, kir::Node::Do(_))
+                && (slots.len() == 1
+                    || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
+    };
+    match node {
+        kir::Node::Seq(steps) => steps.iter().all(action),
+        // CR 118.12a: a payment can be skipped only for a single required
+        // target.
+        kir::Node::UnlessPays { node: acted, .. } => {
+            let slots = kir::target_slots(node);
+            slots.is_empty()
+                || matches!(**acted, kir::Node::Do(_))
+                    && slots.len() == 1
+                    && slots.iter().all(|&slot| kir::needs_target(node, slot))
+        }
+        node => action(node),
+    }
 }
 
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
@@ -326,28 +423,13 @@ pub(super) fn modal_shape(
             return cell("modal", "conditional-count-shape");
         }
         match &range.condition {
-            crate::ModalCountCondition::Board(condition) => {
+            ModalCountCondition::Board(condition) => {
                 kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
                     .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
             }
-            crate::ModalCountCondition::SelectedOptionalCost { optional_cost }
-                if context == Context::Spell
-                    && matches!(base.optional_additional_costs.as_slice(), [declaration]
-                    if declaration.identity == *optional_cost
-                        && if declaration.identity == crate::KICKER_COST {
-                            // This engine offers the kicker before the
-                            // modes, so paying it must keep every
-                            // choice that made the spell castable.
-                            range.min <= modal.min && range.max >= modal.max
-                        } else {
-                            (modal.min, modal.max) == (1, 1)
-                                && (range.min, range.max) == (2, 2)
-                                && count == 2
-                                && matches!(declaration.terms.as_slice(), [term]
-                                    if term.chosen_counter_placement().is_some())
-                        })
-                    && spell_costs(base, Context::Spell) => {}
-            crate::ModalCountCondition::SelectedOptionalCost { .. } => {
+            // CR 607.2i: only a spell declares the option (`modal_costs`).
+            ModalCountCondition::ChosenOption { .. } if context == Context::Spell => {}
+            ModalCountCondition::ChosenOption { .. } => {
                 return cell("modal", "conditional-count-cost");
             }
         }
@@ -366,14 +448,6 @@ pub(super) fn modal_shape(
         || !base.targets.is_empty()
         || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
-        || !base.additional_costs.is_empty()
-        || (!base.optional_additional_costs.is_empty()
-            && !modal.conditional_count.as_ref().is_some_and(|range| {
-                matches!(
-                    range.condition,
-                    crate::ModalCountCondition::SelectedOptionalCost { .. }
-                )
-            }))
     {
         return cell("modal", "announcement_shape");
     }
@@ -390,20 +464,13 @@ pub(super) fn modal_shape(
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {
-            // CR 601.2b: only the base program declares the optional costs.
-            let bare = SpellProgram {
-                optional_additional_costs: vec![],
-                ..base.clone()
-            };
-            if *variant != bare {
+            if variant != base {
                 return cell("modal", "zero_selection_shape");
             }
             continue;
         }
         if variant.instructions.is_empty()
             || variant.timing != base.timing
-            || !variant.additional_costs.is_empty()
-            || !variant.optional_additional_costs.is_empty()
             || variant
                 .instructions
                 .iter()
@@ -421,27 +488,10 @@ pub(super) fn modal_shape(
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
-                    let slots = kir::target_slots(node);
-                    // CR 608.2b: a single action can read multiple targets
-                    // when it needs all of them (both fighters, or a damage
-                    // source and its recipient). A payment can be skipped
-                    // only for a single required target (CR 118.12a).
-                    let requires_all = |action: &kir::Node| {
-                        matches!(action, kir::Node::Do(_))
-                            && slots.iter().all(|&slot| kir::requires_target(action, slot))
-                    };
                     // CR 608.2b: one action over every target as a set
                     // still acts on the legal ones.
                     let whole = !ability && variant.whole_target_set(node);
-                    // Only spells admit general joint actions. A trigger
-                    // retains its existing two-fighter limit (CR 701.14b).
-                    let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
-                    !slots.is_empty()
-                        && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
-                        && !whole
-                        && !(joint && requires_all(node))
-                        && !matches!(node, kir::Node::UnlessPays { node, .. }
-                            if slots.len() == 1 && requires_all(node))
+                    !whole && !survives_lost_target(node, ability)
                 }))
             || (ability && variant.has_optional_targets())
         {

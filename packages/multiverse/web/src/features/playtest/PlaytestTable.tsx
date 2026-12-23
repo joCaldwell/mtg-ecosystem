@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, placeAll, placementSteps, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -9,6 +9,7 @@ import { EffectDialog } from "./EffectDialog.tsx";
 import { PLAYTEST_HOTKEYS } from "./playtestHotkeys.ts";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
+import { tableOffers } from "./tableOffers.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
 import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
@@ -42,8 +43,8 @@ const COMBINED = PLAY_MANA.filter((c) => c !== "C");
 const STAGED = {
   put: { rows: [{ ...TOP, put: "Put on top" }, BOTTOM], title: (n: number) => `Put back ${n}` },
   look: { rows: [TOP, BOTTOM, HAND, GRAVEYARD, EXILE], title: (n: number) => `Look at ${n}` },
-  scry: { rows: [TOP, BOTTOM], title: (n: number) => `Scry ${n}` },
-  surveil: { rows: [TOP, GRAVEYARD], title: (n: number) => `Surveil ${n}` },
+  scry: { rows: [TOP, { ...BOTTOM, all: "All to the bottom" }], title: (n: number) => `Scry ${n}` },
+  surveil: { rows: [TOP, { ...GRAVEYARD, all: "All to the graveyard" }], title: (n: number) => `Surveil ${n}` },
 } as const;
 type StagedVerb = keyof typeof STAGED;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true, effectMarks: false };
@@ -79,6 +80,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // other change shows at once and queues in order behind the last.
   const busy = c.behind > 0;
   const rollButton = useRef<HTMLButtonElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  useClickKeepsNoFocus(surface);
   const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
   // The bar's room for the stack's button, which PlayTable fills.
   const [stackRoom, setStackRoom] = useState<HTMLElement | null>(null);
@@ -95,7 +98,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
     // A look, scry or surveil on the centred stage: its cards top first,
     // their draft rows, and whether the stage is set aside to view the table.
-    [scry, setScry] = useState<{ verb: StagedVerb; looked: string[]; placement: LibraryPlacement; hidden: boolean } | null>(null),
+    [scry, setScry] = useState<{ verb: StagedVerb; looked: string[]; placement: LibraryPlacement; past: readonly LibraryPlacement[]; hidden: boolean } | null>(null),
     // The seat whose token search is open under its token button (0 is you).
     [tokenSeat, setTokenSeat] = useState<number | null>(null),
     // A stack dropped on a seat: how many of it attack.
@@ -194,7 +197,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, [offer]);
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
+  const acted = useRef(false);
   const act = (action: PlaytestAction | Build) => {
+    acted.current = true;
     // The top object moved off a closed stack lifts its art off the button, as live's departure beat does.
     const top = latest.current.session.frame.zones.stack.at(-1);
     if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departStack(document, top, PEEK_DEPART_MS);
@@ -246,11 +251,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;
-  const options: ModelOptions = { drawn, looking, side };
+  const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
+  // The table itself shows under a look or a Gallery, and for another seat's board.
+  const tableShown = looking || viewer !== null || boardShown;
+  const options: ModelOptions = { drawn, looking, side, tableShown };
   const picking = livePick(v, pickState);
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
-  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A pick's source wears the accent ring while it lasts, and a card the rules
   // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
@@ -317,7 +325,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
   const chooseDeck = (seat: number) => setDeckSeat(seat);
   // A seat that left the game (or an undo that removed it) shows your side again.
-  const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   const focusValid = focusSeat > 0 && (side === focusSeat || boardShown);
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
   // A seat that left the game (or an undo that removed it) makes no tokens.
@@ -326,8 +333,30 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
   const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
-    putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
+    putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, past: [], hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);
+  // The standing offers: a lost commander's "Command zone", a search's "Shuffle".
+  const actNow = useRef(act);
+  actNow.current = act;
+  const [offers] = useState(() => tableOffers({ act: (a) => actNow.current(a), toast, dismiss }));
+  useEffect(() => () => offers.close(), [offers]);
+  useEffect(() => { offers.seen(v); }, [v, offers]);
+  const searching = viewer && viewZone === "library" ? viewSeat : null;
+  useEffect(() => { offers.searching(searching, latest.current); }, [searching, offers]);
+  // An Aura asks what it goes on as it resolves or is cast: a click on the table
+  // says, and Skip or Escape lets it arrive on nothing. Escape ends any other pick.
+  const ask = picking?.kind === "attach" && picking.arriving ? picking : null, asking = ask?.id ?? null;
+  const skipAsk = useRef(() => {});
+  skipAsk.current = () => { if (ask) (ask.arriving === "stack" ? play.resolve : play.cast)([ask.id]); };
+  const endPick = () => (asking ? skipAsk.current() : setPick(null));
+  const askingName = asking && publicNames(v)(asking);
+  useEffect(() => {
+    if (!asking) return;
+    // Cast from a browsed pile, the table it asks about shows.
+    setBrowse((pile) => pile && { ...pile, open: false });
+    const id = toast(`What does ${askingName} go on?`, { standing: true, action: { label: "Skip", onAction: () => skipAsk.current() } });
+    return () => dismiss(id);
+  }, [asking, askingName, toast, dismiss]);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
   // The chooser closes for good once its permanent leaves: a redo never reopens it.
   const closeMana = () => { setManaFor(null); setCombining(null); };
@@ -361,6 +390,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     const list = [...ids];
     c.editUi({ selected: list, pinned: list.length === 1 ? list[0] : list.includes(pinned ?? "") ? pinned : null });
   };
+  // A card that leaves the battlefield leaves the selection, or the next menu
+  // in its pile would act on every creature that died with it. Only the tab
+  // that acted says so: another would write its older selection over a new one.
+  const fieldSeen = useRef(f.zones.battlefield);
+  useEffect(() => {
+    const field = f.zones.battlefield, left = fieldSeen.current.filter((id) => !field.includes(id)), ours = acted.current;
+    fieldSeen.current = field;
+    acted.current = false;
+    if (ours && selectedIds.some((id) => left.includes(id))) setSelection(selectedIds.filter((id) => !left.includes(id)));
+  }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeDrawer = () => { setDrawer(null); setLit(null); };
   /** Shows what a row of the rules panel is about: a seat's side, or the card
    * chosen on the board or hand it is on, or in its pile's Gallery. */
@@ -439,7 +478,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // An open zone panel, where targets may be picked too, closes before picking ends.
     // A browsed pile takes Esc itself (PlayTable's stage): it closes.
     escape: (e) => {
-      if (picking || counting) { e.preventDefault(); return picking ? setPick(null) : closePanel(); }
+      if (picking || counting) { e.preventDefault(); return picking ? endPick() : closePanel(); }
       if (!browse) return selectedIds.length || focus === null ? setSelection([]) : setFocus(null);
     },
     0: showSeat(0),
@@ -508,7 +547,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     if (verb === "look" || verb === "scry" || verb === "surveil") {
       setBrowse(null);
       const looked = library.slice(0, n);
-      setScry({ verb, looked, placement: { top: looked }, hidden: false });
+      setScry({ verb, looked, placement: { top: looked }, past: [], hidden: false });
     } else {
       act({ type: verb, count: n, ...mine });
       returnFocus();
@@ -540,6 +579,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     count={galleryOrder.length} selected={galleryOrder.filter((id) => selectedIds.includes(id)).length}
     open={browse.open} onToggle={galleryToggle} onClose={() => setBrowse(null)} />;
   const scryToggle = () => scrying && setScry({ ...scrying, hidden: !scrying.hidden });
+  const scryAll = scrying && staging ? placeAll(staging.rows, scrying.placement) : null;
+  const scryPlace = (placement: LibraryPlacement) => scrying && setScry({ ...scrying, placement, past: scryAll ? placementSteps(scrying.past, scrying.placement, placement) : [] });
+  // Esc and Undo take the last step back; with none left, Esc sets the stage aside.
+  const scryUndo = scrying?.past.length ? () => setScry({ ...scrying, placement: scrying.past.at(-1)!, past: scrying.past.slice(0, -1) }) : null;
   const scryBar = scrying && staging && (() => {
     const { looked, placement, hidden } = scrying, rows: readonly LibraryRow[] = staging.rows;
     const title = staging.title(looked.length);
@@ -549,13 +592,15 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       options={<TableAction tone="quiet" onClick={scryToggle}>{hidden ? "Show cards" : "View table"}</TableAction>}
       commits={<>
         <TableAction tone="quiet" onClick={() => { setScry(null); returnFocus(); }}>Cancel</TableAction>
+        {scryAll && <TableAction tone="quiet" disabled={busy || !scryUndo} onClick={() => scryUndo?.()}>Undo</TableAction>}
+        {scryAll && <TableAction tone="quiet" disabled={busy || !scryAll.next} onClick={() => scryAll.next && scryPlace(scryAll.next)}>{scryAll.label}</TableAction>}
         {direct ? rows.slice().reverse().map((row) => <TableAction key={row.id} tone={row.id === "top" ? "go" : "quiet"} disabled={busy}
           onClick={() => scryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? looked : []])))}>{row.put}</TableAction>)
           : <TableAction tone="go" disabled={busy} onClick={() => scryDone(placement)}>{scrying.verb === "look" || scrying.verb === "put" ? "Done" : "Confirm"}</TableAction>}
       </>} />;
   })();
   return (
-    <GameSurface className={styles.page} data-toast-rail="">
+    <GameSurface ref={surface} className={styles.page} data-toast-rail="">
       <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
@@ -563,11 +608,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel. */}
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel or menu. */}
       <div className={styles.area} onKeyDownCapture={(e) => {
-        if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay], [data-play-popup]')) return;
         e.preventDefault();
-        setPick(null);
+        endPick();
       }}>
         <PlayTable key={game}
           label="Playtest table"
@@ -583,12 +628,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onSelectionChange={setSelection}
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
-          prompt={prompt}
-          stage={scrying && staging ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
+          prompt={scrying || viewer ? null : prompt}
+          stage={scrying && staging ? { open: !scrying.hidden, onToggle: !scrying.hidden && scryUndo || scryToggle, bar: scryBar,
             content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
-              placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> }
+              placement={scrying.placement} busy={busy} onChange={scryPlace} /> }
             : browse && viewer ? { open: browse.open, onToggle: () => setBrowse(null), origin: viewer, bar: galleryBar,
-              content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0}
+              content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0} search={viewZone === "library"}
                 display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
@@ -638,7 +683,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
                   : { type: "effect-remove", ids: [effect.id] })} />
-              : drawer === "rules" ? <PlaytestRules key={game} view={v} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
+              : drawer === "rules" ? <PlaytestRules key={game} view={v} rules={c.ui.rules} onRules={(rules) => c.editUi({ rules })} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />

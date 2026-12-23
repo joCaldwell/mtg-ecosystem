@@ -1,10 +1,11 @@
 //! Finite public-information planner for the v16 mana pool. No native state,
 //! hidden hands, library order, receipts or query recovery data are consulted.
-use crate::query;
-use mtg_contracts::kir::{
-    Amount, Atom, Change, ChangeOp, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, ZoneExpr,
+use crate::query::{
+    self,
+    production::{TextLoss, text_loss},
 };
-use mtg_contracts::mana_spend::spend;
+use mtg_contracts::kir::{Amount, Atom, Layer, Pred, Ref, Scope, SetExpr, ZoneExpr};
+use mtg_contracts::mana_spend::{Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     ActivatedAbility, CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout,
@@ -12,15 +13,17 @@ use mtg_contracts::{
     ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, TapPick,
-    VisibleEffectKind, VisibleObject, Zone,
+    CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ManaText, ObjectHandle, PermittedView,
+    PlayerId, TapPick, VisibleEffectKind, VisibleObject, Zone,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod live;
 #[cfg(feature = "testkit")]
 pub use live::payment_advice_with_limit;
-pub use live::{ActivationAdvice, PaymentAdvice, payment_advice};
+pub use live::{
+    ActivationAdvice, PaymentAdvice, advice_around, payment_advice, starves_taps, surely_made,
+};
 
 #[derive(Default)]
 struct Work {
@@ -84,6 +87,8 @@ struct Source<'a> {
     offer: Option<(u32, u32)>,
     handle: &'a ObjectHandle,
     land: bool,
+    /// What kind of creature a live offer says it is; `plan_quote` doesn't.
+    creature: Option<CreaturePayer>,
     taps: bool,
     sacrifices: bool,
     /// CR 106.6, 702.51a, 702.126a: credit only the outer purchase.
@@ -112,17 +117,24 @@ struct Source<'a> {
     hybrid: Vec<mtg_contracts::HybridPayment>,
     /// Pays life or performs a rider (damage, life gain): used last.
     harm: bool,
+    /// It asks for a color or spends energy: used after its equals in `harm`.
+    last: bool,
 }
 /// What one planned activation does to the unrestricted pool.
 struct Flow {
     /// The activation's own mana cost and the mana planned for it.
     paid: Option<(ManaCost, BTreeMap<Color, Quantity>)>,
     made: BTreeMap<Color, Quantity>,
+    /// The colors its source could make as it was picked.
+    colors: Vec<Color>,
     /// It makes the same mana wherever the plan puts it.
     movable: bool,
     sacrifices: bool,
     counts_departing: bool,
 }
+/// By the color a pick makes: its places in `chosen` and `plan`, a source of
+/// its object that makes another color, and that color.
+type Switches = BTreeMap<Color, ((usize, usize), usize, Color)>;
 struct Planner<'a> {
     energy: Quantity,
     catalog: &'a Catalog,
@@ -144,10 +156,21 @@ struct Planner<'a> {
     holds: bool,
     /// Whether the plan paid for a source around mana set aside.
     held_back: bool,
+    /// Whether whoever follows the plan pays each source's own cost with
+    /// mana the rest doesn't need first. The simulator's policies don't.
+    keeps: bool,
     plan: Vec<PlannedMana>,
     /// One row for each of `plan`.
     flows: Vec<Flow>,
     taps: Vec<TapPick>,
+    /// The source of each of `plan` and of each tap the planner added.
+    chosen: Vec<usize>,
+    /// Whether sources that do harm come after tap payments, and lands
+    /// first among sources that tie.
+    careful: bool,
+    /// Whether noncreatures come first, then creatures with mana of their
+    /// own, before what each source pays is compared.
+    by_class: bool,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -172,6 +195,7 @@ pub fn repeated_amount(
 }
 
 /// The part of a [`Planner`] that a failed attempt puts back.
+#[derive(Clone)]
 struct Saved {
     energy: Quantity,
     used: Vec<bool>,
@@ -184,6 +208,7 @@ struct Saved {
     held_back: bool,
     plan: usize,
     taps: usize,
+    chosen: usize,
 }
 
 fn add_mana(pool: &mut BTreeMap<Color, Quantity>, made: &BTreeMap<Color, Quantity>) {
@@ -197,6 +222,26 @@ fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [
     match &source.production {
         ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => symbols,
         _ => color.as_slice(),
+    }
+}
+
+impl Source<'_> {
+    /// It is sacrificed, loses counters, or costs life or damage.
+    fn costly(&self) -> bool {
+        self.sacrifices || self.removes_counters || self.harm
+    }
+
+    /// It makes one unrestricted mana, and only the color of that can change.
+    fn switchable(&self) -> bool {
+        (match &self.production {
+            ManaProduction::Fixed { symbols } => symbols.len() == 1,
+            ManaProduction::Repeated { .. } | ManaProduction::ChooseDevotion {} => false,
+            _ => self.amount == 1.into(),
+        }) && self.energy.is_zero()
+            && self.cost.is_none()
+            && self.tap_other.is_none()
+            && !self.scoped
+            && !self.removes_counters
     }
 }
 
@@ -379,6 +424,7 @@ impl Planner<'_> {
             held_back: self.held_back,
             plan: self.plan.len(),
             taps: self.taps.len(),
+            chosen: self.chosen.len(),
         }
     }
 
@@ -395,12 +441,14 @@ impl Planner<'_> {
         self.plan.truncate(saved.plan);
         self.flows.truncate(saved.plan);
         self.taps.truncate(saved.taps);
+        self.chosen.truncate(saved.chosen);
     }
 
-    /// CR 605.3a: whoever follows a plan pays each source by the fixed rule
-    /// of [`spend`] from all the mana then floating, so mana is set aside
-    /// only by making it later. Orders the plan that way; false when no
-    /// order tried still pays `cost`.
+    /// CR 605.3a: whoever follows a plan pays each source from all the mana
+    /// then floating, by the fixed rule of [`spend`] or, with `keeps`, by that
+    /// of [`spend_keeping`]. Where that spends mana set aside, it has to be
+    /// made later. Orders the plan that way; false when no order tried still
+    /// pays `cost`.
     fn settle_order(
         &mut self,
         start: &BTreeMap<Color, Quantity>,
@@ -409,7 +457,7 @@ impl Planner<'_> {
     ) -> Option<bool> {
         let count = self.flows.len();
         work.charge(count)?;
-        if self.follows((0..count).collect(), start, cost) {
+        if self.follows((0..count).collect(), start, cost, work)? {
             return Some(true);
         }
         if !self.flows.iter().all(|flow| flow.movable) {
@@ -445,7 +493,7 @@ impl Planner<'_> {
         let rest: Vec<_> = (0..count).filter(|i| !order.contains(i)).collect();
         order.extend(rest);
         work.charge(count)?;
-        Some(self.follows(order, start, cost))
+        self.follows(order, start, cost, work)
     }
 
     /// CR 605.3b, 608.2h: a count is read as its mana ability resolves, so
@@ -480,7 +528,7 @@ impl Planner<'_> {
             (flow.sacrifices, !counts(flow))
         });
         work.charge(order.len())?;
-        Some(self.follows(order, start, cost))
+        self.follows(order, start, cost, work)
     }
 
     /// Whether activating the plan in `order` pays every source's cost and
@@ -490,13 +538,24 @@ impl Planner<'_> {
         order: Vec<usize>,
         start: &BTreeMap<Color, Quantity>,
         cost: &ManaCost,
-    ) -> bool {
+        work: &mut Work,
+    ) -> Option<bool> {
+        let kept = if self.keeps {
+            work.charge(order.len())?;
+            let steps = order.iter().map(|&index| {
+                let flow = &self.flows[index];
+                (flow.paid.as_ref().map(|(cost, _)| cost), &flow.made)
+            });
+            kept_for(steps, cost, [&self.scoped_mana])
+        } else {
+            vec![Kept::default(); order.len()]
+        };
         let mut pool = start.clone();
-        for &index in &order {
+        for (&index, kept) in order.iter().zip(&kept) {
             let flow = &self.flows[index];
             if let Some((cost, _)) = &flow.paid {
-                let Some(spent) = spend(cost, &pool) else {
-                    return false;
+                let Some(spent) = spend_keeping(cost, &pool, kept) else {
+                    return Some(false);
                 };
                 for (color, amount) in &spent {
                     if let Some(mana) = pool.get_mut(color) {
@@ -508,13 +567,13 @@ impl Planner<'_> {
         }
         add_mana(&mut pool, &self.scoped_mana);
         if spend(cost, &pool).is_none() {
-            return false;
+            return Some(false);
         }
         self.plan = order
             .iter()
             .map(|&index| self.plan[index].clone())
             .collect();
-        true
+        Some(true)
     }
 
     fn fund(&mut self, cost: &ManaCost, nested: bool, work: &mut Work) -> Option<bool> {
@@ -526,9 +585,13 @@ impl Planner<'_> {
         // A source whose own cost cannot be funded (one filter-land
         // announcement) is skipped, and its object stays free for another
         // announcement of the same ability (CR 107.4e, 605.3a). Every
-        // iteration that continues skips a candidate or uses its object.
+        // iteration that continues skips a candidate, uses its object, or
+        // switches picks, which leaves less missing or a color to do so for.
         let mut skipped = vec![false; self.sources.len()];
+        let picks = self.chosen.len();
+        let mut reopened = None;
         loop {
+            let before = work.remaining;
             work.charge(1 + cost.colored.len())?;
             if self.can_fund(cost, nested) {
                 return Some(true);
@@ -549,7 +612,8 @@ impl Planner<'_> {
                     .collect::<BTreeMap<_, _>>()
             };
             let needed = missing(&BTreeMap::new());
-            let deficit = needed.keys().next().copied();
+            let switched = (reopened.take()).filter(|color| needed.contains_key(color));
+            let deficit = switched.or_else(|| needed.keys().next().copied());
             work.charge(self.sources.len())?;
             if work.remaining.is_some() {
                 // Account for each surviving source's output probes here.
@@ -598,25 +662,24 @@ impl Planner<'_> {
             {
                 return Some(false);
             }
-            let chosen = self
-                .sources
-                .iter()
-                .enumerate()
-                .filter(|(index, source)| !self.used[source.object_index] && !skipped[*index])
-                .filter(|(_, source)| !nested || !source.scoped)
-                .filter(|(_, source)| {
+            let usable = |index: usize, source: &Source<'_>, deficit: Option<Color>| {
+                !self.used[source.object_index]
+                    && !skipped[index]
+                    && (!nested || !source.scoped)
                     // CR 702.51a: a coloured tap pays only an outstanding
                     // symbol of its colour. Generic is a separate offer.
-                    source.payer.is_none()
+                    && (source.payer.is_none()
                         || source.colors[0] == Color::C
-                        || needed.contains_key(&source.colors[0])
-                })
-                .filter(|(_, source)| source.energy <= self.energy && self.can_use(source))
-                .filter(|(_, source)| {
-                    source.tap_other.is_none() || self.tap_helper(source).is_some()
-                })
-                .filter(|(_, source)| deficit.is_none_or(|color| source.colors.contains(&color)))
-                .filter(|(_, source)| self.has_output(source, deficit))
+                        || deficit == Some(source.colors[0]))
+                    && source.energy <= self.energy
+                    && self.can_use(source)
+                    && (source.tap_other.is_none() || self.tap_helper(source).is_some())
+                    && deficit.is_none_or(|color| source.colors.contains(&color))
+                    && self.has_output(source, deficit)
+            };
+            let sources = || self.sources.iter().enumerate();
+            let chosen = sources()
+                .filter(|(index, source)| usable(*index, source, deficit))
                 .min_by_key(|(index, source)| {
                     let mut needed = after_cost.get(index).unwrap_or(&needed).clone();
                     let mut useful = Quantity::zero();
@@ -634,18 +697,46 @@ impl Planner<'_> {
                         source.removes_counters,
                         source.removes_counters && spared.contains(&source.object_index),
                         source.sacrifices,
-                        source.payer.is_some(),
+                        (self.careful && source.harm, source.payer.is_some()),
                         source.cost.is_some(),
                         !ready(index, source),
-                        source.harm,
+                        (
+                            source.harm,
+                            source.last,
+                            (source.creature.filter(|_| self.by_class))
+                                .map(|creature| creature == CreaturePayer::Other),
+                        ),
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
                         source.flex,
-                        source.land,
+                        source.land != self.careful,
                         *index,
                     )
                 })
                 .map(|(index, _)| index);
+            if let Some(missing) = deficit
+                && switched.is_none()
+                && self.chosen.len() > picks
+                && chosen.is_none_or(|index| self.sources[index].costly())
+            {
+                let end = |color| {
+                    let left = self.balance(&color, nested);
+                    if (required.get(&color)).is_none_or(|amount| left > *amount) {
+                        return Some(false);
+                    }
+                    let others = sources().filter(|(i, s)| usable(*i, s, Some(color)));
+                    // Paying for a source can take mana that the plan needs.
+                    let costly = others.map(|(_, s)| s.costly() || s.cost.is_some()).min()?;
+                    (chosen.is_none() || !costly).then_some(costly)
+                };
+                // The plan keeps its steps: it may already pay without a switch.
+                if let Some((found, color)) = self.recolor(missing, picks, end, Work { ..*work }) {
+                    self.switch(&found, color);
+                    work.remaining = before;
+                    reopened = Some(color);
+                    continue;
+                }
+            }
             let Some(i) = chosen else { return Some(false) };
             work.charge(self.used.len() + self.tapped.len() + self.departed.len())?;
             let saved = self.save();
@@ -710,6 +801,7 @@ impl Planner<'_> {
                 &mut self.pool
             };
             add_mana(pool, &made);
+            self.chosen.push(i);
             if let Some(tap) = &source.payer {
                 self.taps.push(*tap);
                 continue;
@@ -717,6 +809,7 @@ impl Planner<'_> {
             self.flows.push(Flow {
                 paid: source.cost.clone().zip(paid),
                 made: if source.scoped { BTreeMap::new() } else { made },
+                colors,
                 movable: matches!(source.production, ManaProduction::Fixed { .. })
                     && !source.sacrifices
                     && !source.removes_counters
@@ -733,6 +826,83 @@ impl Planner<'_> {
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
                 hybrid: source.hybrid.clone(),
             });
+        }
+    }
+
+    /// Switches among the picks since `picks` that make the `missing` color, an
+    /// augmenting path of a matching, and the color where it ends. `end`: is
+    /// one mana less of a color costly (the last resort), `None` if impossible.
+    fn recolor(
+        &self,
+        missing: Color,
+        picks: usize,
+        end: impl Fn(Color) -> Option<bool>,
+        mut work: Work,
+    ) -> Option<(Switches, Color)> {
+        work.charge(self.chosen.len() - picks)?;
+        // CR 605.3a: a source's own cost was paid from what came before it,
+        // so only the picks after the last such source can change.
+        let free: BTreeMap<_, _> = (self.chosen.iter().enumerate().skip(picks).rev())
+            .filter(|&(_, &index)| self.sources[index].payer.is_none())
+            .zip(self.flows.iter().enumerate().rev())
+            .take_while(|(_, (_, flow))| flow.paid.is_none())
+            .filter(|&((_, &index), _)| self.sources[index].switchable())
+            .map(|((at, &index), (row, _))| (self.sources[index].object_index, (at, row)))
+            .collect();
+        let (mut found, mut last_resort) = (Switches::new(), None);
+        let mut open = VecDeque::from([missing]);
+        while let Some(to) = open.pop_front() {
+            work.charge(self.sources.len())?;
+            for (index, source) in self.sources.iter().enumerate() {
+                let Some(&at) = free.get(&source.object_index) else {
+                    continue;
+                };
+                let (picked, flow) = (self.chosen[at.0], &self.flows[at.1]);
+                let old = &self.sources[picked];
+                // What lands could produce is read as a source is picked.
+                let read = matches!(source.production, ManaProduction::LandsCouldProduce { .. });
+                let colors = if read { &flow.colors } else { &source.colors };
+                let from = *flow.made.keys().next()?;
+                if from == missing
+                    || found.contains_key(&from)
+                    || !colors.contains(&to)
+                    || !source.switchable()
+                    || (old.taps, old.sacrifices, old.harm)
+                        != (source.taps, source.sacrifices, source.harm)
+                    || !(picked == index || !read && self.can_use(source))
+                {
+                    continue;
+                }
+                found.insert(from, (at, index, to));
+                open.push_back(from);
+                work.charge(self.sources.len())?;
+                match end(from) {
+                    Some(false) => return Some((found, from)),
+                    Some(true) => last_resort = last_resort.or(Some(from)),
+                    None => {}
+                }
+            }
+        }
+        last_resort.map(|color| (found, color))
+    }
+
+    /// Makes the switches in `found` that lead from `color` to the first.
+    fn switch(&mut self, found: &Switches, mut color: Color) {
+        while let Some(&((chosen, row), index, to)) = found.get(&color) {
+            let source = &self.sources[index];
+            let fixed = matches!(source.production, ManaProduction::Fixed { .. });
+            let (flow, row) = (&mut self.flows[row], &mut self.plan[row]);
+            flow.made = BTreeMap::from([(to, 1.into())]);
+            flow.movable = fixed && !source.sacrifices;
+            flow.counts_departing = source.counts_departing;
+            row.ability.clone_from(&source.ability);
+            row.offer = source.offer;
+            row.color = (!fixed).then_some(to);
+            row.bundle = source.choose_bundle.then(|| vec![to]);
+            self.chosen[chosen] = index;
+            self.pool.entry(color).or_default().subtract(&1.into());
+            self.pool.entry(to).or_default().add(&1.into());
+            color = to;
         }
     }
 
@@ -755,7 +925,7 @@ impl Planner<'_> {
             work.charge(required.len() + self.used.len() + self.tapped.len())?;
             let saved = self.save();
             if self.hold(index, required, deficit, nested) {
-                let paid = self.pay_nested(&cost, work)?;
+                let paid = self.pay_nested(&cost, &Kept::default(), work)?;
                 if paid.is_some() {
                     self.held = saved.held;
                     self.held_back = true;
@@ -764,7 +934,7 @@ impl Planner<'_> {
                 self.restore(saved);
             }
         }
-        self.pay_nested(&cost, work)
+        self.pay_nested(&cost, &Kept::default(), work)
     }
 
     /// Sets aside the free mana that `required` still needs once source
@@ -800,15 +970,17 @@ impl Planner<'_> {
         any
     }
 
+    /// Pays a source's own `cost`, with the mana in `kept` last.
     fn pay_nested(
         &mut self,
         cost: &ManaCost,
+        kept: &Kept,
         work: &mut Work,
     ) -> Option<Option<BTreeMap<Color, Quantity>>> {
         if spend(cost, &self.free_mana()).is_none() && !self.fund(cost, true, work)? {
             return Some(None);
         }
-        let Some(allocation) = spend(cost, &self.free_mana()) else {
+        let Some(allocation) = spend_keeping(cost, &self.free_mana(), kept) else {
             return Some(None);
         };
         for (color, quantity) in &allocation {
@@ -819,6 +991,32 @@ impl Planner<'_> {
         }
         Some(Some(allocation))
     }
+}
+
+/// CR 601.2g-h, 605.3a: the mana to keep while each step's own cost is paid,
+/// worked out from the end. `steps` are activations in order, each with that
+/// cost and what it makes; `cost` is paid last, by the `scoped` mana too.
+fn kept_for<'c>(
+    steps: impl DoubleEndedIterator<Item = (Option<&'c ManaCost>, &'c BTreeMap<Color, Quantity>)>,
+    cost: &ManaCost,
+    scoped: impl IntoIterator<Item = &'c BTreeMap<Color, Quantity>>,
+) -> Vec<Kept> {
+    let make = |later: &mut Kept, made: &BTreeMap<Color, Quantity>| {
+        (made.iter()).for_each(|(color, amount)| later.make(*color, amount));
+    };
+    let mut later = Kept::default();
+    later.owe(cost);
+    (scoped.into_iter()).for_each(|made| make(&mut later, made));
+    let mut kept: Vec<_> = (steps.rev())
+        .map(|(own, made)| {
+            make(&mut later, made);
+            let kept = later.clone();
+            own.into_iter().for_each(|own| later.owe(own));
+            kept
+        })
+        .collect();
+    kept.reverse();
+    kept
 }
 
 fn controlled_permanent(view: &PermittedView, object: &VisibleObject) -> bool {
@@ -928,7 +1126,8 @@ fn view_condition(
                 .iter()
                 .find(|p| p.player == you)
                 .map(|p| i64::from(p.hand_count)),
-            // CR 607.2a: the face-up exiled rows the view links to the source.
+            // CR 607.2a: the face-up exiled rows the view links to the source,
+            // without those only exiled until it leaves (CR 610.3).
             SetExpr::LinkedExile { .. } => {
                 let source = &source?.handle;
                 i64::try_from(
@@ -937,6 +1136,7 @@ fn view_condition(
                         .filter(|o| {
                             o.zone == Zone::Exile
                                 && !o.face_down
+                                && !o.exiled_until_it_leaves
                                 && o.exiled_by.as_ref() == Some(source)
                         })
                         .count(),
@@ -1110,11 +1310,12 @@ struct PossibleAbilityLoss<'a> {
 
 /// CR 111.3, 707.2, 709.4–5: interference scans need an upper bound
 /// on printed text. A source needs a single proved set of mana abilities.
-#[derive(Clone, Copy)]
 enum ObjectRows<'a> {
     Template(&'static PrintedAbilities),
     Active(&'a Definition),
-    Both(&'a Definition, &'a Definition),
+    /// Several texts, none of them proved to be the whole: both faces of a
+    /// card, or each card of a merged permanent (CR 702.140e).
+    Several(Vec<&'a Definition>),
 }
 
 struct AbilityRows<'a> {
@@ -1124,54 +1325,51 @@ struct AbilityRows<'a> {
 }
 
 impl<'a> ObjectRows<'a> {
-    fn possible(self) -> impl Iterator<Item = AbilityRows<'a>> {
-        let face = |d: &'a Definition| AbilityRows {
+    fn possible(&self) -> impl Iterator<Item = AbilityRows<'a>> {
+        let (template, texts) = match self {
+            Self::Template(t) => (Some(*t), &[][..]),
+            Self::Active(d) => (None, std::slice::from_ref(d)),
+            Self::Several(texts) => (None, texts.as_slice()),
+        };
+        let template = template.map(|t| AbilityRows {
+            mana: &t.mana_abilities,
+            statics: &t.static_abilities,
+            triggered: &t.triggered,
+        });
+        (template.into_iter()).chain(texts.iter().map(|d| AbilityRows {
             mana: &d.mana_abilities,
             statics: &d.static_abilities,
             triggered: &d.triggered,
-        };
-        let (first, second) = match self {
-            Self::Template(t) => (
-                AbilityRows {
-                    mana: &t.mana_abilities,
-                    statics: &t.static_abilities,
-                    triggered: &t.triggered,
-                },
-                None,
-            ),
-            Self::Active(d) => (face(d), None),
-            Self::Both(front, back) => (face(front), Some(face(back))),
-        };
-        std::iter::once(first).chain(second)
+        }))
     }
 
-    fn active(self) -> Option<&'a Definition> {
+    fn active(&self) -> Option<&'a Definition> {
         match self {
             Self::Active(face) => Some(face),
             _ => None,
         }
     }
 
-    fn mana(self) -> Option<&'a [ManaAbility]> {
+    fn mana(&self) -> Option<&'a [ManaAbility]> {
         match self {
             Self::Template(t) => Some(&t.mana_abilities),
             Self::Active(d) => Some(&d.mana_abilities),
-            Self::Both(..) => None,
+            Self::Several(_) => None,
         }
     }
 
-    fn activated(self) -> Option<&'a [ActivatedAbility]> {
+    fn activated(&self) -> Option<&'a [ActivatedAbility]> {
         match self {
             Self::Template(t) => Some(&t.activated),
             Self::Active(d) => Some(&d.activated),
-            Self::Both(..) => None,
+            Self::Several(_) => None,
         }
     }
 }
 
 fn printed_mana<'a>(
     object: &VisibleObject,
-    rows: Option<ObjectRows<'a>>,
+    rows: Option<&ObjectRows<'a>>,
     loss: &PossibleAbilityLoss<'_>,
 ) -> &'a [ManaAbility] {
     // The template already proves active printed text. Copies of cards
@@ -1181,7 +1379,14 @@ fn printed_mana<'a>(
         .unwrap_or_default()
 }
 
-impl PossibleAbilityLoss<'_> {
+impl<'a> PossibleAbilityLoss<'a> {
+    fn of(&mut self, text: TextLoss) -> &mut BTreeSet<&'a str> {
+        match text {
+            TextLoss::All => &mut self.all,
+            TextLoss::Printed => &mut self.printed,
+        }
+    }
+
     fn intrinsic_is_proved(&self, object: &VisibleObject) -> bool {
         !self.all.contains(object.handle.0.as_str())
     }
@@ -1213,14 +1418,16 @@ fn possible_ability_loss<'a>(
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
-    for holder in board().filter(|object| !object.face_down) {
+    // A permanent whose text is proved removes nothing, and its unknown
+    // source must not bring in the match's other cards.
+    for holder in board().filter(|object| !no_mana_text(object)) {
         let rows = object_rows(catalog, holder);
         // Without a face proof, keep every checked possibility.
         let roots = if rows.is_some() {
             &[][..]
         } else if let Some(root) = catalog
             .definition_by_oracle_id(holder.values_oracle_id())
-            .filter(|_| holder.merged.is_empty())
+            .filter(|_| holder.merged.is_empty() && holder.mana_text.is_none())
         {
             std::slice::from_ref(root)
         } else {
@@ -1244,22 +1451,8 @@ fn possible_ability_loss<'a>(
                         else {
                             continue;
                         };
-                        if changes
-                            .iter()
-                            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-                        {
-                            loss.all.insert(holder.handle.0.as_str());
-                        } else if changes.iter().any(|c| {
-                            matches!(
-                                c,
-                                Change::Subtypes {
-                                    op: ChangeOp::Set,
-                                    family: SubtypeFamily::Land,
-                                    ..
-                                }
-                            )
-                        }) {
-                            loss.printed.insert(holder.handle.0.as_str());
+                        if let Some(text) = text_loss(changes) {
+                            loss.of(text).insert(holder.handle.0.as_str());
                         }
                     }
                 }
@@ -1268,7 +1461,7 @@ fn possible_ability_loss<'a>(
             catalog.definitions.as_slice()
         };
         let checked = rows
-            .into_iter()
+            .iter()
             .flat_map(ObjectRows::possible)
             .map(|r| r.statics);
         for abilities in
@@ -1284,25 +1477,10 @@ fn possible_ability_loss<'a>(
                 else {
                     continue;
                 };
-                let removed = if changes
-                    .iter()
-                    .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-                {
-                    &mut loss.all
-                } else if changes.iter().any(|c| {
-                    matches!(
-                        c,
-                        Change::Subtypes {
-                            op: ChangeOp::Set,
-                            family: SubtypeFamily::Land,
-                            ..
-                        }
-                    )
-                }) {
-                    &mut loss.printed
-                } else {
+                let Some(text) = text_loss(changes) else {
                     continue;
                 };
+                let removed = loss.of(text);
                 let after_types = changes.iter().all(|change| change.layer() > Layer::Type);
                 removed.extend(board().filter_map(|object| {
                     let possibly_affected = match affects {
@@ -1337,15 +1515,49 @@ fn possible_ability_loss<'a>(
     loss
 }
 
+/// CR 111.3, 708.2, 731.2a: whether an object's printed rows can't affect
+/// production, except by moving power ([`ManaText`]). Its grants still can.
+fn no_mana_text(object: &VisibleObject) -> bool {
+    object.face_down
+        || matches!(
+            object.mana_text,
+            Some(ManaText::Quiet | ManaText::PowerOnly)
+        )
+}
+
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
 fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
     object_rows(catalog, object)?.active()
 }
 
+/// CR 707.2, 707.8, 723.3c: the printed text an object may have, or `None`
+/// where the view doesn't tell. `values_oracle_id` and `names` describe the
+/// card whose values it has, which a copy effect changes; `faces` always
+/// describes the physical card, so it speaks only for that card's own text.
 fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
-    // CR 702.140e: no one card prints a merged permanent's abilities.
-    if object.face_down || !object.merged.is_empty() {
+    if object.face_down {
         return None;
+    }
+    // CR 702.140e: a merged permanent has the abilities of each component
+    // that gives any. A token names no card here, and one that is a copy,
+    // or was as it merged, doesn't have its own card's text.
+    if !object.merged.is_empty() {
+        if object.copied_oracle_id.is_some() {
+            return None;
+        }
+        return (object.merged.iter())
+            .filter(|component| !component.face_down)
+            .map(|component| {
+                let card = catalog.definition_by_oracle_id(&component.oracle_id)?;
+                let labels = card.source_labels.as_ref();
+                let text = labels.map(|l| l.text.as_str()).filter(|t| !t.is_empty());
+                (component.text.as_deref() == text
+                    && card.layout == FaceLayout::Single
+                    && card.back_face.is_none())
+                .then_some(card)
+            })
+            .collect::<Option<_>>()
+            .map(ObjectRows::Several);
     }
     if let Some(token) = &object.token {
         if let Some(token) = token.predefined {
@@ -1353,20 +1565,35 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         }
         object.copied_oracle_id.as_ref()?;
     }
+    // CR 707.2, 731.2a: a copy of a merged permanent names its top card
+    // alone. A proof doesn't tell the rest of its text.
+    if object.mana_text.is_some() {
+        return None;
+    }
     let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
-    match (&object.faces, &root.back_face) {
-        (None, None) if root.layout == FaceLayout::Single => Some(ObjectRows::Active(root)),
-        (Some(faces), Some(back))
-            if root.layout == FaceLayout::from(faces.layout)
-                && root.name == faces.front_name
-                && back.name == faces.back_name =>
-        {
-            match faces.active_face {
-                Some(face) => root.face(face.into()).map(ObjectRows::Active),
-                None => Some(ObjectRows::Both(root, back)),
-            }
+    let Some(back) = root.back_face.as_deref() else {
+        return (root.layout == FaceLayout::Single).then_some(ObjectRows::Active(root));
+    };
+    // CR 709.5: which doors are open doesn't matter to an upper bound.
+    if root.layout == FaceLayout::Split && object.zone == Zone::Battlefield {
+        return Some(ObjectRows::Several(vec![root, back]));
+    }
+    if let Some([name]) = object.names.as_deref() {
+        if *name == root.name {
+            return Some(ObjectRows::Active(root));
         }
-        _ => None,
+        if *name == back.name {
+            return Some(ObjectRows::Active(back));
+        }
+    }
+    let faces = object.faces.as_ref().filter(|faces| {
+        root.layout == FaceLayout::from(faces.layout)
+            && root.name == faces.front_name
+            && back.name == faces.back_name
+    })?;
+    match faces.active_face {
+        Some(face) => root.face(face.into()).map(ObjectRows::Active),
+        None => Some(ObjectRows::Several(vec![root, back])),
     }
 }
 
@@ -1411,7 +1638,7 @@ fn could_produce_table(
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(catalog, o).map(|(_, a)| a);
-        for ability in printed_mana(o, Some(rows), &loss).iter().chain(granted) {
+        for ability in printed_mana(o, Some(&rows), &loss).iter().chain(granted) {
             if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
                 types.extend(colors.colors());
@@ -1696,8 +1923,10 @@ fn plan_quote(
         .players
         .iter()
         .find(|p| p.player == view.viewer)?
-        .energy_counters
-        .clone();
+        .counters
+        .get(&mtg_contracts::kir::PlayerCounterKind::Energy)
+        .cloned()
+        .unwrap_or_default();
     if let Some(amount) = reserved_energy {
         if energy < *amount {
             return None;
@@ -1726,7 +1955,7 @@ fn plan_quote(
         if rows.is_none() && o.granted_abilities.is_empty() {
             continue;
         }
-        let d = rows.and_then(ObjectRows::active);
+        let d = rows.as_ref().and_then(ObjectRows::active);
         let (land, subtypes) = match (&o.characteristics, d) {
             (Some(c), _) => (c.has_type(CardKind::Land), c.subtypes.as_slice()),
             (None, Some(d)) => (
@@ -1744,7 +1973,7 @@ fn plan_quote(
             .filter(|p| !p.cant_lose_life)
             .map(|p| p.life.clone())
             .unwrap_or_default();
-        let printed = printed_mana(o, rows, &loss)
+        let printed = printed_mana(o, rows.as_ref(), &loss)
             .iter()
             .enumerate()
             .map(|(index, a)| {
@@ -1845,6 +2074,7 @@ fn plan_quote(
                         handle: &o.handle,
                         amount: amount.clone(),
                         land,
+                        creature: None,
                         taps: ability.taps_source(),
                         sacrifices,
                         stable_after_departure,
@@ -1859,6 +2089,7 @@ fn plan_quote(
                         cost,
                         hybrid,
                         harm: !ability.riders.is_empty() || ability.costs.life().is_some(),
+                        last: false,
                     });
                 }
             }
@@ -1878,6 +2109,7 @@ fn plan_quote(
                     handle: &o.handle,
                     amount: 1.into(),
                     land,
+                    creature: None,
                     taps: true,
                     sacrifices: false,
                     stable_after_departure: true,
@@ -1894,6 +2126,7 @@ fn plan_quote(
                     cost: None,
                     hybrid: vec![],
                     harm: false,
+                    last: false,
                 });
             }
         }
@@ -1917,9 +2150,13 @@ fn plan_quote(
         held: BTreeMap::new(),
         holds: false,
         held_back: false,
+        keeps: false,
         plan: vec![],
         flows: vec![],
         taps: vec![],
+        chosen: vec![],
+        careful: false,
+        by_class: false,
     };
     planner
         .plan_cost(cost, &mut Work::default())?

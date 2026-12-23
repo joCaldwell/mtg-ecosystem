@@ -19,7 +19,8 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   ([manual](../packages/game-ui/AGENTS.md)); hosts supply the table model and
   affordance adapter. Engine-off playtest records actions without enforcing rules;
   engine-on live games offer only legal candidates and turn gestures into answers.
-  Opening hands never lock the playtest table. Bottom counts are hints. Attack
+  Opening hands never lock the playtest table. Drawing,
+  playing a card or passing the turn keeps the hand. Bottom counts are hints. Attack
   and block marks leave life and commander damage to the player. The step menu
   controls whether marking an attack also taps the attacker (on by default).
 - **Cards.** Image-first (text fallback + setting). Tapped rotates 90°; hover/focus
@@ -41,7 +42,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under
   reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
-  line above it. The two cues are independent. A picked board holds until the turn
+  line above it. The two cues are independent. During an attack the live table's attacked
+  chips say what core forecasts combat damage will do; the client works nothing out, and
+  shows nothing and no hint where core has no result (Josh, 2026-12-22). A picked board holds until the turn
   changes; unpicked, a player who is out sees the turn player's board and a finished
   game shows the winner's (Josh, 2026-12-14). When full chips need more rows than
   compact cells, the chips become cells (total, name and menu; stacked when narrow),
@@ -62,6 +65,11 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   until anything but tapping differs (tapped copies lie across the untapped);
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
+- **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
+  with the window; the hand only into height the rows can spare, so no board card shrinks for it:
+  stacked attachments or a reveal can take that growth back. Through another player's whole
+  combat the live hand leaves room for an attackers' row, so attackers never resize it (Josh, 2026-12-22). The
+  playtester's opening hand is large, with every player's chip, until kept.
 - **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
   landscape window at least 64rem (1024 px, a medium iPad held sideways).
   Otherwise `TableMinWidth` shows one shared message instead.
@@ -81,11 +89,19 @@ format-1 sessions migrate or restart explicitly, never misread).
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.
    Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
-   by clicking it again; Clear only when max ≥ 3. Mana is always the real
+   by clicking it again; a pile's menu picks all it still can, or a count, as one
+   step; Clear only when max ≥ 3. Esc undoes in the order things were done, another
+   seat's board opened since the last pick included; Space never declines while a
+   creature waits for its partner, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
-   Otherwise the cost strip preselects dotted advice. Choose outputs on
-   sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
-   Side effects are labelled before commitment. The board holds still through
+   Otherwise the cost strip preselects dotted advice. By hand, one owed symbol is
+   always next (click another to change it, and sources that can't pay it go dark);
+   a click on a source or reserve mana pays it. The strip shows only what is owed,
+   each used card the one symbol it pays, and reserve mana is spent only when
+   clicked. All of it is core's count, never the client's. Auto fills the rest and
+   is off when it wouldn't cover the cost; Undo and Esc work until Pay (Space).
+   Side effects, and taps of creatures without mana of their own, are labelled
+   before commitment; Auto-pay lays such a plan out before it pays. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
    library orders, Brainstorm's put-back, inspected sets and picks among cards in
@@ -100,7 +116,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and
    scroll. A face-down exiled card shows its face,
-   corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
+   corner-marked, only to a viewer core lets look. Top bar: Back; steps (a press cycles the stop: white dot your turn, orange others'; Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the
@@ -110,10 +126,13 @@ format-1 sessions migrate or restart explicitly, never misread).
    event list; Dice and Concede await client support.
 4. **Rules on from a board.** A board built by hand starts a new game with the
    rules on; the playtest stays as it was. Switching the rules off ends that game,
-   then opens the playtest: as it was, or with the game's board taken as one undo
-   step once the player has seen all it can't hold. While rules are on nothing is placed or
+   then opens the playtest: as it was, or with the game's board (after a rules
+   error, its last main phase before that) taken as one undo step once the
+   player has seen all it can't hold. While rules are on nothing is placed or
    cast by hand. Free-text counters load. Hand-set power/toughness and any other
-   fact the engine can't take are refused, all at once, never guessed.
+   fact the engine can't take are refused, all at once, never guessed. Cards left
+   out and opponents' decks are remembered with that playtest only. The player,
+   never "Fix all", decides that a kept copy becomes a token.
 
 ## Working method
 

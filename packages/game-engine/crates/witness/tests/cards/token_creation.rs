@@ -34,6 +34,17 @@ fn simultaneous_token_recipes() {
     );
 }
 
+/// The card whose printings show seat 0's first token called `name`.
+#[track_caller]
+fn check_creator(g: &Game, name: &str, creator: u32) {
+    let want = Some(&g.state.rules.cards[&CardId(creator)].oracle_id);
+    let tok = g.tokens(0, Some(name))[0];
+    let h = g.handle_for(PlayerId(1), tok).unwrap();
+    let mut rows = g.observe_seat(1).view.objects.into_iter();
+    let row = rows.find(|r| r.handle == h).unwrap();
+    assert_eq!(row.token.unwrap().creator_oracle_id.as_ref(), want);
+}
+
 /// CR 614.1a, 614.6, 616.1: an added token row is replaced and doubled like any other and records creator_oracle_id.
 #[test]
 fn token_rows_added_and_replaced() {
@@ -48,21 +59,33 @@ fn token_rows_added_and_replaced() {
         "play 0 pay=1,2,3,4,5 prio; choice; pickc 6; settle",
         "tok 0:Treasure Token=4; tok 0:Angel Token=2; tok 0:Thopter Token=0",
     );
-    let check_creator = |name: &str, creator: u32| {
-        let want = Some(&g.state.rules.cards[&CardId(creator)].oracle_id);
-        let tok = g.tokens(0, Some(name))[0];
-        let h = g.handle_for(PlayerId(1), tok).unwrap();
-        let row = g
-            .observe_seat(1)
-            .view
-            .objects
-            .into_iter()
-            .find(|r| r.handle == h)
-            .unwrap();
-        assert_eq!(row.token.unwrap().creator_oracle_id.as_ref(), want);
-    };
-    check_creator("Angel Token", 7);
-    check_creator("Treasure Token", 0);
+    check_creator(&g, "Angel Token", 7);
+    check_creator(&g, "Treasure Token", 0);
+
+    // CR 111.1, 113.10a: a granted ability's token names the card that grants it.
+    let g = run(
+        &[record!("ab42398c-f0a1-4b94-ac5f-b8768e1b4e05")], // Presence of Gond
+        "any; 0H Presence of Gond; 0B Grizzly Bears; 0B Forest*3; libs Forest*6",
+        "play 0 t=1 pay=2,3,4 check; act_grant 1; settle; recover",
+        "tok 0:Elf Warrior Token=1",
+    );
+    check_creator(&g, "Elf Warrior Token", 0);
+
+    // CR 614.5, 616.1f: each token becomes one of each kind, and a second
+    // Manufactor replaces what the first made. Equal rules need no order.
+    for (copies, each) in [(1, 2), (2, 6)] {
+        run(
+            &[
+                RAPACIOUS_DRAGON,
+                record!("f36d1d8b-8303-44a9-ab56-531931641ea2"), // Academy Manufactor
+            ],
+            &format!("any; 0H Rapacious Dragon; 0B Mountain*5; 0B Academy Manufactor*{copies}"),
+            "play 0 pay=1,2,3,4,5 check",
+            &format!(
+                "tok 0:Clue Token={each}; tok 0:Food Token={each}; tok 0:Treasure Token={each}"
+            ),
+        );
+    }
 }
 
 #[test]
@@ -140,4 +163,32 @@ fn attacking_tokens_ninjutsu_and_quoted_statics() {
         "atk 1->1; to End; settle",
         "tok 0:Elemental Token=1; tok 0:Construct Token=1; pt T0=4/4; pt T1=1/1",
     );
+}
+
+/// CR 614.1a, 616.1: nine doublers turn two tokens into 1,024, past the first room. The step is refused
+/// with the resolving spell named, one raise makes room for it, and the journal replays to the same state.
+#[test]
+fn a_larger_room_lets_the_refused_step_go_on() {
+    let mut g = setup(
+        &[
+            SECURE_THE_WASTES,
+            record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
+        ],
+        "any; 0H Secure the Wastes; 0B Plains*3; 0B Parallel Lives*9; libs Island*6",
+    );
+    exec(&mut g, "cast 0; x 2; pay 1,2,3; pass 4");
+    let mut before = g.fork();
+    while !matches!(g.advance(Budget::new(1)), Advance::Fault(_)) {
+        before = g.fork();
+    }
+    assert!(matches!(
+        g.state.rules.typed_fault,
+        Some(RuleFault::TokenCapacityExceeded { capacity: 512, .. })
+    ));
+    assert_eq!(g.fault_entry(), Some(0));
+    assert!(before.raise_room(2_048).is_err());
+    before.raise_room(1_024).unwrap();
+    exec(&mut before, "settle");
+    check(&before, "tok 0:Warrior Token=1024");
+    assert_recoverable((&before).into());
 }

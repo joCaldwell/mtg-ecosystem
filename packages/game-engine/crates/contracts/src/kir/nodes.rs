@@ -67,6 +67,13 @@ pub enum Cond {
         cmp: Cmp,
         count: u32,
     },
+    /// CR 500.1, 603.4, 608.2h: whether the current phase is of this kind
+    /// and, with `ordinal`, the one of that place among those begun this turn.
+    CurrentPhase {
+        phase: PhaseKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ordinal: Option<std::num::NonZeroU32>,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -95,7 +102,8 @@ impl Cond {
             | Self::Designated { .. }
             | Self::Measured { .. }
             | Self::Decision { .. }
-            | Self::DeclaredAttackers { .. } => Ok(()),
+            | Self::DeclaredAttackers { .. }
+            | Self::CurrentPhase { .. } => Ok(()),
         }
     }
 
@@ -575,6 +583,30 @@ pub enum InspectVisibility {
     Unshown,
 }
 
+/// CR 107.3: the X of one resolution payment, bound as `var` in the payment
+/// and in the instruction it buys. `value` is read outside that binding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaidX {
+    pub var: u32,
+    pub value: PaidXValue,
+}
+
+/// Where a payment's X gets its value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaidXValue {
+    /// CR 107.3f: nothing else defines it, so the payer chooses it as they
+    /// start to pay, up to the printed `maximum`.
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        maximum: Option<Amount>,
+    },
+    /// CR 107.3c, 608.2h: the text defines it, so nobody chooses it; it is
+    /// read once, as the payment is offered.
+    Defined { amount: Amount },
+}
+
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -655,11 +687,9 @@ pub enum Node {
         /// A player who can pay must start payment.
         #[serde(default, skip_serializing_if = "is_false")]
         required: bool,
-        /// CR 107.3f: the variable binding an X nothing else defines, which
-        /// the payer chooses as they start to pay; `payment` and `node`
-        /// read it.
+        /// CR 107.3: the X `payment` and `node` read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        x: Option<u32>,
+        x: Option<PaidX>,
         node: Box<Node>,
     },
     /// CR 603.7: perform `node` when the delayed event next occurs.
@@ -820,18 +850,35 @@ impl Node {
     /// CR 608.2c: whether a choice's instruction acts on what was not chosen
     /// ("the rest"), so that what was chosen is kept.
     pub fn keeps_chosen(&self) -> bool {
+        self.rest_verb().is_some()
+    }
+
+    /// CR 608.2c: the verb of a choice's instruction that acts on the rest.
+    pub fn rest_verb(&self) -> Option<&Verb> {
         let Self::Choose { var, body, .. } = self else {
-            return false;
+            return None;
         };
         let unchosen = Atom::IsNot {
             object: Ref::BoundVar { id: *var },
         };
-        body.any_verb(&mut |verb| {
-            matches!(verb, Verb::Destroy { what: SetExpr::Matching { filter, .. }, .. }
-                | Verb::Sacrifice { what: SetExpr::Matching { filter, .. }, .. }
-                | Verb::Move { what: SetExpr::Matching { filter, .. }, .. }
-                if filter.0.contains(&unchosen))
+        body.try_walk(Edges::ALL, &mut |node| match node {
+            Self::Do(
+                verb @ (Verb::Destroy {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }
+                | Verb::Sacrifice {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }
+                | Verb::Move {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }),
+            ) if filter.0.contains(&unchosen) => Err(verb),
+            _ => Ok(()),
         })
+        .err()
     }
 
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.
@@ -1051,6 +1098,20 @@ impl Node {
         }
     }
 
+    /// CR 107.3f: a payment whose payer chooses its X as they start to pay.
+    pub fn payer_chooses_x(&self) -> bool {
+        matches!(
+            self,
+            Self::IfPays {
+                x: Some(PaidX {
+                    value: PaidXValue::Chosen { .. },
+                    ..
+                }),
+                ..
+            }
+        )
+    }
+
     /// CR 608.2e-f: a single token batch can follow another action in
     /// a sequence. Each player's quantity reads the same settled results.
     pub fn distributes_tokens(&self) -> bool {
@@ -1067,6 +1128,20 @@ impl Node {
             } if id == var))
     }
 
+    /// CR 608.2d, 608.2h: a choice of exactly one object for one created
+    /// replacement or prevention effect, which keeps the object it chose.
+    /// The body is performed once.
+    pub fn installs_for_chosen_object(&self) -> bool {
+        matches!(self, Self::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { minimum, maximum, .. },
+            body,
+            ..
+        } if minimum == maximum
+            && minimum.as_fixed() == Some(&Quantity::from(1))
+            && matches!(**body, Self::Do(Verb::InstallReplacement { .. })))
+    }
+
     /// The node at `path` beneath this one, by [`Node::child`].
     pub fn at(&self, path: &[u32]) -> Option<&Self> {
         path.iter().try_fold(self, |node, &index| node.child(index))
@@ -1080,7 +1155,8 @@ impl Node {
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
     /// 608.2d), or the token creations a choice of exactly one opponent binds
     /// that player for, through the choice and its `ForEach` together
-    /// (CR 608.2d, 104.2a). Other iterating
+    /// (CR 608.2d, 104.2a), or the effect one chosen object is saved in
+    /// ([`Self::installs_for_chosen_object`]). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
@@ -1108,6 +1184,7 @@ impl Node {
                 Self::Choose { .. } if chosen => true,
                 Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
+                Self::Choose { .. } if node.installs_for_chosen_object() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
                 | Self::If { .. }
@@ -1168,7 +1245,8 @@ impl Node {
     /// CR 115.3, 608.2b: the node acts once on every announced slot,
     /// `0..count`, as one set. A value chosen once for the whole set (CR
     /// 608.2d: "the color of your choice") may lead a uniform continuous
-    /// effect over it.
+    /// effect over it, and a choice among the whole set may lead the move of
+    /// the chosen members.
     pub fn batches_targets(&self, count: usize) -> bool {
         match self {
             Self::Do(verb) => verb.batches_targets(count),
@@ -1178,6 +1256,22 @@ impl Node {
                 ..
             } => matches!(&**body, Self::Do(verb)
                 if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
+            Self::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Targets { slots },
+                        ..
+                    },
+                body,
+                ..
+            } => {
+                slots.iter().copied().eq(0..count as u32)
+                    && matches!(body.verb(), Some(Verb::Move {
+                        what: SetExpr::Pool { pool: Ref::BoundVar { id } },
+                        to: Destination::Battlefield { .. },
+                    }) if id == var)
+            }
             _ => false,
         }
     }
@@ -1226,7 +1320,8 @@ impl Node {
             | Verb::Move { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
-            | Verb::PhaseOut { what } => one(what)?,
+            | Verb::PhaseOut { what }
+            | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {
@@ -1243,8 +1338,8 @@ impl Node {
                 },
                 _ => return None,
             },
-            Verb::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target },
+            Verb::SetCombatRules {
+                affects: CombatScope::Target { target },
                 ..
             } => one(target)?,
             Verb::InstallRule {
@@ -1375,11 +1470,6 @@ impl Node {
     }
 }
 
-/// CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one
-/// slot's `optional` sets the minimum (CR 115.6): an optional slot announces
-/// at least none ("any number", "up to X"); a required `Any` slot at least
-/// one ("one or more"), a required `X` slot exactly X. Read through
-/// `SpellProgram::target_count_bounds`.
 /// CR 601.2d, 603.3d: the program's sole target occurrence divides
 /// `total` among its announced targets, at least one each, as it is put on
 /// the stack; [`Ref::DividedShare`] reads each slot's share. The division is
@@ -1391,6 +1481,11 @@ pub struct Division {
     pub total: Amount,
 }
 
+/// CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one
+/// slot's `optional` sets the minimum (CR 115.6): an optional slot announces
+/// at least none ("any number", "up to X"); a required `Any` slot at least
+/// one ("one or more"), a required `X` or `Computed` slot exactly that many.
+/// Read through `SpellProgram::target_count_bounds`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
@@ -1402,9 +1497,12 @@ pub enum VariableTargetCount {
     PerPlayer {
         players: PlayerExpr,
     },
-    /// CR 601.2c, 107.3: "up to X", where the text defines X. The count is
-    /// read once, as the targets are announced, and never again; it reads
-    /// only what exists then ([`Amount::announcement_readable`]).
+    /// CR 601.2c, 107.3: a number the text defines: "up to X", where X is
+    /// that number, for an optional slot; exactly that many for a required
+    /// one ("another target for each time this spell was kicked"). The count
+    /// is read once, as the targets are announced, and never again; it reads
+    /// only what exists then ([`Amount::announcement_readable`]), and an
+    /// exact one only the spell's payments ([`Amount::per_payment`]).
     Computed {
         count: Amount,
     },

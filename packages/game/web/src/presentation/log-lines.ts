@@ -19,7 +19,7 @@ export type LogPart = string | { readonly object: VisibleObject; readonly half?:
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
-    | 'prevented' | 'kept';
+    | 'prevented' | 'kept' | 'turned' | 'mana';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
@@ -129,8 +129,8 @@ export const shape = (parts: readonly LogPart[]) => JSON.stringify(parts.flatMap
   : 'object' in p ? [p.half ?? 0] : 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
 /** A line's only card, when it names exactly one and carries no more than handles. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
-  // A prevented hit reads alone, as its details do.
-  if (!Object.keys(entry).every((k) => MERGEABLE.has(k)) || entry.did?.what === 'prevented') return null;
+  // A prevented hit reads alone, as its details do; so does added mana, whose amount is one source's.
+  if (!Object.keys(entry).every((k) => MERGEABLE.has(k)) || entry.did?.what === 'prevented' || entry.did?.what === 'mana') return null;
   const cards = entry.parts.flatMap((p, at) => typeof p === 'object' && ('object' in p || 'oracle_id' in p) ? [{ at, p }] : []);
   const only = cards.length === 1 ? cards[0]! : null;
   return only && 'object' in only.p ? { at: only.at, object: only.p.object } : null;

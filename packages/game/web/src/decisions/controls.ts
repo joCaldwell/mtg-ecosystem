@@ -134,12 +134,16 @@ export function sourceName(labels: readonly Label[], source: DecisionSource): st
   return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
-/** What a choice of X pays: a spell's printed mana cost with X in it, or an activated
- * ability's own cost, the host's ability text up to its colon (CR 602.1a)
- * less an ability word; null when that text shows none, as with a keyword. */
+/** What a choice of X pays: a spell's printed mana cost with X in it, else its
+ * additional cost with one (CR 601.2b); or an activated ability's own cost, the
+ * host's ability text up to its colon (CR 602.1a) less an ability word; null
+ * when that text shows none, as with a keyword. */
 export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
-  return source?.kind === 'spell' && manaCost?.includes('{X}') ? manaCost : null;
+  if (source?.kind !== 'spell') return null;
+  if (manaCost?.includes('{X}')) return manaCost;
+  const extra = /^As an additional cost to cast this spell, (?:pay )?([^.]*\bX\b[^.]*)\./m.exec(source.text)?.[1];
+  return extra ? extra[0]!.toUpperCase() + extra.slice(1) : null;
 }
 
 /** What a pending trigger saw, from the event objects core permits its
@@ -174,7 +178,7 @@ function unreachable(value: never): never {
 export function candidateObject(c: Candidate | undefined): string | null {
   if (!c) return null;
   if (c.candidate === 'object') return c.object;
-  if (c.candidate === 'replacement' && c.choice.kind === 'source') return c.choice.object;
+  if (c.candidate === 'replacement' && c.choice.kind === 'effect') return c.choice.source ?? null;
   if (c.candidate === 'action' && 'object' in c.action) return c.action.object;
   if (c.candidate === 'action' && 'card' in c.action) return c.action.card;
   return null;
@@ -203,7 +207,8 @@ export function candidateOption(
   const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
   const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
+  const told = triggerSaw(label, nameOf);
+  const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   const detail = [toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
   return {
@@ -228,6 +233,8 @@ export function decisionSurface(
   const supported = (control: LocalControl): DecisionSurface => ({ status: 'supported', control });
   const option = (index: number): Option => candidateOption(request, labels, context, index);
   switch (shape.shape) {
+    case 'declare':
+      return decisionSurface({ ...request, shape: declareSlots(shape) }, labels, context);
     case 'pick': {
       const slot = shape.slots[0];
       if (shape.slots.some((s) => s.repeat || ((shape.slots.length > 1 || s.subject != null) && s.max > 1))) {
@@ -480,6 +487,8 @@ export function reorderDraft(draft: LocalDraft, id: string, offset: -1 | 1): Loc
 function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
   const { shape } = control;
   switch (shape.shape) {
+    case 'declare':
+      return null;
     case 'pick':
       return {
         answer: 'pick',
@@ -542,9 +551,17 @@ export function pickedWeight(weights: readonly string[], picks: readonly (readon
   return sum;
 }
 
+export type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
+
+/** A declaration's creatures as slots, for tables and forms that draft picks.
+ * Its requirements and limits stay behind: core checks the finished draft. */
+export function declareSlots(shape: Extract<Decision['shape'], { shape: 'declare' }>): PickShape {
+  return { shape: 'pick', rules: [], slots: shape.rows.map((row) => ({ role: { role: 'choice' }, subject: row.subject, allowed: row.allowed, min: 0, max: row.most, repeat: false })) };
+}
+
 /** Whether picks fit the supplied slots and joint rules: shape only, never
  * legality, which core decides. */
-export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, picks: readonly (readonly number[])[]): string | null {
+export function pickError(shape: PickShape, picks: readonly (readonly number[])[]): string | null {
   if (picks.length !== shape.slots.length) return 'Selection is outside the supplied slot.';
   for (const [i, slot] of shape.slots.entries()) {
     const picked = picks[i]!;
@@ -560,30 +577,15 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
     if (rule.rule === 'distinct') {
       const indices = rule.slots.flatMap((i) => picks[i] ?? []);
       if (new Set(indices).size !== indices.length) return 'Choose distinct candidates for these slots.';
-    } else if (rule.rule === 'picked_at_least') {
-      const indices = picks.flat();
-      if (
-        rule.candidates.some((c) => {
-          const n = indices.filter((i) => i === c).length;
-          return n > 0 && n < rule.count;
-        })
-      )
-        return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
     } else if (rule.rule === 'weight_at_least') {
       const sum = pickedWeight(rule.weights, picks);
       if (sum === null || sum < BigInt(rule.min)) return 'Selection is outside the supplied total.';
-    } else if (rule.rule === 'total') {
-      const n = picks.flat().length;
-      if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';
     } else if (rule.rule === 'picked_at_most') {
-      // CR 509.1b: a blocker's count of blocked attackers.
       const indices = picks.flat();
       if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
         return `Choose each marked candidate at most ${rule.count} times.`;
-    } else if (rule.rule === 'maximize') {
-      continue; // The host checks the complete draft.
     } else if (rule.rule === 'filled') {
-      // CR 508.1c, 509.1b: a slot listed n times counts n times once it holds a pick.
+      // A slot listed n times counts n times once it holds a pick.
       const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;
       if (n < rule.min || n > rule.max) return 'Selection is outside the supplied count.';
     } else {

@@ -1,27 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorWords, type GameBoard, type PlaytestAction, type PlaytestView, type TokenPrinting } from "../../api/client.ts";
 import { Button, Dialog, ErrorLine, Loading } from "../../ui/index.ts";
-import { keepBoard, keepNeeds, NOT_NOW, type LostRow } from "./keepBoard.ts";
+import { keepBoard, keepNeeds, notNowWords, type LostRow } from "./keepBoard.ts";
 import styles from "./KeepBoard.module.css";
 
 type BoardAction = Extract<PlaytestAction, { type: "board" }>;
 type Ready = Extract<GameBoard, { state: "ready" }>;
-interface Plan { board: Ready; playtest: PlaytestView; action: BoardAction; rows: LostRow[] }
+interface Plan { board: Ready; playtest: PlaytestView; action: BoardAction; rows: LostRow[]; moment: { turn: string; phase: string } }
 /** The most makers one token read takes (`TOKEN_PRINTINGS_LIMIT`). */
 const PER_READ = 100;
 
-/** Why the board can't be kept at this moment, in words. */
-export async function notNow(gameId: string): Promise<string | null> {
+/** Why the board can't be kept at this moment, in words; `fault`: a rules error stopped the game. */
+export async function notNow(gameId: string, fault: boolean): Promise<string | null> {
   try {
     const { not_now } = await api.gameBoardReady(gameId);
-    return not_now && NOT_NOW[not_now];
+    return not_now && notNowWords(not_now, fault);
   } catch (error) { return errorWords(error); }
 }
 
+/** When the board a game stopped at a limit kept is from; null when it kept none. */
+export async function kept(gameId: string, deckId: number): Promise<Plan["moment"] | null> {
+  const found = await plan(gameId, deckId, () => null, false);
+  if (typeof found !== "string") return found.moment;
+  if (found === notNowWords("nothing_kept", false)) return null;
+  throw new Error(found);
+}
 /** The game's board as the playtest would take it now, or why it can't. */
-async function plan(gameId: string, deckId: number, round: number | null): Promise<Plan | string> {
-  const [{ board }, held] = await Promise.all([api.gameBoard(gameId), api.getPlaytest(deckId)]);
-  if (board.state === "not_now") return NOT_NOW[board.reason];
+async function plan(gameId: string, deckId: number, round: () => number | null, fault: boolean): Promise<Plan | string> {
+  // The round as the board arrives: the game goes on while the rest is read.
+  const [{ board, at }, held] = await Promise.all([api.gameBoard(gameId).then(({ board }) => ({ board, at: round() })), api.getPlaytest(deckId)]);
+  if (board.state === "not_now") return notNowWords(board.reason, fault);
   const playtest = "playtest" in held ? held.playtest : null;
   if (!playtest) return "This deck's playtest is gone, so there is nowhere to keep the board.";
   const needs = keepNeeds(playtest.session, board.export);
@@ -31,7 +39,9 @@ async function plan(gameId: string, deckId: number, round: number | null): Promi
     needs.decks ? api.listDecks() : [],
   ]);
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
-  const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export, round, cards: Object.fromEntries(cards), printings,
+  const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export,
+    // The round may be past a board the game kept earlier.
+    round: board.before ? null : at, cards: Object.fromEntries(cards), printings,
     decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
 }
@@ -44,10 +54,12 @@ const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]
 
 /** "Switch rules off, keep this board": what the playtest can't hold, then the
  * playtest takes the board, and only then the game ends. */
-export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
+export function KeepBoard({ gameId, deckId, fault, round, end, onDone, onClose }: {
   gameId: string; deckId: number;
-  /** The round being played, as the game's log numbers it. */
-  round: number | null;
+  /** A rules error stopped the game. */
+  fault: boolean;
+  /** The round being played now, as the game's view gives it. */
+  round: () => number | null;
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {
   const [shown, setShown] = useState<Plan | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
@@ -57,7 +69,7 @@ export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
   async function load(): Promise<Plan | null> {
     setProblem(null);
     try {
-      const now = await plan(gameId, deckId, round);
+      const now = await plan(gameId, deckId, round, fault);
       if (!mounted.current) return null;
       if (typeof now === "string") { setShown(null); setProblem(now); return null; }
       setShown(now);
@@ -84,15 +96,16 @@ export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
       await end();
       if (mounted.current) onDone();
     } catch (error) {
-      if (mounted.current) setProblem(has ? `Your playtest has this board, but the game hasn't ended. ${errorWords(error)}` : `Your playtest couldn't take the board, so the game goes on. ${errorWords(error)}`);
+      if (mounted.current) setProblem(has ? `Your playtest has this board, but the game hasn't ended. ${errorWords(error)}` : `Your playtest couldn't take the board, so the game hasn't ended. ${errorWords(error)}`);
     } finally { if (mounted.current) setBusy(false); }
   }
   return <Dialog title="Switch the rules off and keep this board?" busy={busy} onClose={onClose} footer={<>
     <Button variant="ghost" disabled={busy} data-autofocus="" onClick={onClose}>Cancel</Button>
     {shown || saved ? <Button variant="primary" tone="cut" aria-disabled={busy || undefined} onClick={() => { if (!busy) void keep(); }}>{saved ? "End game" : "End game, keep board"}</Button>
-      : <Button variant="primary" disabled={!problem} onClick={() => void load()}>Try again</Button>}
+      : problem !== notNowWords("nothing_kept", fault) && <Button variant="primary" disabled={!problem} onClick={() => void load()}>Try again</Button>}
   </>}>
     {shown ? <div className={styles.body}>
+      {shown.board.before && <p>Keeps the board from {shown.moment.turn}, {shown.moment.phase}, before the {shown.board.before}.</p>}
       <p>This game ends and can't be resumed. Its board opens in your playtest, where one Undo takes it back.</p>
       {shown.rows.length ? <section aria-label="What the playtest can't hold"><h3>What the playtest can't hold</h3><ul>{shown.rows.map((row) => <li key={`${row.title} ${row.reason} ${row.source}`}>
         <b>{row.count > 1 ? `${row.count} × ${row.title}` : row.title}</b><span>{row.reason}{row.source && ` From ${row.source}.`}</span></li>)}</ul></section>

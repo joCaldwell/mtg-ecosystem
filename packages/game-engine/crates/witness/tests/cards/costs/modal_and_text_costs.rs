@@ -4,6 +4,8 @@ use mtg_witness::{exec, run_cases, setup};
 
 const RAIN: &str = record!("074e467e-f574-4b44-b5a3-798b592a5a87");
 const DOZEN_EYES: &str = record!("b1fbf818-6699-4f05-9a91-19aa296526bf");
+const GRAB: &str = record!("3ceda405-8175-416a-beda-9a95f5acc60c");
+const ODDS: &str = record!("f4a73cde-58bf-4719-8eb0-e039fdde4f62");
 const RESISTANCE: &str = record!("bffdfe7b-f17a-41b6-a460-80280fe497d4");
 const EFFORT: &str = record!("a97e760a-99c8-47ea-a875-451aca913ee7");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
@@ -29,6 +31,27 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "any; 0H One Dozen Eyes; 0B Forest*9; libs Forest*4",
             "cast 0; chk reason=0:ChooseModes; chk offer_slot 0=0..1; chk offer_slot 1=0..1; mode 0,1; pay 1..=9; chk paid=5+G,G,G,G; settle",
             "tok 0=6",
+        ),
+        (
+            "entwine sacrifices the creature the first mode took",
+            &[GRAB],
+            "any; 0H Grab the Reins; 0B Llanowar Elves; 1B Grizzly Bears; 0B Mountain*7",
+            "cast 0; mode 0,1; t 2 | p1; pay 3..=9; pass 4; req; chk ctrl 2=0; recover; pickc 2; settle",
+            "zone 1=B; zone 2=G1; life 1=38",
+        ),
+        (
+            "entwine still sacrifices with the damage target gone",
+            &[GRAB],
+            "any; 0H Grab the Reins; 0B Llanowar Elves; 1B Grizzly Bears*2; 1H Lightning Bolt; 1B Mountain; 0B Mountain*7",
+            "cast 0; mode 0,1; t 2 | 3; pay 6..=12; pass; cast 4; t 3; pay 5; pass 8; req; chk ctrl 2=0; chk zone 3=G1; recover; pickc 2; settle",
+            "zone 1=B; zone 2=G1; life 0=40; life 1=40",
+        ),
+        (
+            "a mode of several steps loses its target and the other mode still acts",
+            &[ODDS],
+            "any; 0H Against All Odds; 0B Grizzly Bears; 0G Llanowar Elves; 1H Lightning Bolt; 1B Mountain; 0B Plains*4",
+            "cast 0; mode 0,1; t 1 | 2; pay 5..=8; pass; cast 3; t 1; pay 4; pass 4; recover; settle",
+            "zone 1=G0; zone 2=B; exile=0",
         ),
         (
             "escalate single mode charges no extra",
@@ -70,7 +93,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
 
 #[test]
 fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
-    // Collective Effort: tap distinct creatures for escalate, mana advice declined, abandoned payment reverses.
+    // Collective Effort: tap distinct creatures for escalate, which leaves mana advice, abandoned payment reverses.
     let mut start = setup(
         &[EFFORT],
         "any; 0H Collective Effort; 0H Colossal Dreadmaw; 0B Llanowar Elves; 1B Glorious Anthem; 0B Plains*3; 0B Forest*6; libs Forest*4",
@@ -102,7 +125,7 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
                         &g.prepared.catalog,
                         &g.observe_seat(0)
                     )
-                    .is_none()
+                    .is_some()
             );
             exec(&mut g, "recover");
         }

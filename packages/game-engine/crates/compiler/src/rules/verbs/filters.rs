@@ -45,7 +45,10 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
         ast::ObjectRef::Target(_) => Ok(Ref::Target {
             slot: printed_target(cx, object, TargetRequirement::Permanent)?,
         }),
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
+        ast::ObjectRef::It(_)
+        | ast::ObjectRef::That(_)
+        | ast::ObjectRef::ReplacementEventObject(_)
+        | ast::ObjectRef::PreventionEventObject(_) => referent::resolve(cx, object),
         // CR 601.2h, 602.2b: the one object the invocation's cost acted on,
         // a spell's additional cost or an ability's, as the account linked
         // it; the checker admits it only where the cost records exactly one
@@ -106,6 +109,13 @@ pub(super) fn measured_properties(
         .flatten()
         .filter(|property| measured(property))
         .map(|property| {
+            // CR 208.1: "with toughness greater than its power" compares each
+            // candidate with itself, which no atom reads yet.
+            if let ast::Amount::Attribute(value) = &*property.comparison.value
+                && matches!(*value.of, ast::ObjectRef::It(_))
+            {
+                return Err(operand("filter", "candidate_attribute"));
+            }
             let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
             crate::operands::measured_property(property, value)
         })

@@ -262,7 +262,7 @@ pub struct PaymentOrder {
 
 const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
 
-pub(super) fn object_cost_event(
+pub(in crate::engine) fn object_cost_event(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
@@ -663,6 +663,8 @@ impl BoundPayment {
         let mut proved = vec![];
         for order in permutations_in_order {
             let mut fork = txn.fork();
+            // The same orders whatever the room, so a replay asks alike.
+            fork.rules_mut().room = capacities::LAST_ROOM;
             fork.in_rule_step = true;
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;
@@ -695,6 +697,12 @@ impl BoundPayment {
                     // so that trace accounting is not a payment outcome.
                     fork.rules_mut().retained_auxiliary_charge =
                         txn.state.rules.retained_auxiliary_charge;
+                    // CR 111.7, 704.5d: a token there ceases to exist before
+                    // anything reads its place. Cards keep theirs (CR 404.2).
+                    let tokens = fork.state.rules.tokens.clone();
+                    for pile in fork.rules_mut().graveyards.iter_mut() {
+                        pile.retain(|id| !tokens.contains_key(&id.card));
+                    }
                     let outcome = OrderOutcome {
                         state: fork.state.rules,
                         history,

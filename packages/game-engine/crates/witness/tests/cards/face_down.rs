@@ -20,6 +20,10 @@ const SCROLL: &str = record!("c15c13d2-8db9-4801-a1f0-f087f2551c92");
 const AMALGAM: &str = record!("f60cd1d8-eeb6-41a3-af32-3e2a54937ca2");
 const WEAPON: &str = record!("104565b1-2db8-4c01-ae3d-14087768be45");
 const PIPES: &str = record!("1b8870fd-2d8a-42af-8173-b747d8d4c04f");
+const GONTI: &str = record!("d5be0ff6-39d9-4f9f-a028-e62dc38463f2");
+const EXTRACT: &str = record!("5c30a92b-2e88-4e66-b0a5-fa05304136e7");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const BIOMASS: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
     let rows: Vec<_> = view
@@ -178,6 +182,23 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     let search = SearchWorldWitness::new(&g);
     assert!(search.capture(PlayerId(1), Budget::unlimited()).is_err());
     exec(&mut g, "to_turn 0; chk can_cast 0=y");
+    // CR 406.3, 734.1: a cancelled cast hides the card from the same seats again.
+    let exiled = |g: &Game| {
+        [0, 1, 2, 3].map(|seat| {
+            let row = seen(&g.observe_seat(seat), Zone::Exile);
+            (row.oracle_id, row.names, row.exile_permission)
+        })
+    };
+    let before = exiled(&g);
+    exec(&mut g, "cast 0; t 4; recover");
+    reject_forged(
+        &g,
+        |s| drop(s["frame"]["cast"].as_object_mut().unwrap().remove("before")),
+        "casting frame",
+    );
+    exec(&mut g, "cancel; recover");
+    assert!(exiled(&g) == before);
+    check(&g, "can_cast 0=y");
     let moves = capture_moves(&mut g, |g| exec(g, "cast 0; t 4; req; chk cost=0+R; pay 1"));
     assert_eq!(
         g.observe_seat(0).view.stack.last().unwrap().base_cost,
@@ -268,7 +289,20 @@ fn manifest_manifest_dread_and_hideaway() {
     );
     exec(
         &mut g,
-        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n; face_up_cost 6; pay 8,9; chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
+        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n",
+    );
+    let turned_up = |e: &VisibleTableEvent| {
+        let change = VisibleFaceChange::TurnedFaceUp;
+        matches!(e, VisibleTableEvent::FaceChanged { change: c, .. } if *c == change)
+    };
+    let events = g.capture_table_events(|g| exec(g, "face_up_cost 6; pay 8,9"));
+    assert_eq!(
+        events.map(|e| e.iter().filter(|e| turned_up(e)).count()),
+        [1; 4]
+    );
+    exec(
+        &mut g,
+        "chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
     );
     exec(&mut g, "play 10 t=7 pay=11..=14 prio; settle; recover");
     assert!(
@@ -310,7 +344,15 @@ fn manifest_manifest_dread_and_hideaway() {
     exec(
         &mut g,
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
-         to_choice; t 4; pass 4; req; chk offer_count=2; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+         to_choice; t 4; pass 4; req; chk offer_count=2",
+    );
+    let seen = g.observe_seat(0);
+    let hidden = seen.view.objects.iter().find(|o| o.zone == Zone::Exile);
+    let among = seen.decision_context.unwrap().among;
+    assert_eq!(among, [hidden.unwrap().handle.clone()]);
+    exec(
+        &mut g,
+        "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
          to Main2; chk can_land 10=n",
     );
 }
@@ -423,5 +465,43 @@ fn manifest_from_a_hand_or_another_library() {
         &mut g,
         "play 0 pay=1..=5 prio; choice; pickc 6; choice; restore; pickc 8; settle; \
          chk face_down 6=y; chk face_down 8=y; chk zone 7=G0; chk zone 9=G0; chk hand 0=2; chk lib 0=0",
+    );
+}
+
+#[test]
+fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
+    // CR 406.3, 609.4b: the looker keeps looking after the source leaves, the
+    // owner never may, and {G}{G} is paid with other colors.
+    let mut g = hidden_from_the_table(
+        &[GONTI],
+        "any; 0H Gonti, Lord of Luxury; 0B Swamp*6; 0B Mountain; 0H Lightning Bolt; 1L {a}; 1L {b}; 1L Island*3",
+        ["Grizzly Bears", "Forest"],
+        "play 0 pay=1..=4 prio; to_choice; t p1; choice; chk private 0=4; restore; pickc 9; settle; \
+         play 8 t=0 pay=7; chk zone 0=G0; chk zone 9=E; chk zone 10=L1; recover",
+    );
+    exec(&mut g, "restore");
+    let looked = [0, 1].map(|seat| seen(&g.observe_seat(seat), Zone::Exile).oracle_id);
+    assert!(!looked[0].is_empty() && looked[1].is_empty());
+    exec(
+        &mut g,
+        "to_main 1; chk can_cast 9=n; to_main 0; cast 9; pay 5,6; settle; chk zone 9=B; chk ctrl 9=0; recover",
+    );
+
+    // CR 107.3b, 118.9: a free cast asks for neither X nor hybrid colors.
+    let mut g = hidden_from_the_table(
+        &[EXTRACT, BIOMASS, TWINCAST],
+        "any; empty; 0H Extract Power; 0B Island*6; 0B Grizzly Bears; 0L Forest; 1L Biomass Mutation; 2L {a}; 3L {b}; 0H Twincast; 0B Island*2",
+        ["Lightning Bolt", "Unsummon"],
+        "play 0 pay=1..=6; chk exile=4; recover",
+    );
+    exec(
+        &mut g,
+        "land 8; req; chk zone 8=B; cast 9; req; chk stack=1; recover",
+    );
+    reject_forged(&g, |s| s["stack"][0]["x"] = "3".into(), "announces no X");
+    // CR 707.10: a copy has the same X, and no hybrid choice to repeat.
+    exec(
+        &mut g,
+        "cast 12; t s0; pay 13,14; pass 4; req; chk stack=2; recover; settle; chk zone 7=G0; chk zone 9=G1; chk exile=2",
     );
 }

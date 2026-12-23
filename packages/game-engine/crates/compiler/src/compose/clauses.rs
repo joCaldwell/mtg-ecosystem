@@ -105,23 +105,26 @@ fn keyword_followup<'a>(node: &kir::Node, reminders: &'a [String]) -> Option<&'a
     Some(one)
 }
 
-/// CR 113.10: a block with exactly one grant site, a quoted grant, and one
-/// quoted ability labels that grant with the text between its quote marks.
-/// Keyword grants are not sites (they have no quote marks); spell-rule and
-/// emblem grants are sites with no clause.
+/// CR 113.10, 114.2: a block with one quoted grant and one quoted ability
+/// labels that grant with the text between its quote marks; so does a block
+/// with one emblem and one emblem quote. A modal spell repeats a grant in
+/// each selection of its modes (CR 700.2): equal grants count as one, and
+/// each is labelled. Keyword grants are not sites (they have no quote
+/// marks); a spell-rule grant is a site with no clause.
 fn grants<'a>(
     definition: &'a Definition,
     labels: &'a SourceLabels,
     lines: &'a [SourceLine],
     typed_blocks: &'a [ast::Ability],
 ) -> impl Iterator<Item = SourceClause> + 'a {
-    let mut sites: BTreeMap<u32, Vec<Option<ClauseAt>>> = BTreeMap::new();
+    // By block, and whether the site is an emblem.
+    let mut sites: BTreeMap<(u32, bool), Vec<Option<Site<'a>>>> = BTreeMap::new();
     for (s, ability) in definition.static_abilities.iter().enumerate() {
         let Some(&block) = labels.statics.get(s) else {
             continue;
         };
         let static_ability = s as u32;
-        let found = sites.entry(block).or_default();
+        let found = sites.entry((block, false)).or_default();
         match &ability.effect {
             StaticEffect::Continuous { changes, .. } => {
                 found.extend(change_sites(changes, |change| ClauseAt::Static {
@@ -132,10 +135,11 @@ fn grants<'a>(
             StaticEffect::EnterAsCopy { exceptions, .. } => {
                 for (index, exception) in exceptions.iter().enumerate() {
                     if matches!(exception, kir::CopyException::Ability { .. }) {
-                        found.push(Some(ClauseAt::Static {
+                        let at = ClauseAt::Static {
                             static_ability,
                             change: index as u32,
-                        }));
+                        };
+                        found.push(Some((at, Gives::Exception(exception))));
                     }
                 }
             }
@@ -148,7 +152,13 @@ fn grants<'a>(
     }
     for (step, (block, verb)) in definition.grant_steps().into_iter().enumerate() {
         let step = step as u32;
-        let found = sites.entry(block).or_default();
+        if let kir::Verb::CreateEmblem { .. } = verb {
+            let at = ClauseAt::Step { step, change: 0 };
+            let found = sites.entry((block, true)).or_default();
+            found.push(Some((at, Gives::Emblem(verb))));
+            continue;
+        }
+        let found = sites.entry((block, false)).or_default();
         if let kir::Verb::Continuous { changes, .. } = verb {
             found.extend(change_sites(changes, |change| ClauseAt::Step {
                 step,
@@ -159,16 +169,34 @@ fn grants<'a>(
             - mtg_contracts::step_grants(verb).count();
         found.extend(std::iter::repeat_n(None, others));
     }
-    sites.into_iter().filter_map(|(block, sites)| {
-        let [Some(at)] = sites[..] else { return None };
+    let labelled = sites.into_iter().filter_map(|((block, emblem), sites)| {
+        let sites: Vec<Site<'_>> = sites.into_iter().collect::<Option<_>>()?;
+        let (_, gives) = sites.first()?;
+        if sites.iter().any(|(_, other)| other != gives) {
+            return None;
+        }
         let line = lines.get(block as usize)?;
-        let [quote] = &quoted_abilities(typed_blocks.get(block as usize)?)[..] else {
+        let [quote] = &quoted_abilities(typed_blocks.get(block as usize)?, emblem)[..] else {
             return None;
         };
         let start = (*line.node_starts.get(quote)?)?;
         let text = line.printed(quote_text(&line.text, start, *line.node_ends.get(quote)?)?)?;
-        Some(SourceClause { at, text })
-    })
+        Some(sites.into_iter().map(move |(at, _)| SourceClause {
+            at,
+            text: text.clone(),
+        }))
+    });
+    labelled.flatten()
+}
+
+/// A place that gives a quoted ability: its clause key and what it gives.
+type Site<'a> = (ClauseAt, Gives<'a>);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Gives<'a> {
+    Ability(&'a kir::GrantedAbility),
+    Exception(&'a kir::CopyException),
+    Emblem(&'a kir::Verb),
 }
 
 /// The printed text of each quote of the one token a block creates.
@@ -238,35 +266,40 @@ pub(super) fn token_labels(
 
 /// The quoted-grant changes of `changes`, by key. A keyword grant never
 /// competes for the block's quoted ability, so it is not a site.
-fn change_sites(
-    changes: &[Change],
+fn change_sites<'a>(
+    changes: &'a [Change],
     at: impl Fn(u32) -> ClauseAt,
-) -> impl Iterator<Item = Option<ClauseAt>> {
+) -> impl Iterator<Item = Option<Site<'a>>> {
     changes
         .iter()
         .enumerate()
         .filter_map(move |(c, change)| match change {
-            Change::GrantAbility { .. } => Some(Some(at(c as u32))),
+            Change::GrantAbility { ability } => Some(Some((at(c as u32), Gives::Ability(ability)))),
             _ => None,
         })
 }
 
-/// The paths of a block's outermost quoted abilities that a grant gives:
-/// not a token's or an emblem's (CR 111.4, 114.4).
-fn quoted_abilities(tree: &ast::Ability) -> Vec<String> {
+/// The paths of a block's outermost quoted abilities that an emblem has
+/// (CR 114.4), or that a grant gives: neither an emblem's nor a token's
+/// (CR 111.4).
+fn quoted_abilities(tree: &ast::Ability, emblem: bool) -> Vec<String> {
     let mut effects: Vec<(String, bool)> = vec![];
     let mut quotes: Vec<String> = vec![];
     tree.visit_nodes(|path, node| match node {
         ast::AbilityNode::Step(e) | ast::AbilityNode::Effect(e) => effects.push((
             path.to_owned(),
-            matches!(e, ast::Effect::CreateToken(_) | ast::Effect::GetEmblem(_)),
+            match e {
+                ast::Effect::GetEmblem(_) => emblem,
+                ast::Effect::CreateToken(_) => false,
+                _ => !emblem,
+            },
         )),
         ast::AbilityNode::Ability(_) if !path.is_empty() => {
             let owner = effects
                 .iter()
                 .filter(|(p, _)| within(path, p))
                 .max_by_key(|(p, _)| p.len());
-            if !owner.is_some_and(|(_, made)| *made) {
+            if owner.map_or(!emblem, |(_, wanted)| *wanted) {
                 quotes.push(path.to_owned());
             }
         }

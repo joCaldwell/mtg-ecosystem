@@ -206,13 +206,9 @@ pub(crate) fn format_projection_capture() -> String {
 }
 
 pub(crate) fn format_completion_capture() -> String {
-    let kick = r#"{"identity":"kicker","source_block":0,"terms":[{"term":"mana","cost":{"generic":"1","colored":[]}}],"repeatable":false}"#;
+    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{}},"mana":{"generic":"1","colored":[]}}"#;
     let cat = edit_def(FixtureCatalog::Witness, "Grizzly Bears", |b| {
-        b.spell
-            .as_mut()
-            .unwrap()
-            .optional_additional_costs
-            .push(serde_json::from_str(kick).unwrap())
+        b.cast_options.push(serde_json::from_str(kick).unwrap())
     });
     let b = Board::new(cat, "fmt-comp").step(TurnStep::PrecombatMain);
     let b = b.hand(0, "Grizzly Bears").battlefield_n(0, "Forest", 3);
@@ -229,12 +225,12 @@ pub(crate) fn format_completion_capture() -> String {
         .capture(PlayerId(0), Budget::unlimited())
         .unwrap();
     let wire = canonical(c.data()).unwrap();
-    assert!(wire.contains(r#""selected":["kicker"]"#));
+    assert!(wire.contains(r#""selected":[{"printed":0}]"#));
     wire
 }
 
 pub(crate) fn block_history_shape() -> Game {
-    let sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"source"},"requirement":{"additional_blocks":1}}}}}"#;
+    let sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"source"},"rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"more","creatures":1}}]}}}}"#;
     let cat = edit_def(FixtureCatalog::Witness, "Grizzly Bears", |g| {
         g.static_abilities.push(serde_json::from_str(sa).unwrap())
     });

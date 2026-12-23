@@ -200,8 +200,12 @@ pub enum Candidate<S: Space> {
     bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema"
 )]
 pub enum ReplacementOption<S: Space> {
-    Source {
-        object: S::Object,
+    /// CR 616.1: the effect that changes a counted event, and the object it
+    /// comes from while that exists.
+    Effect {
+        effect: S::Effect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<S::Object>,
     },
     Damage {
         effect: S::Effect,
@@ -210,12 +214,13 @@ pub enum ReplacementOption<S: Space> {
     Move {
         destination: Zone,
         grants_play: bool,
+        /// The effect that moves it there; none for a game rule.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<S::Effect>,
     },
     /// CR 616.1: the effect, a regeneration shield or a shield counter's
     /// (CR 122.1c), that replaces the affected permanent's destruction.
-    Destroy {
-        effect: S::Effect,
-    },
+    Destroy { effect: S::Effect },
 }
 
 /// CR 116.2b: which permission turns a face-down permanent face up, named
@@ -421,6 +426,9 @@ pub enum Reason<S: Space> {
         previous: Vec<S::PreviousCommanderChoice>,
     },
     OptionalEffect,
+    /// CR 508.1g: the declared attackers whose optional cost to attack is
+    /// paid, out of those that offer one.
+    OptionalAttackCosts,
     /// CR 101.4b: public choices already made for this same instruction,
     /// as the number of cards each player chose to draw. An "up to N" draw
     /// asks a number from 0 to N; any other asks Accept or Decline.
@@ -446,12 +454,12 @@ pub enum Reason<S: Space> {
     },
     ForcedSacrifice,
     /// CR 101.4, 101.4b: choose for `member`, one of the players a choice is
-    /// made for in APNAP order: the permanent of type `slot`, or the objects
-    /// a counted choice takes. The picks already announced are the view's
-    /// `choosing`.
+    /// made for in APNAP order: one permanent of each of the `types`, one type
+    /// per slot, or with no types the objects a counted choice takes. The
+    /// picks already announced are the view's `choosing`.
     ChooseForEach {
         member: PlayerId,
-        slot: Option<S::CardTypeName>,
+        types: Vec<S::CardTypeName>,
     },
     AnnounceX,
     /// CR 601.2d, 603.3d: divide an amount among the announced targets,
@@ -465,8 +473,8 @@ pub enum Reason<S: Space> {
     LegendRule {
         previous: Vec<S::Object>,
     },
-    /// CR 502.3, 101.2: pick one more permanent to untap under the untap
-    /// limits; `previous` are those already picked.
+    /// CR 502.3, 101.2: pick what untaps: every permanent one limit allows,
+    /// or under several limits one more, after the `previous` picks.
     UntapStep {
         previous: Vec<S::Object>,
     },
@@ -585,6 +593,7 @@ impl<S: Space> Reason<S> {
             Self::Divide => 49,
             Self::ChooseForEach { .. } => 50,
             Self::SeparatePiles => 51,
+            Self::OptionalAttackCosts => 52,
         }
     }
 }

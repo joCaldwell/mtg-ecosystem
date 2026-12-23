@@ -1,0 +1,313 @@
+//! CR 611.2a, 614.1a: replacement effects a resolving spell or ability
+//! creates. What each says is read as a static ability's is
+//! ([`stated_replacement`]); a move that ends in exile is read here.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use crate::rules::statics::{Stated, stated_replacement, uncast_entry, with_body};
+use kir::{EventRecipients, Replacement, ReplacementUses, Scope, ZoneExpr};
+
+/// The subjects proved for an exile-on-move replacement (CR 614.1a).
+pub(crate) enum MoveExile<'a> {
+    CastSpell,
+    /// One permanent named as the effect is created.
+    Named(&'a ast::ObjectRef),
+    /// Every object that matches as it would move.
+    Matching(&'a ast::ObjectFilter),
+    DealtThisWay(&'a ast::ObjectFilter),
+    /// Every object that matches as it would enter without having been cast.
+    Entering(&'a ast::ObjectFilter),
+}
+
+pub(crate) fn move_exile(
+    effect: &ast::EffectCreateReplacement,
+) -> Result<MoveExile<'_>, &'static str> {
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let (replacement, duration) = plain(effect).ok_or("replacement")?;
+    let ast::ReplacementInstruction {
+        event,
+        occurrence,
+        condition,
+        optional,
+        replace,
+    } = replacement;
+    let ast::ReplacementEvent::MoveZone(event) = &**event else {
+        return Err("replacement");
+    };
+    let ast::ReplacementEventMoveZone {
+        what,
+        from,
+        to,
+        not_controlled_by_before,
+        resolving,
+    } = &**event;
+    let ast::ReplacementInstructionReplace::Effects(replace) = &**replace else {
+        return Err("replacement");
+    };
+    let exile_it = matches!(replace.effects.as_slice(), [sentence]
+        if sentence.condition.is_none()
+            && sentence.condition_kind.is_none()
+            && sentence.condition_position.is_none()
+            && sentence.otherwise.is_none()
+            && matches!(sentence.steps.as_slice(), [ast::Effect::Exile(exile)]
+                if exile.optional.is_none()
+                    && exile.decided_by.is_none()
+                    && exile.starting_with.is_none()
+                    && exile.for_each.is_none()
+                    && exile.for_each_beyond.is_none()
+                    && exile.for_each_vote.is_none()
+                    && exile.duration.is_none()
+                    && exile.from.is_none()
+                    && exile.who.is_none()
+                    && exile.face_down.is_none()
+                    && exile.counters.is_none()
+                    && exile.pile.is_none()
+                    && matches!(&*exile.what, ast::ObjectRef::ReplacementEventObject(object)
+                        if object.role == ast::ObjectRefReplacementEventObjectRole::Affected)));
+    if *occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || optional.is_some()
+        || not_controlled_by_before.is_some()
+        || resolving.is_some()
+        || !exile_it
+    {
+        return Err("replacement");
+    }
+    let one = |f: &ast::ObjectRefFilter| {
+        crate::operands::fixed_count(&f.count) == Some(1)
+            && f.up_to.is_none()
+            && f.group_constraints.is_none()
+            && f.random.is_none()
+    };
+    if condition.is_some() {
+        return match &**what {
+            ast::ObjectRef::Filter(f) if one(f) && uncast_entry(replacement, event) => {
+                Ok(MoveExile::Entering(&f.filter))
+            }
+            _ => Err("condition"),
+        };
+    }
+    let to = to.as_deref();
+    if to.is_some_and(|to| {
+        to.zone != ast::Zone::Graveyard || to.position.is_some() || to.depth.is_some()
+    }) {
+        return Err("move_destination");
+    }
+    let owner = to.and_then(|to| to.owner.as_deref());
+    if from.is_none()
+        && to.is_some()
+        && duration.is_none()
+        && matches!(owner, None | Some(Owner::Your | Owner::Any))
+        && play_card::names_cast_spell(what)
+    {
+        return Ok(MoveExile::CastSpell);
+    }
+    match from.as_deref() {
+        // CR 404.2: "put into your graveyard from anywhere".
+        Some(From::Anywhere) => {
+            return match &**what {
+                ast::ObjectRef::Filter(f)
+                    if one(f)
+                        && to.is_some()
+                        && matches!(owner, None | Some(Owner::Your | Owner::Any)) =>
+                {
+                    Ok(MoveExile::Matching(&f.filter))
+                }
+                _ => Err("move_subject"),
+            };
+        }
+        Some(From::ZoneRef(zone))
+            if zone.zone == ast::Zone::Battlefield
+                && zone.position.is_none()
+                && zone.depth.is_none()
+                && zone.owner.is_none()
+                && owner.is_none() => {}
+        _ => return Err("move_zones"),
+    }
+    match &**what {
+        ast::ObjectRef::That(that) if that.plural.is_none() => Ok(MoveExile::Named(what)),
+        ast::ObjectRef::It(_) => Ok(MoveExile::Named(what)),
+        ast::ObjectRef::Filter(f) if one(f) => match f.filter.damage_history.as_deref() {
+            None => Ok(MoveExile::Matching(&f.filter)),
+            Some(_) => referent::dealt_this_way(&f.filter)
+                .map(MoveExile::DealtThisWay)
+                .ok_or("move_subject:damage_result"),
+        },
+        _ => Err("move_subject"),
+    }
+}
+
+/// What an unqualified instruction to create a replacement effect creates.
+fn plain(
+    effect: &ast::EffectCreateReplacement,
+) -> Option<(&ast::ReplacementInstruction, Option<&ast::Duration>)> {
+    let ast::EffectCreateReplacement {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration,
+        replacement,
+    } = effect
+    else {
+        return None;
+    };
+    Some((replacement, duration.as_deref()))
+}
+
+/// Whether the block's instructions may create this replacement effect.
+pub(crate) fn creates_replacement(effect: &ast::EffectCreateReplacement) -> bool {
+    use ast::ReplacementEvent as E;
+    plain(effect).is_some_and(|(replacement, _)| match &*replacement.event {
+        E::MoveZone(_) => move_exile(effect).is_ok(),
+        E::Damage(_)
+        | E::PutCounters(_)
+        | E::Draw(_)
+        | E::Variant4(_)
+        | E::Variant9(_)
+        | E::CreateToken(_) => true,
+        _ => false,
+    })
+}
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectCreateReplacement,
+) -> Result<Instruction, Failure> {
+    let reject = |code: &str| step("create-replacement", code);
+    let (replacement, duration) = plain(effect).ok_or_else(|| reject("replacement"))?;
+    if let ast::ReplacementEvent::MoveZone(event) = &*replacement.event {
+        return lower_move(cx, effect, event);
+    }
+    let until = duration
+        .and_then(|duration| continuous::until(cx, Some(duration), None))
+        .ok_or_else(|| reject("duration"))?;
+    if replacement.condition.is_some() {
+        return Err(reject("condition"));
+    }
+    let replacement = stated_replacement(replacement, cx)?;
+    Ok(cx.act(Verb::InstallReplacement { replacement, until }))
+}
+
+fn lower_move(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectCreateReplacement,
+    event: &ast::ReplacementEventMoveZone,
+) -> Result<Instruction, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFrom::Anywhere;
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your;
+    let reject = |code: &str| step("create-replacement", code);
+    let subject = move_exile(effect).map_err(reject)?;
+    let mut producer = None;
+    let mut cause = None;
+    let object = match subject {
+        MoveExile::CastSpell => return play_card::lower_graveyard_exile(cx),
+        MoveExile::Matching(filter) => {
+            let mut filter = filter.clone();
+            if filter.cls == Some(ast::ObjectFilterCls::Card) {
+                filter.cls = None;
+            }
+            let mut filter = crate::operands::lower_declaration_filter(&filter)?;
+            // CR 111.1, 111.7: a token is no card.
+            if matches!(event.from.as_deref(), Some(Anywhere)) {
+                filter.0.push(Atom::NotToken);
+            }
+            Scope::matching(filter)
+        }
+        MoveExile::Entering(filter) => {
+            cause = Some(kir::MoveCause::NotCast);
+            Scope::matching(move_subject(filter, false).ok_or_else(|| reject("move_subject"))?)
+        }
+        MoveExile::DealtThisWay(filter) => {
+            let (node, members) = referent::damaged_members(cx, filter)?
+                .ok_or_else(|| reject("move_subject:damage_result"))?;
+            producer = Some(node);
+            Scope::matching(members)
+        }
+        // CR 400.7, 608.2c: the permanent an earlier instruction put onto
+        // the battlefield, or one the text already named.
+        MoveExile::Named(what) => Scope::one(match card_result::lasting_entry_result(cx, what)? {
+            Some(SetExpr::LiveResult { step, .. }) => Ref::StepResult {
+                step,
+                role: kir::StepRole::Objects,
+            },
+            Some(_) => return Err(reject("move_subject:result")),
+            None => referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?,
+        }),
+    };
+    let (from, to) = match cause {
+        Some(_) => (None, Some(ZoneExpr::Battlefield)),
+        None => (
+            match event.from.as_deref() {
+                Some(Anywhere) => None,
+                _ => Some(ZoneExpr::Battlefield),
+            },
+            event.to.as_deref().map(|to| match to.owner.as_deref() {
+                Some(Your) => ZoneExpr::Graveyard {
+                    of: PlayerExpr::static_controller(),
+                },
+                _ => ZoneExpr::Graveyards,
+            }),
+        ),
+    };
+    let verb = Verb::InstallReplacement {
+        replacement: Replacement::each(
+            kir::ReplacedEvent::Move {
+                object,
+                from,
+                to,
+                cause,
+            },
+            kir::EventChange::Destination {
+                to: Destination::exile(),
+                reveal: false,
+            },
+        ),
+        until: continuous::until(cx, effect.duration.as_deref(), None)
+            .ok_or_else(|| reject("move_duration"))?,
+    };
+    Ok(match producer {
+        Some(damage) => cx.after(damage, verb),
+        None => cx.act(verb),
+    })
+}
+
+/// CR 611.2c: an instruction's effect names its players and objects as it is
+/// created.
+impl Stated for StepCx<'_> {
+    fn uses(
+        &self,
+        occurrence: ast::EffectCreateDelayedTriggerOccurrence,
+    ) -> Option<ReplacementUses> {
+        Some(prevention::each_or_next(occurrence))
+    }
+
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        prevention::watched_player(self, who, &|detail| step("create-replacement", detail))
+    }
+
+    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        prevention::objects(self, what, &|detail| step("create-replacement", detail))
+    }
+
+    fn recipients(&mut self, to: &[ast::AmountCounterCountOn]) -> Result<EventRecipients, Failure> {
+        prevention::recipients(self, to, &|detail| step("create-replacement", detail))
+    }
+
+    fn body(
+        &self,
+        replacement: Replacement,
+        sentences: &[ast::Sentence],
+    ) -> Result<Replacement, Failure> {
+        crate::rules::statics::plain_steps(sentences)
+            .ok_or_else(|| step("create-replacement", "control"))?;
+        with_body(
+            replacement,
+            sentences,
+            self.source_block,
+            self.vars,
+            self.spell_source,
+        )
+    }
+}

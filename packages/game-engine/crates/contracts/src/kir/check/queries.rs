@@ -39,9 +39,18 @@ pub fn uses_links(node: &Node) -> bool {
             };
             condition.any_cond(&mut |cond| {
                 HistoryQuery::compared(cond)
-                    .is_some_and(|(query, _, _)| query.paid_identity().is_some())
+                    .is_some_and(|(query, _, _)| query.paid_options().is_some())
             })
         })
+}
+
+/// CR 607.2a: whether a body reads the cards its source's linked ability
+/// exiled: as a verb's or binding's set, in a condition or in a number.
+pub(crate) fn reads_linked_cards(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.linked_cards || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile)
 }
 
 /// CR 608.2b: a missing object may suppress a whole instruction only if
@@ -65,6 +74,16 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,
+    }
+}
+
+/// CR 608.2b, 118.12a: whether an instruction does nothing without this
+/// target: every action in it needs the object, and no payment is asked to
+/// prevent an action that can't happen.
+pub fn needs_target(node: &Node, slot: u32) -> bool {
+    match node {
+        Node::UnlessPays { node, .. } => requires_target(node, slot),
+        node => requires_target(node, slot),
     }
 }
 
@@ -165,7 +184,7 @@ pub(super) fn scan_env() -> Env<'static> {
     Env {
         in_combat: false,
         // A reads scan admits nothing; definition admission decides it.
-        linked_costs: &[],
+        cast_options: &[],
         linked_type: true,
         aura: true,
         granted: false,

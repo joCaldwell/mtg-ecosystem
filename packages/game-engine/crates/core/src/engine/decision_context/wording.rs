@@ -1,17 +1,22 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule, CombatSays, CounterKind,
+    Declaration, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
 };
-use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
+use mtg_view::{ChooseValueKind, Declare, DeclareRow, LibraryPartitionEnd};
+mod declaration;
 mod decline;
 mod events;
 mod menu;
 mod nouns;
 mod offers;
+use declaration::declaration_labels;
+pub use declaration::refusal_reason;
 pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_word, arranged_card, cast_route, cost_name, mode, payment_order, term_words,
+    activation, anchor_word, arranged_card, cast_route, cost_name, mode, offered_terms,
+    payment_order,
 };
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
@@ -130,8 +135,9 @@ fn kind_name(kind: &CardKind) -> &'static str {
     }
 }
 
-/// CR 101.4: a counted choice names its domain's one card type, if it has one.
-fn chosen_kinds(node: Option<&Node>, one: bool) -> String {
+/// CR 101.4: how many a choice takes of its domain's one card type, if it
+/// has one ("a creature", "up to 2 creatures").
+fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> bool) -> String {
     let (noun, filter) = match node {
         Some(Node::Choose {
             domain:
@@ -158,15 +164,28 @@ fn chosen_kinds(node: Option<&Node>, one: bool) -> String {
             Atom::Type { kind } => Some(kind_name(kind)),
             _ => None,
         });
+    let bare = noun;
     let noun = match (kinds.next(), kinds.next()) {
         (Some(kind), None) if noun == "card" => format!("{kind} card"),
         (Some(kind), None) => kind.into(),
         _ => noun.into(),
     };
-    if one {
-        format!("{} {noun}", nouns::article(&noun))
+    if max <= 1 {
+        return format!("{} {noun}", nouns::article(&noun));
+    }
+    let words = nouns::Noun::plain(&noun).between(min, max);
+    if fits(&words) {
+        words
     } else {
-        format!("{noun}s")
+        nouns::Noun::plain(bare).between(min, max)
+    }
+}
+
+/// Two sentences for one detail line, or the one there is.
+fn both(first: Option<String>, then: Option<String>) -> Option<String> {
+    match (first, then) {
+        (Some(first), Some(then)) => Some(format!("{first} · {then}")),
+        (first, then) => first.or(then),
     }
 }
 
@@ -289,7 +308,6 @@ fn target_name(spec: &TargetSpec) -> String {
 }
 
 fn slot_labels(
-    txn: &RulesTxn,
     d: &Decision<Viewer>,
     rules: Option<&Decision<Rules>>,
     slots: &[Slot],
@@ -312,7 +330,6 @@ fn slot_labels(
                     None => role,
                 }
             }
-            SlotRole::AttackWith | SlotRole::BlockWith => subject.cloned().unwrap_or_default(),
             SlotRole::Choice if matches!(d.reason, Reason::ChooseModes) => {
                 if i == 0 { "Modes" } else { "Entwine" }.into()
             }
@@ -322,153 +339,30 @@ fn slot_labels(
             SlotRole::Choice if matches!(d.reason, Reason::ChosenObjectCost { .. }) => {
                 subject.cloned().unwrap_or_else(|| "Generic".into())
             }
-            SlotRole::Choice => format!("Choice {}", i + 1),
+            SlotRole::Choice => match &d.reason {
+                Reason::ChooseForEach { types, .. } => types.get(i).cloned(),
+                _ => None,
+            }
+            .unwrap_or_else(|| format!("Choice {}", i + 1)),
         };
         let empty = (slot.min == 0).then(|| {
             match d.reason {
                 Reason::AdditionalCosts => "No extras",
                 Reason::Targets { .. } => "No target",
-                Reason::Attackers => "Stay back",
-                Reason::Blockers => "Don't block",
                 Reason::ChosenObjectCost { .. } => "Pay normally",
                 _ => "Choose none",
             }
             .into()
         });
-        let requirement = match (slot.role, subject, slot.subject) {
-            (SlotRole::AttackWith, Some(text), Some(index)) => {
-                match &d.candidates[index as usize] {
-                    Candidate::Object { object } => attack_requirement(txn, d.player, text, object),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
         names.push(SlotLabel {
             name,
             empty,
             original: None,
             mode: None,
-            requirement,
+            requirement: None,
         });
     }
     names
-}
-
-/// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
-/// ("X must attack, Seat 2 if able"), each clause naming the ability's source
-/// when it is another object. A directed requirement keeps the bare "attack":
-/// with only excluded players to attack, the creature still must attack.
-fn attack_requirement(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    subject: &str,
-    handle: &ObjectHandle,
-) -> Option<String> {
-    let object = txn.resolve_handle(viewer, handle).ok()?;
-    let mut clauses = vec![];
-    for (source, requirement) in txn.combat_requirements(object, None).ok()? {
-        let clause = match requirement {
-            // A resolved effect lasts its own duration, not every combat.
-            mtg_contracts::kir::CombatRequirement::AttackEachCombat
-                if matches!(source, RequirementSource::Effect(..)) =>
-            {
-                "attack".to_owned()
-            }
-            mtg_contracts::kir::CombatRequirement::AttackEachCombat => "attack".to_owned(),
-            mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
-                format!("attack, {} if able", player_name(player))
-            }
-            _ => continue,
-        };
-        // A resolved effect names the face recorded when it was created,
-        // never the current object; a source with no identity shown to the
-        // viewer gives no name.
-        let named = match source {
-            RequirementSource::Static(id) if id != object => txn
-                .handle_for(viewer, id)
-                .ok()
-                .map(|h| object_candidate_text(txn, viewer, &h, false)),
-            RequirementSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
-                txn.face_definition(key).ok().map(|d| d.name.clone())
-            }
-            _ => None,
-        };
-        let clause = match named {
-            Some(name) => format!("{clause} ({name})"),
-            None => clause,
-        };
-        if !clauses.contains(&clause) {
-            clauses.push(clause);
-        }
-    }
-    let goaders = txn
-        .object_designations(txn.current(object).ok()?)
-        .ok()?
-        .goaders;
-    if !goaders.is_empty() {
-        let names: Vec<_> = goaders.into_iter().map(player_name).collect();
-        clauses.push(format!(
-            "attack, a player other than {} if able",
-            names.join(" and ")
-        ));
-    }
-    (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
-}
-
-/// The reason a draft obeys fewer attack requirements than it could, worded
-/// from the labels of the slots that could close the shortfall: what they
-/// must do when they can all do it ("Grizzly Bears ×2 must attack."), else
-/// the shortfall and the alternatives.
-pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
-    let labels = unmet.slots.iter().filter_map(|i| {
-        let slot = context.slots.get(*i as usize)?;
-        Some((slot.name.as_str(), slot.requirement.as_deref()?))
-    });
-    if !unmet.joint {
-        let n = unmet.shortfall;
-        let noun = if n == 1 {
-            "requirement"
-        } else {
-            "requirements"
-        };
-        let labels: Vec<_> = labels.map(|(_, label)| label).collect();
-        return format!("{n} more {noun} can be obeyed: {}.", labels.join(" or "));
-    }
-    // Slots sharing one consequence read as one group, in slot order.
-    let mut groups: Vec<(&str, Vec<(&str, usize)>)> = vec![];
-    for (name, label) in labels {
-        let rest = label.strip_prefix(name).unwrap_or(label);
-        let at = match groups.iter().position(|(r, _)| *r == rest) {
-            Some(at) => at,
-            None => {
-                groups.push((rest, vec![]));
-                groups.len() - 1
-            }
-        };
-        match groups[at].1.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, count)) => *count += 1,
-            None => groups[at].1.push((name, 1)),
-        }
-    }
-    let groups: Vec<String> = groups
-        .into_iter()
-        .map(|(rest, names)| {
-            let mut names: Vec<String> = names
-                .into_iter()
-                .map(|(name, n)| match n {
-                    1 => name.to_owned(),
-                    n => format!("{name} ×{n}"),
-                })
-                .collect();
-            let last = names.pop().unwrap_or_default();
-            match names.is_empty() {
-                true => format!("{last}{rest}"),
-                false => format!("{} and {last}{rest}", names.join(", ")),
-            }
-        })
-        .collect();
-    format!("{}.", groups.join("; "))
 }
 
 /// CR 111.4: a token source keeps the name its stack row shows, which
@@ -551,6 +445,7 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
                 || slots.len() > 1
                 || slots.iter().any(|s| s.max != 1 || s.min < s.max)
         }
+        Shape::Declare(problem) => !problem.rows.is_empty(),
         Shape::Pay { .. } => false,
         Shape::Number { .. }
         | Shape::Order { .. }
@@ -603,7 +498,7 @@ pub(super) fn describe(
     d: &Decision<Viewer>,
     rules: Option<&Decision<Rules>>,
     ctx: &mut DecisionContext,
-) -> Result<(), QueryRejection> {
+) {
     use Reason::*;
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
@@ -708,13 +603,23 @@ pub(super) fn describe(
             }
             ("Commander", "Where should your commander go?".into())
         }
+        OptionalAttackCosts => {
+            verb = Some("Exert");
+            commit = Some("Attack");
+            empty = Some("Attack without exerting");
+            ctx.detail =
+                Some("An exerted creature won't untap during your next untap step.".into());
+            ("Attack", "Exert any of your attackers?".into())
+        }
         LegendRule { .. } => {
             name = ctx.candidates.first().map(|l| l.text.clone());
             verb = Some("Keep");
-            ("Legend rule", "Choose one to keep".into())
+            // CR 704.5j: the card's name takes the heading's place.
+            ("Legend rule", "Legend rule: choose one to keep".into())
         }
         UntapStep { .. } => {
             verb = Some("Untap");
+            commit = verb;
             if let Frame::UntapStep { choice } = frame
                 && choice.limits.len() > 1
             {
@@ -740,7 +645,7 @@ pub(super) fn describe(
             }
             let prompt = match frame {
                 Frame::UntapStep { choice } if choice.limits.len() == 1 => {
-                    format!("Untap up to {} permanents", choice.limits[0].maximum)
+                    counted("Untap", n, "permanent")
                 }
                 _ => "Choose the next untap".into(),
             };
@@ -810,7 +715,7 @@ pub(super) fn describe(
         OrderTriggers => {
             commit = Some("Stack");
             direction = Some(OrderDirection::ResolvesLastFirst);
-            ("Triggers", "Top trigger resolves first".into())
+            ("Triggers", "Choose the order triggers resolve".into())
         }
         OrderCosts => {
             direction = Some(OrderDirection::PaidFirst);
@@ -826,13 +731,13 @@ pub(super) fn describe(
                 commit = Some("Set order");
                 // CR 401.7: a shorter library takes them at its bottom.
                 let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
-                place = Some(u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth)))
-                    .filter(|&place| place > 1);
-                let named = crate::engine::effects::display::from_top(*depth);
+                let at = u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth));
+                place = Some(at).filter(|&place| place > 1);
+                let named = crate::engine::effects::display::from_top(at);
                 ("Library", format!("Put {named} · top first"))
             } else {
-                commit = Some("Put back");
-                ("Library", format!("Put {n} back · first ends on top"))
+                commit = Some("Set order");
+                ("Library", format!("Put {n} on top · top first"))
             }
         }
         OrderLibraryBottom => {
@@ -856,6 +761,7 @@ pub(super) fn describe(
         SearchLibrary => {
             commit = Some("Find");
             empty = Some("Find nothing");
+            let mut full = None;
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
                 let detail = (n != 1
                     && !search
@@ -865,22 +771,26 @@ pub(super) fn describe(
                         .any(|a| matches!(a, Atom::Type { .. })))
                 .then(|| offers::reveal_types(&search.filter))
                 .flatten();
-                ctx.detail = match (detail, caption) {
-                    (Some(types), Some(to)) => Some(format!("{types} · {to}")),
-                    (types, to) => types.or(to.map(Into::into)),
-                };
-                offers::noun(&search.filter, "card", n == 1)
+                let filter = &search.filter;
+                let compound =
+                    n > 0 && !filter.0.is_empty() && offers::reveal_types(filter).is_none();
+                full = compound
+                    .then(|| nouns::object_noun(filter, "card"))
+                    .flatten()
+                    .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
+                let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
+                let detail = detail.or(long.map(|(_, label)| label));
+                ctx.detail = both(detail, caption.map(Into::into));
+                offers::noun(filter, "card", n == 1)
             } else {
                 "card".into()
             };
-            (
-                "Library",
-                if n == 0 {
-                    "No matching cards".into()
-                } else {
-                    counted(if min == n { "Find" } else { "Find up to" }, n, &noun)
-                },
-            )
+            let prompt = match full {
+                _ if n == 0 => "No matching cards".into(),
+                Some((asked, _)) => asked,
+                None => counted(if min == n { "Find" } else { "Find up to" }, n, &noun),
+            };
+            ("Library", prompt)
         }
         SearchSplitBattlefield => {
             verb = Some("Put into play");
@@ -908,8 +818,10 @@ pub(super) fn describe(
                 .into()
             } else if slots.len() > 1 {
                 "Choose targets".into()
-            } else if min != n {
+            } else if min == 0 {
                 counted("Choose up to", n, "target")
+            } else if min != n {
+                format!("Choose {min} to {n} targets")
             } else if n == 1
                 && specs
                     .first()
@@ -917,12 +829,23 @@ pub(super) fn describe(
             {
                 "Choose an opponent".into()
             } else if n == 1 {
-                // CR 115.1: the whole description or none, never a candidate.
-                specs
-                    .first()
-                    .and_then(nouns::target_noun)
-                    .map(|noun| format!("Choose {}", noun.one(false)))
-                    .filter(|prompt| prompt.chars().count() <= 36)
+                // CR 115.1: the whole description, else its type with the
+                // whole in the detail, or none; never a candidate.
+                let choose = |noun: nouns::Noun| {
+                    Some(format!("Choose {}", noun.one(false)))
+                        .filter(|prompt| prompt.chars().count() <= PROMPT_LIMIT)
+                };
+                let spec = specs.first();
+                let whole = spec.and_then(nouns::target_noun);
+                let label = whole.as_ref().map(nouns::Noun::label);
+                whole
+                    .and_then(choose)
+                    .or_else(|| {
+                        let label = label?;
+                        let kind = spec.and_then(nouns::target_type).and_then(choose)?;
+                        ctx.detail = Some(label);
+                        Some(kind)
+                    })
                     .unwrap_or_else(|| "Choose a target".into())
             } else {
                 counted("Choose", n, "target")
@@ -950,6 +873,7 @@ pub(super) fn describe(
         }
         OptionalEffect | OptionalResolution { .. } => {
             let (prompt, yes) = offers::optional(txn, d, ctx, node, object);
+            name = offers::entering(txn, viewer, frame).or(name);
             if matches!(d.shape, Shape::Number { .. }) {
                 optional_yes = yes;
                 commit = Some(optional_yes.as_str());
@@ -964,6 +888,7 @@ pub(super) fn describe(
             };
             let cost = match (frame, node) {
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
+                (Frame::ReplacementOrder { .. }, _) => offers::entry_gift(frame),
                 (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
                     payment.chosen_object()
                 }
@@ -983,6 +908,7 @@ pub(super) fn describe(
                 (None, false)
             };
             commit = Some("Sacrifice");
+            name = offers::entering(txn, viewer, frame).or(name);
             ("Sacrifice", offers::sacrifice(n, filter, another))
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
@@ -1009,7 +935,7 @@ pub(super) fn describe(
             )
         }
         // CR 101.4: chosen permanents stay when the rest are acted on.
-        ChooseForEach { slot, member } => {
+        ChooseForEach { types, member } => {
             let (verb, none) = if node.is_some_and(Node::keeps_chosen) {
                 ("Keep", "Keep none")
             } else {
@@ -1022,8 +948,16 @@ pub(super) fn describe(
             } else {
                 player_name(*member)
             };
-            let what = match slot {
-                Some(kind) => {
+            // Everyone chooses their own; only a keep says for whom.
+            let question = |what: &str| {
+                if *member == d.player && verb == "Choose" {
+                    format!("{verb} {what}")
+                } else {
+                    format!("{verb} {what} for {who}")
+                }
+            };
+            let what = match types.as_slice() {
+                [kind] => {
                     let name = kind.to_lowercase();
                     let article = if name.starts_with(['a', 'e']) {
                         "an"
@@ -1032,14 +966,25 @@ pub(super) fn describe(
                     };
                     format!("{article} {name}")
                 }
-                None => chosen_kinds(node, n == 1),
+                [] => chosen_kinds(node, min, n, |what| {
+                    question(what).chars().count() <= PROMPT_LIMIT
+                }),
+                _ => "one of each type".into(),
             };
-            // Everyone chooses their own; only a keep says for whom.
-            let prompt = if *member == d.player && verb == "Choose" {
-                format!("{verb} {what}")
-            } else {
-                format!("{verb} {what} for {who}")
+            let prompt = question(&what);
+            let prompt = match offers::one_place(txn, d) {
+                Some(place) => {
+                    let full = format!("{prompt} in {place}");
+                    if full.chars().count() <= PROMPT_LIMIT {
+                        full
+                    } else {
+                        ctx.detail = Some(format!("In {place}"));
+                        prompt
+                    }
+                }
+                None => prompt,
             };
+            ctx.detail = both(ctx.detail.take(), node.and_then(offers::rest));
             ("Selection", prompt)
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
@@ -1049,9 +994,54 @@ pub(super) fn describe(
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }
+            ctx.detail = both(ctx.detail.take(), node.and_then(offers::rest));
+            // CR 608.2c-d: say which of your zones the cards come from.
+            let put: Vec<_> = match node.and_then(Node::verb) {
+                Some(Verb::Search { player, search }) if action == "Put into play" => {
+                    menu::chosen_cards(player, search, action)
+                }
+                _ => None,
+            }
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+            let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
+            // The button already says where they go, so the zone comes first.
+            let from = (whole.is_none() && prompt == offers::PUT_INTO_PLAY)
+                .then(|| offers::one_place(txn, d))
+                .flatten()
+                .and_then(|place| {
+                    [
+                        format!("Put into play from {place}"),
+                        format!("Choose from {place}"),
+                    ]
+                    .into_iter()
+                    .find(|p| p.chars().count() <= PROMPT_LIMIT)
+                });
+            let prompt = whole.or(from.as_ref()).map_or(prompt, String::as_str);
+            if whole.is_none() {
+                ctx.detail = both(ctx.detail.take(), put.first().cloned());
+            }
+            ctx.fate = node.and_then(offers::fate);
             commit = Some(action);
             empty = Some(none);
-            ("Selection", prompt.into())
+            let limited = one.is_some_and(|slot| (n as usize) < slot.allowed.len());
+            let count = |n: u32| if n == 1 { "one".into() } else { n.to_string() };
+            let prompt = if action == "Keep" && limited {
+                match min {
+                    0 => format!("Choose up to {} to keep", count(n)),
+                    _ if min == n => format!("Choose {} to keep", count(n)),
+                    _ => format!("Choose {min}–{n} to keep"),
+                }
+            } else if limited
+                && let Some(counted) = node.and_then(|node| offers::counted_action(node, min, n))
+            {
+                counted
+            } else {
+                prompt.into()
+            };
+            ("Selection", prompt)
         }
         ChooseValue { kind } => {
             if matches!(kind, ChooseValueKind::Vote) {
@@ -1088,12 +1078,22 @@ pub(super) fn describe(
         }
         Replacement { affected } => {
             let (mut prompt, action) = offers::replacement(frame);
+            for (candidate, label) in d.candidates.iter().zip(&mut ctx.candidates) {
+                if let Candidate::Flag {
+                    flag: Flag::Decline,
+                } = candidate
+                {
+                    label.text = "Don't replace it".into();
+                }
+            }
             if let Some(recipient) = affected
                 && let Some(hit) = events::damage(txn, viewer, recipient, &mut ctx.candidates)
             {
                 prompt = hit;
             }
-            if let Some(title) = offers::arranging(txn, viewer, frame) {
+            if let Some(title) = offers::arranging(txn, viewer, frame)
+                .or_else(|| offers::entering(txn, viewer, frame))
+            {
                 name = Some(title);
             }
             commit = Some(action);
@@ -1153,12 +1153,25 @@ pub(super) fn describe(
                 ("Choice", "Choose how many to divide".into())
             } else {
                 commit = Some("Divide");
-                ("Choice", "Divide among any number".into())
+                (
+                    "Choice",
+                    offers::divided(node, &d.shape)
+                        .unwrap_or_else(|| "Divide among any number".into()),
+                )
             }
         }
         Divide => {
             commit = Some("Divide");
-            ("Targets", "Divide among targets".into())
+            let nodes = txn.program().into_iter().flat_map(|program| {
+                program.instructions.iter().map(|step| {
+                    let Instruction::Kernel { node, .. } = step;
+                    node
+                })
+            });
+            (
+                "Targets",
+                offers::divided(nodes, &d.shape).unwrap_or_else(|| "Divide among targets".into()),
+            )
         }
         AnnounceX => {
             commit = Some("Set X");
@@ -1251,11 +1264,18 @@ pub(super) fn describe(
         }
     };
 
+    if let Some(limit) = offers::outer_payment_limit(txn, frame, &d.shape) {
+        ctx.detail = Some(limit);
+    }
     ctx.name = name.unwrap_or_else(|| heading.into());
     ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt
     } else {
-        ctx.detail = Some(prompt);
+        let rest = ctx
+            .detail
+            .take()
+            .filter(|_| matches!(d.reason, ChooseForEach { .. }));
+        ctx.detail = both(Some(prompt), rest);
         match &d.reason {
             CounterRemovalCost { .. } => "How many counters to remove?",
             CombatDamage { .. } => "Assign combat damage",
@@ -1293,6 +1313,9 @@ pub(super) fn describe(
         Shape::Pick { .. } if empty.is_some() => Some(Answer::Pick {
             picks: vec![vec![]; slots.len()],
         }),
+        Shape::Declare(problem) if empty.is_some() => Some(Answer::Pick {
+            picks: vec![vec![]; problem.rows.len()],
+        }),
         Shape::Order { min: 0, .. } => {
             empty = Some("Keep order");
             Some(Answer::Order { order: vec![] })
@@ -1311,15 +1334,17 @@ pub(super) fn describe(
                     Candidate::Object { .. } | Candidate::Player { .. } | Candidate::Stack { .. }
                 )
             {
-                let role = slots
-                    .iter()
-                    .find(|s| s.subject == Some(i as u32))
-                    .map(|s| s.role);
+                let declared = match &d.shape {
+                    Shape::Declare(problem) => (problem.rows.iter())
+                        .any(|row| row.subject == i as u32)
+                        .then_some(problem.act),
+                    _ => None,
+                };
                 label.verb = Some(
-                    match role {
-                        Some(SlotRole::AttackWith) => "Attack with",
-                        Some(SlotRole::BlockWith) => "Block with",
-                        _ => action,
+                    match declared {
+                        Some(Declaration::Attack) => "Attack with",
+                        Some(Declaration::Block) => "Block with",
+                        None => action,
                     }
                     .into(),
                 );
@@ -1348,10 +1373,11 @@ pub(super) fn describe(
                 }))
             }));
     if needs_commit(&d.shape, pairing, library) {
-        let label = commit
-            .filter(|word| !word.trim().is_empty())
-            .ok_or(QueryRejection::Invariant)?;
-        ctx.submit = Some(label.into());
+        // A question that lacks its word is a gap to fix here, never a reason
+        // to refuse the view: without one the seat cannot play on.
+        let word = commit.filter(|word| !word.trim().is_empty());
+        debug_assert!(word.is_some(), "no commit word for {:?}", d.reason);
+        ctx.submit = Some(word.or(verb).unwrap_or("Confirm").into());
     } else if matches!(d.shape, Shape::Pay { .. }) {
         ctx.submit = commit.map(String::from);
     }
@@ -1365,15 +1391,15 @@ pub(super) fn describe(
             matches!(s.role, SlotRole::Target { .. })
                 || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
         });
-    if !shown && !slots.iter().any(|s| s.role == SlotRole::AttackWith) {
-        return Ok(());
-    }
-    let labels = slot_labels(txn, d, rules, slots, &ctx.candidates);
-    if shown || labels.iter().any(|label| label.requirement.is_some()) {
-        ctx.slots = labels;
+    if let Shape::Declare(problem) = &d.shape {
+        let labels = declaration_labels(txn, d, problem, &ctx.candidates);
+        if labels.len() > 1 || labels.iter().any(|label| label.requirement.is_some()) {
+            ctx.slots = labels;
+        }
+    } else if shown {
+        ctx.slots = slot_labels(d, rules, slots, &ctx.candidates);
         if retarget {
             events::originals(txn, d, slots, ctx);
         }
     }
-    Ok(())
 }

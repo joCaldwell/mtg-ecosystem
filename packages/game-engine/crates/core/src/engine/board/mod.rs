@@ -9,16 +9,17 @@ mod tokens;
 mod types;
 
 use super::*;
-pub use export::export_board;
+use copiable_identity::ValuesKey;
+pub use export::{board_ready, export_board};
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
-use mtg_contracts::kir::CounterKind;
+use mtg_contracts::kir::{CopyException, CounterKind, StaticEffect};
 pub use types::*;
 
 pub const BOARD_PROFILE: &str = "commander-board";
 
-/// A board, the card or token each of its handles became, and its tokens
-/// in the order of their ids.
+/// A board, the card or token each of its handles became, and its tokens,
+/// then what its copying cards are copies of, in the order of their ids.
 pub struct LoadedBoard {
     board: BoardStart,
     cards: BTreeMap<BoardHandle, CardId>,
@@ -83,8 +84,8 @@ impl Part<'_> {
     /// has another reason to be refused counts as one.
     fn mutates(&self, lookup: &inspect::Lookup<'_>) -> bool {
         let printed = |card: &Definition| {
-            let cost = card.alternative_cost.as_ref();
-            cost.is_some_and(|cost| cost.identity == mtg_contracts::MUTATE_COST)
+            let program = card.alternative().and_then(|(_, option)| option.program());
+            program.is_some_and(|program| matches!(program.resolution, SpellResolution::Merge))
         };
         self.face_down.is_none()
             && match (self.kind, self.kind.token()) {
@@ -149,8 +150,8 @@ pub fn inspect_board(
     )?)
 }
 
-/// The part of `catalog` that `board` plays with: its cards, and those its
-/// tokens copy or whose text makes them.
+/// The part of `catalog` that `board` plays with: its cards, and those they
+/// or its tokens copy or whose text makes the tokens.
 pub fn board_catalog(catalog: &Catalog, board: &BoardStart) -> Result<Catalog, String> {
     project_catalog(catalog, tokens::catalog_ids(board, &held_by(catalog)))
 }
@@ -172,8 +173,8 @@ impl Prepared {
     }
 
     /// The Oracle ID of every card whose text is in the game: its cards, and
-    /// those the board's tokens copy. The catalog also holds the makers of
-    /// the board's tokens, whose own text is in no game.
+    /// those the board's tokens and cards copy. The catalog also holds the
+    /// makers of the board's tokens, whose own text is in no game.
     pub(in crate::engine) fn cards_with_text(&self) -> BTreeSet<&str> {
         let loaded = self.loaded_board().into_iter();
         let copied = loaded
@@ -279,7 +280,8 @@ impl BoardPlayer {
     }
 }
 
-/// What a board's token is: its own facts, or a copy of a card.
+/// What a board's token is, or its card is a copy of: a token by its own
+/// facts, or a copy of a card.
 #[derive(Clone, Copy)]
 enum BoardTokenIs<'b> {
     Described(&'b BoardToken),
@@ -288,20 +290,30 @@ enum BoardTokenIs<'b> {
 }
 
 impl BoardPermanentKind {
-    /// The token this is; `None` for a card, whatever it copies.
-    fn token(&self) -> Option<BoardTokenIs<'_>> {
+    /// Where its values come from, unless they are its own card's.
+    fn values(&self) -> Option<BoardTokenIs<'_>> {
         match self {
             Self::Token(token)
             | Self::Copy {
                 of: BoardCopyOf::Token(token),
-                card: None,
+                ..
             } => Some(BoardTokenIs::Described(token)),
             Self::Copy {
                 of: BoardCopyOf::Card { oracle_id },
-                card: None,
+                ..
             } => Some(BoardTokenIs::CopyOf(oracle_id)),
-            Self::Card { .. } | Self::Copy { card: Some(_), .. } => None,
+            Self::Card { .. } => None,
         }
+    }
+
+    /// The token this is; `None` for a card, whatever it copies.
+    fn token(&self) -> Option<BoardTokenIs<'_>> {
+        self.values().filter(|_| self.card().is_none())
+    }
+
+    /// CR 707.5: what this card is a copy of; `None` for a token.
+    fn copying(&self) -> Option<BoardTokenIs<'_>> {
+        self.values().filter(|_| self.card().is_some())
     }
 
     /// The Oracle ID of the physical card; a token has none.
@@ -316,7 +328,37 @@ impl BoardPermanentKind {
 
 /// CR 702.146a, 712.9: `card` can become a permanent with its back face up.
 fn enters_back_up(card: &Definition) -> bool {
-    card.layout == FaceLayout::ModalDoubleFaced || card.transformed_cast_cost().is_some()
+    card.layout == FaceLayout::ModalDoubleFaced || card.transformed_cast().is_some()
+}
+
+/// CR 707.5: the static ability by which `card` enters as a copy for good,
+/// and its exceptions.
+fn entry_copy(card: &Definition) -> Option<(usize, &[CopyException])> {
+    match battlefield_entry::own_entry_copy(card)? {
+        (
+            index,
+            StaticEffect::EnterAsCopy {
+                exceptions,
+                duration: None,
+                ..
+            },
+        ) => Some((index, exceptions)),
+        _ => None,
+    }
+}
+
+/// CR 707.9a-b: the values of `key` as the text of the card `copier` copies
+/// them; the counters it adds and whether it enters tapped are not values.
+fn copied_by(txn: &RulesTxn, copier: CardId, key: ValuesKey) -> Result<CopiedValues, String> {
+    let mut values = CopiedValues::plain(key);
+    if let Some((index, exceptions)) = entry_copy(txn.physical_definition(copier)?) {
+        let index = u32::try_from(index).map_err(|_| "copy static index limit")?;
+        values.except(
+            (ValuesKey::printed(copier, CardFace::Front), index),
+            exceptions,
+        )?;
+    }
+    Ok(values)
 }
 
 /// CR 122.1: the counter `name` stands for, unless it is the generic one or
@@ -347,8 +389,10 @@ fn prepare(
     let mut cards = card_ids(&board);
     let config = physical_config(&board, &cards, seed);
     let mut tokens = vec![];
-    for (handle, card, token) in tokens::loaded(&board, &held_by(&catalog))? {
-        cards.insert(handle, card);
+    for token in tokens::loaded(&board, &held_by(&catalog))? {
+        if !token.copied {
+            cards.insert(token.handle.clone(), token.identity.source.card);
+        }
         tokens.push(token);
     }
     let mut firsts = BTreeMap::new();

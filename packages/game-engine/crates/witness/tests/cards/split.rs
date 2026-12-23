@@ -48,6 +48,12 @@ fn rooms() {
     let cards = [
         record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
         record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+        record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5"),
+        record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b"),
+        record!("a9b08567-398a-46ba-b0e8-ade65fec83c6"),
+        record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+        record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+        record!("9e2adca5-f39c-4a09-bcce-8238ebac2c4a"),
     ];
     let mut g = setup(
         &cards,
@@ -67,13 +73,59 @@ fn rooms() {
     check(&g, "life 1=19; life 2=19; life 3=19; zone 0=B");
     g.checked_recoverable();
 
-    mtg_witness::run_cases(&[(
-        "Shattered Yard unlocks on entry; Glassworks can be unlocked from the right door",
+    mtg_witness::run_cases(&[
+        (
+            "Shattered Yard unlocks on entry; Glassworks can be unlocked from the right door",
+            &cards,
+            "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
+            "cast_back 0; pay 2..=6; settle; to End; settle; chk life 1=19; to_main 0; unlock_left 0; pay 2,3,4; to_choice; t 1; settle; chk zone 1=G1",
+            "life 1=19; life 2=19; life 3=19; zone 0=B",
+        ),
+        (
+            "Copy Enchantment enters as a Room with both doors locked",
+            &cards,
+            "any; 0B Glassworks; 0H Copy Enchantment; 1B Yoked Ox; 0B Island*3; 0B Mountain*3; life 1=20",
+            "play 1 pay=3,4,5 prio; choice; pickc 0; settle; chk zone 2=B; unlock_left 1; pay 6,7,8; to_choice; t 2; settle; chk zone 2=G1; to End; settle",
+            "life 1=20; zone 1=B",
+        ),
+    ]);
+
+    // CR 707.2, 709.5, 731.2a: copied or merged over, a Room loses its doors' names.
+    let mut g = setup(
         &cards,
-        "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
-        "cast_back 0; pay 2..=6; settle; to End; settle; chk life 1=19; to_main 0; unlock_left 0; pay 2,3,4; to_choice; t 1; settle; chk zone 1=G1",
-        "life 1=19; life 2=19; life 3=19; zone 0=B",
-    )]);
+        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Swamp*9; 0B Island*6; 0B Mountain*8; 0H Copy Enchantment; 0H Insatiable Hemophage; 0B Island*3; 0B Swamp*3; 0B Mountain*5; 0H Murder; 0B Swamp*3; 0H Clone; 0H Cackling Counterpart; 0B Island*7; 0H Murder*2; 0B Swamp*6",
+    );
+    let merge = |c, t, pay, i| {
+        format!("cast {c}; add_cost mutate; t {t}; pay {pay}; choice; inst {i}; settle_order")
+    };
+    let copy = "play 45 t=32 pay=46..=48 prio; choice; order 0,1; settle; act_grant 3; t 8; pay 18..=20; settle".into();
+    let open = "cast_back 3; pay 24..=28; settle; unlock_left 3; pay 29..=31; settle";
+    exec(&mut g, open);
+    let copied = "play 32 pay=34..=36 prio; choice; pickc 2; settle; unlock_right 32; pay 40..=44";
+    exec(&mut g, copied);
+    // CR 709.5b-d: a copy of a merged Room has its halves, both locked.
+    let clone = "play 49 pay=51..=54 prio; choice; pickc 3; settle_order; restore".into();
+    let token = "play 50 t=3 pay=55..=57; settle; restore".into();
+    for (script, room, names) in [
+        (merge(4, 2, "9..=11", 1), 2, ""),
+        (merge(33, 32, "37..=39", 1), 32, "Shattered Yard"),
+        (merge(5, 3, "12..=14", 1), 3, "Glassworks, Shattered Yard"),
+        (clone, 49, ""),
+        (token, 1 << 31, ""),
+        (copy, 3, "Grizzly Bears"),
+        (merge(6, 3, "15..=17", 0), 3, "Insatiable Hemophage"),
+    ] {
+        exec(&mut g, &script);
+        let handle = g.handle_for(PlayerId(0), g.obj(room)).unwrap();
+        let objects = g.observe_seat(0).view.objects;
+        let room = objects.iter().find(|o| o.handle == handle).unwrap();
+        assert_eq!(room.names.as_ref().unwrap().join(", "), names);
+    }
+    let kill = "play 58 t=49 pay=60..=62; settle; play 59 t=T0 pay=63..=65; settle; chk zone 49=G0; chk tok 0=0";
+    exec(&mut g, kill);
+    exec(&mut g, "act_grant 3; req");
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert!((labels.iter()).any(|c| c.text == "Glassworks // Shattered Yard"));
 }
 
 /// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face

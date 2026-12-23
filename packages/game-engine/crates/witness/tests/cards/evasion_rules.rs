@@ -32,14 +32,13 @@ const SOURCES: &[&str] = &[
     SACRED_KNIGHT,
 ];
 
-fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, u32)> {
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
+fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, bool)> {
+    let Shape::Declare(problem) = &d.shape else {
+        panic!("declaration")
     };
-    slots
-        .iter()
-        .map(|s| {
-            let Candidate::Object { object } = &d.candidates[s.subject.unwrap() as usize] else {
+    (problem.rows.iter().enumerate())
+        .map(|(at, s)| {
+            let Candidate::Object { object } = &d.candidates[s.subject as usize] else {
                 panic!("obj")
             };
             let id = (0..16).find(|i| g.obj(*i) == *object).unwrap();
@@ -52,7 +51,8 @@ fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, u32)> 
                 })
                 .collect();
             p.sort_unstable();
-            (id, (p, s.min))
+            let needed = (problem.default.as_ref()).is_some_and(|d| !d[at].is_empty());
+            (id, (p, needed))
         })
         .collect()
 }
@@ -116,7 +116,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     );
     exec(&mut g, "pass; use 1; restore");
     let d = until(&mut g, &Reason::Attackers);
-    assert!(attack_offer(&g, &d)[&0] == (vec![1, 2, 3], 1));
+    assert!(attack_offer(&g, &d)[&0] == (vec![1, 2, 3], true));
     assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err());
     g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(1))]));
     checked(&g);
@@ -139,14 +139,38 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     assert!(matches!(&d.shape, Shape::Distribute { total, .. } if *total == 5.into()));
     exec(&mut g, "dmg_dist 1=2,2=3; req; chk dmg 0=4");
 
-    // Assign combat damage as though unblocked (Siege Behemoth).
-    mtg_witness::run_cases(&[(
-        "each attacking creature chooses separately",
-        &[SIEGE_BEHEMOTH],
-        "any; unstarted; 0B Siege Behemoth; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
-        "atk 0->1,1->1; blk 2->0,3->1; to_choice; flag n; req; recover; flag y; req",
-        "life 1=38; zone 2=G1; zone 3=B; zone 1=G0",
-    )]);
+    // Siege Behemoth assigns as though unblocked. CR 510.1c-d, 702.19b: in the
+    // others, one damage answer is saved while the next question waits.
+    mtg_witness::run_cases(&[
+        (
+            "each attacking creature chooses separately; a trampler with no blocker left isn't asked",
+            &[SIEGE_BEHEMOTH],
+            "any; unstarted; 0B Siege Behemoth; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Grizzly Bears*3; 0H Lightning Bolt; 0B Mountain; libs Island*8",
+            "atk 0->1,1->1,2->1; blk 3->1,4->0,5->2; play 6 t=3 pay=7; to_choice; flag n; req; recover; flag y; req; chk reason=0:Priority",
+            "life 1=32; zone 4=G1; zone 5=B; zone 2=G0",
+        ),
+        (
+            "two attackers, each blocked by two creatures",
+            &[],
+            "any; unstarted; 0B Grizzly Bears*2; 1B Grizzly Bears*4; libs Island*8",
+            "atk 0->1,1->1; blk 2->0,3->0,4->1,5->1; to_choice; dmg_dist 2=2,3=0; req; recover; dmg_dist 4=0,5=2; req",
+            "zone 2=G1; zone 3=B; zone 4=B; zone 5=G1",
+        ),
+        (
+            "one creature blocks a trampler and another attacker",
+            &[PALACE_GUARD],
+            "any; unstarted; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Palace Guard; libs Island*8",
+            "atk 0->1,1->1; blk 2->0,2->1; to_choice; div =; req; recover; dmg_dist 0=1,1=0; req",
+            "life 1=36; zone 2=G1; dmg 0=1; dmg 1=0",
+        ),
+        (
+            "a trampler that can't trample over its one blocker isn't asked",
+            &[],
+            "any; unstarted; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; libs Island*8",
+            "atk 0->1; blk 1->0; pass 4; req; chk reason=0:Priority",
+            "life 1=40; zone 0=G0; zone 1=G1",
+        ),
+    ]);
 
     // Palace Guard unlimited blocking + joint trample CombatDistribute.
     let mut g = setup(
@@ -154,7 +178,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
         "any; unstarted; 0B Colossal Dreadmaw*2; 0B Grizzly Bears; 1B Palace Guard; libs Island*8",
     );
     let d = attack(&mut g, &[0, 1, 2]);
-    assert!(matches!(&d.shape, Shape::Pick { slots, .. } if slots[0].max == 3));
+    assert!(matches!(&d.shape, Shape::Declare(problem) if problem.rows[0].most == 3));
     refuses(&mut g, &d, &[(3, 0), (3, 0)]);
     accepts(&mut g, &d, &[(3, 0), (3, 1)]);
     let s0 = g.obj(0);

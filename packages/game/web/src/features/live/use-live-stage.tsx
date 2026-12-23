@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CenterStage, Gallery, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
+import { CenterStage, Gallery, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
+import { castPool, emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
-import { askedPrompt, detailNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { askedPrompt, detailNote, seatHandle, targetNote, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -52,9 +52,9 @@ export function useLiveStage({
   const pileCards = model.pileCards;
   // The library panel's arrangement or chosen cards, and whether it is
   // set aside to show the table.
-  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; chosen: readonly string[]; hidden: boolean } | null>(null);
+  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; past: readonly LibraryPlacement[]; chosen: readonly string[]; hidden: boolean } | null>(null);
   const shelved = library ? shelf?.identity === identity ? shelf
-    : { identity, placement: library.mode === 'arrange' ? library.start : {}, chosen: [], hidden: false } : null;
+    : { identity, placement: library.mode === 'arrange' ? library.start : {}, past: [], chosen: [], hidden: false } : null;
   const shelfDraft = library && shelved ? library.mode === 'arrange' ? library.draft(shelved.placement) : library.draft(shelved.chosen) : null;
   // A partition's arrangement answers core's follow-up orders of its top
   // and bottom groups when their cards are exactly those groups: each group
@@ -86,12 +86,17 @@ export function useLiveStage({
   const stageAs = library?.stage && shelved && request ? library.stage : null;
   const onStage = stageAs && library;
   const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
-  // Where the pile not chosen goes, under the question.
-  const stageDetail = onStage && onStage.piles && explanation ? detailNote(explanation) : null;
+  // Where the pile not chosen goes, or what the trigger does to its target, under the question.
+  const stageDetail = onStage && explanation ? onStage.piles ? detailNote(explanation) : targetNote(request!, explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
     ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
   const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
+  // A look that moves every card at once keeps its steps: Undo, and Esc while
+  // it shows, take the last back; with none left, Esc sets the stage aside.
+  const allMove = onStage?.mode === 'arrange' ? placeAll(onStage.rows, shelved!.placement) : null;
+  const arrange = (placement: LibraryPlacement) => setShelf({ ...shelved!, placement, past: allMove ? placementSteps(shelved!.past, shelved!.placement, placement) : [] });
+  const unarrange = current && !carried && shelved?.past.length ? () => setShelf({ ...shelved, placement: shelved.past.at(-1)!, past: shelved.past.slice(0, -1) }) : null;
   const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
 
   if (browse?.served && browse.served !== requestKey) setBrowse(null);
@@ -105,9 +110,11 @@ export function useLiveStage({
   const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
   const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
+  // The cards an offer to cast is over open in the Gallery, however few.
+  const pooled = useMemo(() => asked ? castPool(asked, explanation, (id) => reachable.has(id), (id) => !!cardAt(id)) : [], [asked, explanation, reachable, cards]);
   const galleryIds = useMemo(() => {
-    if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
-    const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : []);
+    if (!(pick || pairing?.role === 'pair') || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || sources || running) return [];
+    const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : pooled);
     for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
       if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
@@ -142,40 +149,50 @@ export function useLiveStage({
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
     const hand = home.endsWith(':hand') ? home.slice(0, -':hand'.length) : null;
-    const shown = !pile && !hand ? galleryIds.map((id) => cardAt(id)!)
+    // From several piles, yours first and each card marked with whose, or which, pile it is in.
+    const from = homes.size > 1 ? allPiles.filter((p) => homes.has(p.id)) : [], seats = new Set(from.map((p) => p.seat)).size > 1;
+    const inPile = (p: PlayPile, card: PlayCard): PlayCard => ({ ...card, marks: [...card.marks ?? [], { key: 'pile', label: pileTitle(p), choice: true,
+      short: !seats ? p.label : p.seat ? chipNames.get(p.seat) ?? 'Seat' : 'You', seat: model.opponents?.find((x) => x.id === p.seat)?.tone ?? 0 }] });
+    const whole = !pile && !hand ? [...galleryIds].map((id) => ({ card: cardAt(id)!, at: from.findIndex((p) => p.id === homeOf(view.objects.find((x) => x.handle === id)!)) }))
+      .sort((a, b) => a.at - b.at).map(({ card, at }) => at < 0 ? card : inPile(from[at]!, card))
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
-    if (!searching && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
+    // An offer shows the cards it is over and no others of their zone.
+    const shown = pooled.length ? whole.filter((card) => galleryIds.includes(card.id)) : whole;
+    if (!searching && !pooled.length && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
-    return { title: pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+    const looked = pooled.length > 0 && home.endsWith('library');
+    const part = pooled.length > 0 && shown.length < whole.length;
+    return { title: looked ? 'Cards you looked at' : part ? 'Cards offered' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : from.length && from.every((p) => p.label === 'Graveyard') ? 'Graveyards' : 'Cards', noun: pile && !looked && !part ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
   tileCopies.current = galleryOn ? galleryCopies : new Map();
   const galleryOpen = galleryOn && galleryAway !== requestKey;
-  const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
+  const eligible = useMemo(() => new Set((pick?.options ?? pairing?.slots.flatMap((slot) => slot.allowed) ?? [])
+    .flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : [])), [pick, pairing, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
   // The decision's Gallery stays mounted, hidden, under a browsed pile: Close
   // finds its search, filters and scroll as they were.
   const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
     <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
-      eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
+      search={searching} eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
 
   const buildStage = (stackStage: PlayStage | null): PlayStage | null =>
     browse && browsed ? { open: browse.open, onToggle: () => setBrowse(null), origin: browsed.id,
       content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
         display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
-    : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
+    : onStage && shelved ? { open: !shelved.hidden, onToggle: !shelved.hidden && unarrange || toggleStage,
       content: onStage.mode === 'arrange'
         ? <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried}
-          rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
+          rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={arrange} />
         : <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
           choose={{ ids: onStage.ids, off: onStage.off, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {
-    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage,
-    pileTitle, browsed, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
+    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
+    pileTitle, browsed, pooled, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
   };
 }
 

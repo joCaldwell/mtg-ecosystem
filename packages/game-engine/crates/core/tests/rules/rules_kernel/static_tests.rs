@@ -131,17 +131,17 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
 
 #[test]
 fn static_combat_restrictions_override_attack_requirements() {
-    let rule = |requirement| {
+    let rule = |rule| {
         StaticEffect::rule(StaticRule::Combat {
             affects: Scope::Source,
-            requirement,
+            rules: vec![rule],
         })
     };
-    let atk = CombatRequirement::AttackEachCombat;
+    let atk = CombatRule::must(CombatAct::Attack, CombatOther::Any);
     let ab = vec![
-        (BEAR, rule(atk)),
+        (BEAR, rule(atk.clone())),
         (ISA, rule(atk)),
-        (ISA, rule(CombatRequirement::CantAttack)),
+        (ISA, rule(CombatRule::cant(CombatAct::Attack))),
     ];
     let b = board(ab).step(TurnStep::BeginningCombat);
     let mut g = run(b.battlefield(0, BEAR).battlefield(0, ISA));

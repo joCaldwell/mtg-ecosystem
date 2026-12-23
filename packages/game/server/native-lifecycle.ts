@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
-import { parseSeatBootstrap, type BoardAnswer, type BoardStart } from "@multiverse/game-server-sdk";
+import { parseSeatBootstrap, type BoardAnswer, type BoardExport, type BoardStart } from "@multiverse/game-server-sdk";
 import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
@@ -33,6 +33,8 @@ export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void
 const MAX_PRESENTATION_CACHE = 16;
 /** Rust `start::MAX_START_BYTES`: a saved board. */
 const MAX_START_BYTES = 1024 * 1024;
+/** The board a rules error left (Rust `KEPT_BOARD_FILE`): a saved board's cards with all the game did to them. */
+const MAX_KEPT_BYTES = 8 * MAX_START_BYTES;
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
 /** Keeps the last 40 lines / 8 KB of a child's stderr in memory, nowhere else. */
@@ -269,12 +271,19 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
     },
     async board(game, signal) {
-      const state = running.get(game.id);
-      if (!state?.origin || state.stopping || !state.live) throw unavailable();
+      const fault = game.pause === "rule_fault", state = running.get(game.id);
+      if (!fault && (!state?.origin || state.stopping || !state.live)) throw unavailable();
+      // After an error the host may be gone, and its match stands where the
+      // error left it; at a limit the host stands still with the same file.
+      if (fault || (JSON.parse(readPrivate(join(root(game), "status.json"), 65_536)) as { limit_stop: unknown }).limit_stop) {
+        if (!same(game.identity, options.identity)) throw unavailable();
+        const path = join(root(game), "registry", "matches", game.id, "worker", "kept-board.json");
+        return { before: fault ? "error" : "pause", started: savedBoard(root(game)), answer: existsSync(path) ? { state: "ready", export: JSON.parse(readPrivate(path, MAX_KEPT_BYTES)) as BoardExport } : { state: "not_now", reason: "nothing_kept" } };
+      }
       const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
-      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
+      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state!.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
-      return { started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+      return { before: null, started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
     },
     async stop(game, reason, signal) {
       let cause: NativeDiagnosticCause = "private_file";

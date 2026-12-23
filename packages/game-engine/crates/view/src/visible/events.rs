@@ -24,14 +24,13 @@ pub struct VisibleMoveReplacement {
     pub by: Vec<VisibleMoveReason>,
 }
 
-/// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
+/// CR 122.1h finality, 903.9b commander; any other
 /// effect names its source only when this viewer can see it.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleMoveReason {
     Finality,
-    ExileOnLeave,
     Commander,
     Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +77,7 @@ pub enum TableKeywordAction {
     Connive,
     Tempt,
     ManifestDread,
+    Exert,
 }
 
 impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
@@ -89,14 +89,15 @@ impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
             Kir::Connive => Self::Connive,
             Kir::Tempt => Self::Tempt,
             Kir::ManifestDread => Self::ManifestDread,
+            Kir::Exert => Self::Exert,
         }
     }
 }
 
 /// What kept a permanent on the battlefield when it would have been
 /// destroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),
-/// indestructible (702.12b), or its Aura destroyed instead (702.89a), named
-/// when this seat has a handle for it.
+/// indestructible (702.12b), or another effect (614.6, 702.89a), whose source
+/// is named when this seat has a handle for it.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -104,10 +105,20 @@ pub enum VisibleDestructionBy {
     Regenerated,
     ShieldCounter,
     Indestructible,
-    AuraDestroyed {
+    Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        aura: Option<ObjectHandle>,
+        source: Option<ObjectHandle>,
     },
+}
+
+/// How a permanent changed face in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleFaceChange {
+    /// CR 708.8: turned face up.
+    TurnedFaceUp,
+    /// CR 701.27a: shows its other printed face.
+    Transformed,
 }
 
 /// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
@@ -142,6 +153,14 @@ pub enum VisibleBatchCause {
     Other,
 }
 
+/// CR 106.4: one color or colorless in a [`VisibleTableEvent::ManaAdded`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleAddedMana {
+    pub color: Color,
+    pub amount: Quantity,
+}
+
 /// CR 401.4: an end of a library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -157,12 +176,29 @@ pub enum LibraryEnd {
 pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
-    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and
-    /// `pile_chosen` stand on their own: a `batch` says nothing about them and
-    /// they do not end it. Sent only before a result this seat sees,
-    /// or when a continuous effect begins.
+    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,
+    /// `pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing
+    /// about them and they do not end it. Sent only before a result this seat
+    /// sees, or when a continuous effect begins.
     Batch {
         cause: VisibleBatchCause,
+    },
+    /// CR 500.1, 502.1: `player`'s turn `number` began, in `round` (the
+    /// view's `turn.number` and `turn.round`). It comes before everything that happens in that turn. Like every
+    /// event it is absent from resume reads.
+    TurnBegan {
+        player: PlayerId,
+        number: u64,
+        round: u64,
+        /// CR 500.7: an effect added this turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        extra: bool,
+    },
+    /// CR 614.10: `player` skipped this turn or step. It comes before the turn
+    /// or step the game went on to.
+    Skipped {
+        player: PlayerId,
+        what: mtg_contracts::kir::TurnPart,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.
@@ -175,6 +211,9 @@ pub enum VisibleTableEvent {
         ability: Option<Box<VisibleAbility>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         triggered: Option<Box<VisibleTriggered>>,
+        /// CR 603.2: as the stack row's `event_reads`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        event_reads: Vec<TriggerEventRead>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         copy: bool,
     },
@@ -314,6 +353,13 @@ pub enum VisibleTableEvent {
         previous: PlayerId,
         controller: PlayerId,
     },
+    /// CR 708.8, 701.27a: a permanent turned face up or transformed, before
+    /// anything put on it as it did (CR 702.37b). Handle only: the view names
+    /// the face it shows now.
+    FaceChanged {
+        object: ObjectHandle,
+        change: VisibleFaceChange,
+    },
     /// CR 702.26b, 702.26g: permanents that phased out together in place,
     /// attachments included. Handles only: a face-down one stays unnamed.
     PhasedOut {
@@ -341,6 +387,25 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         previous: Quantity,
         current: Quantity,
+        /// CR 119.5, 701.12a: an effect set or exchanged the total, and
+        /// `current` is what it set.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        set: bool,
+    },
+    /// CR 605.1b, 605.4a, 608.2: a triggered mana ability, or a spell or ability
+    /// resolving from the stack, added `mana` to `player`'s pool. `controller`
+    /// controls that ability or spell. An activated mana ability's own mana
+    /// sends none. The source is named as in `damage_dealt`, and not at all
+    /// once it has left. A cast taken back sends no opposite event.
+    ManaAdded {
+        player: PlayerId,
+        controller: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+        /// Each color once, in the order W, U, B, R, G, C.
+        mana: Vec<VisibleAddedMana>,
     },
     /// CR 508.1: the attack declaration, in declaration order, before any
     /// trigger it causes. Creatures put onto the battlefield attacking never

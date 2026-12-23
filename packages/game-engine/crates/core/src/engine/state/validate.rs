@@ -48,7 +48,7 @@ fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     Ok(matches!(
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-    ) || root.transformed_cast_cost().is_some()
+    ) || root.transformed_cast().is_some()
         || txn.token_face_admitted(id))
 }
 
@@ -94,7 +94,265 @@ fn validate_merged(txn: &RulesTxn, object: &Object) -> Result<(), RuleError> {
         Err("snapshot has an impossible merged permanent".into())
     }
 }
+/// What one row shows by itself, wherever it is kept: live, or saved with a
+/// cast that may be reversed ([`cast_from::CastFrom`]).
+pub(in crate::engine) fn validate_object_row(
+    txn: &RulesTxn,
+    object: &Object,
+) -> Result<(), RuleError> {
+    let s = &txn.state;
+    let num_players = s.rules.players.len();
+    let turn_number = s.rules.turn.number;
+    // CR 606.3: loyalty counters & used turn.
+    if object.loyalty_counters.is_negative()
+        || object
+            .loyalty_used_turn
+            .is_some_and(|turn| turn == 0 || turn > turn_number)
+        || (object.zone != Zone::Battlefield
+            && (object.loyalty_counters > Quantity::zero() || object.loyalty_used_turn.is_some()))
+    {
+        return Err("snapshot loyalty invariant".into());
+    }
+    if !object.designations.valid(object.zone, num_players) {
+        return Err("invalid object designations".into());
+    }
+    let physical = txn.physical_definition(object.id.card)?;
+    // CR 709.5: a battlefield Room is its whole card.
+    if physical.room.is_some()
+        && object.zone == Zone::Battlefield
+        && object.id.face != CardFace::Front
+    {
+        return Err("snapshot has an impossible Room".into());
+    }
+    if object
+        .battlefield_entry_turn
+        .is_some_and(|turn| object.zone != Zone::Battlefield || turn > turn_number)
+    {
+        return Err("invalid battlefield entry turn".into());
+    }
+    if !object.id.face.is_front() {
+        if !txn.entered_face_admitted(object.id)? {
+            return Err("snapshot has an impossible back face for its zone".into());
+        }
+        let card = txn.copiable_definition(object.id)?;
+        if object.exiled_face_down.is_some()
+            || match object.zone {
+                Zone::Stack => card.spell.is_none(),
+                // CR 702.102a: a fused split spell exists only on the stack.
+                Zone::Battlefield if object.id.face == CardFace::Fused => true,
+                Zone::Battlefield => matches!(
+                    card.characteristics.kind,
+                    CardKind::Instant | CardKind::Sorcery
+                ),
+                _ => true,
+            }
+        {
+            return Err("snapshot has an impossible back face for its zone".into());
+        }
+    }
+    if object.transforms > 0
+        && (object.zone != Zone::Battlefield
+            || object.exiled_face_down.is_some()
+            || !txn.entered_face_admitted(object.id)?
+            || !physical.supports_permanent_face_change()
+            || physical.face(object.face()).is_none_or(|face| {
+                matches!(
+                    face.characteristics.kind,
+                    CardKind::Instant | CardKind::Sorcery
+                )
+            }))
+    {
+        return Err("snapshot has an impossible transformed object".into());
+    }
+    if let Some(origin) = object.face_down {
+        let spell = s
+            .rules
+            .stack
+            .iter()
+            .any(|entry| entry.kind.is_spell() && entry.source == Some(object.id));
+        if !(object.zone == Zone::Battlefield || (object.zone == Zone::Stack && spell))
+            || object.exiled_face_down.is_some()
+            || object.exile_permission.is_some()
+            || object.transforms != 0
+            || object.id.face != CardFace::Front
+            || s.rules.tokens.contains_key(&object.id.card)
+            || match origin {
+                FaceDown::Cast | FaceDown::Disguised => {
+                    FaceDown::cast(txn, object.id.card, true)? != Some(origin)
+                }
+                FaceDown::Cloaked | FaceDown::Manifested | FaceDown::Listed(_) => {
+                    object.zone != Zone::Battlefield || origin.definition(txn).is_err()
+                }
+            }
+        {
+            return Err("snapshot has an impossible face-down object".into());
+        }
+    }
+    // CR 707.5: only a permanent whose own values enter as a copy is one,
+    // and a copied key names a card face.
+    if !object.merged.is_empty() {
+        validate_merged(txn, object)?;
+    }
+    if let Some(copy) = &object.copy {
+        if !copy.valid(txn) {
+            return Err("snapshot has an impossible copy".into());
+        }
+        let merges = object.merged.len().saturating_sub(1);
+        let (_, entered) =
+            CopiedValues::components(Some(copy), (object.id.card, object.id.face), merges)
+                .ok_or("snapshot merged values disagree with its components")?;
+        if (entered.is_some() || object.copy_ends.is_some())
+            && (object.zone != Zone::Battlefield
+                || !physical.face(object.id.face).is_some_and(|face| {
+                    face.static_abilities
+                        .iter()
+                        .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
+                }))
+        {
+            return Err("snapshot has an impossible copy".into());
+        }
+        // CR 514.2, 611.2a: an end-of-turn entry copy ends in this turn's
+        // cleanup, and only a timed rule leaves no copy behind it.
+        if let Some(CopyEnd { then }) = &object.copy_ends
+            && (object.battlefield_entry_turn != Some(turn_number)
+                || then.as_ref().is_some_and(|then| !then.valid(txn))
+                || then.is_none()
+                    && !physical
+                        .face(object.id.face)
+                        .and_then(battlefield_entry::own_entry_copy)
+                        .is_some_and(|(_, rule)| {
+                            matches!(
+                                rule,
+                                StaticEffect::EnterAsCopy {
+                                    duration: Some(_),
+                                    ..
+                                }
+                            )
+                        }))
+        {
+            return Err("snapshot has an impossible copy end".into());
+        }
+    } else if object.copy_ends.is_some() {
+        return Err("snapshot has an impossible copy end".into());
+    }
+    history_query::validate_receipt(
+        txn,
+        object.id,
+        object.zone,
+        object.completion_costs.as_deref(),
+    )?;
+    if object.entry_selection.as_ref().is_some_and(|selection| {
+        object.zone != Zone::Battlefield
+            || match selection {
+                EntrySelection::Color { color } => *color == Color::C,
+                EntrySelection::Player { player } => player.0 as usize >= num_players,
+                EntrySelection::CreatureType { .. } => false,
+                // CR 614.12c: an anchor word is printed, never empty.
+                EntrySelection::Anchor { word } => word.trim().is_empty(),
+            }
+    }) {
+        return Err("snapshot has an impossible entry choice".into());
+    }
+    if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
+        return Err("snapshot has a face-down card outside exile".into());
+    }
+    if let Some(grant) = object.exile_permission
+        && (object.zone != Zone::Exile
+            || object.id.face != CardFace::Front
+            || grant.player.0 as usize >= num_players
+            || !match grant.designation {
+                ExileDesignation::Adventure => {
+                    grant.action == mtg_contracts::kir::PlayAction::Play
+                        && grant.after_turn.is_none()
+                        && object.exiled_face_down.is_none()
+                        && physical.layout == FaceLayout::Adventurer
+                }
+                ExileDesignation::Foretold => {
+                    grant.action == mtg_contracts::kir::PlayAction::Cast
+                        && grant.after_turn.is_some()
+                        && object.exiled_face_down.is_some()
+                        && object.controller == grant.player
+                        && physical
+                            .hand_exile
+                            .as_ref()
+                            .is_some_and(|action| action.designation() == Some(grant.designation))
+                }
+            })
+    {
+        return Err("snapshot has an impossible exile permission".into());
+    }
+    // CR 702.30a: upkeep control history.
+    match object.control_upkeeps {
+        Some(n) => {
+            if object.zone != Zone::Battlefield
+                || s.rules
+                    .players
+                    .get(object.controller.0 as usize)
+                    .is_none_or(|p| n > p.steps.upkeeps())
+            {
+                return Err("invalid upkeep control history".into());
+            }
+        }
+        None => {
+            if object.zone == Zone::Battlefield {
+                return Err("invalid upkeep control history".into());
+            }
+        }
+    }
+    // CR 702.109a: only a battlefield incarnation is given haste as it enters.
+    if object.entry_haste && object.zone != Zone::Battlefield {
+        return Err("battlefield-only rule grant outside the battlefield".into());
+    }
+    Ok(())
+}
+/// The rest of [`validate_object_row`] for a physical card's row.
+pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result<(), RuleError> {
+    if o.controller.0 >= 4
+        || o.default_controller.0 >= 4
+        || !txn.is_live(o.controller)
+        || (o.tapped && o.zone != Zone::Battlefield)
+        || (o.deathtouch_damage && (o.zone != Zone::Battlefield))
+    {
+        return Err("snapshot object invariant".into());
+    }
+    if let Zone::Hand { owner } | Zone::Graveyard { owner } = o.zone
+        && Some(owner) != txn.card_owner(o.id.card)
+    {
+        return Err("snapshot zone-owner invariant".into());
+    }
+    // CR 304.4, 307.4: no instant or sorcery is ever a permanent.
+    if o.zone == Zone::Battlefield
+        && matches!(
+            txn.copiable_definition(o.id)
+                .map_err(|_| "snapshot battlefield definition")?
+                .characteristics
+                .kind,
+            CardKind::Instant | CardKind::Sorcery
+        )
+    {
+        return Err("snapshot instant or sorcery on the battlefield".into());
+    }
+    Ok(())
+}
 fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
+    replacement::body::validate(txn)?;
+    match replacement::body::views(txn).split_first() {
+        None => validate_tables(txn),
+        // The stack belongs to the work no body started.
+        Some((base, bodies)) => {
+            for body in bodies.iter().chain([txn]) {
+                validate_tasks(body)?;
+                body.validate_counter_placement_state()?;
+                body.validate_choices_state()?;
+                body.validate_commander_state()?;
+                body.validate_actions_state()?;
+                validate_work(body)?;
+            }
+            validate_tables(base)
+        }
+    }
+}
+fn validate_tasks(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_stack_links()?;
     let rules = &txn.state.rules;
     for (depth, frame) in rules
@@ -107,6 +365,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             txn.validate_kernel_task(task, depth)?;
         }
     }
+    Ok(())
+}
+/// Everything, read with the installed work as the stack's.
+fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
+    validate_tasks(txn)?;
+    let rules = &txn.state.rules;
     txn.validate_match_state()?;
     txn.validate_phasing_state()?;
     txn.validate_random_outcomes()?;
@@ -114,7 +378,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if rules
         .players
         .iter()
-        .any(|player| player.poison_counters.is_negative() || player.energy_counters.is_negative())
+        .any(|player| !player.counters.values().all(Quantity::is_positive))
     {
         return Err("snapshot player counter quantity invariant".into());
     }
@@ -125,7 +389,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         entry.id != *id
             || id.0 >= s.rules.next_stack_id
             || s.rules.stack.iter().any(|stacked| stacked.id == *id)
-            || !s.rules.frame.holds(&s.rules.frames, *id)
+            || !s.rules.resumes(*id)
     }) {
         return Err("snapshot detached invocation ownership invariant".into());
     }
@@ -135,218 +399,19 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         spell_copy::validate_live_target_update(txn, entry)?;
     }
     let mut unowned = false;
-    s.rules.frame.for_each_held(&s.rules.frames, &mut |held| {
-        if let frame::Held::Invocation(id) = held {
-            unowned |= txn.entry(id).is_err();
-        }
-    });
+    for (frame, frames) in s.rules.levels() {
+        frame.for_each_held(frames, &mut |held| {
+            if let frame::Held::Invocation(id) = held {
+                unowned |= txn.entry(id).is_err();
+            }
+        });
+    }
     if unowned {
         return Err("snapshot frame names an invocation without an owner".into());
     }
     // Single fused scan over all objects for per-object invariants.
-    let num_players = s.rules.players.len();
-    let turn_number = s.rules.turn.number;
     for object in s.rules.objects.values() {
-        // CR 606.3: loyalty counters & used turn.
-        if object.loyalty_counters.is_negative()
-            || object
-                .loyalty_used_turn
-                .is_some_and(|turn| turn == 0 || turn > turn_number)
-            || (object.zone != Zone::Battlefield
-                && (object.loyalty_counters > Quantity::zero()
-                    || object.loyalty_used_turn.is_some()))
-        {
-            return Err("snapshot loyalty invariant".into());
-        }
-        if !object.designations.valid(object.zone, num_players) {
-            return Err("invalid object designations".into());
-        }
-        let physical = txn.physical_definition(object.id.card)?;
-        // CR 709.5: a battlefield Room is its whole card.
-        if physical.room.is_some()
-            && object.zone == Zone::Battlefield
-            && object.id.face != CardFace::Front
-        {
-            return Err("snapshot has an impossible Room".into());
-        }
-        if object
-            .battlefield_entry_turn
-            .is_some_and(|turn| object.zone != Zone::Battlefield || turn > turn_number)
-        {
-            return Err("invalid battlefield entry turn".into());
-        }
-        if !object.id.face.is_front() {
-            if !txn.entered_face_admitted(object.id)? {
-                return Err("snapshot has an impossible back face for its zone".into());
-            }
-            let card = txn.copiable_definition(object.id)?;
-            if object.exiled_face_down.is_some()
-                || match object.zone {
-                    Zone::Stack => card.spell.is_none(),
-                    // CR 702.102a: a fused split spell exists only on the stack.
-                    Zone::Battlefield if object.id.face == CardFace::Fused => true,
-                    Zone::Battlefield => matches!(
-                        card.characteristics.kind,
-                        CardKind::Instant | CardKind::Sorcery
-                    ),
-                    _ => true,
-                }
-            {
-                return Err("snapshot has an impossible back face for its zone".into());
-            }
-        }
-        if object.transforms > 0
-            && (object.zone != Zone::Battlefield
-                || object.exiled_face_down.is_some()
-                || !txn.entered_face_admitted(object.id)?
-                || !physical.supports_permanent_face_change()
-                || physical.face(object.face()).is_none_or(|face| {
-                    matches!(
-                        face.characteristics.kind,
-                        CardKind::Instant | CardKind::Sorcery
-                    )
-                }))
-        {
-            return Err("snapshot has an impossible transformed object".into());
-        }
-        if let Some(origin) = object.face_down {
-            let spell = s
-                .rules
-                .stack
-                .iter()
-                .any(|entry| entry.kind.is_spell() && entry.source == Some(object.id));
-            if !(object.zone == Zone::Battlefield || (object.zone == Zone::Stack && spell))
-                || object.exiled_face_down.is_some()
-                || object.exile_permission.is_some()
-                || object.transforms != 0
-                || object.id.face != CardFace::Front
-                || s.rules.tokens.contains_key(&object.id.card)
-                || match origin {
-                    FaceDown::Cast | FaceDown::Disguised => {
-                        FaceDown::cast(txn, object.id.card, true)? != Some(origin)
-                    }
-                    FaceDown::Cloaked | FaceDown::Manifested | FaceDown::Listed(_) => {
-                        object.zone != Zone::Battlefield || origin.definition(txn).is_err()
-                    }
-                }
-            {
-                return Err("snapshot has an impossible face-down object".into());
-            }
-        }
-        // CR 707.5: only a permanent whose own values enter as a copy is one,
-        // and a copied key names a card face.
-        if !object.merged.is_empty() {
-            validate_merged(txn, object)?;
-        }
-        if let Some(copy) = &object.copy {
-            if !copy.valid(txn) {
-                return Err("snapshot has an impossible copy".into());
-            }
-            let merges = object.merged.len().saturating_sub(1);
-            let (_, entered) =
-                CopiedValues::components(Some(copy), (object.id.card, object.id.face), merges)
-                    .ok_or("snapshot merged values disagree with its components")?;
-            if (entered.is_some() || object.copy_ends.is_some())
-                && (object.zone != Zone::Battlefield
-                    || !physical.face(object.id.face).is_some_and(|face| {
-                        face.static_abilities
-                            .iter()
-                            .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
-                    }))
-            {
-                return Err("snapshot has an impossible copy".into());
-            }
-            // CR 514.2, 611.2a: an end-of-turn entry copy ends in this turn's
-            // cleanup, and only a timed rule leaves no copy behind it.
-            if let Some(CopyEnd { then }) = &object.copy_ends
-                && (object.battlefield_entry_turn != Some(turn_number)
-                    || then.as_ref().is_some_and(|then| !then.valid(txn))
-                    || then.is_none()
-                        && !physical
-                            .face(object.id.face)
-                            .and_then(battlefield_entry::own_entry_copy)
-                            .is_some_and(|(_, rule)| {
-                                matches!(
-                                    rule,
-                                    StaticEffect::EnterAsCopy {
-                                        duration: Some(_),
-                                        ..
-                                    }
-                                )
-                            }))
-            {
-                return Err("snapshot has an impossible copy end".into());
-            }
-        } else if object.copy_ends.is_some() {
-            return Err("snapshot has an impossible copy end".into());
-        }
-        history_query::validate_receipt(
-            txn,
-            object.id,
-            object.zone,
-            object.completion_costs.as_deref(),
-        )?;
-        if object.entry_selection.as_ref().is_some_and(|selection| {
-            object.zone != Zone::Battlefield
-                || match selection {
-                    EntrySelection::Color { color } => *color == Color::C,
-                    EntrySelection::Player { player } => player.0 as usize >= num_players,
-                    EntrySelection::CreatureType { .. } => false,
-                    // CR 614.12c: an anchor word is printed, never empty.
-                    EntrySelection::Anchor { word } => word.trim().is_empty(),
-                }
-        }) {
-            return Err("snapshot has an impossible entry choice".into());
-        }
-        if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
-            return Err("snapshot has a face-down card outside exile".into());
-        }
-        if let Some(grant) = object.exile_permission
-            && (object.zone != Zone::Exile
-                || object.id.face != CardFace::Front
-                || grant.player.0 as usize >= num_players
-                || !match grant.designation {
-                    ExileDesignation::Adventure => {
-                        grant.action == mtg_contracts::kir::PlayAction::Play
-                            && grant.after_turn.is_none()
-                            && object.exiled_face_down.is_none()
-                            && physical.layout == FaceLayout::Adventurer
-                    }
-                    ExileDesignation::Foretold => {
-                        grant.action == mtg_contracts::kir::PlayAction::Cast
-                            && grant.after_turn.is_some()
-                            && object.exiled_face_down.is_some()
-                            && object.controller == grant.player
-                            && physical.hand_exile.as_ref().is_some_and(|action| {
-                                action.designation() == Some(grant.designation)
-                            })
-                    }
-                })
-        {
-            return Err("snapshot has an impossible exile permission".into());
-        }
-        // CR 702.30a: upkeep control history.
-        match object.control_upkeeps {
-            Some(n) => {
-                if object.zone != Zone::Battlefield
-                    || s.rules
-                        .players
-                        .get(object.controller.0 as usize)
-                        .is_none_or(|p| n > p.upkeeps)
-                {
-                    return Err("invalid upkeep control history".into());
-                }
-            }
-            None => {
-                if object.zone == Zone::Battlefield {
-                    return Err("invalid upkeep control history".into());
-                }
-            }
-        }
-        // CR 702.84a: only a battlefield incarnation is exile_on_leave.
-        if (object.exile_on_leave || object.entry_haste) && object.zone != Zone::Battlefield {
-            return Err("battlefield-only rule grant outside the battlefield".into());
-        }
+        validate_object_row(txn, object)?;
     }
     if s.rules
         .citys_blessing
@@ -394,41 +459,37 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible ability face".into());
         }
     }
-    // CR 702.30a: a player has at most one upkeep per turn (object checks ran in the fused scan).
-    if s.rules
-        .players
-        .iter()
-        .any(|p| p.upkeeps > s.rules.turn.number)
-    {
-        return Err("invalid upkeep control history".into());
-    }
-    // CR 500.1, 500.8: the turn's printed phases come in order from its
-    // beginning phase, the current phase holds the current step, and only
-    // combat and main phases are added.
+    // CR 500.1, 500.8: the turn has each printed phase once and in order,
+    // the current phase holds the current step, and no added phase is a
+    // precombat main or an ending phase. CR 614.10, 725.1d: only a combat phase
+    // that would have begun can be missing, unless an effect ended the turn.
     let schedule = &s.rules.turn.schedule;
-    let printed = schedule
-        .begun
-        .iter()
-        .filter(|entry| !entry.added)
-        .collect::<Vec<_>>();
-    let addable = |phase: &Phase| matches!(phase, Phase::Combat | Phase::PostcombatMain);
-    if printed.last().is_none_or(|last| {
-        PhaseSchedule::printed_through(last.phase.first_step())
-            .begun
-            .iter()
-            .ne(printed.iter().copied())
-    }) || schedule
-        .begun
-        .last()
-        .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+    let split = |phases: &[TurnPhase]| -> (Vec<TurnPhase>, Vec<TurnPhase>) {
+        phases.iter().partition(|entry| entry.added)
+    };
+    let (mut added, begun) = split(&schedule.begun);
+    let (more, to_come) = split(&schedule.to_come);
+    added.extend(more);
+    let mut printed = PhaseSchedule::printed_at(TurnStep::Cleanup).begun;
+    let in_order = printed.ends_with(&to_come) && {
+        printed.truncate(printed.len() - to_come.len());
+        let ended = s.rules.turn.ending || s.rules.turn.step == TurnStep::Cleanup;
+        printed.retain(|entry| begun.contains(entry) || !(ended || entry.phase == Phase::Combat));
+        printed == begun
+    };
+    if !in_order
+        || s.rules.turn.ending && !schedule.to_come.iter().all(|e| e.phase == Phase::Ending)
         || schedule
             .begun
+            .last()
+            .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+        || added
             .iter()
-            .any(|entry| entry.added && !addable(&entry.phase))
-        || !schedule.to_come.iter().all(addable)
+            .any(|entry| matches!(entry.phase, Phase::PrecombatMain | Phase::Ending))
     {
         return Err("turn phase schedule invariant".into());
     }
+    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {
@@ -446,7 +507,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if s.rules.players.len() != 4
         || s.knowledge.visibility.len() != 4
         || s.rules.turn_owner.0 >= 4
-        || s.rules.turn.number == 0
+        || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
         || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
         || s.rules.priority.0 >= 4
@@ -496,32 +557,10 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         if !txn.is_live(card.owner) {
             return Err("departed owner still has an object".into());
         }
-        if o.id.card != setup.id
-            || o.controller.0 >= 4
-            || o.default_controller.0 >= 4
-            || !txn.is_live(o.controller)
-            || (o.tapped && o.zone != Zone::Battlefield)
-            || (o.deathtouch_damage && (o.zone != Zone::Battlefield))
-        {
+        if o.id.card != setup.id {
             return Err("snapshot object invariant".into());
         }
-        if let Zone::Hand { owner } | Zone::Graveyard { owner } = o.zone
-            && owner != card.owner
-        {
-            return Err("snapshot zone-owner invariant".into());
-        }
-        // CR 304.4, 307.4: no instant or sorcery is ever a permanent.
-        if o.zone == Zone::Battlefield
-            && matches!(
-                txn.copiable_definition(o.id)
-                    .map_err(|_| "snapshot battlefield definition")?
-                    .characteristics
-                    .kind,
-                CardKind::Instant | CardKind::Sorcery
-            )
-        {
-            return Err("snapshot instant or sorcery on the battlefield".into());
-        }
+        validate_card_row(txn, o)?;
     }
     txn.validate_attachment_state()?;
     txn.validate_control_state()?;
@@ -530,6 +569,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_counter_placement_state()?;
     txn.validate_mana_uses()?;
     txn.validate_activation_uses()?;
+    txn.validate_activated_entries()?;
     txn.validate_turn_history()?;
     txn.validate_resolution_triggers()?;
     txn.validate_trigger_state()?;
@@ -693,8 +733,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot stack/zone invariant".into());
     }
-    txn.validate_battlefield_entry()?;
     txn.validate_linked_returns()?;
+    validate_work(txn)?;
+    Ok(txn.validate_combat_state()?)
+}
+/// The installed work's own frames.
+fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
+    let s = &txn.state;
+    txn.validate_battlefield_entry()?;
     txn.validate_replacement_order()?;
     txn.validate_pending_batch()?;
     txn.validate_sacrifice_state()?;
@@ -771,6 +817,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     cast.original_object != top.source_id()?
                 }
                 || top.paid.is_some()
+                || !cast_from::valid(txn, cast, top)?
                 || (cast.revealed_hand_consumed
                     && !(cast.origin.is_spell()
                         && top.cast_from
@@ -845,6 +892,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             {
                 return Err("snapshot announcement target invariant".into());
             }
+            // CR 601.2b-c: the X or payments announced leave that many
+            // targets to choose.
+            if target_stage
+                && txn.program()?.variable_target_count().is_some()
+                && !txn.top_has_target_domain()?
+            {
+                return Err("snapshot announced target invariant".into());
+            }
             if matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::Mana { .. }
@@ -888,7 +943,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         _ => {}
     }
     if let Some(pending) = &s.rules.pending {
-        if pending.decision_id >= s.rules.revision || s.audit.journal.last() != Some(pending) {
+        // A replacement's body can ask between an input's acceptance and the
+        // end of the work that reads it.
+        let mut journal = s.audit.journal.iter().rev();
+        let accepted = journal.any(|input| *input == pending.input);
+        if pending.decision_id >= s.rules.revision || !accepted {
             return Err("snapshot pending-input invariant".into());
         }
         if !matches!(s.rules.frame, Frame::Fault { .. }) {
@@ -896,6 +955,5 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     txn.validate_legend_state()?;
-    txn.validate_untap_step_state()?;
-    Ok(txn.validate_combat_state()?)
+    Ok(txn.validate_untap_step_state()?)
 }

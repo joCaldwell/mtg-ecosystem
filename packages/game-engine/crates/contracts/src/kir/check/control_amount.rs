@@ -43,6 +43,11 @@ impl Walk<'_, '_> {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
+            // CR 608.2h, 615.5: the amount of the event the ability or body
+            // reads; the scope proves that the event has one.
+            Amount::Var {
+                of: Ref::EventAmount,
+            } if self.env.event.is_some() => Ok(()),
             // A control step's numeric projection is local to this sequence.
             Amount::Var {
                 of:
@@ -101,9 +106,15 @@ impl Walk<'_, '_> {
                     },
                 stat: Stat::Power | Stat::Toughness,
             } => self.audit_control_set(set),
+            // CR 607.2a, 607.3: the total over the linked exiled cards.
+            Amount::Total {
+                set: SetExpr::LinkedExile { .. },
+                ..
+            } => Ok(()),
             // CR 122.1, 800.4a: a player's counters; one who has left has
             // none, so no last-known read is needed.
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
+            Amount::PlayerCounters { player, .. } => self.audit_evaluated_player(player),
             // CR 208.1, 608.2h: the source's stat, read from its current
             // information or, once it has left, the last-known facts its
             // stack entry saved; the consumer clamps a negative (CR 107.1b).

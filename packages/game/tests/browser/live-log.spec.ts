@@ -38,8 +38,8 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
   /** A card leaves its zone and arrives as a new object (CR 400.7). */
   const move = (view: View, handle: string, to: string, zone: VisibleObject['zone']) => { const o = find(view, handle); o.handle = to; o.zone = zone; };
-  const turn = (view: View, number: number, player: number) => {
-    view.turn = { number, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } };
+  const turn = (view: View, number: number, player: number, round: number) => {
+    view.turn = { number, round, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } };
     view.active = view.turn_owner = view.priority = player;
     view.combat = [];
   };
@@ -52,27 +52,27 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   const plains = (view: View) => find(view, 'v0-o1');
   step((v) => { for (const p of v.setup!.players) p.kept = p.player !== 1; v.setup!.players[1]!.mulligans_taken = 1; });
   step((v) => { v.setup!.players[1]!.kept = true; v.setup!.phase = 'bottom'; });
-  step((v) => { v.setup = null; turn(v, 1, 0); });
+  step((v) => { v.setup = null; turn(v, 1, 0, 1); });
   step((v) => { move(v, 'v0-o2', 'g-p1', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
   step((v) => cast(v, 'v0-o0', 'g-i1', 0));
   step((v) => resolve(v, 'g-i1', 'g-i2'));
-  step((v) => { turn(v, 2, 1); draw(v, 1); cast(v, 'v0-o8', 'g-y1', 1); });
+  step((v) => { turn(v, 2, 1, 1); draw(v, 1); cast(v, 'v0-o8', 'g-y1', 1); });
   step((v) => resolve(v, 'g-y1', 'g-y2'));
-  step((v) => { turn(v, 3, 0); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d1' }); });
+  step((v) => { turn(v, 3, 0, 2); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d1' }); });
   step((v) => { move(v, 'g-d1', 'g-p2', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
   step((v) => { v.turn.step = 'declare_attackers'; v.combat = [{ attacker: 'g-i2', defender: 1, blocked: false, blockers: [] }]; });
   step((v) => { v.turn.step = 'combat_damage'; v.players[1]!.life = '38'; });
   step((v) => {
-    turn(v, 4, 2); draw(v, 2); cast(v, 'v0-o9', 'g-j1', 2);
+    turn(v, 4, 2, 2); draw(v, 2); cast(v, 'v0-o9', 'g-j1', 2);
     v.random_outcomes = [{ id: 0, kind: 'dice', player: 2, turn: 4, source: { kind: 'triggered', object: 'g-j1', oracle_id: find(v, 'g-j1').oracle_id }, dice: [{ sides: 20, natural: 14 }] }];
   });
   step((v) => resolve(v, 'g-j1', 'g-j2'));
-  step((v) => { turn(v, 5, 0); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d2' }); });
+  step((v) => { turn(v, 5, 0, 3); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d2' }); });
   step((v) => { move(v, 'g-d2', 'g-p3', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
   return views;
 }
 
-async function host(page: Page) {
+async function host(page: Page, late = false) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
@@ -81,7 +81,10 @@ async function host(page: Page) {
   const publish = (observation: Observation, events: Step['events'] = []) => {
     publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, events } });
   };
-  for (const { observation, events } of game(read as SeatResume & { state: { status: 'available' } })) publish(observation, events);
+  const seat = read as SeatResume & { state: { status: 'available' } }, steps = game(seat);
+  // Late: the seat first sees the game on its last view, at turn 37, and nothing follows.
+  if (late) { seat.state.observation = steps.at(-1)!.observation; Object.assign(seat.state.observation.view.turn, { number: 37, round: 10 }); }
+  for (const { observation, events } of late ? [] : steps) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
@@ -169,4 +172,55 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(log).toHaveAttribute('aria-expanded', 'true');
   // The view that changed nothing else adds no line.
   await expect(panel.getByText('Played Plains')).toHaveCount(1);
+});
+
+test('the totals of a log begun mid-game show their whole label', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await host(page, true);
+  await page.getByRole('button', { name: 'Log', exact: true }).click();
+  const label = page.getByRole('group', { name: 'Game totals since round 10' }).getByText('Since round 10');
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('another seat\'s extra turn and its 2nd combat show their whole label', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const { publish, last } = await host(page);
+  const next = structuredClone(last().observation), phase = (phase: 'combat' | 'postcombat_main') => ({ phase, added: false });
+  Object.assign(next.view, { active: 2, turn_owner: 2, turn: { ...next.view.turn, extra: true } });
+  const says = async (title: string, ...parts: string[]) => {
+    publish(structuredClone(next));
+    for (const words of parts) {
+      const part = page.getByTitle(title, { exact: true }).getByText(words, { exact: true });
+      await expect(part).toBeVisible();
+      expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  };
+  // The main phase between two combats names the next one.
+  Object.assign(next.view.turn, { step: 'postcombat_main', schedule: { begun: [phase('combat'), phase('postcombat_main')], to_come: [phase('combat')] } });
+  await says("Seat 3's extra turn", 'Seat 3', "'s extra turn");
+  await expect(page.getByRole('button', { name: /^Combat 2: / })).toBeVisible();
+  Object.assign(next.view.turn, { step: 'declare_attackers', schedule: { begun: [phase('combat'), phase('postcombat_main'), phase('combat')], to_come: [] } });
+  await says("Seat 3's extra turn, 2nd combat", 'Seat 3', "'s 2nd combat");
+});
+
+test('the hand holds still from the start of an opponent\'s combat as attackers land', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const { publish, last } = await host(page);
+  const width = () => page.getByRole('group', { name: /^Hand, / }).locator('[data-play-card]').first().evaluate((card) => (card as HTMLElement).offsetWidth);
+  const show = (step: 'beginning_combat' | 'declare_attackers', attackers: string[]) => {
+    const next = structuredClone(last().observation);
+    next.view.active = next.view.turn_owner = 1;
+    next.view.turn.step = step;
+    next.view.combat = attackers.map((attacker) => ({ attacker, defender: 0, blocked: false, blockers: [] }));
+    publish(next);
+  };
+  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
+  const grown = await width();
+  show('beginning_combat', []);
+  await expect.poll(width).toBeLessThan(grown);
+  const held = await width();
+  show('declare_attackers', ['g-y2']);
+  await expect(page.getByRole('group', { name: /^Attacking you/ })).toBeVisible();
+  expect(await width()).toBe(held);
 });

@@ -17,6 +17,17 @@ fn scalar_payment(
     }
     match payment {
         ResolutionCost::PayLife { amount } => {
+            let defined;
+            let task = match node {
+                Node::IfPays { x: Some(x), .. } => {
+                    let Some(value) = defined_x(txn, task, x)? else {
+                        return Ok((Quantity::zero(), None));
+                    };
+                    defined = task.with_number(x.var, value)?;
+                    &defined
+                }
+                _ => task,
+            };
             let amount = txn.control_amount(task, amount)?;
             let event = (txn.is_live(player) && txn.can_pay_life(player, &amount)?)
                 .then(|| activation_payment::life_cost_event(player, amount.clone()));
@@ -36,7 +47,34 @@ fn scalar_payment(
     }
 }
 
+/// CR 107.3c, 608.2h: the value the text gives a payment's X, determined
+/// once: read as the payment is offered, then the number the waiting offer
+/// holds, which a player's departure doesn't change. `None` when nothing
+/// supplies it. CR 107.1b: never below zero.
+fn defined_x(txn: &RulesTxn, task: &Task, x: &PaidX) -> Result<Option<Quantity>, String> {
+    let PaidXValue::Defined { amount } = &x.value else {
+        return Err("a chosen X is not paid in life".into());
+    };
+    if let Some(held) = task.scalar_payment() {
+        return Ok(Some(held.clone()));
+    }
+    Ok(match txn.evaluated_amount(task, amount)? {
+        Resolved::Present(value) => Some(value.max(Quantity::zero())),
+        Resolved::Absent(_) => None,
+    })
+}
+
 impl RulesTxn {
+    /// CR 107.3f: the most X the payer of the payment waiting at `resume`
+    /// may choose, read now; `None` when the text prints no maximum.
+    #[inline]
+    pub(in crate::engine) fn payment_x_maximum(
+        &self,
+        resume: FrameLink,
+    ) -> Result<Option<Quantity>, String> {
+        payment_x_maximum(self, resume)
+    }
+
     /// CR 608.2d, 800.4a: a departure can change the entire mandatory domain.
     #[inline]
     pub(in crate::engine) fn refresh_action_choice(&mut self) -> Result<(), String> {
@@ -452,6 +490,17 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             if price != *amount || (txn.is_live(*payer) && event.is_none()) {
                 return Err("kernel payment differs from its node".into());
             }
+            // CR 608.2h: the held X was read as the payment was offered;
+            // only a player's departure since then can change that reading.
+            if let Node::IfPays { x: Some(x), .. } = node {
+                let mut offered = task.clone();
+                offered.stage = Stage::Run;
+                if defined_x(txn, &offered, x)?.as_ref() != Some(amount)
+                    && (0..4).all(|seat| txn.is_live(PlayerId(seat)))
+                {
+                    return Err("kernel payment X differs from its definition".into());
+                }
+            }
             Ok(())
         }
         (
@@ -662,7 +711,7 @@ pub(super) fn ordered(
 ) -> Result<Vec<ObjectId>, String> {
     let mut candidates = objects
         .into_iter()
-        .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
+        .map(|object| Ok((txn.handle_for(player, object)?, object)))
         .collect::<Result<Vec<_>, String>>()?;
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(candidates.into_iter().map(|(_, object)| object).collect())
@@ -1025,6 +1074,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             None
         };
         txn.rules_mut().pending = None;
+        // CR 107.3c: the body reads the X that was paid.
+        let task = match &node {
+            Node::IfPays { x: Some(x), .. } => task.with_number(x.var, price)?,
+            _ => task,
+        };
         return paid(txn, task, &node, batch.as_ref());
     }
     if let Some(player) = task.chooser() {
@@ -1220,11 +1274,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let Some(chooser) = txn.chooser(&task, chooser)? else {
                 return txn.decide(task, &node, false, false);
             };
-            // CR 603.2h: an action limited to once each turn that the
-            // ability's controller already took this turn is declined.
-            if resolving_action(txn)?
-                .is_some_and(|used| txn.state.rules.action_uses.contains(&used))
-            {
+            if action_spent(txn)? {
                 return txn.decide(task, &node, true, false);
             }
             // CR 608.2d, 701.26a: no choice is offered to perform an
@@ -1549,6 +1599,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let Some(player) = txn.chooser(&task, payer)? else {
                 return txn.decide(task, &node, false, false);
             };
+            if matches!(node, Node::IfPays { .. }) && action_spent(txn)? {
+                return txn.decide(task, &node, true, false);
+            }
             match payment {
                 ResolutionCost::Object {
                     cost: ObjectCost::Source { action },
@@ -1632,6 +1685,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }) => {
             return task.give_counters(txn, player, *counter, amount, block);
         }
+        Node::Do(Verb::RemovePlayerCounters {
+            player,
+            counter,
+            amount,
+        }) => {
+            if let Some(group) = task.player_counter_removal(txn, player, *counter, amount)? {
+                let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+                txn.commit_batch(cause, group)?;
+            }
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual: None });
+            return txn.return_kernel(task.resume);
+        }
         Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
         Node::Do(Verb::AddMana { .. }) => return txn.start_mana(task, &node),
         Node::Do(Verb::RemoveCounters {
@@ -1693,7 +1759,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.nested_continuous(task, &verb, block)?;
         }
         Node::Do(
-            verb @ (Verb::RestrictCombat { .. }
+            verb @ (Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. }),
         ) => {
@@ -1703,9 +1769,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(Verb::Attach { what, to }) => {
             txn.nested_attach(task, *what, *to, block)?;
         }
-        Node::Do(Verb::AddPhases { during, phases }) => {
-            let (during, phases) = (*during, phases.clone());
-            txn.nested_add_phases(task, during, &phases)?;
+        Node::Do(Verb::AddPhases { phases }) => {
+            let phases = phases.clone();
+            txn.nested_add_phases(task, &phases)?;
+        }
+        Node::Do(Verb::AddTurns { player, count }) => {
+            let (player, count) = (player.clone(), *count);
+            txn.nested_add_turns(task, &player, count)?;
+        }
+        Node::Do(Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        }) => {
+            let (player, skip) = (player.clone(), (*what, *times, *during));
+            txn.nested_add_skips(task, &player, skip)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
         // CR 603.12: the enclosing payment already created this trigger
@@ -1887,6 +1966,9 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         Node::Do(verb @ Verb::Continuous { .. }) if mtg_contracts::kir::optional_feasible(node) => {
             txn.nested_continuous_kind(task, verb)?.is_some()
         }
+        Node::Do(Verb::SetCombatRules { affects, rules, .. }) => !txn
+            .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
+            .is_empty(),
         node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
         // CR 608.2d: probe the same action with all candidates. No
         // selection is committed before the optional is accepted.
@@ -1995,8 +2077,8 @@ fn bind_resolution_mana(
 ) -> Result<ManaCost, String> {
     let chosen;
     let task = match txn.node_at(task)?.0 {
-        Node::IfPays { x: Some(var), .. } => {
-            chosen = task.with_number(*var, x.cloned().unwrap_or_default())?;
+        Node::IfPays { x: Some(paid), .. } => {
+            chosen = task.with_number(paid.var, x.cloned().unwrap_or_default())?;
             &chosen
         }
         _ if x.is_some() => return Err("payment X without its binder".into()),
@@ -2006,6 +2088,30 @@ fn bind_resolution_mana(
         generic: txn.control_amount(task, &requirement.generic)?,
         colored: requirement.colored.clone(),
     })
+}
+
+fn payment_x_maximum(txn: &RulesTxn, resume: FrameLink) -> Result<Option<Quantity>, String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)? else {
+        return Err("missing kernel payment parent".into());
+    };
+    let Node::IfPays {
+        x:
+            Some(PaidX {
+                value:
+                    PaidXValue::Chosen {
+                        maximum: Some(maximum),
+                    },
+                ..
+            }),
+        ..
+    } = txn.node_at(task)?.0
+    else {
+        return Ok(None);
+    };
+    match txn.evaluated_amount(task, maximum)? {
+        Resolved::Present(value) => Ok(Some(value.max(Quantity::zero()))),
+        Resolved::Absent(_) => Err("payment X maximum read an absent operand".into()),
+    }
 }
 
 fn finish_kernel_payment(
@@ -2023,9 +2129,12 @@ fn finish_kernel_payment(
         optional_answered(txn, &task, &node, payer, payment.is_some())?;
     }
     match (payment, &node) {
-        (Some((batch, Some(x))), Node::IfPays { x: Some(var), .. }) => {
-            paid(txn, task.with_number(*var, x)?, &node, Some(batch))
-        }
+        (
+            Some((batch, Some(x))),
+            Node::IfPays {
+                x: Some(paid_x), ..
+            },
+        ) => paid(txn, task.with_number(paid_x.var, x)?, &node, Some(batch)),
         (Some((batch, None)), Node::IfPays { x: None, .. } | Node::UnlessPays { .. }) => {
             paid(txn, *task, &node, Some(batch))
         }
@@ -2089,6 +2198,12 @@ fn resolving_action(txn: &RulesTxn) -> Result<Option<triggers::ActionUse>, Strin
     })
 }
 
+/// CR 603.2h: an action limited to once each turn that the ability's
+/// controller already took this turn is declined.
+fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
+    Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
+}
+
 fn decide(
     txn: &mut RulesTxn,
     task: Task,
@@ -2108,10 +2223,10 @@ fn decide(
     };
     txn.record_decision(&task, decision)?;
     // CR 603.2h: taking the indicated action spends the turn's allowance
-    // before the action is performed, so the action's own events can't
-    // trigger the ability again.
+    // before the action is performed. A payment has been made by now; a
+    // trigger its own events caused is declined as it resolves.
     if perform
-        && matches!(node, Node::Optional { .. })
+        && matches!(node, Node::Optional { .. } | Node::IfPays { .. })
         && let Some(used) = resolving_action(txn)?
     {
         txn.rules_mut().action_uses.insert(used);

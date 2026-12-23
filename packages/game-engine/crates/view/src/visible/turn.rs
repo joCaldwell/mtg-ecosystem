@@ -28,12 +28,6 @@ impl Phase {
             Self::Ending => TurnStep::End,
         }
     }
-    /// CR 500.1: the printed phase after this one; the ending phase is
-    /// followed by the next turn's beginning phase.
-    pub fn printed_successor(self) -> Self {
-        let index = Self::PRINTED.iter().position(|phase| *phase == self);
-        Self::PRINTED[index.map_or(0, |index| (index + 1) % Self::PRINTED.len())]
-    }
 }
 
 /// CR 500.8: a phase of the current turn; `added` when an effect created it.
@@ -45,37 +39,27 @@ pub struct TurnPhase {
 }
 
 /// CR 500.1, 500.8: the phases of the current turn that have begun, the
-/// current one last, and the added phases still to come, the next first.
+/// current one last, and all those still to come, the next first. An added
+/// phase goes to the front of `to_come`; an empty one ends the turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseSchedule {
     pub begun: Vec<TurnPhase>,
-    pub to_come: Vec<Phase>,
+    pub to_come: Vec<TurnPhase>,
 }
 
 impl PhaseSchedule {
-    /// The printed phases of a turn through the one that holds `step`.
-    pub fn printed_through(step: TurnStep) -> Self {
-        let last = step.phase();
-        let count = Phase::PRINTED
-            .iter()
-            .position(|phase| *phase == last)
-            .unwrap_or(0)
-            + 1;
-        Self {
-            begun: Phase::PRINTED[..count]
-                .iter()
-                .map(|phase| TurnPhase {
-                    phase: *phase,
-                    added: false,
-                })
-                .collect(),
-            to_come: vec![],
-        }
-    }
-    /// The index of the current phase in `begun`.
-    pub fn current(&self) -> usize {
-        self.begun.len().saturating_sub(1)
+    /// The printed phases of a turn that is at `step`.
+    pub fn printed_at(step: TurnStep) -> Self {
+        let mut begun = Phase::PRINTED
+            .map(|phase| TurnPhase {
+                phase,
+                added: false,
+            })
+            .to_vec();
+        let current = begun.iter().position(|entry| entry.phase == step.phase());
+        let to_come = begun.split_off(current.map_or(0, |index| index + 1));
+        Self { begun, to_come }
     }
     /// CR 505.1b: how many main phases of this turn have begun.
     pub fn main_phases(&self) -> usize {
@@ -148,29 +132,35 @@ impl TurnStep {
     }
 }
 
+/// The current turn, and what follows it, as every player sees them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TurnState {
+pub struct VisibleTurn {
     pub number: u64,
+    /// The pass around the table this turn is in, from 1. A pass starts at the
+    /// match's first player and keeps the original seating, players who left
+    /// included. An extra turn is in the round of the turn it follows.
+    pub round: u64,
     pub step: TurnStep,
     pub lands_played: u32,
     pub schedule: PhaseSchedule,
+    /// CR 500.7: an effect added this turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
+    /// The turns that come next, as things stand now: the extra turns waiting,
+    /// then one pass around the table. Empty when the turns after this one
+    /// just go around the table from its owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coming: Vec<ComingTurn>,
 }
 
-impl TurnState {
-    /// A turn at `step` that has had only its printed phases.
-    pub fn new(number: u64, step: TurnStep) -> Self {
-        Self {
-            number,
-            step,
-            lands_played: 0,
-            schedule: PhaseSchedule::printed_through(step),
-        }
-    }
-    /// Step beginnings in strict game order: turn, phase of the turn, step.
-    pub fn position(&self) -> (u64, usize, TurnStep) {
-        (self.number, self.schedule.current(), self.step)
-    }
+/// A turn that hasn't begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComingTurn {
+    pub player: PlayerId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

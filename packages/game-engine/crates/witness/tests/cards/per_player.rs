@@ -233,6 +233,13 @@ fn named_player_cards_and_permanents() {
             "zone 5=H0; zone 6=H2; zone 7=H2; zone 8=G2",
         ),
         (
+            "any number of opponents, one target each",
+            &[record!("de1ca6ed-b275-4f62-ba05-f31b3659b352")],
+            "0H Windgrace's Judgment; 0B Swamp*3; 0B Forest*2; 1B Grizzly Bears; 2B Sol Ring; 3B Grizzly Bears",
+            "cast 0; t 6|-|8; pay 1..=5; settle",
+            "zone 6=G1; zone 7=B; zone 8=G3",
+        ),
+        (
             "only artifacts controlled by the damaged player",
             &[record!(witness_only "d9b066ff-9519-415c-ae17-bfea703c9889")],
             "0B Hellkite Tyrant; 1B Sol Ring; 1>2B Sol Ring; 2B Sol Ring; 2B Forest",
@@ -247,4 +254,59 @@ fn named_player_cards_and_permanents() {
             "hand 0=3; hand 1=3; hand 2=0; tap 6=n; tap 7=y; tap 8=n; tap 9=y",
         ),
     ]);
+}
+
+/// CR 601.2c, 608.2b, 608.2d, 608.2g, 614.1a: one optional pick in each opponent's graveyard. The
+/// controller casts the legal picks in any order, or declines any of the cards that would enter.
+#[test]
+fn each_opponents_graveyard_has_its_own_pick() {
+    const DILUVIAN: &str = record!("f21ce158-2925-4658-ab7b-b73718d31965");
+    const SEPULCHRAL: &str = record!("480454a0-fb10-432b-a963-8b0c0ffc6680");
+    const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
+    const SPELLS: &str = "any; 0H Diluvian Primordial; 0B Island*7; 1G Lightning Bolt; 2G Lightning Bolt; 3G Lightning Bolt; 0H Cremate; 0B Swamp; libs Island*8";
+    mtg_witness::run_cases(&[
+        (
+            "two of three picked, cast in the chosen order",
+            &[DILUVIAN, CREMATE],
+            SPELLS,
+            "play 0 pay=1..=7 prio; to_choice; t 8|-|10; choice; chk offer_count=3; restore; cast 10; t p1; choice; recover; cast 8; t p2; settle",
+            "life 1=37; life 2=37; zone 8=E; zone 9=G2; zone 10=E",
+        ),
+        (
+            "a picked card that left is not cast",
+            &[DILUVIAN, CREMATE],
+            SPELLS,
+            "play 0 pay=1..=7 prio; to_choice; t 8|-|10; play 11 t=8 pay=12 prio; choice; chk can_cast 10=y; chk offer_count=2; cast 10; t p1; settle",
+            "life 1=37; zone 8=E; zone 10=E",
+        ),
+    ]);
+
+    let mut g = setup(
+        &[SEPULCHRAL],
+        "any; 0H Sepulchral Primordial; 0B Swamp*7; 1G Grizzly Bears; 2G Grizzly Bears; 3G Grizzly Bears; 3G Lightning Bolt; libs Island*8",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=7 prio; to_choice; t 8|9|10; req; recover",
+    );
+    mtg_witness::reject_forged(
+        &g,
+        |s| s["stack"][0]["target_players"][0] = u8::MAX.into(),
+        "target",
+    );
+    exec(
+        &mut g,
+        "choice; chk offer_count=3; restore; pickc 8,10; settle",
+    );
+    check(&g, "zone 8=B; ctrl 8=0; zone 9=G2; zone 10=B; ctrl 10=0");
+    let entered = |event: &ProposedEvent| matches!(event, ProposedEvent::Move { object, .. } if [CardId(8), CardId(10)].contains(&object.card));
+    assert!(
+        g.trace().batches().any(|b| b
+            .occurrences
+            .iter()
+            .filter(|r| entered(&r.proposed))
+            .count()
+            == 2),
+        "the kept picks enter together"
+    );
 }

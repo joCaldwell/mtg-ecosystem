@@ -138,6 +138,8 @@ pub enum KeywordAction {
     Tempt,
     /// CR 701.62a-b: completed even if no card could be manifested.
     ManifestDread,
+    /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
+    Exert,
 }
 
 impl KeywordAction {
@@ -424,6 +426,22 @@ pub enum EventPattern {
     /// simultaneous damage event however many sources dealt it. `combat`
     /// restricts it to combat damage.
     IsDealtDamage { object: Pred, combat: bool },
+    /// CR 615.5, 615.13: a prevention effect prevents some or all of one or
+    /// more simultaneous damage events, once per effect however many it
+    /// prevents. As with [`Self::DealsDamage`], the damage would be dealt to
+    /// a player in `recipient` or a permanent in `permanent_recipient`;
+    /// `source` is present when one source would deal it all.
+    DamagePrevented {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Pred>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipient: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permanent_recipient: Option<Pred>,
+    },
+    /// CR 614.6, 701.8a: a permanent stays where it is, since an effect
+    /// replaced its destruction. Only that effect's body reads it.
+    Spared { object: Pred },
     /// CR 503.1a, 504.1, 505.1, 513.1: a step begins in the turn of a player
     /// in `active`. Each player also matches a turn whose active player has
     /// left the game (CR 800.4j).
@@ -532,6 +550,7 @@ impl EventPattern {
             | Self::Moves { object, .. }
             | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
+            | Self::Spared { object }
             | Self::Blocks { blocker: object }
             | Self::BecomesBlocked { attacker: object }
             | Self::IsDealtDamage { object, .. } => f(object),
@@ -563,6 +582,11 @@ impl EventPattern {
                 f(source);
                 permanent_recipient.iter_mut().for_each(f);
             }
+            Self::DamagePrevented {
+                source,
+                permanent_recipient,
+                ..
+            } => source.iter_mut().chain(permanent_recipient).for_each(f),
             Self::Grouped { pattern, .. } => pattern.each_pred(f),
             Self::AnyOf { first, second } => {
                 first.each_pred(f);
@@ -689,6 +713,14 @@ impl EventPattern {
                     || recipient.as_ref().is_some_and(named)
                     || permanent_recipient.as_ref().is_some_and(filter)
             }
+            DamagePrevented {
+                source,
+                recipient,
+                permanent_recipient,
+            } => {
+                recipient.as_ref().is_some_and(named)
+                    || source.iter().chain(permanent_recipient).any(filter)
+            }
             CounterThreshold { object, .. }
             | Enters { object, .. }
             | Dies { object }
@@ -703,6 +735,7 @@ impl EventPattern {
             }
             | Moves { object, .. }
             | LeavesBattlefield { object, .. }
+            | Spared { object }
             | Blocks { blocker: object }
             | BecomesBlocked { attacker: object }
             | IsDealtDamage { object, .. } => filter(object),
@@ -811,7 +844,9 @@ impl EventPattern {
             | Self::KeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
-            | Self::LeavesBattlefield { .. } => false,
+            | Self::DamagePrevented { .. }
+            | Self::LeavesBattlefield { .. }
+            | Self::Spared { .. } => false,
         }
     }
 
@@ -866,6 +901,8 @@ impl EventPattern {
             Self::BecomesBlocked { .. } => "becomes_blocked",
             Self::BlockingPair { .. } => "blocking_pair",
             Self::IsDealtDamage { .. } => "is_dealt_damage",
+            Self::DamagePrevented { .. } => "damage_prevented",
+            Self::Spared { .. } => "spared",
             Self::StepBegins { .. } => "step_begins",
             Self::DealsDamage { .. } => "deals_damage",
             Self::Grouped { .. } => "grouped",
@@ -921,6 +958,7 @@ impl EventPattern {
             | (Self::Enters { object, .. }, Role::Entered)
             | (Self::Dies { object }, Role::Died | Role::LeftBattlefield)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
+            | (Self::Spared { object }, Role::Spared)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
             | (
                 Self::BecomesStatus {
@@ -930,6 +968,20 @@ impl EventPattern {
                 Role::TurnedFaceUp,
             )
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
+            | (
+                Self::DamagePrevented {
+                    source: Some(object),
+                    ..
+                },
+                Role::DealtDamage,
+            )
+            | (
+                Self::DamagePrevented {
+                    permanent_recipient: Some(object),
+                    ..
+                },
+                Role::Damaged,
+            )
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
             | (Self::Copy { spell: object, .. }, Role::CastSpell)
@@ -947,7 +999,9 @@ impl EventPattern {
                     attacker: object, ..
                 }
                 | Self::AttacksAlone { attacker: object }
-                | Self::AttacksWithGreaterPower { attacker: object },
+                | Self::AttacksWithGreaterPower { attacker: object }
+                | Self::AttacksUnblocked { attacker: object }
+                | Self::BecomesBlocked { attacker: object },
                 Role::Attacked,
             )
             | (
@@ -1033,7 +1087,8 @@ impl EventPattern {
                     | Role::CombatCounterpart
                     | Role::ManaProducer
                     | Role::AbilitySource
-                    | Role::TurnedFaceUp,
+                    | Role::TurnedFaceUp
+                    | Role::Spared,
                 ) => true,
                 _ => false,
             })
@@ -1098,12 +1153,16 @@ impl EventPattern {
                 Self::DealsDamage {
                     recipient: Some(_),
                     ..
+                } | Self::DamagePrevented {
+                    recipient: Some(_),
+                    ..
                 } | Self::Grouped {
                     by: EventGroupBy::Recipient,
                     ..
                 }
             ),
             Role::DrawingPlayer => matches!(event, Self::Draws { .. }),
+            Role::GainingPlayer => matches!(event, Self::GainsLife { .. }),
             Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
             Role::DefendingPlayer => matches!(
                 event,
@@ -1173,6 +1232,7 @@ impl EventPattern {
                             ..
                         }
                         | Self::IsDealtDamage { .. }
+                        | Self::DamagePrevented { .. }
                         | Self::GainsLife { .. }
                         | Self::CountersPlaced {
                             counter: Some(_),
@@ -1223,6 +1283,7 @@ impl EventPattern {
             | Self::Moves { object, .. }
             | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
+            | Self::Spared { object }
             | Self::IsDealtDamage { object, .. } => Some(object),
             Self::Blocks { blocker }
             | Self::BlockingPair {
@@ -1248,6 +1309,7 @@ impl EventPattern {
                 Some(spell)
             }
             Self::DealsDamage { source, .. } => Some(source),
+            Self::DamagePrevented { source, .. } => source.as_ref(),
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
@@ -1689,6 +1751,22 @@ fn check_event_branches(
                 "competing damage recipient selectors".into(),
             ));
         }
+        // CR 615.13: a trigger reads one effect's prevention of the damage
+        // to its players, in an event that shares no member with another.
+        EventPattern::DamagePrevented {
+            source,
+            recipient,
+            permanent_recipient,
+        } if source.is_some()
+            || recipient.is_none()
+            || permanent_recipient.is_some()
+            || depth > 0 =>
+        {
+            return Err(KirError::Unaudited("prevented damage event".into()));
+        }
+        EventPattern::Spared { .. } => {
+            return Err(KirError::Unaudited("spared permanent event".into()));
+        }
         // CR 601.2a, 305.4: one zone match, or its negation.
         EventPattern::Cast {
             from: Some(_),
@@ -1802,7 +1880,7 @@ fn check_event_branches(
                 KeywordAction::Surveil | KeywordAction::Tempt
             ) | (
                 ActionSubject::Object(_),
-                KeywordAction::Connive | KeywordAction::Explore
+                KeywordAction::Connive | KeywordAction::Explore | KeywordAction::Exert
             )
         ))
     {
@@ -1846,6 +1924,10 @@ fn check_event_branches(
             ..
         } => &[placer],
         EventPattern::DealsDamage {
+            recipient: Some(recipient),
+            ..
+        }
+        | EventPattern::DamagePrevented {
             recipient: Some(recipient),
             ..
         } => &[recipient],

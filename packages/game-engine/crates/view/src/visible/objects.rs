@@ -13,6 +13,10 @@ pub struct ObjectDesignations {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ring_bearer: bool,
     pub goaders: Vec<PlayerId>,
+    /// CR 701.43a: the players who exerted it, sorted. It won't untap during
+    /// the next untap step of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exerted: Vec<PlayerId>,
     /// CR 709.5c: the Room's unlocked doors, sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlocked: Vec<DoorHalf>,
@@ -25,6 +29,7 @@ impl ObjectDesignations {
             && !self.prepared
             && !self.ring_bearer
             && self.goaders.is_empty()
+            && self.exerted.is_empty()
             && self.unlocked.is_empty()
     }
     pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
@@ -49,8 +54,10 @@ impl ObjectDesignations {
     pub fn valid(&self, zone: Zone, seats: usize) -> bool {
         (zone == Zone::Battlefield || self.is_empty())
             && !matches!(self.class_level, Some(0 | 1))
-            && self.goaders.windows(2).all(|p| p[0] < p[1])
-            && self.goaders.iter().all(|p| (p.0 as usize) < seats)
+            && [&self.goaders, &self.exerted].into_iter().all(|players| {
+                players.windows(2).all(|p| p[0] < p[1])
+                    && players.iter().all(|p| (p.0 as usize) < seats)
+            })
             && self.unlocked.windows(2).all(|h| h[0] < h[1])
     }
 }
@@ -147,10 +154,15 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub faces: Option<VisibleFaces>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
-    /// CR 607.2a: the permanent whose linked ability exiled this face-up
-    /// card. Face-down and unidentified rows never carry it.
+    /// CR 607.2a, 610.3: the permanent on the battlefield that exiled this
+    /// card, by a linked ability or until it leaves. Public for a card exiled
+    /// face down too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
+    /// CR 610.3: this card returns when `exiled_by` leaves the battlefield. It
+    /// is not a card "exiled with" that permanent (CR 607.2a).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exiled_until_it_leaves: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exile_permission: Option<VisibleExilePermission>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -211,6 +223,15 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub activation_ban: Option<VisibleActivationBan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<VisibleToken>,
+    /// CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield
+    /// permanent whose text no one card this row names gives: a token
+    /// without a copied card identity, a merged permanent, or a copy of one.
+    /// Proved text also has no trigger on tapping for mana, no mana ability
+    /// that reads power or toughness, takes no abilities or land types away,
+    /// and never reads the colors spent on a spell. Keywords and grants are
+    /// separate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_text: Option<ManaText>,
     #[serde(default, skip_serializing_if = "quantity_is_zero")]
     pub plus_one_counters: Quantity,
     #[serde(default, skip_serializing_if = "quantity_is_zero")]
@@ -300,6 +321,7 @@ impl<H, E> VisibleObject<H, E> {
             faces: self.faces,
             face_down: self.face_down,
             exiled_by: self.exiled_by.map(&mut convert),
+            exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
             entry_selection: self.entry_selection,
@@ -323,6 +345,7 @@ impl<H, E> VisibleObject<H, E> {
             restrictions: self.restrictions,
             activation_ban: self.activation_ban,
             token: self.token,
+            mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters,
             loyalty_counters: self.loyalty_counters,
             loyalty_used_this_turn: self.loyalty_used_this_turn,
@@ -351,6 +374,7 @@ impl<H, E> VisibleObject<H, E> {
             faces: self.faces.clone(),
             face_down: self.face_down,
             exiled_by: self.exiled_by.as_ref().map(&mut convert),
+            exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
             entry_selection: self.entry_selection.clone(),
@@ -374,6 +398,7 @@ impl<H, E> VisibleObject<H, E> {
             restrictions: self.restrictions.clone(),
             activation_ban: self.activation_ban,
             token: self.token.clone(),
+            mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters.clone(),
             loyalty_counters: self.loyalty_counters.clone(),
             loyalty_used_this_turn: self.loyalty_used_this_turn,
@@ -410,18 +435,26 @@ pub struct VisibleEmblem {
     pub abilities: Vec<String>,
 }
 
+/// CR 605.3b, 611.3a: what the whole text of a permanent's copiable values
+/// may change about the mana a payment makes, whether or not that text is
+/// active now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ManaText {
+    /// Nothing, and it moves no power or toughness.
+    Quiet,
+    /// Only what reads power or toughness, by changing either.
+    PowerOnly,
+    /// It may change more, or read it.
+    Unproved,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<String>,
-    /// CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a
-    /// copied card identity has active recipe text with no static abilities,
-    /// triggers on tapping for mana, or mana abilities that read power or
-    /// toughness. Keywords and grants are separate. Absence gives no proof.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub mana_quiet: bool,
     /// CR 111.10, 707.2: the token's copiable values match this whole
     /// predefined recipe, including its active printed mana and activated
     /// abilities, with their costs. Omitted means unproved, or a recipe with

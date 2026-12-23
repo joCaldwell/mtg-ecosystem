@@ -10,45 +10,6 @@ pub enum ReplacementOrigin {
     Any,
 }
 
-/// CR 122.1: the permanents whose counters a quantity replacement watches,
-/// always among those the static's controller controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CounterRecipients {
-    Permanents,
-    Creatures,
-}
-
-/// The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-pub enum QuantityEvent {
-    /// The number of cards the controller is instructed to draw. The hand
-    /// limit, when present, is checked before the individual draws.
-    DrawCards {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_hand_size: Option<u32>,
-    },
-    /// CR 121.6, 614.11: one draw, including a child of a replaced draw.
-    DrawCard { except_first_in_draw_step: bool },
-    /// One draw the controller would attempt when their library is empty.
-    DrawFromEmptyLibrary,
-    /// CR 119.10: positive life one source would cause the player to gain.
-    GainLife { player: PlayerExpr },
-    /// Counters put on a controlled permanent: one kind, or any kind when
-    /// `counter` is absent. An entering permanent's counters count (CR 122.6).
-    PutCounters {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        counter: Option<CounterKind>,
-        recipients: CounterRecipients,
-        origin: ReplacementOrigin,
-    },
-    /// Mana produced when the static's controller taps a permanent for mana
-    /// (CR 106.12a–b). A resolving mana effect or triggered child has no tap.
-    ProduceMana,
-}
-
 /// CR 614.1a, 614.6: how a token replacement changes the matching tokens of
 /// one creation.
 #[mtg_de::via_value(crate)]
@@ -57,14 +18,26 @@ pub enum QuantityEvent {
 pub enum TokenChange {
     /// "twice/three times that many of those tokens"
     Multiply { factor: Quantity },
-    /// "that many [recipe] are created instead": each matching token becomes
-    /// one of the recipe, entering as the replaced one would (CR 614.6).
-    Substitute { recipe: Box<crate::TokenRecipe> },
+    /// "that many [recipe] are created instead", "instead create one of
+    /// each": each matching token becomes one of every recipe, entering as
+    /// the replaced one would (CR 614.6).
+    Substitute { recipes: Vec<crate::TokenRecipe> },
     /// "those tokens plus [count] [recipe] are created instead".
     Augment {
         recipe: Box<crate::TokenRecipe>,
         count: TokenAugmentCount,
     },
+}
+
+impl TokenChange {
+    /// The recipes it creates tokens from.
+    pub fn recipes(&self) -> &[crate::TokenRecipe] {
+        match self {
+            Self::Multiply { .. } => &[],
+            Self::Substitute { recipes } => recipes,
+            Self::Augment { recipe, .. } => std::slice::from_ref(recipe),
+        }
+    }
 }
 
 /// The number of tokens a [`TokenChange::Augment`] adds.
@@ -81,7 +54,7 @@ pub enum TokenAugmentCount {
 
 /// CR 400.6, 614.1a: a zone replacement reads the proposed mover's
 /// current-zone type and card/token status. No choice or member is read.
-fn move_subject(filter: &Pred) -> bool {
+pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. } | Atom::Token | Atom::NotToken => true,
         Atom::AnyOf { alternatives } => {
@@ -91,148 +64,313 @@ fn move_subject(filter: &Pred) -> bool {
     })
 }
 
-pub(super) fn validate_replacement_rule(
-    rule: &StaticRule,
+/// CR 111.1, 614.12: whether a replaced entry of one that wasn't cast names
+/// only cards; a token's entry is its creation.
+pub(in crate::kir) fn uncast_entrant(filter: &Pred) -> bool {
+    filter.0.contains(&Atom::NotToken) && move_subject(filter)
+}
+
+/// CR 111.3-111.4: a proposed token is read by its recipe's types only.
+fn created_kind(atom: &Atom) -> bool {
+    match atom {
+        Atom::Type { .. } | Atom::Subtype { .. } => true,
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty()
+                && alternatives
+                    .iter()
+                    .all(|kind| !kind.0.is_empty() && kind.0.iter().all(created_kind))
+        }
+        _ => false,
+    }
+}
+
+/// The replacements a static ability may state.
+pub(super) fn validate_replacement(
+    replacement: &Replacement,
     functioning_zone: crate::FunctioningZone,
     condition: Option<&Cond>,
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<bool, String> {
-    let invalid = |reason| Err(format!("cell:static:{reason}"));
-    Ok(match rule {
-        StaticRule::Replacement { effect } => {
-            let public = |zone: &ZoneExpr| {
-                matches!(
-                    zone,
-                    ZoneExpr::Battlefield
-                        | ZoneExpr::Exile
-                        | ZoneExpr::Graveyards
-                        | ZoneExpr::Stack
-                )
+    let Replacement {
+        event,
+        change,
+        then,
+        optional,
+        uses: ReplacementUses::Each,
+    } = replacement
+    else {
+        return Ok(false);
+    };
+    if *optional && !offered_to_controller(event) {
+        return Ok(false);
+    }
+    if let ReplacedEvent::Damage(event) = event {
+        return Ok(on_battlefield
+            && super::damage::validate_damage_replacement(
+                replacement,
+                event,
+                functioning_zone,
+                definition,
+            )?);
+    }
+    let valid = match (event, change) {
+        (
+            ReplacedEvent::Move {
+                object,
+                from,
+                to: Some(to),
+                cause,
+            },
+            EventChange::Destination { to: instead, .. },
+        ) => {
+            let settled = match instead {
+                Destination::Exile {
+                    face_down: false,
+                    counters,
+                } => counters.is_empty(),
+                Destination::OwnerHand | Destination::OwnerLibraryTop => true,
+                // CR 110.2a, 614.12: under the control of the player whose
+                // hand it is in, with a stated number of counters.
+                Destination::Battlefield {
+                    controller,
+                    tapped: false,
+                    counters,
+                    attacking: None,
+                    face_down: None,
+                } => {
+                    matches!(cause, Some(MoveCause::Discard { .. }))
+                        && *controller == PlayerExpr::static_controller()
+                        && counters
+                            .iter()
+                            .all(|given| given.amount.as_fixed().is_some())
+                }
+                _ => false,
             };
-            condition.is_none()
-                && !matches!(effect, ReplacementRule::Move { instead, .. } if !instead.entry_counters().is_empty())
-                && match effect {
-                    ReplacementRule::Move {
-                        affects: Scope::Source,
-                        from,
-                        to,
-                        instead: Destination::Exile { .. },
-                        cause: None,
-                    } => {
-                        functioning_zone == crate::FunctioningZone::Any
-                            && from.as_ref().is_none_or(public)
-                            && public(to)
+            settled
+                && move_functions(
+                    object,
+                    from.as_ref(),
+                    to,
+                    cause.as_ref(),
+                    functioning_zone,
+                    definition,
+                )
+        }
+        (
+            ReplacedEvent::Destroy {
+                object,
+                regeneration,
+            },
+            EventChange::Nothing,
+        ) => {
+            on_battlefield
+                && then.is_some()
+                && (!regeneration || replacement.regenerates_only())
+                && (*object == Scope::Source || action_scope_valid(object, definition))
+        }
+        _ => on_battlefield && counted_change(event, change)? && counted_event(event, definition),
+    };
+    if !valid || (condition.is_some() && !on_battlefield) {
+        return Ok(false);
+    }
+    match (then, event, change) {
+        (None, ..) => Ok(true),
+        (Some(_), ReplacedEvent::Move { .. }, EventChange::Destination { .. })
+        | (
+            Some(_),
+            ReplacedEvent::DrawCard { .. }
+            | ReplacedEvent::GainLife { .. }
+            | ReplacedEvent::Destroy { .. },
+            EventChange::Nothing,
+        ) => {
+            super::super::tiers::validate_body(replacement, functioning_zone)
+                .map_err(|e| format!("cell:static:replacement:body:{e}"))?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// CR 614.1a, 614.6: whether an event that has a number, or is one of many,
+/// can change like this, whoever states the effect.
+pub(in crate::kir) fn counted_change(
+    event: &ReplacedEvent,
+    change: &EventChange,
+) -> Result<bool, String> {
+    use crate::QuantityModification as Q;
+    if *event == ReplacedEvent::ProduceMana
+        && !matches!(
+            change,
+            EventChange::Amount {
+                change: Q::Multiply { .. }
+            }
+        )
+    {
+        return Err("cell:static:replacement:mana-noncommuting".into());
+    }
+    Ok(match (event, change) {
+        (ReplacedEvent::GainLife { .. } | ReplacedEvent::DrawCard { .. }, EventChange::Nothing) => {
+            true
+        }
+        (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
+            validate_token_change(change)?;
+            tokens.iter().all(created_kind)
+        }
+        (event, EventChange::Amount { change }) => {
+            change.validate().is_ok()
+                && match event {
+                    ReplacedEvent::DrawCard { .. } | ReplacedEvent::ProduceMana => {
+                        matches!(change, Q::Multiply { .. })
                     }
-                    // CR 702.35a: madness's discard replacement
-                    // functions while the card is in hand.
-                    ReplacementRule::Move {
-                        affects: Scope::Source,
-                        from: None,
-                        to: ZoneExpr::Graveyards,
-                        instead: Destination::Exile { .. },
-                        cause: Some(crate::kir::MoveCause::Discard),
-                    } => functioning_zone == crate::FunctioningZone::Hand,
-                    ReplacementRule::Move {
-                        affects:
-                            Scope::Matching {
-                                filter,
-                                member: None,
-                                zone: ZoneExpr::Battlefield,
-                            },
-                        from: None | Some(ZoneExpr::Battlefield),
-                        to: ZoneExpr::Graveyards,
-                        instead: Destination::Exile { .. },
-                        cause: None,
-                    } => on_battlefield && move_subject(filter),
-                    ReplacementRule::Destroyed { .. } => {
-                        on_battlefield
-                            && effect.static_destruction(&definition.characteristics.subtypes)
-                    }
+                    ReplacedEvent::GainLife { .. } => !matches!(change, Q::Subtract { .. }),
+                    ReplacedEvent::LoseLife { .. } | ReplacedEvent::Mill { .. } => true,
+                    // Counter kinds are object counters (CR 122.1).
+                    ReplacedEvent::PutCounters { counter, .. } => counter
+                        .as_ref()
+                        .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty),
                     _ => false,
                 }
         }
-        // CR 614.1a: tokens only multiply in the first tranche;
-        // counter kinds are object counters (CR 122.1).
-        StaticRule::ModifyQuantity { event, change } => {
-            if matches!(event, QuantityEvent::ProduceMana)
-                && !matches!(change, crate::QuantityModification::Multiply { .. })
-            {
-                return invalid("replacement:mana-noncommuting");
-            }
-            on_battlefield
-                && condition.is_none()
-                && change.validate().is_ok()
-                && match event {
-                    QuantityEvent::DrawCards { .. } => {
-                        matches!(change, crate::QuantityModification::Add { .. })
-                    }
-                    QuantityEvent::DrawFromEmptyLibrary => {
-                        matches!(change, crate::QuantityModification::Skip)
-                    }
-                    QuantityEvent::DrawCard { .. } => {
-                        matches!(change, crate::QuantityModification::Multiply { .. })
-                    }
-                    QuantityEvent::GainLife { player } => match change {
-                        crate::QuantityModification::Skip => *player == PlayerExpr::EachPlayer,
-                        crate::QuantityModification::Multiply { .. }
-                        | crate::QuantityModification::Add { .. } => {
-                            *player == PlayerExpr::static_controller()
-                        }
-                        crate::QuantityModification::Subtract { .. } => false,
-                    },
-                    QuantityEvent::ProduceMana => {
-                        matches!(change, crate::QuantityModification::Multiply { .. })
-                    }
-                    QuantityEvent::PutCounters { counter, .. } => {
-                        !matches!(change, crate::QuantityModification::Skip)
-                            && counter
-                                .as_ref()
-                                .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty)
-                    }
-                }
-        }
-        // CR 111.3-111.4: a replacing recipe has fixed values; a
-        // non-plain one is checked as a created token's abilities.
-        StaticRule::ModifyTokens { tokens, change, .. } => {
-            let recipe = match change {
-                TokenChange::Multiply { factor } => {
-                    if *factor < Quantity::from(2) {
-                        return invalid("replacement:tokens:factor");
-                    }
-                    None
-                }
-                TokenChange::Substitute { recipe } => Some(recipe),
-                TokenChange::Augment { recipe, count } => {
-                    if matches!(count, TokenAugmentCount::Fixed { amount }
-                        if *amount < Quantity::from(1) || amount.to_u32().is_none())
-                    {
-                        return invalid("replacement:tokens:count");
-                    }
-                    Some(recipe)
-                }
-            };
-            if let Some(recipe) = recipe {
-                recipe.validate().map_err(|e| format!("cell:static:{e}"))?;
-                if !recipe.evaluated() {
-                    return invalid("replacement:tokens:recipe");
-                }
-                let abilities = &recipe.abilities;
-                if !(abilities.mana_abilities.is_empty()
-                    && abilities.activated.is_empty()
-                    && abilities.triggered.is_empty()
-                    && abilities.static_abilities.is_empty())
-                {
-                    super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))
-                        .map_err(|e| format!("cell:static:{e:?}"))?;
-                }
-            }
-            on_battlefield
-                && condition.is_none()
-                && tokens
-                    .iter()
-                    .all(|atom| matches!(atom, Atom::Type { .. } | Atom::Subtype { .. }))
-        }
-        _ => unreachable!("non-replacement rule passed to validate_replacement_rule"),
+        _ => false,
     })
+}
+
+/// Whether a static can watch such a counted event.
+fn counted_event(event: &ReplacedEvent, definition: &crate::Definition) -> bool {
+    event.players().all(player_is_bound)
+        && match event {
+            ReplacedEvent::PutCounters { on, .. } => counter_recipients_valid(on, definition),
+            _ => true,
+        }
+}
+
+/// CR 614.12: which permanents' and players' counters a static watches. A
+/// rule about its own source alone would also see that source enter, which no
+/// entry reads.
+fn counter_recipients_valid(on: &EventRecipients, definition: &crate::Definition) -> bool {
+    (on.players.is_some() || on.permanents.is_some())
+        && on.permanents.as_ref().is_none_or(|scope| {
+            matches!(
+                scope,
+                Scope::Matching {
+                    member: None,
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+            ) && action_scope_valid(scope, definition)
+        })
+}
+
+/// CR 616.1: whether the player `event` affects is always the effect's
+/// controller, who alone says whether an optional replacement applies.
+fn offered_to_controller(event: &ReplacedEvent) -> bool {
+    matches!(event, ReplacedEvent::DrawCard { player, .. } | ReplacedEvent::GainLife { player }
+        if *player == PlayerExpr::static_controller())
+}
+
+/// CR 113.6, 614.12, 702.35a: where a static move replacement functions. It
+/// replaces a move to a graveyard or an entry with a move elsewhere, so at
+/// most one of them applies to a move (CR 616.1f).
+fn move_functions(
+    object: &Scope,
+    from: Option<&ZoneExpr>,
+    to: &ZoneExpr,
+    cause: Option<&MoveCause>,
+    zone: crate::FunctioningZone,
+    definition: &crate::Definition,
+) -> bool {
+    let public = |zone: &ZoneExpr| {
+        matches!(
+            zone,
+            ZoneExpr::Battlefield | ZoneExpr::Exile | ZoneExpr::Graveyards | ZoneExpr::Stack
+        )
+    };
+    // CR 404.1: "a graveyard", or the graveyard of a player the static names.
+    let graveyard = match to {
+        ZoneExpr::Graveyards => true,
+        ZoneExpr::Graveyard { of } => player_is_bound(of),
+        _ => false,
+    };
+    match (object, cause) {
+        (Scope::Source, None) => {
+            zone == crate::FunctioningZone::Any && from.is_none_or(public) && graveyard
+        }
+        // CR 702.35a: madness's discard replacement functions while the card
+        // is in hand.
+        (Scope::Source, Some(MoveCause::Discard { by })) => {
+            zone == crate::FunctioningZone::Hand
+                && from.is_none()
+                && graveyard
+                && by.as_ref().is_none_or(player_is_bound)
+        }
+        (
+            Scope::Matching {
+                filter,
+                member: None,
+                zone: ZoneExpr::Battlefield,
+            },
+            None,
+        ) => {
+            zone == crate::FunctioningZone::Battlefield
+                && graveyard
+                && match from {
+                    // CR 603.10a: a permanent is read as it last existed.
+                    Some(ZoneExpr::Battlefield) => {
+                        object.attachment().is_none() && action_scope_valid(object, definition)
+                    }
+                    None => move_subject(filter),
+                    Some(_) => false,
+                }
+        }
+        (
+            Scope::Matching {
+                filter,
+                member: None,
+                zone: ZoneExpr::Battlefield,
+            },
+            Some(MoveCause::NotCast),
+        ) => {
+            zone == crate::FunctioningZone::Battlefield
+                && from.is_none()
+                && *to == ZoneExpr::Battlefield
+                && uncast_entrant(filter)
+        }
+        _ => false,
+    }
+}
+
+/// CR 111.3-111.4, 614.16: a replacing recipe has fixed values; a non-plain
+/// one is checked as a created token's abilities.
+fn validate_token_change(change: &TokenChange) -> Result<(), String> {
+    let invalid = |reason| Err(format!("cell:static:replacement:tokens:{reason}"));
+    match change {
+        TokenChange::Multiply { factor } if *factor < Quantity::from(2) => {
+            return invalid("factor");
+        }
+        TokenChange::Augment {
+            count: TokenAugmentCount::Fixed { amount },
+            ..
+        } if *amount < Quantity::from(1) || amount.to_u32().is_none() => {
+            return invalid("count");
+        }
+        TokenChange::Substitute { recipes } if recipes.is_empty() => return invalid("recipe"),
+        _ => {}
+    }
+    for recipe in change.recipes() {
+        recipe.validate().map_err(|e| format!("cell:static:{e}"))?;
+        if !recipe.evaluated() {
+            return invalid("recipe");
+        }
+        let abilities = &recipe.abilities;
+        if !(abilities.mana_abilities.is_empty()
+            && abilities.activated.is_empty()
+            && abilities.triggered.is_empty()
+            && abilities.static_abilities.is_empty())
+        {
+            super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))
+                .map_err(|e| format!("cell:static:{e:?}"))?;
+        }
+    }
+    Ok(())
 }

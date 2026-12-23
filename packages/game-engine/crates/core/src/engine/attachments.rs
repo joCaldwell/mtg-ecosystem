@@ -40,13 +40,13 @@ impl RulesTxn {
     /// CR 303.4f–i, 608.3c: either a choice made on entry or the legal
     /// target of a resolving Aura spell establishes its attachment.
     #[inline]
-    pub(super) fn validate_aura_entry(
+    pub(super) fn aura_may_enter(
         &self,
         object: ObjectId,
         target: AttachmentHost,
         controller: PlayerId,
-    ) -> Result<(), String> {
-        validate_aura_entry(self, object, target, controller)
+    ) -> Result<bool, String> {
+        aura_may_enter(self, object, target, controller)
     }
 
     /// CR 303.4a, 702.5a: whether an Aura with `aura`'s values enchants a
@@ -117,32 +117,6 @@ impl RulesTxn {
         sources: Option<&[CardId]>,
     ) -> Result<Vec<KeywordAbility>, String> {
         current_keywords_with_sources(self, object, sources)
-    }
-
-    #[inline]
-    pub(crate) fn has_restriction(
-        &self,
-        object: ObjectId,
-        restriction: CreatureRestriction,
-    ) -> Result<bool, String> {
-        has_restriction(self, object, restriction)
-    }
-
-    #[inline]
-    pub(super) fn creature_restrictions(
-        &self,
-        object: ObjectId,
-    ) -> Result<impl Iterator<Item = CreatureRestriction> + '_, String> {
-        creature_restrictions(self, object)
-    }
-
-    #[inline]
-    pub(super) fn creature_restrictions_with_sources<'a>(
-        &'a self,
-        object: ObjectId,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<impl Iterator<Item = CreatureRestriction> + 'a, String> {
-        creature_restrictions_with_sources(self, object, sources)
     }
 
     /// A failed layer calculation is an error, never "untargetable".
@@ -251,26 +225,25 @@ fn finish_spell_aura_entry(
     )?;
     Ok(())
 }
-fn validate_aura_entry(
+fn aura_may_enter(
     txn: &RulesTxn,
     object: ObjectId,
     target: AttachmentHost,
     controller: PlayerId,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let source = txn.current(object)?;
     let characteristics = txn.structural_characteristics(object)?;
     let owner = txn.state.rules.cards[&object.card].owner;
     let chosen = source.zone == Zone::Exile
         || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
-    if !(source.zone == Zone::Stack || chosen)
-        || !characteristics.has_supported_aura_subtypes()
-        || !txn.is_live(source.controller)
-        || !match target {
+    Ok((source.zone == Zone::Stack || chosen)
+        && characteristics.has_supported_aura_subtypes()
+        && txn.is_live(source.controller)
+        && match target {
             AttachmentHost::Object(target) => {
-                txn.enchant_allows(txn.copiable_definition(object)?, target, controller)?
-                    && txn
-                        .current(target)
-                        .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+                txn.current(target)
+                    .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+                    && txn.enchant_allows(txn.copiable_definition(object)?, target, controller)?
                     && (chosen || txn.targetable_by(target, source.controller)?)
                     && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
             }
@@ -282,11 +255,7 @@ fn validate_aura_entry(
                         .contains(&KeywordAbility::ProtectionFromEverything)
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
-        }
-    {
-        return Err("invalid attached Aura entry".into());
-    }
-    Ok(())
+        })
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
     definition.characteristics.has_supported_aura_subtypes()
@@ -348,34 +317,39 @@ fn enchant_allows(
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
     }
 }
-fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
+/// The times and rank one object row records, live or saved with a cast.
+pub(super) fn validate_row_times(txn: &RulesTxn, o: &Object) -> Result<(), String> {
     let timestamps = txn.state.rules.timestamps;
-    if timestamps.next() == 0 {
+    // CR 613.7m: an APNAP position among the game's seats.
+    if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
+        return Err("snapshot timestamp rank invariant".into());
+    }
+    let needs_timestamp = o.zone == Zone::Battlefield
+        || matches!(o.zone, Zone::Graveyard { .. })
+            && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
+    if o.keyword_timestamp.is_some() != needs_timestamp
+        || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
+        || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
+        || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
+        || o.battlefield_entry_timestamp
+            .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
+    {
+        return Err("snapshot battlefield timestamp invariant".into());
+    }
+    if o.attached_to.is_some() != o.attachment_timestamp.is_some()
+        || o.attachment_timestamp
+            .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
+    {
+        return Err("snapshot attachment timestamp invariant".into());
+    }
+    Ok(())
+}
+fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
+    if txn.state.rules.timestamps.next() == 0 {
         return Err("snapshot timestamp counter invariant".into());
     }
     for o in txn.state.rules.objects.values() {
-        // CR 613.7m: an APNAP position among the game's seats.
-        if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
-            return Err("snapshot timestamp rank invariant".into());
-        }
-        let needs_timestamp = o.zone == Zone::Battlefield
-            || matches!(o.zone, Zone::Graveyard { .. })
-                && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
-        if o.keyword_timestamp.is_some() != needs_timestamp
-            || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
-            || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
-            || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
-            || o.battlefield_entry_timestamp
-                .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
-        {
-            return Err("snapshot battlefield timestamp invariant".into());
-        }
-        if o.attached_to.is_some() != o.attachment_timestamp.is_some()
-            || o.attachment_timestamp
-                .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
-        {
-            return Err("snapshot attachment timestamp invariant".into());
-        }
+        validate_row_times(txn, o)?;
         let Some(target) = o.attached_to else {
             continue;
         };
@@ -538,43 +512,6 @@ pub(super) fn current_abilities(
         keywords,
         qualities,
     })
-}
-fn has_restriction(
-    txn: &RulesTxn,
-    object: ObjectId,
-    restriction: CreatureRestriction,
-) -> Result<bool, String> {
-    Ok(txn.creature_restrictions(object)?.any(|r| r == restriction))
-}
-fn creature_restrictions(
-    txn: &RulesTxn,
-    object: ObjectId,
-) -> Result<impl Iterator<Item = CreatureRestriction> + '_, String> {
-    txn.creature_restrictions_with_sources(object, None)
-}
-fn creature_restrictions_with_sources<'a>(
-    txn: &'a RulesTxn,
-    object: ObjectId,
-    sources: Option<&'a [CardId]>,
-) -> Result<impl Iterator<Item = CreatureRestriction> + 'a, String> {
-    use mtg_contracts::kir::CombatRequirement as R;
-    Ok(txn
-        .combat_requirements(object, sources)?
-        .filter_map(|(_, rule)| match rule {
-            R::CantAttack => Some(CreatureRestriction::CantAttack),
-            R::CantBlock => Some(CreatureRestriction::CantBlock),
-            R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
-            R::CantBeBlocked => Some(CreatureRestriction::CantBeBlocked),
-            R::Designated(_)
-            | R::AttackEachCombat
-            | R::AttackPlayer { .. }
-            | R::CantAttackPlayer { .. }
-            | R::AttackAsThoughNoDefender
-            | R::AssignCombatDamageWithToughness
-            | R::AssignAsThoughUnblocked
-            | R::AdditionalBlocks(_)
-            | R::UnlimitedBlocks => None,
-        }))
 }
 fn targetable_by(txn: &RulesTxn, object: ObjectId, controller: PlayerId) -> Result<bool, String> {
     // CR 702.11b/18a apply only while the ability functions on battlefield.

@@ -1,5 +1,5 @@
-//! Permanent status verbs: tap, untap, phase out and face change
-//! (CR 701.26, 702.26, 701.27).
+//! Permanent status verbs: tap, untap, phase out, clear a status and face
+//! change (CR 701.26, 702.26, 120.6, 506.4, 701.27).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -17,7 +17,9 @@ impl VerbDesc for Status {
                 union::status_parts(parts)?;
                 parts.iter().try_for_each(|part| walk.set(part))
             }
-            Verb::Tap { what } | Verb::PhaseOut { what } => walk.set(what),
+            Verb::Tap { what } | Verb::PhaseOut { what } | Verb::ClearStatus { what, .. } => {
+                walk.set(what)
+            }
             Verb::Untap { what } => walk.battlefield_recipient(what),
             Verb::ChangeFace { what, .. } => {
                 walk.expect(what, &[RefKind::Object], "object").map(drop)
@@ -62,6 +64,13 @@ impl VerbDesc for Status {
                         object: Ref::EventObject { role },
                     },
                 ..
+            }
+            | Evaluated::ClearStatus {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
+                ..
             } if walk
                 .env
                 .event
@@ -70,7 +79,9 @@ impl VerbDesc for Status {
                 Ok(Tiers::EXECUTES)
             }
             // CR 702.26b: the same battlefield permanent operands as a tap.
-            Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
+            Evaluated::TapStatus { what, .. }
+            | Evaluated::PhaseOut { what }
+            | Evaluated::ClearStatus { what, .. } => {
                 walk.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)
             }
@@ -102,6 +113,9 @@ impl VerbDesc for Status {
             // CR 702.26.
             Verb::PhaseOut { .. } => {
                 out.insert(Capability::PhaseOutV1);
+            }
+            Verb::ClearStatus { .. } => {
+                out.insert(Capability::ClearStatusV1);
             }
             _ => foreign(verb),
         }
@@ -168,7 +182,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
-            _ if self.chosen_permanents(what) => Ok(()),
+            _ if self.chosen_permanents(what) || self.counted_permanents(what) => Ok(()),
             // CR 608.2c, 611.2c: "them" is the set the immediately
             // preceding continuous step captured, every member a
             // battlefield incarnation.
@@ -237,6 +251,7 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
+        | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }

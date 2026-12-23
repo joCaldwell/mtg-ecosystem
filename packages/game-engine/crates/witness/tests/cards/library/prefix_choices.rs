@@ -92,6 +92,22 @@ fn prefix_choice_table_scenarios() {
     ]);
 }
 
+/// CR 701.20e: a look whose handles cross from 9 to 10 is listed in library order, top first.
+#[test]
+fn looked_cards_are_listed_top_first() {
+    let mut g = setup(
+        &[GENESIS_ULTIMATUM],
+        "empty; 0H Genesis Ultimatum; 0B Forest*2; 0B Island*3; 0B Mountain*2; 0L Grizzly Bears; 0L Lightning Bolt; 0L Forest; 0L Storm Crow; 0L Llanowar Elves; 0L Island",
+    );
+    exec(&mut g, "play 0 pay=1..=7 prio; choice; chk private 0=5");
+    let top_first = [8, 9, 10, 11, 12].map(|id| g.handle_for(PlayerId(0), g.obj(id)).unwrap());
+    assert!(top_first[0].0.len() < top_first[4].0.len());
+    let mut listed = g.observe_seat(0).view.objects;
+    listed.retain(|o| matches!(o.zone, Zone::Library { .. }));
+    let listed: Vec<_> = listed.into_iter().map(|o| o.handle).collect();
+    assert_eq!(listed, top_first);
+}
+
 #[test]
 fn forbidden_alchemy_and_diabolic_vision_hide_private_choices() {
     let mut g = setup(
@@ -126,18 +142,12 @@ fn forbidden_alchemy_and_diabolic_vision_hide_private_choices() {
     assert_eq!(vis[0], vis[1], "Diabolic Vision leaked top order");
 
     // CR 701.20e: seat 0 is asked whatever Marvel shows, so nobody learns whether it could cast.
-    let vis = ["Forest", "Grizzly Bears"].map(|top| {
-        let mut g = setup(
-            &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
-            &format!("any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L {top}*6; 0L Plains"),
-        );
-        exec(
-            &mut g,
-            "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk reason=0:OptionalEffect; chk private 0=6; recover",
-        );
-        let asked = (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>();
-        exec(&mut g, "flag decline; settle; chk lib 0=7");
-        (asked, (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>())
-    });
-    assert_eq!(vis[0], vis[1], "Aetherworks Marvel leaked the pool");
+    crate::assert_pool_hidden(
+        &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
+        [("Forest", 1), ("Grizzly Bears", 7)].map(|(top, offers)| {
+            (format!("any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L {top}*6; 0L Plains"), offers)
+        }),
+        "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk private 0=6",
+        "lib 0=7",
+    );
 }

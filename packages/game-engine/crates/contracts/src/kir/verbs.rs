@@ -13,20 +13,21 @@ mod tokens;
 pub use changes::{
     Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
 };
-pub use continuous::{CombatProhibitionScope, ContinuousKind, Until};
+pub use continuous::{CombatScope, ContinuousKind, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
-    SplitHalf, plain_counter_name,
+    PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    AttackEntry, ClearedStatus, Destination, FaceChange, FaceDownEntry, FaceDownListing,
     LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
 pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, DestroyedInstead, InstallableRule, MoveCause, MoveSubject, ReplacementRule,
+    DelayedEvent, EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind,
+    Replacement, ReplacementUses,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -106,6 +107,19 @@ pub enum Verb {
         player: PlayerExpr,
         amount: Amount,
     },
+    /// CR 119.5: `player`'s life total becomes `amount`: they gain or lose
+    /// the difference.
+    SetLife {
+        player: PlayerExpr,
+        amount: Amount,
+    },
+    /// CR 701.12a, 701.12g: `player`'s life total and `object`'s `stat`
+    /// become each other's previous value, or nothing happens.
+    ExchangeLife {
+        player: PlayerExpr,
+        object: Ref,
+        stat: Stat,
+    },
     /// CR 104.2b, 104.3e: an effect states that `player` wins or loses the
     /// game. A player who can't win or can't lose doesn't (CR 101.2).
     GameResult {
@@ -121,12 +135,28 @@ pub enum Verb {
         statics: Vec<crate::StaticAbility>,
     },
     /// CR 500.8: `phases`, in order, directly after the current phase.
-    /// With `during`, only while the current phase is of that kind ("after
-    /// this main phase"); otherwise nothing is added.
+    /// "After this main phase" is a [`Cond::CurrentPhase`] around it.
     AddPhases {
-        during: Option<AddedPhase>,
-        phases: Vec<AddedPhase>,
+        phases: Vec<PhaseKind>,
     },
+    /// CR 500.7: each of these players takes `count` extra turns after this
+    /// one. The turn added last is taken first.
+    AddTurns {
+        player: PlayerExpr,
+        count: u32,
+    },
+    /// CR 614.10: each of these players skips `what` as it would next begin
+    /// for them. One that begins first uses nothing up (CR 614.10a).
+    Skip {
+        player: PlayerExpr,
+        what: TurnPart,
+        times: SkipTimes,
+        during: SkipDuring,
+    },
+    /// CR 725.1: every object on the stack is exiled, this one included, and
+    /// the turn goes straight to its cleanup step once the instructions after
+    /// this one are done.
+    EndTurn {},
     Fight {
         first: Ref,
         second: Ref,
@@ -163,8 +193,22 @@ pub enum Verb {
     PhaseOut {
         what: SetExpr,
     },
+    /// CR 120.6, 506.4: the permanents lose a status that is no
+    /// characteristic.
+    ClearStatus {
+        what: SetExpr,
+        status: ClearedStatus,
+    },
     /// CR 122.
     GiveCounters {
+        player: PlayerExpr,
+        counter: PlayerCounterKind,
+        amount: Amount,
+    },
+    /// CR 122.1, 729.1: remove up to `amount` counters from the player, who
+    /// loses no more than they have. Only a rule's own trigger does this; no
+    /// card's program is admitted with it.
+    RemovePlayerCounters {
         player: PlayerExpr,
         counter: PlayerCounterKind,
         amount: Amount,
@@ -342,17 +386,17 @@ pub enum Verb {
         changes: Vec<Change>,
         until: Until,
     },
-    /// CR 508.1c, 509.1b: a combat declaration restriction. A named scope
-    /// is one object (`One`) or every legal member of a variable occurrence
-    /// (`Targets{[0]}`), one stored restriction per member (CR 608.2b).
-    RestrictCombat {
-        affects: CombatProhibitionScope<SetExpr>,
-        restriction: CombatRequirement,
+    /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
+    /// scope is one object (`One`) or every legal member of a variable
+    /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
+    SetCombatRules {
+        affects: CombatScope<SetExpr>,
+        rules: Vec<CombatRule>,
         until: Until,
     },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement {
-        rule: ReplacementRule,
+        replacement: Replacement,
         until: Until,
     },
     /// CR 611.2a-c: a resolving rule that lasts `until`.
@@ -397,6 +441,39 @@ pub(crate) enum VerbFamily {
     Modify,
 }
 
+/// How many occurrences a skip takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SkipTimes {
+    Next { count: u32 },
+    All,
+}
+
+/// Which occurrences a skip waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipDuring {
+    Any,
+    ThisTurn,
+    /// The player's next turn that begins.
+    NextTurn,
+}
+
+impl TurnPart {
+    /// Whether an effect can skip this so. A turn is in no other turn, every
+    /// one of something needs an end, and only a static skips extra turns.
+    pub fn skipped_by_effect(self, times: SkipTimes, during: SkipDuring) -> bool {
+        match (self, times) {
+            (Self::ExtraTurn, _)
+            | (_, SkipTimes::Next { count: 0 })
+            | (Self::Turn, SkipTimes::All) => false,
+            (Self::Turn, _) => during == SkipDuring::Any,
+            (_, SkipTimes::All) => during != SkipDuring::Any,
+            _ => true,
+        }
+    }
+}
+
 impl Verb {
     /// CR 607.2a: whether the exiled cards are linked to the source.
     pub fn exiles_linked(&self) -> bool {
@@ -420,6 +497,15 @@ impl Verb {
             },
             _ => None,
         }
+    }
+
+    /// CR 108.3, 111.2: the owners of the objects bound to `var` create
+    /// tokens.
+    pub(crate) fn creates_for_owners_of(&self, var: u32) -> bool {
+        matches!(self, Self::CreateTokens {
+            controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id } },
+            ..
+        } if *id == var)
     }
 
     /// CR 111.1, 111.4: the controller creates tokens whose counts and
@@ -471,6 +557,8 @@ impl Verb {
 
     /// CR 608.2c: the one set of permanents a step acts on without moving
     /// them, which a later step of the same resolution can call "those".
+    /// Announced damage recipients can be players (CR 115.4), so only a
+    /// board set or its snapshot answers for a damage step.
     pub fn acted_set_mut(&mut self) -> Option<&mut SetExpr> {
         match self {
             Self::PutCounters { parts } => match parts.as_mut_slice() {
@@ -478,6 +566,21 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
+            Self::DesignateObjects {
+                on,
+                designation: ObjectDesignation::Goaded,
+            } => Some(on),
+            Self::Damage { hits, .. } => match hits.as_mut_slice() {
+                [DamageHit { to, .. }] => match to.as_mut_slice() {
+                    [
+                        DamageTo::Objects {
+                            set: set @ (SetExpr::Matching { .. } | SetExpr::Pool { .. }),
+                        },
+                    ] => Some(set),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -490,6 +593,21 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
+            Self::DesignateObjects {
+                on,
+                designation: ObjectDesignation::Goaded,
+            } => Some(on),
+            Self::Damage { hits, .. } => match hits.as_slice() {
+                [DamageHit { to, .. }] => match to.as_slice() {
+                    [
+                        DamageTo::Objects {
+                            set: set @ (SetExpr::Matching { .. } | SetExpr::Pool { .. }),
+                        },
+                    ] => Some(set),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -549,6 +667,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::ClearStatus { what, .. }
             | Self::Destroy {
                 what,
                 regeneration_forbidden: false,
@@ -562,6 +681,12 @@ impl Verb {
                     | Destination::OwnerHand
                     | Destination::OwnerLibraryShuffled
                     | Destination::Battlefield { .. },
+            }
+            // CR 608.2g: the legal members are cast one at a time.
+            | Self::Play {
+                what,
+                any_number: true,
+                ..
             } => whole(what),
             Self::AddExistingCounters {
                 on,
@@ -576,20 +701,24 @@ impl Verb {
                     },
                 ..
             }
-            | Self::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target },
+            | Self::SetCombatRules {
+                affects: CombatScope::Target { target },
                 ..
             } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
             Self::Damage {
-                source: Ref::Source,
+                source:
+                    source @ (Ref::Source
+                    | Ref::EventObject {
+                        role: EventObjectRole::Entered,
+                    }),
                 hits,
             } if matches!(hits.as_slice(), [DamageHit { to, .. }]
                 if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
             {
                 let reads = Node::Do(Self::damage(
-                    Ref::Source,
+                    *source,
                     DamageTo::Ref { who: Ref::Source },
                     hits[0].amount.clone(),
                 ));
@@ -661,10 +790,15 @@ impl Verb {
             Self::Draw { .. }
             | Self::GainLife { .. }
             | Self::LoseLife { .. }
+            | Self::SetLife { .. }
+            | Self::ExchangeLife { .. }
             | Self::GameResult { .. }
             | Self::CreateEmblem { .. }
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
+            | Self::AddTurns { .. }
+            | Self::Skip { .. }
+            | Self::EndTurn {}
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
@@ -678,8 +812,10 @@ impl Verb {
             Self::Tap { .. }
             | Self::Untap { .. }
             | Self::PhaseOut { .. }
+            | Self::ClearStatus { .. }
             | Self::ChangeFace { .. } => F::Status,
             Self::GiveCounters { .. }
+            | Self::RemovePlayerCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
             | Self::SetClassLevel { .. }
@@ -694,7 +830,7 @@ impl Verb {
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
             Self::Continuous { .. }
-            | Self::RestrictCombat { .. }
+            | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
             | Self::Attach { .. } => F::Modify,
@@ -722,11 +858,15 @@ pub enum PlayerResult {
     Loses,
 }
 
-/// A phase kind [`Verb::AddPhases`] adds or anchors to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-pub enum AddedPhase {
-    /// CR 505.1a: an added main phase is a postcombat main phase.
+pub enum PhaseKind {
+    /// CR 501.1: an added one has its untap, upkeep and draw steps.
+    Beginning,
+    /// CR 505.1a: either main phase; an added one is a postcombat main phase.
     Main,
     Combat,
 }

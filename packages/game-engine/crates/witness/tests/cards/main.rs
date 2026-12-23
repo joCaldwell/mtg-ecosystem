@@ -16,6 +16,9 @@ mod characteristic_pt;
 mod chosen_colour;
 mod coin_flips;
 mod colour_counts;
+mod combat_forecast;
+mod combat_removal;
+mod combat_requirements;
 mod committed_event_roles;
 mod continuous;
 mod control;
@@ -33,12 +36,14 @@ mod declared_this_turn;
 mod detain;
 mod dice_and_random_picks;
 mod doubled_pt;
+mod ended_turns;
 mod energy;
 mod entry_costs;
 mod entry_x;
 mod evaluated_moves;
 mod evasion;
 mod evasion_rules;
+mod extra_turns;
 mod face_down;
 mod filter_terms;
 mod granted_activated;
@@ -70,6 +75,7 @@ mod phase_out;
 mod planeswalker;
 mod player_activation_bans;
 mod player_condition_bindings;
+mod player_counters;
 mod player_counts;
 mod player_rules;
 mod preparation;
@@ -114,6 +120,35 @@ fn distinct_modes(
         .into_iter()
         .map(|(modes, answer)| (modes.into_iter().fold(0, |mask, i| mask | (1 << i)), answer))
         .collect()
+}
+
+/// Seat 0 is asked to cast from either pool only it sees, with that many
+/// candidates, and declines; the offer names the whole pool, and no other
+/// seat can tell the pools apart.
+fn assert_pool_hidden(cards: &[&str], pools: [(String, u32); 2], ask: &str, declined: &str) {
+    use mtg_core::testkit::Zone;
+    use mtg_witness::{check, exec, setup};
+    let [one, other] = pools.map(|(board, offers)| {
+        let mut g = setup(cards, &board);
+        let others =
+            |g: &mtg_core::testkit::Game| (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>();
+        exec(&mut g, ask);
+        check(
+            &g,
+            &format!("reason=0:OptionalEffect; offer_count={offers}"),
+        );
+        let seen = g.observe_seat(0);
+        let mut pool = seen.view.objects;
+        pool.retain(|o| matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. }));
+        let pool: Vec<_> = pool.into_iter().map(|o| o.handle).collect();
+        assert_eq!(seen.decision_context.unwrap().among, pool);
+        exec(&mut g, "recover");
+        let asked = others(&g);
+        exec(&mut g, "flag decline; settle");
+        check(&g, declined);
+        (asked, others(&g))
+    });
+    assert_eq!(one, other, "the question leaked the pool");
 }
 
 fn checked_decision_labels(
@@ -275,13 +310,14 @@ fn proliferate(
         let d = g.next_choice();
         assert_eq!(d.player, PlayerId(seat));
         assert_eq!(d.reason, Reason::ResolveEntityChoice);
+        mtg_witness::check(g, &format!("fate {seat}=proliferated"));
         assert_restorable(g);
         d
     };
     if !objects.is_empty() {
         let d = next(g);
         let mut offered: Vec<_> = objects.iter().map(|&(id, _)| id).collect();
-        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap().0);
+        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap());
         assert_eq!(d.objects_offered(), offered);
         let chosen = objects
             .iter()

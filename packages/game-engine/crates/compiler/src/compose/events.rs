@@ -171,6 +171,10 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&action.what)?;
         }
+        T::Exerts(exert) => {
+            reads(&["who", "what"])?;
+            object(&exert.what)?;
+        }
         T::Variant25(tapped) => {
             reads(&["what"])?;
             object(&tapped.what)?;
@@ -1395,6 +1399,17 @@ pub(super) fn pattern(
                 from,
             }))
         }),
+        // CR 615.13: damage that would be dealt to a player is prevented.
+        T::DamageToPlayerPrevented(prevented) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["who"]) {
+                return Ok(None);
+            }
+            Ok(player_match(&prevented.who).map(|player| EventPattern::DamagePrevented {
+                source: None,
+                recipient: Some(player),
+                permanent_recipient: None,
+            }))
+        }),
         T::GainsLife(gains) => tiers(None, Err(unbound()), &|| {
             Ok(gains_life(gains, only(trigger, &["who"])))
         }),
@@ -1472,6 +1487,23 @@ pub(super) fn pattern(
             Ok(Some(EventPattern::KeywordAction {
                 subject: kir::ActionSubject::Object(subject(card, &done.what)?),
                 action,
+            }))
+        }),
+        // CR 701.43a, c: only its controller exerts a permanent.
+        T::Exerts(exert) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["who", "what"]) {
+                return Ok(None);
+            }
+            if !matches!(&*exert.who, ast::PlayerRef::You(_)) {
+                return Err(trigger_field(name, "who"));
+            }
+            let mut exerted = subject(card, &exert.what)?;
+            exerted.0.push(Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Triggered),
+            });
+            Ok(Some(EventPattern::KeywordAction {
+                subject: kir::ActionSubject::Object(exerted),
+                action: kir::KeywordAction::Exert,
             }))
         }),
         // CR 701.25c-d: "[player] surveils".

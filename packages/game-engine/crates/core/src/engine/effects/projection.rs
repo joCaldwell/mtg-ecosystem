@@ -60,6 +60,18 @@ impl RulesTxn {
         copied_name(self, viewer, target, values)
     }
 
+    /// CR 111.4: the name of the token those values came from, which has no
+    /// printed card, on the same terms.
+    #[inline]
+    pub(in crate::engine) fn copied_token_name(
+        &self,
+        viewer: PlayerId,
+        target: ObjectId,
+        values: &CopiedValues,
+    ) -> Option<&str> {
+        copied_token_name(self, viewer, target, values)
+    }
+
     #[inline]
     pub(crate) fn visible_effect(
         &self,
@@ -156,29 +168,23 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                     effect: key,
                     damage: d.id,
                 };
-                if !handles.contains(&key) && txn.damage_application(tx, &candidate).is_ok() {
+                if !handles.contains(&key) && txn.damage_application(tx, &candidate)?.is_some() {
                     handles.push(key);
                 }
             }
         }
     }
-    // CR 122.1c, 701.19b, 702.89a: a pending destruction choice names the
-    // shield counter's effect and static rules, which have no resolved row,
-    // to the affected controller.
+    // CR 122.1c, 616.1, 701.19b: a pending choice names static abilities and
+    // the shield counter's effect, which have no resolved row, to its chooser.
     if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
         && let Some(request) = &order.request
-        && let replacement::ReplacementChoice::Destroy { offered } = &request.choice
     {
         let handles = intrinsic
             .get_mut(request.chooser.0 as usize)
-            .ok_or("invalid destruction chooser")?;
-        for key in offered {
-            if matches!(
-                key,
-                EffectKey::ShieldCounter { .. } | EffectKey::StaticAbility { .. }
-            ) && !handles.contains(key)
-            {
-                handles.push(*key);
+            .ok_or("invalid replacement chooser")?;
+        for key in request.choice.offered_effects() {
+            if !keys.contains(&key) && !handles.contains(&key) {
+                handles.push(key);
             }
         }
     }
@@ -299,7 +305,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     viewer: PlayerId,
     key: &EffectKey,
 ) -> Result<VisibleEffectSource<O>, String> {
-    let (source, controller, announced, printed) = match key {
+    let (source, controller, announced, printed, own) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
         | EffectKey::IntrinsicProtectionFromQuality { source }
@@ -309,9 +315,13 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
             None,
+            Default::default(),
         ),
         EffectKey::Resolved { id } => {
             let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
+            // CR 708.2: a face-down source is not named.
+            let face_up = !txn.is_face_down(e.origin.source);
+            let printed = e.origin.granted.is_none() && e.origin.face.is_none() && face_up;
             (
                 e.origin.source,
                 e.origin.controller,
@@ -325,13 +335,17 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                 // printed activated ability's stack row names the same card. A
                 // granted ability's program is another card's, so its source
                 // keeps its own name.
-                if e.origin.granted.is_none()
-                    && e.origin.face.is_none()
-                    && !txn.is_face_down(e.origin.source)
-                {
-                    txn.key_oracle_id(e.origin.source_key)?
-                } else {
-                    None
+                match printed {
+                    true => txn.key_oracle_id(e.origin.source_key)?,
+                    false => None,
+                },
+                match e.origin.own_key {
+                    Some(own) if face_up => publish::visibility::key_source(txn, own)?,
+                    None if printed => publish::visibility::AbilitySource {
+                        source_oracle_id: None,
+                        ..publish::visibility::key_source(txn, e.origin.source_key)?
+                    },
+                    _ => Default::default(),
                 },
             )
         }
@@ -350,6 +364,8 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             Some(printed) => printed,
             None => txn.visible_ability_oracle_id(source)?.into(),
         },
+        source_oracle_id: own.source_oracle_id,
+        source_name: own.name,
         controller,
     })
 }
@@ -360,10 +376,30 @@ fn copied_name(
     target: ObjectId,
     values: &CopiedValues,
 ) -> Result<Option<String>, String> {
-    match txn.current(target) {
-        Ok(object) if !txn.object_identity_visible(viewer, object) => Ok(None),
-        _ => values.oracle_id(txn),
+    if !copy_identified(txn, viewer, target) {
+        return Ok(None);
     }
+    values.oracle_id(txn)
+}
+
+fn copied_token_name<'txn>(
+    txn: &'txn RulesTxn,
+    viewer: PlayerId,
+    target: ObjectId,
+    values: &CopiedValues,
+) -> Option<&'txn str> {
+    let card = values
+        .top_card()
+        .filter(|_| copy_identified(txn, viewer, target))?;
+    let token = txn.state.rules.tokens.get(&card)?;
+    let name = token.generated_definition().ok()?.name.as_str();
+    (!name.is_empty()).then_some(name)
+}
+
+/// CR 708.5: whether `viewer` can tell what `target`, now a copy, is.
+fn copy_identified(txn: &RulesTxn, viewer: PlayerId, target: ObjectId) -> bool {
+    txn.current(target)
+        .map_or(true, |object| txn.object_identity_visible(viewer, object))
 }
 
 fn visible_effect(
@@ -525,7 +561,9 @@ fn visible_damage_effect_candidate(
     pair: &DamageEffectCandidate,
 ) -> Result<VisibleDamageEffectCandidate, String> {
     let tx = txn.pending_damage()?;
-    let a = txn.damage_application(tx, pair)?;
+    let a = txn
+        .damage_application(tx, pair)?
+        .ok_or("offered damage effect no longer applies")?;
     let d = tx
         .entries
         .iter()
@@ -543,14 +581,13 @@ fn visible_damage_effect_candidate(
             .live_damage_rule(source, ability)?
             .ok_or("missing static damage rule")?
             .1
+            .change
         {
-            mtg_contracts::kir::StaticRule::ModifyDamage { .. } => DamageEffectKind::ModifyDamage,
-            mtg_contracts::kir::StaticRule::RedirectDamage { .. } => {
-                DamageEffectKind::RedirectDamage
-            }
+            EventChange::Amount { .. } => DamageEffectKind::ModifyDamage,
+            EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
             _ => DamageEffectKind::PreventDamage,
         },
-        EffectKey::Resolved { id } => match txn
+        EffectKey::Resolved { id } => match &txn
             .state
             .rules
             .effects
@@ -559,7 +596,17 @@ fn visible_damage_effect_candidate(
             .ok_or("missing applicable effect")?
             .kind
         {
-            ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
+            ResolvedEffectKind::Replacement { replacement, .. }
+                if matches!(
+                    replacement.event,
+                    mtg_contracts::kir::ReplacedEvent::Damage(_)
+                ) =>
+            {
+                match replacement.change {
+                    EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
+                    _ => DamageEffectKind::PreventDamage,
+                }
+            }
 
             ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),
@@ -601,7 +648,7 @@ fn visible_damage_effect_candidate(
         } else {
             txn.fact_definition(&facts)
                 .ok()
-                .map(|d| rooms::label(txn, facts.object.card, &d.name))
+                .map(|d| rooms::label(txn, facts.object, &d.name))
         }
     } else {
         None

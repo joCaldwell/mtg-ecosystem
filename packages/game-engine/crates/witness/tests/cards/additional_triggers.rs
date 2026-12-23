@@ -84,6 +84,32 @@ fn panharmonicon_and_veyran_double_only_matching_permanent_triggers() {
         check(&g, "zone 7=B; zone 8=B; zone 9=B");
     }
 
+    // CR 607.3, 608.2f: Skyclave Apparition's doubled exile gives each owner one token of the total.
+    for (seat, tokens) in [
+        (1, "tok 1=1; tok 2=0; pt T0=5/5"),
+        (2, "tok 1=1; tok 2=1; pt T0=5/5; pt T1=5/5"),
+    ] {
+        let mut g = setup(
+            &[
+                PANHARMONICON,
+                FLICKERWISP,
+                WITHERBLOOM_APPRENTICE,
+                record!("d90af00a-d322-4265-9954-7b1e80702e18"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+            ],
+            &format!(
+                "any; 0H Skyclave Apparition; 0H Murder; 1B Flickerwisp; {seat}B Witherbloom Apprentice; 0B Panharmonicon; 0B Plains*3; 0B Swamp*3"
+            ),
+        );
+        exec(&mut g, "cast 0; pay 5..=7");
+        let mut tgts = [2, 3].map(|i| g.obj(i)).to_vec();
+        drive(&mut g, &mut tgts, |g, _| g.state.rules.stack.is_empty());
+        exec(&mut g, "cast 1; t 0; pay 8..=10");
+        drive(&mut g, &mut vec![], |g, _| g.state.rules.stack.is_empty());
+        check(&g, "zone 2=E; zone 3=E; tok 0=0");
+        check(&g, tokens);
+    }
+
     // Veyran: doubles Witherbloom Apprentice on Bolt cast, Twincast cast, and Bolt copy (28 vs 31 life).
     for veyran in [false, true] {
         let mut g = setup(

@@ -14,7 +14,7 @@ mod model;
 mod objects;
 mod shared;
 mod txn;
-mod validate;
+pub(super) mod validate;
 pub use error::RuleError;
 pub use model::*;
 pub use objects::ObjectTable;
@@ -203,6 +203,10 @@ impl RulesState {
         &self.layers.get().intrinsic_trigger_cards
     }
     #[inline]
+    pub(in crate::engine) fn tap_damage_cache(&self) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
+        &self.layers.get().tap_damage_sources
+    }
+    #[inline]
     pub(in crate::engine) fn min_token_id(&self) -> u32 {
         *self.layers.get().min_token_id.get_or_init(|| {
             self.tables
@@ -263,7 +267,6 @@ impl RulesState {
 pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
-    pub remove_keywords: bool,
     pub layer_type: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
@@ -273,13 +276,17 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_control: bool,
     pub zoned_continuous: bool,
     pub combat_rules: bool,
+    pub designates: bool,
     pub activation_prohibitions: bool,
     pub player_restrictions: bool,
     pub player_keywords: bool,
     pub spell_ability: bool,
     pub additional_land_plays: bool,
+    pub skips: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,
+    /// The kinds of event a static replacement watches, one bit each.
+    pub replaced_events: u16,
     pub reads_pt: bool,
     pub combat_dependent_core_statics: bool,
     pub board_dependent_core_statics: bool,
@@ -298,6 +305,8 @@ struct LayerCacheData {
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
     intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
+    /// The battlefield objects with a trigger `tap_damage` may list.
+    tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
     copies:
@@ -403,6 +412,26 @@ mod shared_map {
         value.is_empty()
     }
 }
+/// JSON keys cannot encode `ObjectId`: such a map is saved as a list of pairs.
+/// Only strictly ascending keys load, so each state has one saved form.
+mod object_map {
+    use super::*;
+    pub(super) fn serialize<V: Serialize, S: serde::Serializer>(
+        value: &BTreeMap<ObjectId, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(value)
+    }
+    pub(super) fn deserialize<'de, V: Deserialize<'de>, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<ObjectId, V>, D::Error> {
+        let rows = Vec::<(ObjectId, V)>::deserialize(deserializer)?;
+        if !rows.is_sorted_by(|a, b| a.0 < b.0) {
+            return Err(serde::de::Error::custom("object keys out of order"));
+        }
+        Ok(rows.into_iter().collect())
+    }
+}
 state_layout! {
     rules {
         // Deterministic conservative charge for inputs and potential detailed
@@ -411,6 +440,9 @@ state_layout! {
         retained_auxiliary_charge: usize,
         revision: u64,
         rule_steps: u64,
+        /// How many live tokens this game may have, one of `capacities::ROOMS`.
+        /// Only a player raises it (`Game::raise_room`).
+        room: u32,
         players: Shared<Vec<Player>>,
         objects: ObjectTable,
         active: Option<PlayerId>,
@@ -431,6 +463,7 @@ state_layout! {
         next_event_sequence: u64,
     }
     cold_rules {
+        turn_order: TurnOrder,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -501,8 +534,9 @@ state_layout! {
         /// Sorted by attacker, one entry each. JSON keys cannot encode ObjectId.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         assign_as_unblocked: Vec<(ObjectId, bool)>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "object_map")]
         damage_choices: BTreeMap<ObjectId, Vec<(ObjectId, Quantity)>>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "object_map")]
         defender_damage_choices: BTreeMap<ObjectId, (DamageRecipient, Quantity)>,
         /// CR510.4/702.7b: incarnation-bound first-step eligibility, retained even
         /// after combat departure. Empty in every historical profile.
@@ -535,6 +569,14 @@ state_layout! {
         /// stack (CR 608.2m). Keyed by identity; empty between resolutions.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         detached: BTreeMap<StackId, StackInstance>,
+        /// CR 614.6, 615.5: bodies whose event happened in this rule step,
+        /// the first to run first. They start as the step ends.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        replacement_bodies: Vec<StackId>,
+        /// The running bodies with the work each interrupted, the first
+        /// started first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        interrupted: Vec<replacement::body::BodyLevel>,
     }
     knowledge {
         visibility: ViewerSlots,

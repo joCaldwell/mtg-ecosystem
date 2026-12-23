@@ -11,7 +11,10 @@ export interface LiveDrawersInput {
   readonly shown: PlayTableModel;
   readonly log: LiveLogPanel;
   readonly effectsAuto: boolean;
+  readonly focus: string | null;
   readonly setFocus: (seat: string | null) => void;
+  /** A local step was made since the shown board opened. */
+  readonly pickedHere: boolean;
   readonly current: boolean;
   readonly paymentRunning: boolean;
   readonly hasChoices: boolean;
@@ -24,7 +27,7 @@ export interface LiveDrawersInput {
  * shortcuts (`0–5` board focus, `S` stack focus, `Shift` alternate face, `?`
  * hotkeys, `Esc`/`Ctrl+Z` local step back). */
 export function useLiveDrawers({
-  scope, model, shown, log, effectsAuto, setFocus,
+  scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere,
   current, paymentRunning, hasChoices, produce, undo, stepBack,
 }: LiveDrawersInput) {
   const effects = model.effects ?? [];
@@ -51,14 +54,16 @@ export function useLiveDrawers({
   const [alternate, setAlternate] = useState(false);
 
   // Esc takes back one local step: a staged source, a pick, a pair, an
-  // open card. Open menus, dialogs and viewers close first, and with nothing
+  // open card, or another seat's board opened since. Open menus, dialogs and viewers close first, and with nothing
   // to take back it does nothing: only Cancel cancels the action.
   useEffect(() => {
     if (!current || paymentRunning || hasChoices) return;
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek]), [data-play-overlay]')) return;
       const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable]');
-      if (e.key === 'Escape') { if (!typing && (produce ? undo && (undo(), true) : stepBack())) e.preventDefault(); }
+      // An empty find box has nothing of its own to clear.
+      const holds = typing && !(typing instanceof HTMLInputElement && typing.type === 'search' && !typing.value);
+      if (e.key === 'Escape') { if (!holds && (produce ? undo && (undo(), true) : focus === null || pickedHere ? stepBack() : (setFocus(null), true))) e.preventDefault(); }
       else if (produce && undo && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' &&
         !typing) { e.preventDefault(); undo(); }
     };

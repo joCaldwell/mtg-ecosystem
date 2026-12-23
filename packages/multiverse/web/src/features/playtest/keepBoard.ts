@@ -1,5 +1,5 @@
-import { FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "@mtg-ecosystem/deck-builder/playtest";
-import type { BoardExport, BoardStart, DropKind, NotNow, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
+import { FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
+import type { BoardExport, BoardStart, DropKind, NoBoard, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
 import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, shownBy, STEPS, tokenFacts, type Frame, type Session, type Token } from "./boardStart.ts";
 
 // A rules game's board as the playtest's own, the inverse of `boardStart`.
@@ -26,16 +26,19 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   remembered_payment: "What was paid for it is lost.",
   face_down_exile: "The playtest won't remember why it is face down.",
   face_down_kind: "The playtest won't remember how it was turned face down.",
-  copied_values: "It becomes an exact copy, without its changes.",
+  copied_values: "How it differs from the card it copies, or when it stops being a copy, is lost.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
+  turn_order: "Extra turns, and turns and steps still to be skipped, are lost.",
   mana_rule: "Floating mana loses its special rules.",
   ability_order: "The order its abilities apply in is lost.",
   phase_in: "It won't phase in on its own.",
   used_this_turn: "An ability used this turn counts as unused.",
 };
-/** Why the board can't be kept at this moment. */
-export const NOT_NOW: Readonly<Record<NotNow, string>> = {
+/** Why the board can't be kept at this moment. A game a rules error didn't stop stands at a limit when it kept nothing. */
+export const notNowWords = (reason: NoBoard, fault: boolean): string => reason !== "nothing_kept" ? NOT_NOW[reason]
+  : `There is no board from before the ${fault ? "error" : "pause"} to keep.`;
+const NOT_NOW: Readonly<Record<Exclude<NoBoard, "nothing_kept">, string>> = {
   not_main_phase: "Only in a main phase.",
   stack_not_empty: "Wait until the stack is empty.",
   deciding: "Finish the current decision first.",
@@ -50,7 +53,7 @@ export interface KeptGame {
   session: Session;
   started: BoardStart;
   kept: BoardExport;
-  /** The live game's round, which counts on from the turn it began on; null when its log can't say. */
+  /** The live game's round, which counts on from the turn it began on; null when it isn't known. */
   round: number | null;
   /** Cards the playtest doesn't know, by oracle id (`keepNeeds`). */
   cards: Readonly<Record<string, TableCard>>;
@@ -74,9 +77,9 @@ const TYPE_ORDER = ["kindred", "enchantment", "artifact", "land", "planeswalker"
 const playingAt = (board: { seats: readonly (string | { playing: unknown })[] }, seat: number) => typeof board.seats[seat] === "object";
 const playersOf = (board: Board) => board.seats.flatMap((seat, at) => typeof seat === "object" ? [{ at, player: seat.playing }] : []);
 /** The token a permanent is, or copies. */
-const tokenOf = (kind: Permanent["kind"]): OutToken | null =>
+const tokenOf = <T,>(kind: { card: unknown } | { token: T } | { copy: { of: { card: unknown } | { token: T } } }): T | null =>
   "token" in kind ? kind.token : "copy" in kind && "token" in kind.copy.of ? kind.copy.of.token : null;
-/** The card a permanent is or copies, by oracle id. */
+/** The card a permanent is, then the one it copies, by oracle id. */
 const cardIds = (kind: Permanent["kind"]): string[] =>
   "card" in kind ? [kind.card.oracle_id] : "copy" in kind ? [...(kind.copy.card ? [kind.copy.card] : []), ...("card" in kind.copy.of ? [kind.copy.of.card.oracle_id] : [])] : [];
 const parts = <P extends { merged?: readonly unknown[] | undefined }>(p: P): (P | NonNullable<P["merged"]>[number])[] => [p, ...(p.merged ?? [])];
@@ -103,7 +106,7 @@ const printedName = ({ name }: OutToken) => name?.replace(/ Token$/, "");
 const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.legendary === b.legendary && a.snow === b.snow &&
   sameSet(a.types, b.types) && sameSet(a.subtypes, b.subtypes) && sameSet(a.colors, b.colors);
 
-export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[] } {
+export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: { turn: string; phase: string } } {
   const f = session.frame;
   const { seats: outSeats, active, battlefield, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
@@ -119,8 +122,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
 
   const inGame = new Set([...started.battlefield.flatMap(parts).map((p) => p.handle),
     ...started.seats.flatMap((seat) => typeof seat === "object" ? PLAY_ZONES.flatMap((zone) => seat.playing[zone].map((card) => card.handle)) : [])]);
-  const sentAsCard = new Set(started.battlefield.flatMap(parts).flatMap((p) => "card" in p.kind ? [p.handle] : []));
-  const sentTokens = new Map(started.battlefield.flatMap(parts).flatMap((p) => "token" in p.kind ? [[p.handle, p.kind.token] as const] : []));
+  const sentTokens = new Map(started.battlefield.flatMap(parts).flatMap((p) => { const token = tokenOf(p.kind); return token ? [[p.handle, token] as const] : []; }));
   const commanders = new Map(playersOf(board).flatMap(({ player }) => player.commanders.map((c) => [c.card, c] as const)));
   /** A handle the game began with is the playtest's own object; any other is
    * one the game made or a deck dealt. An id is a handle too, of 64 bytes. */
@@ -130,8 +132,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const played = (id: string) => inGame.has(id) || id.startsWith(prefix);
   const added = (handle: string) => handle.startsWith(ADDED_WASTES);
   const wasOf = (handle: string): TableObject | undefined => f.objects[idOf(handle)];
-  /** A copy sent as the card it copies; a dealt commander is that card for good. */
-  const printedCopy = (handle: string) => !!wasOf(handle)?.token && sentAsCard.has(handle) && !commanders.has(handle);
 
   /** The game keeps no order in these: cards still there stay as the player arranged them, and new ones follow. */
   const arranged = (zone: Zone) => zone === "hand" || zone === "exile" || zone === "command";
@@ -211,21 +211,17 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (!again) made.set(id, { oracle_id: id, ...facts });
     return id;
   }
-  function cardOf({ handle, kind }: Permanent | Component): Pick<TableObject, "oracle_id" | "token"> {
-    if ("card" in kind) return { oracle_id: kind.card.oracle_id, token: printedCopy(handle) };
-    if ("copy" in kind && kind.copy.card) {
-      const copied = tokenOf(kind), of = (copied && printedName(copied)) ?? cards[cardIds(kind)[1]!]?.name ?? "another card";
-      if (cardIds(kind)[1] !== kind.copy.card) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
-      return { oracle_id: kind.copy.card, token: printedCopy(handle) };
-    }
-    const token = tokenOf(kind), was = wasOf(handle), sent = sentTokens.get(handle);
-    if (!token) return { oracle_id: cardIds(kind)[0]!, token: true };
+  function cardOf({ handle, kind }: Permanent | Component): Pick<TableObject, "oracle_id" | "token" | "copied"> {
+    // A dealt deck's commander, once a token copy here, is that card for good.
+    if ("card" in kind) return { oracle_id: kind.card.oracle_id, token: false };
+    const token = tokenOf(kind), sent = sentTokens.get(handle), was = wasOf(handle), had = was?.token ? was.oracle_id : was?.copied;
     // The playtest's own token, unless it has become another.
-    const own = was?.token && sent && sameToken(sent, token) && (sent.power ?? token.power) === token.power && (sent.toughness ?? token.toughness) === token.toughness;
-    return { oracle_id: own ? was.oracle_id : tokenCard(token), token: true };
+    const same = token && sent && sameToken(sent, token) && (sent.power ?? token.power) === token.power && (sent.toughness ?? token.toughness) === token.toughness;
+    const shown = !token ? cardIds(kind).at(-1)! : same && had ? had : tokenCard(token);
+    return "copy" in kind && kind.copy.card ? { oracle_id: kind.copy.card, token: false, copied: shown } : { oracle_id: shown, token: true };
   }
   const objects: Record<string, TableObject> = {};
-  function put(handle: string, owner: number, card: Pick<TableObject, "oracle_id" | "token">, more: Partial<TableObject>): string {
+  function put(handle: string, owner: number, card: Pick<TableObject, "oracle_id" | "token" | "copied">, more: Partial<TableObject>): string {
     const id = idOf(handle), was = f.objects[id], commander = commanders.get(handle);
     // The table gives a card new to it the row its type has.
     objects[id] = { id, ...card, role: commander ? "commander" : was?.role ?? "card", owner, controller: owner, tapped: false, face: 0, face_down: false, row: was?.row ?? "permanents",
@@ -233,10 +229,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     return id;
   }
   const faceNow = (handle: string, back: boolean) => back ? wasOf(handle)?.face || 1 : 0;
-  function faceDown(part: Permanent | Component): boolean {
-    if (part.face_down !== null) lose({ card: part.handle }, DROPPED.face_down_kind);
-    return part.face_down !== null;
-  }
+  const faceDown = ({ face_down }: Permanent | Component) => ({ face_down: face_down !== null,
+    ...(face_down !== null && face_down !== "unknown" ? { face_down_kind: face_down } : {}) });
   /** When it entered and changed hands: as the playtest had it while that
    * still says what the game does, or else the latest that does. */
   function since(id: string, controller: number, p: Permanent): Pick<TableObject, "entered" | "control_changed"> {
@@ -264,7 +258,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const bearers = new Map<number, string>();
   for (const [n, p] of inPlay.entries()) {
     const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, class_level, prepared, monstrous,
-      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, exiled_with, merged, unexplained: _none, ...rest } = p;
+      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, no_effect_running: _quiet, exiled_with, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
     const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);
@@ -274,14 +268,15 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       return { part, card: cardOf(part), down: faceDown(part) };
     });
     const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
-    const locked = [{ card, down }, ...under].some((part) => !part.down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
+    const isRoom = (one: typeof card) => { const played = playedCard(cards, one) as TableCard | undefined; return !!played && hasType(played, "Room"); };
+    const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && isRoom(part.card)) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
     const chain = was?.control.filter((seat) => !gone.has(seat)) ?? [];
-    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), face_down: down }));
+    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), ...down }));
     const host = attached_to && "permanent" in attached_to ? idOf(attached_to.permanent) : null;
     put(handle, owner, card, {
       controller, control: was && (chain.at(-1) ?? owner) === controller ? chain : controller === owner ? [] : [controller],
-      tapped, face, face_down: down, ...(down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
+      tapped, face, ...down, ...(down.face_down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
       attached_to: host && onField.has(host) ? host : null, ...(attached_to && "player" in attached_to ? { attached_player: seatOf(attached_to.player) } : {}),
       timestamp: oldest.length + n + 1, ...since(id, controller, p), ...(covered.length ? { covered } : {}),
       ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),
@@ -289,7 +284,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     });
     if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
     // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
-    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card) && !printedCopy(card)).map(idOf), shown: shownBy({ objects }, id) };
+    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card)).map(idOf), shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);
   }
 
@@ -300,8 +295,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const { handle, oracle_id, counters, exiled, unexplained: _none, ...rest } = card, at = { card: handle }, id = idOf(handle), was = f.objects[id];
     nothingLeft(rest);
     if (added(handle)) return;
-    // A copy is no card anywhere else (CR 111.7).
-    if (printedCopy(handle)) return lose(at, "It was a copy, so it doesn't come back.");
     const more: Partial<TableObject> = { counters: countersOf(counters, at) };
     if (was && f.zones[zone].includes(id)) more.face = was.face;
     if (exiled === "face_down") more.face_down = true;
@@ -318,7 +311,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const dealt = new Map<number, number>();
   for (const { handle, owner } of battlefield.flatMap(parts)) if (dealtDeck(handle)) dealt.set(seatOf(owner), dealtDeck(handle));
   function playerOf(at: number, player: Playing): Frame["player"] & { life: number } {
-    const { life, starting_life: _forty, poison, energy, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
+    const { life, starting_life: _forty, counters, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
     nothingLeft(rest);
     const seat = seatOf(at), zones = { library, hand, graveyard, exile, command }, on = { player: at };
     for (const zone of PLAY_ZONES) for (const card of arranged(zone) ? [...zones[zone]].sort((a, b) => place(zone, idOf(a.handle)) - place(zone, idOf(b.handle))) : zones[zone]) {
@@ -331,7 +324,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const damage = [...commanders.values()].flatMap((c) => { const n = amount(c.damage[at] ?? "0", on); return n && !added(c.card) ? [[idOf(c.card), n]] : []; });
     const bearer = bearers.get(seat) ?? (was?.ring_bearer && oldest.includes(was.ring_bearer) ? was.ring_bearer : undefined);
     return {
-      life: amount(life, on), counters: some({ poison, energy }), monarch: monarch === at, initiative: false, top_revealed: false,
+      life: amount(life, on), counters: some(counters), monarch: monarch === at, initiative: false, top_revealed: false,
       ...(Object.keys(floating).length ? { mana: floating } : {}), ...(citys_blessing ? { citys_blessing } : {}), ...(temptations ? { temptations } : {}), ...(bearer ? { ring_bearer: bearer } : {}),
       commander_damage: { ...Object.fromEntries(Object.entries(was?.commander_damage ?? {}).filter(([id]) => sameTable && !played(id) && tops.some((top) => top.id === id))), ...Object.fromEntries(damage) },
     };
@@ -368,7 +361,11 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (link) objects[id]!.exiled_with = { ...link, cards: link.cards.filter((card) => exile.includes(card)) };
   }
 
+  const numbered = round !== null || turnsKnown(started, board);
+  if (!numbered) rows.push({ title: "Turn number", reason: "A player left, or a turn was added or skipped, so it may be off.", source: null, count: 1 });
+  const phase = step === "postcombat_main" ? "second main phase" : "first main phase";
   return {
+    moment: { turn: `${board.active ? `Seat ${board.active + 1}'s` : "your"} turn${numbered ? ` ${turn}` : ""}`, phase },
     rows,
     action: { type: "board", made: [...made.values()], frame: {
       objects, life, player, opponents, turn, active: now.seat,
@@ -379,8 +376,13 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     } },
   };
 }
-/** Your turn count by the turns taken since the game began, for a log that
- * can't number its rounds. */
+/** Whether `turnsPlayed` can say: nobody has left, and no turn was added or skipped. */
+function turnsKnown(started: BoardStart, board: Board): boolean {
+  const live = started.seats.flatMap((_, at) => playingAt(started, at) ? [at] : []);
+  return live.every((at) => playingAt(board, at)) && live[(live.indexOf(started.active) + board.turn - started.turn) % live.length] === board.active;
+}
+/** Your turn count by the turns taken since the game began, for a round
+ * that isn't known. */
 function turnsPlayed(started: BoardStart, active: number, engineTurn: number): number {
   const live = started.seats.flatMap((_, at) => playingAt(started, at) ? [at] : []);
   const begun = Math.floor((started.turn - 1) / 4) + 1, passed = live.indexOf(started.active) + engineTurn - started.turn;

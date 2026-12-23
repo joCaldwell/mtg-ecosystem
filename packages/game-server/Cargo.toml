@@ -10,6 +10,7 @@ mtg-core.workspace = true
 mtg-contracts.workspace = true
 mtg-de.workspace = true
 mtg-build-id.workspace = true
+mtg-sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

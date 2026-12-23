@@ -2,19 +2,22 @@
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, Cond, EventPattern, GrantedAbility, Measure,
-    PlayerAction, PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope,
-    SetExpr, SpellCostChange, StaticRule,
+    ActivationProhibition, Amount, Atom, Change, ChangeOp, Cond, EventChange, EventPattern,
+    GrantedAbility, Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent,
+    Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily,
+    ZoneExpr,
 };
 use mtg_contracts::{
-    ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
-    ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
+    ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
+    ManaProduction, ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
+    reads_colors_spent,
 };
+use mtg_view::ManaText;
 
 /// What the whole battlefield lets a payment change, read once per query.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BoardReads {
-    /// Some battlefield mana ability may read power or toughness
+    /// A mana ability the caller asks about may read power or toughness
     /// ([`mana_reads_pt`]); otherwise a P/T change cannot change production.
     pub reads_pt: bool,
     /// Something can put counters on an object during a payment
@@ -39,13 +42,19 @@ pub(crate) enum Holder {
 
 /// Whether a static can change production during payment. The caller
 /// supplies its work budget, what the holder does and what the board reads.
+/// `may_leave`: whether the payment may remove a permanent that matches a
+/// filter, read for the static's controller; when unsure, it may.
 pub(crate) fn static_interference(
     effect: &StaticEffect,
     holder: Holder,
     board: BoardReads,
+    may_leave: impl Fn(&Pred) -> bool,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
     let reads_pt = board.reads_pt;
+    let may_change = |condition: &Option<Cond>| {
+        !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
+    };
     let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous {
@@ -56,7 +65,8 @@ pub(crate) fn static_interference(
             charge(changes.len())?;
             // CR 611.3a: a static keeps testing its recipients. A fixed
             // bonus on a group whose membership survives taps is already
-            // reflected in the offer. Mana-tap triggers still need checking.
+            // reflected in the offer. A static that grants a mana-tap trigger
+            // interferes; a caller judges each permanent's own trigger apart.
             let reaches_source = match affects {
                 Scope::Source => own,
                 Scope::Matching { filter, .. } => {
@@ -107,7 +117,8 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source
+                        // CR 611.3a: a sacrificed holder takes its haste along.
+                        (reaches_source || holder == Holder::Source { leaves: true })
                             && board.haste_matters
                             && keywords.contains(&KeywordAbility::Haste)
                     }
@@ -119,15 +130,18 @@ pub(crate) fn static_interference(
             false
         }
         StaticEffect::Rule { rule, condition } => match rule {
-            StaticRule::ModifyQuantity { event, .. } => match event {
-                QuantityEvent::ProduceMana => true,
-                QuantityEvent::DrawCards { .. }
-                | QuantityEvent::DrawFromEmptyLibrary
-                | QuantityEvent::DrawCard { .. }
-                | QuantityEvent::GainLife { .. }
-                | QuantityEvent::PutCounters { .. } => false,
+            StaticRule::Replacement { replacement } => match replacement.event {
+                ReplacedEvent::ProduceMana => true,
+                ReplacedEvent::Move { .. }
+                | ReplacedEvent::Destroy { .. }
+                | ReplacedEvent::Damage(_)
+                | ReplacedEvent::DrawCard { .. }
+                | ReplacedEvent::GainLife { .. }
+                | ReplacedEvent::LoseLife { .. }
+                | ReplacedEvent::Mill { .. }
+                | ReplacedEvent::PutCounters { .. }
+                | ReplacedEvent::CreateTokens { .. } => false,
             },
-            StaticRule::ModifyTokens { .. } => false,
             // CR 602.5: each source's ban is published on it
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
@@ -203,26 +217,19 @@ pub(crate) fn static_interference(
             }
             StaticRule::CostContribution { .. }
             | StaticRule::Combat { .. }
+            | StaticRule::Designate { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
-            | StaticRule::Replacement { .. }
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
-            | StaticRule::SkipStep { .. }
+            | StaticRule::Skip { .. }
             | StaticRule::AdditionalTriggers { .. }
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook
             | StaticRule::RevealAsDrawn
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
-            | StaticRule::Block { .. }
-            | StaticRule::AttackRestriction { .. }
-            | StaticRule::DeclarationCost { .. }
-            | StaticRule::DeclarationLimit { .. }
-            | StaticRule::PreventDamage { .. }
-            | StaticRule::RedirectDamage { .. }
-            | StaticRule::ModifyDamage { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::PlayerKeywords { .. }
             | StaticRule::SpellAbility(_) => false,
@@ -236,10 +243,64 @@ pub(crate) fn static_interference(
         | StaticEffect::EntersDesignated { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
+        | StaticEffect::GiveToEnter { .. }
         | StaticEffect::EntersWithCounters { .. }
         | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
         StaticEffect::DefinePowerToughness { .. } => own && reads_pt,
     })
+}
+
+/// CR 602.5, 611.3a: whether the holder's controller could make more mana
+/// once this static has ended with its holder. A change of types, colors or
+/// copiable values counts whatever it sets, since a ban, a count or
+/// summoning sickness (CR 302.6) may read them; a grant only adds.
+pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
+    match effect {
+        StaticEffect::Continuous { changes, .. } => changes.iter().any(|change| match change {
+            Change::RemoveAllAbilities { .. }
+            | Change::Subtypes { .. }
+            | Change::Colors { .. }
+            | Change::AddTypes { .. }
+            | Change::AddSupertype { .. }
+            | Change::SetCardTypes { .. }
+            | Change::RemoveCardTypes { .. }
+            | Change::AllCreatureTypes
+            | Change::Copy { .. } => true,
+            Change::Controller { player } => !player.is_you(),
+            Change::PowerToughness { .. }
+            | Change::SwitchPowerToughness
+            | Change::SetPowerToughness { .. } => reads_pt,
+            Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
+                keywords.contains(&KeywordAbility::Haste)
+            }
+            Change::GrantAbility { .. }
+            | Change::AbilitiesOf { .. }
+            | Change::AddKeywords { .. }
+            | Change::ColorProtection { .. }
+            | Change::QualityProtection { .. } => false,
+        }),
+        StaticEffect::Rule { rule, .. } => match rule {
+            StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
+                let own = |atom: &Atom| match atom {
+                    Atom::ControlledBy { player } => !player.is_opponents_of_you(),
+                    _ => true,
+                };
+                abilities.covers(true)
+                    && match affects {
+                        Scope::Source => false,
+                        Scope::Matching { filter, .. } => filter.0.iter().all(own),
+                    }
+            }
+            StaticRule::PlayerRestriction(PlayerRestriction {
+                player,
+                action: PlayerAction::Activate { abilities, .. },
+            }) => abilities.covers(true) && !player.is_opponents_of_you(),
+            // [`static_interference`] refuses a rule that replaces mana or
+            // raises a mana ability's price; no other rule limits mana.
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn stable_amounts(change: &Change) -> bool {
@@ -283,10 +344,12 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         } => true,
         // CR 122.1: a caller that takes an activation failing
         // [`moves_no_counter`] sets `counters_move`; a mana ability's riders
-        // place none (`kir::mana_rider`); a mana-tap trigger is screened as above.
+        // place none (`kir::mana_rider`), and a mana-tap trigger does nothing
+        // but add mana before the payment ends (CR 603.3, 605.4a).
         Atom::Counters { .. } => !counters_move,
-        // A filtered player set can read life totals that mana abilities change.
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
+        // CR 903.3: no payment changes which card is a commander. A filtered
+        // player set can read life totals that mana abilities change.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
             matches!(player, PlayerExpr::Is { .. } | PlayerExpr::EachPlayer)
                 || player.is_opponents_of_you()
         }
@@ -305,7 +368,6 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         Atom::History { .. }
         | Atom::ManaValue { .. }
         | Atom::SharesValue { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
@@ -322,21 +384,37 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
     })
 }
 
-/// Whether a static's condition can change its answer during a payment.
-fn may_change(condition: &Option<Cond>) -> bool {
-    !condition.as_ref().is_none_or(cond_stable)
-}
-
-/// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is, so
-/// "it's your turn" and its combinations keep their answer. Any other
+/// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is or
+/// which phase, so conditions on them keep their answer. So does whether, or how many, permanents
+/// match a filter that no tap changes while none of them may leave. Any other
 /// condition may read what a mana ability or its cost changes.
-fn cond_stable(cond: &Cond) -> bool {
+fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
+    let stable = |cond: &Cond| cond_stable(cond, counters_move, may_leave);
     match cond {
         Cond::Among { player, players } => {
             *player == PlayerExpr::active() && *players == PlayerExpr::static_controller()
         }
-        Cond::Not { condition } => cond_stable(condition),
-        Cond::All { conditions } => conditions.iter().all(cond_stable),
+        Cond::Not { condition } => stable(condition),
+        Cond::All { conditions } => conditions.iter().all(stable),
+        Cond::Exists {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        }
+        | Cond::Compare {
+            left:
+                Amount::Count {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                },
+            right: Amount::Fixed { .. },
+            ..
+        } => tap_stable(filter, counters_move) && !may_leave(filter),
         Cond::Compare { .. }
         | Cond::Exists { .. }
         | Cond::Satisfies { .. }
@@ -345,6 +423,7 @@ fn cond_stable(cond: &Cond) -> bool {
         | Cond::Measured { .. }
         | Cond::Decision { .. }
         | Cond::DeclaredAttackers { .. } => false,
+        Cond::CurrentPhase { .. } => true,
     }
 }
 
@@ -372,15 +451,114 @@ pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
 /// wither or infect source puts -1/-1 counters on it.
 pub(crate) fn damage_moves_counters(effect: &StaticEffect) -> bool {
     match effect {
-        StaticEffect::Rule { rule, .. } => match rule {
-            StaticRule::PreventDamage { after, .. } => after.is_some(),
-            StaticRule::Replacement {
-                effect: ReplacementRule::Damage { prevention },
-            } => prevention.after.is_some(),
-            StaticRule::RedirectDamage { .. } => true,
-            _ => false,
-        },
+        StaticEffect::Rule {
+            rule: StaticRule::Replacement { replacement },
+            ..
+        } => {
+            matches!(replacement.event, ReplacedEvent::Damage(_))
+                && (replacement.then.is_some()
+                    || matches!(replacement.change, EventChange::Redirect { .. }))
+        }
         _ => false,
+    }
+}
+
+/// CR 613.1f, 305.7: which text a static's changes may take away.
+pub(crate) enum TextLoss {
+    /// Every ability.
+    All,
+    /// A land's printed abilities, by setting its types.
+    Printed,
+}
+
+pub(crate) fn text_loss(changes: &[Change]) -> Option<TextLoss> {
+    let sets_land_types = |change: &Change| {
+        matches!(
+            change,
+            Change::Subtypes {
+                op: ChangeOp::Set,
+                family: SubtypeFamily::Land,
+                ..
+            }
+        )
+    };
+    if (changes.iter()).any(|change| matches!(change, Change::RemoveAllAbilities { .. })) {
+        Some(TextLoss::All)
+    } else {
+        (changes.iter().any(sets_land_types)).then_some(TextLoss::Printed)
+    }
+}
+
+pub(crate) fn on_cast(ability: &TriggeredAbility) -> bool {
+    (ability.condition.event()).is_some_and(EventPattern::observes_cast)
+}
+
+/// CR 702.85c: the ability a static gives to spells, which triggers as one is
+/// cast.
+pub(crate) fn given_to_spells(effect: &StaticEffect) -> Option<&TriggeredAbility> {
+    match effect {
+        StaticEffect::Rule {
+            rule:
+                StaticRule::SpellAbility(SpellAbilityGrant {
+                    gives: SpellRuleGift::Trigger { ability },
+                    ..
+                }),
+            ..
+        } => Some(ability),
+        _ => None,
+    }
+}
+
+/// Whether a static of a permanent's own may start or stop changing it.
+pub(crate) fn may_change_itself(effect: &StaticEffect) -> bool {
+    matches!(effect, StaticEffect::Continuous { affects: Scope::Source, condition, .. }
+        if condition.is_some())
+}
+
+/// CR 111.3, 605.3b, 611.3a: what a permanent's copiable text may change
+/// about the mana a payment makes. Read from the text alone, for any board
+/// and any use of the permanent. `merged`: the text of several cards.
+pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
+    let statics = || (definition.static_abilities.iter()).map(|ability| &ability.effect);
+    let own_casts = definition
+        .triggered
+        .iter()
+        .filter(|ability| on_cast(ability));
+    // A reader of the proof skips this text too, which
+    // [`static_interference`] may pass.
+    if definition.mana_abilities.iter().any(mana_reads_pt)
+        || (definition.triggered.iter())
+            .any(|ability| triggers_on_mana_tap(ability, |_| Some(())) != Some(false))
+        || (own_casts.chain(statics().filter_map(given_to_spells))).any(reads_colors_spent)
+        || statics().any(|effect| {
+            damage_moves_counters(effect)
+                || matches!(effect, StaticEffect::Continuous { changes, .. }
+                    if text_loss(changes).is_some())
+        })
+        // CR 106.7: what it adds may follow the power another land reads.
+        || merged
+            && (definition.mana_abilities.iter())
+                .any(|a| matches!(a.production, ManaProduction::LandsCouldProduce { .. }))
+    {
+        return ManaText::Unproved;
+    }
+    let interferes = |reads_pt| {
+        let board = BoardReads {
+            reads_pt,
+            counters_move: true,
+            haste_matters: true,
+        };
+        let holder = Holder::Source { leaves: true };
+        statics().any(|effect| {
+            static_interference(effect, holder, board, |_| true, |_| Some(())) != Some(false)
+        })
+    };
+    if interferes(false) {
+        ManaText::Unproved
+    } else if interferes(true) {
+        ManaText::PowerOnly
+    } else {
+        ManaText::Quiet
     }
 }
 
@@ -466,7 +644,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
-        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } => false,
+        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } | Cond::CurrentPhase { .. } => false,
     }
 }
 
@@ -548,6 +726,8 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::BecomesBlocked { .. }
         | EventPattern::BlockingPair { .. }
         | EventPattern::IsDealtDamage { .. }
+        | EventPattern::DamagePrevented { .. }
+        | EventPattern::Spared { .. }
         | EventPattern::StepBegins { .. }
         | EventPattern::DealsDamage { .. } => false,
     })

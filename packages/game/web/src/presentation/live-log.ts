@@ -1,7 +1,7 @@
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { fileLines, missed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, opening, phased, piled, placed, players, prevented, revealed, rolls, tapped } from './live-log-events.ts';
+import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, tapped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -20,6 +20,8 @@ import { alike, type LogEntry, type LogPart } from './log-lines.ts';
  * the host's recent entries left behind). */
 export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 
+export type ShownTurns = Readonly<Record<number, { readonly owner: number; readonly round: number }>>;
+
 export interface LiveLog {
   /** The match and seat the log belongs to. */
   readonly scope: string;
@@ -33,13 +35,15 @@ export interface LiveLog {
   readonly casting: Readonly<Record<string, ZoneName | null>>;
   /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
   readonly called: ReadonlyMap<string, LogPart>;
-  /** Each turn's owner, as the views showed it. */
-  readonly owners: Readonly<Record<number, number>>;
+  /** Each turn's owner and round, as core's events and the views showed them. */
+  readonly turns: ShownTurns;
   readonly entries: readonly LogEntry[];
   /** The resolution core paused, for a choice. */
   readonly open: OpenResolution | null;
   /** This seat's open "you may", by its buttons' words. */
   readonly offer: Offer;
+  /** The cast or activation being announced: the log at its first view, and core's events since. */
+  readonly begun: { readonly handle: string; readonly log: LiveLog; readonly events: readonly VisibleTableEvent[] } | null;
 }
 
 const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
@@ -53,10 +57,17 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), owners: {}, entries: [], open: null, offer: {} };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = { ...advance(next, cursor, observation.view, events), offer: offerOf(observation) };
+    const begun = events && next.begun && { ...next.begun, events: [...next.begun.events, ...events] }, { view } = observation;
+    // CR 734.1: a cancelled one reads as one step from where it began, so
+    // what it sacrificed and got back is no line, and what it keeps is one.
+    const back = begun && events.some((e) => e.kind === 'departed' && e.handle === begun.handle && e.outcome.result === 'withdrawn');
+    next = { ...(back ? advance(begun.log, cursor, view, begun.events.filter((e) => e.kind !== 'moved' || !view.objects.some((o) => o.handle === e.previous)))
+      : advance(next, cursor, view, events)), offer: offerOf(observation) };
+    const announcing = view.stack.find((row) => row.handle && !row.cast_complete)?.handle;
+    next = { ...next, begun: !announcing ? null : begun?.handle === announcing ? begun : { handle: announcing, log: next, events: [] } };
   }
   return next;
 }
@@ -107,12 +118,13 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
   const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
-  const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
+  const began = Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, { owner: e.player, round: e.round }]] : [])));
+  const turns = view.setup ? log.turns : { ...log.turns, ...began, [view.turn.number]: { owner: view.turn_owner, round: view.turn.round } };
   const called = new Map(view.stack.flatMap((row) => {
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { scope: log.scope, cursor, view, since, rolled, casting, called, owners, entries, open: filed.open, offer: {} };
+  return { scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {}, begun: null };
 }
 
 /** What changed on the table between two views of the game. */
@@ -120,14 +132,16 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const casting = { ...wasCasting };
   const { was, now, moves, through, source, spellEntry, copy } = pairMoves(lines, before, view, events);
   const priorStack = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
-  const departed = departures(lines, priorStack, events, was, now, casting);
+  const departed = departures(lines, view, priorStack, events, was, now, casting);
   const { destination, unseen, landDrop, elsewhere } = accountHidden(lines, before, view, moves, departed, copy, events);
   emitMoves(lines, before, view, was, now, moves, through, source, departed, destination, unseen, casting, events, spellEntry, copy, landDrop, elsewhere);
   abilities(lines, priorStack, view, was, now, events);
   counted(lines, was, now, events);
   damaged(lines, view, was, now, events);
   phased(lines, was, now, events);
+  scheduled(lines, events);
   copied(lines, was, now, events);
+  turned(lines, was, now, events);
   designated(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
@@ -140,6 +154,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   tapped(lines, before, view, was, now, events);
   prevented(lines, view, was, now, events);
   kept(lines, was, now, events);
+  manaAdded(lines, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;

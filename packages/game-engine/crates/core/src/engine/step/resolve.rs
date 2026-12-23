@@ -112,9 +112,9 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             let departed = match movement.destination {
                 Zone::Battlefield => true,
                 Zone::Exile => movement.redirect.as_ref().is_some_and(|redirect| {
-                    redirect
-                        .applied
-                        .contains(&MoveReplacementKey::Rebound { stack: id })
+                    redirect.applied.contains(&ReplacementKey::Rule {
+                        rule: MoveRule::Rebound { stack: id },
+                    })
                 }),
                 _ => false,
             };
@@ -140,15 +140,14 @@ fn paid_permanent_completion<'txn>(
     }
     Ok(txn
         .stack_definition(spell)?
-        .alternative_cost
-        .as_ref()
-        .filter(|cost| {
+        .alternative()
+        .filter(|(key, _)| {
             spell
                 .selected_additional_costs
                 .as_ref()
-                .is_some_and(|paid| paid.contains(&cost.identity))
+                .is_some_and(|paid| paid.contains(key))
         })
-        .and_then(|cost| cost.permanent_completion.as_ref()))
+        .and_then(|(_, option)| option.completion.as_ref()))
 }
 fn complete_spell_resolution(
     txn: &mut RulesTxn,

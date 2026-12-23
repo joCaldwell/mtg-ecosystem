@@ -89,6 +89,7 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
     const HURL: &str = r7!("4254c048-7207-4ca0-bd20-ebb418d9ed1a");
     const ALARM: &str = r7!("5b2364d7-a811-4595-a1b4-224c70555ffa");
     const TAKER: &str = r7!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+    const SHINOBI: &str = r7!("4fc5f871-a809-4a4a-adfb-eb4cd52837c8");
     const CHALICE: &str = r7!("236f318e-9bd1-4eb0-8b19-af015b3a74ea");
     const RHETORIC: &str = r7!("e7eb7ac8-08ab-419b-8508-987afd0bb93b");
     let taker = "any; 0H Hostage Taker; 0H Lightning Bolt; 0B Island*3; 0B Swamp*4; 0B Mountain; 1B Marble Chalice; libs Island*6";
@@ -156,10 +157,11 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
         ),
         (
             // CR 400.7: the returned permanent is a new object, so the permission ends.
+            // CR 610.3, 734.1: a cancelled cast leaves it exiled until then.
             "a card returned by Hostage Taker leaving can't be cast",
             &[TAKER, CHALICE],
             taker,
-            "cast 0; pay 2,5,3,6; choice; t 10; settle; chk zone 10=E; play 1 t=0 pay=9; chk can_cast 10=n; recover",
+            "cast 0; pay 2,5,3,6; choice; t 10; settle; chk zone 10=E; cast 10; recover; cancel; recover; play 1 t=0 pay=9; chk can_cast 10=n; recover",
             "zone 10=B; ctrl 10=1; exile=0",
         ),
         (
@@ -168,6 +170,15 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
             "any; 0B Cunning Rhetoric; 1B Grizzly Bears; 1L Forest*2; libs Island*6",
             "to_main 1; atk 1->0; settle; chk exile=1; blk -; to_main 0; restore; chk can_land 3=y; land 3; req; recover",
             "zone 3=B; ctrl 3=0",
+        ),
+        (
+            // CR 118.9: played for no mana, and only until end of turn.
+            "Fallen Shinobi plays the exiled cards free this turn only",
+            &[SHINOBI, PIKER],
+            "any; 0B Fallen Shinobi*2; 1L Forest; 1L Grizzly Bears; 1L Goblin Piker; 1L Lightning Bolt; libs Island*6",
+            "atk 0->1,1->1; blk -; to PostcombatMain; chk exile=4; restore; land 2; cast 3; settle; chk can_cast 4=y; \
+             to_main 1; to_main 0; chk can_cast 4=n; chk can_cast 5=n; recover",
+            "ctrl 2=0; ctrl 3=0; exile=2",
         ),
     ]);
 }

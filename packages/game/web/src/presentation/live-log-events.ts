@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { COLOR_WORDS } from './live-faces.ts';
-import { apnap, causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
+import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { madeBy, type Under } from './log-causes.ts';
 import { amount, list, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -104,30 +104,46 @@ export function prevented(lines: Lines, view: View, was: ReadonlyMap<string, Vis
   }
 }
 
-const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', aura_destroyed: ' wasn\'t destroyed (its Aura was instead)' } as const;
+/** Mana a triggered mana ability or a resolution added (CR 605.1b, 608.2),
+ * at its event, under who controls its source: "Utopia Sprawl added {U}".
+ * A long amount is a number before its symbol. */
+export function manaAdded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'mana_added') continue;
+    const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
+    const by: LogPart = object ? { object } : e.oracle_id ? { oracle_id: e.oracle_id } : 'An ability';
+    const mana = e.mana.map(({ color, amount: n }) => (amount(n) > 5 ? `${n} {${color}}` : `{${color}}`.repeat(amount(n)))).join(e.mana.some((m) => amount(m.amount) > 5) ? ' ' : '');
+    const words = `added ${mana}${e.player === e.controller ? '' : ` for ${seatWords(view, e.player)}`}`;
+    lines.at = i;
+    lines.add(e.controller, [by, ` ${words}`], { did: { what: 'mana', phrase: [words] } });
+  }
+}
+
+const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', effect: ' wasn\'t destroyed' } as const;
 
 /** Each permanent that stayed when it would have been destroyed (CR 701.8,
  * 614.8), at its event: "Troll regenerated", its regeneration's own tap in
- * the line (CR 701.19a); an Aura destroyed instead (CR 702.89a) says so in
- * place of its move. */
+ * the line (CR 701.19a); an effect whose source is destroyed instead, as an
+ * Aura's is (CR 702.89a), says so in place of that move. */
 export function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'destruction_replaced') continue;
     const object = now.get(e.object) ?? was.get(e.object), by = e.by;
-    // Only an Aura core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
-    const instead = by.kind === 'aura_destroyed' ? by.aura : undefined;
+    // Only a source core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
+    const instead = by.kind === 'effect' ? by.source ?? undefined : undefined;
     const buried = instead ? events.findIndex((m) => m.kind === 'moved' && m.previous === instead && m.from.zone === 'battlefield' && m.to.zone === 'graveyard') : -1;
-    const aura = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
+    const source = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
     lines.at = i;
-    if (aura) {
+    if (source) {
       lines.take(new Set([buried]));
-      lines.add(aura.controller, [{ object: aura }, ' was destroyed instead'], { did: { what: 'kept', cards: [aura], words: [' was destroyed instead'] } });
+      lines.add(source.controller, [{ object: source }, ' was destroyed instead'], { did: { what: 'kept', cards: [source], words: [' was destroyed instead'] } });
       continue;
     }
     if (!object) continue;
     if (by.kind === 'regenerated') {
-      const tap = events.findIndex((t, j) => j > i && t.kind === 'tap_changed' && t.tapped && t.objects.length === 1 && t.objects[0] === e.object && lines.causes[j] === lines.causes[i]);
-      if (tap >= 0) lines.take(new Set([tap]));
+      // It ends up tapped, so its next change is this tap or a later untap.
+      const tap = events.findIndex((t, j) => j > i && t.kind === 'tap_changed' && t.objects.includes(e.object)), change = events[tap];
+      if (change?.kind === 'tap_changed' && change.tapped && change.objects.length === 1) lines.take(new Set([tap]));
     }
     const words = [KEPT_WORDS[by.kind]];
     lines.add(object.controller, [{ object }, ...words], { did: { what: 'kept', cards: [object], words } });
@@ -135,28 +151,62 @@ export function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now:
 }
 
 /** Each permanent core phased out or in (CR 702.26b-c), at its event. A
- * phase-in happens in its controller's untap step (CR 502.1), so it files
- * under the new turn. */
+ * phase-in happens in its controller's untap step (CR 502.1). */
 export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'phased_out' && e.kind !== 'phased_in') continue;
     lines.at = i;
     for (const object of e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? [])) {
       const words = [e.kind === 'phased_out' ? ' phased out' : ' phased in'];
-      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : undefined);
+      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } });
     }
   }
 }
 
+const SKIPPED = {
+  extra_turn: 'an extra turn', turn: 'a turn', combat: 'a combat phase',
+  untap: 'the untap step', upkeep: 'the upkeep step', draw: 'the draw step',
+} as const;
+
+/** Each extra turn (CR 500.7), in that turn, and each skip (CR 614.10), in the turn it came in. */
+export function scheduled(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
+    else if (e.kind === 'skipped') lines.add(e.player, [`Skipped ${SKIPPED[e.what]}`]);
+  }
+}
+
 /** Each permanent an effect made a copy (CR 707.2), at its event, by the
- * card it was before: its own when it already showed another's. */
+ * card it was before: its own when it already showed another's. A copied token
+ * has no printed card: the name the view shows for its only copy says it,
+ * unless that is the name it had, as when the copy has ended. */
 export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     const object = e.kind === 'became_copy' ? was.get(e.object) ?? now.get(e.object) : undefined;
     if (e.kind !== 'became_copy' || !object) continue;
     lines.at = i;
     const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
-    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : 'another permanent'], subject: true, what: 'copied' });
+    const shown = now.get(e.object), once = events.filter((x) => x.kind === 'became_copy' && x.object === e.object).length === 1;
+    const name = once && shown && !shown.face_down && shown.names?.[0] !== was.get(e.object)?.names?.[0] ? shown.names?.[0] : undefined;
+    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : name ?? 'another permanent'], subject: true, what: 'copied' });
+  }
+}
+
+/** Each permanent turned face up (CR 702.37e) or transformed (CR 701.27a), at
+ * its event, by the face the view shows now; one that has since left reads as
+ * it was last seen, and one transformed by the face it had. */
+export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'face_changed') continue;
+    const object = now.get(e.object) ?? was.get(e.object);
+    if (!object) continue;
+    lines.at = i;
+    // Transformed once since the view before, that view shows the face it had.
+    const from = was.get(e.object), up = now.get(e.object)?.names?.[0];
+    const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== up && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
+    const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
+    lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }
 }
 
@@ -182,6 +232,7 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
       // CR 701.22a: the count is public; the cards stay with their placement line.
       : action.keyword === 'scry' ? [`Scried ${action.looked}`]
       : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
+      : action.keyword === 'exert' ? ['Exerted ', object ? { object } : 'a permanent']
       : action.keyword === 'explore' || action.keyword === 'connive' ? [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived']
       : null;
     if (!head) continue;
@@ -273,7 +324,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
       const o = object(b.blocker), attacker = object(b.attacker);
       if (o && attacker) add(`b|${b.attacker}|${o.controller}`, o.controller, ['Blocked ', { object: attacker }], o);
     }
-    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.now);
+    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.latest());
   };
   if (!events.length) {
     const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
@@ -289,7 +340,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
   lines.at = undefined;
 }
 
-/** Life, counters, the monarch, the city's blessing, emblems, shuffles and leaving the game, by player. */
+/** Life, counters, the monarch, the city's blessing, emblems, shuffles, leaving the game and what that revealed, by player. */
 export function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -300,8 +351,14 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     // A line for each of core's life changes, at its event; a view no event
     // explains (a resume, a reload, a gap) says the net change once.
     const said = (change: number, total: string) => change && lines.add(id, [`${change > 0 ? 'Gained' : 'Lost'} ${Math.abs(change)} life (${total})`], { did: { what: 'life', n: change } });
-    const changes = events.flatMap((e, i) => (e.kind === 'life_changed' && e.player === id ? [{ i, change: amount(e.current) - amount(e.previous), total: e.current }] : []));
-    for (const { i, change, total } of changes) { lines.at = i; said(change, total); }
+    const changes = events.flatMap((e, i) => (e.kind === 'life_changed' && e.player === id ? [{ i, e }] : []));
+    for (const { i, e } of changes) {
+      const change = amount(e.current) - amount(e.previous), became = `ent to ${e.current} life`;
+      lines.at = i;
+      // CR 119.5, 701.12a: a total that was set or exchanged reads as what it became, though the rules make it a gain or a loss.
+      if (e.set) lines.add(id, [`W${became} (was ${e.previous})`], { did: { what: 'life', n: change, phrase: [`w${became}`] } });
+      else said(change, e.current);
+    }
     lines.at = undefined;
     if (!changes.length) said(amount(player.life) - amount(prior.life), player.life);
     // Like life, each kind of counter a player got or lost (CR 122.1): one line
@@ -312,7 +369,7 @@ export function players(lines: Lines, before: View, view: View, events: readonly
       const delta = amount(e.current) - amount(e.previous), name = e.counter, key = `${name} ${delta > 0} ${lines.part(i)}`, prior = counts.get(key);
       counts.set(key, { at: prior?.at ?? i, name, delta: (prior?.delta ?? 0) + delta });
     }
-    if (!counts.size) for (const name of ['poison', 'energy'] as const) counts.set(name, { name, delta: amount(player[`${name}_counters`]) - amount(prior[`${name}_counters`]) });
+    if (!counts.size) for (const name of ['poison', 'energy', 'experience', 'rad'] as const) counts.set(name, { name, delta: amount(player.counters?.[name]) - amount(prior.counters?.[name]) });
     for (const { at, delta, name } of counts.values()) {
       lines.at = at;
       if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)], did: { what: 'counters', n: delta, counter: name } });
@@ -331,6 +388,10 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
     if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
+    // CR 708.9: its face-down cards were revealed as they left; a face-down token has no printed card to name.
+    const revealed = ({ revealed_face_down = [] }: View) => revealed_face_down.filter((r) => r.owner === id);
+    const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id }]));
+    if (cards.length) lines.add(id, [`Revealed ${rows.length === 1 ? 'a face-down card' : 'face-down cards'}: `, ...list(cards, rows.length - cards.length)], { did: { what: 'revealed', cards } });
   }
 }
 
@@ -374,7 +435,7 @@ function shuffles(lines: Lines, before: View, view: View, events: readonly Visib
   for (const { at, players: shuffled } of groups.values()) {
     lines.at = at;
     if (shuffled.length === 1) { lines.add(shuffled[0]!, ['Shuffled the library'], SHUFFLED); continue; }
-    const place = apnap(lines.turn() === lines.now ? view : before), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+    const place = lines.place(lines.turn()), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
     const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
     const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
     const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;

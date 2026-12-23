@@ -25,7 +25,8 @@ pub(super) fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
 
 /// CR 603.11, 607.2a: where the trigger linked to static `ability` looks
 /// for its event: madness's discard replacement leaves the card in exile
-/// (CR 702.35a); a miracle card is revealed in hand (CR 702.94a).
+/// (CR 702.35a); a miracle card is revealed in hand (CR 702.94a); a creature
+/// is exerted as it attacks (CR 607.2h, 701.43d).
 fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
     let a = d.static_abilities.get(usize::try_from(ability).ok()?)?;
     match &a.effect {
@@ -36,26 +37,39 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
         kir::StaticEffect::Rule {
             rule:
                 kir::StaticRule::Replacement {
-                    effect:
-                        kir::ReplacementRule::Move {
-                            affects: kir::Scope::Source,
-                            instead: kir::Destination::Exile { .. },
-                            cause: Some(kir::MoveCause::Discard),
+                    replacement:
+                        kir::Replacement {
+                            event:
+                                kir::ReplacedEvent::Move {
+                                    object: kir::Scope::Source,
+                                    cause: Some(kir::MoveCause::Discard { .. }),
+                                    ..
+                                },
+                            change:
+                                kir::EventChange::Destination {
+                                    to: kir::Destination::Exile { .. },
+                                    ..
+                                },
                             ..
                         },
                 },
             condition: None,
         } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Exile),
+        kir::StaticEffect::Rule {
+            rule: kir::StaticRule::Combat { rules, .. },
+            ..
+        } if rules.iter().any(kir::CombatRule::optional) => Some(FunctioningZone::Battlefield),
         _ => None,
     }
 }
 
 /// CR 603.2h: "Do this only once each turn" names the indicated action, so
 /// the ability's controller must decide one action: exactly one optional
-/// node of the program, chosen by its controller, at the top of the
-/// program (its body may be a sequence). Two optional actions, a group
-/// chooser, a nested optional action, a payment or a modal program leave
-/// the indicated action ambiguous.
+/// node or optional payment of the program (CR 118.12), decided by its
+/// controller, at the top of the program (its body may be a sequence). Two
+/// such decisions, a group chooser, a nested decision, a payment nobody may
+/// decline or that prevents the action, or a modal program leave the
+/// indicated action ambiguous.
 fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
     if a.modal.is_some() {
         return Err("modal");
@@ -70,7 +84,10 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
     let mut payment = false;
     for node in nodes() {
         node.each_node(&mut |node| match node {
-            kir::Node::Optional { .. } => optional += 1,
+            kir::Node::Optional { .. }
+            | kir::Node::IfPays {
+                required: false, ..
+            } => optional += 1,
             kir::Node::IfPays { .. } | kir::Node::UnlessPays { .. } => payment = true,
             _ => {}
         });
@@ -82,7 +99,9 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
         return Err("optional_count");
     }
     match nodes().find_map(|node| match node {
-        kir::Node::Optional { chooser, .. } => Some(chooser),
+        kir::Node::Optional { chooser, .. } | kir::Node::IfPays { payer: chooser, .. } => {
+            Some(chooser)
+        }
         _ => None,
     }) {
         None => Err("nested"),
@@ -193,7 +212,7 @@ fn event_trigger(
         if *pattern == kir::EventPattern::self_enters() || pattern.casts_source() {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
-            if paid.iter().any(|id| !d.declares_paid_cost(id)) {
+            if paid.iter().any(|paid| !d.declares_paid(paid)) {
                 return cell("trigger", "undeclared_cost_condition");
             }
         }
@@ -261,15 +280,13 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
         for Instruction::Kernel { node, .. } in &p.instructions {
             cost_conditions(node, &BTreeSet::new(), &mut paid).ok();
         }
-        if paid.iter().any(|id| !d.declares_paid_cost(id)) {
+        if paid.iter().any(|paid| !d.declares_paid(paid)) {
             return cell("program", "undeclared_cost_condition");
         }
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
-                d.spell
-                    .as_ref()
-                    .map_or(&[], |spell| &spell.optional_additional_costs),
+                &d.cast_options,
                 p,
                 Context::Triggered,
                 a.functioning_zone,
@@ -320,34 +337,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 chapters.push(program);
             }
         }
-        for node in nodes() {
-            node.each_node(&mut |node| match node {
-                kir::Node::Do(
-                    kir::Verb::ReturnFromLinkedExile
-                    | kir::Verb::Move {
-                        what: kir::SetExpr::LinkedExile { .. },
-                        ..
-                    }
-                    | kir::Verb::CopyCard {
-                        what: kir::SetExpr::LinkedExile { .. },
-                        ..
-                    }
-                    | kir::Verb::Play {
-                        what: kir::SetExpr::LinkedExile { .. },
-                        ..
-                    },
-                )
-                // CR 110.2a: an owner return of the linked cards.
-                | kir::Node::ForEach {
-                    over:
-                        kir::Domain::Objects {
-                            set: kir::SetExpr::LinkedExile { .. },
-                        },
-                    ..
-                } => linked_reads += 1,
-                _ => {}
-            });
-        }
+        linked_reads += nodes().filter(|node| kir::reads_linked_cards(node)).count();
     }
     let conditions = d
         .mana_abilities
@@ -376,7 +366,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
             _ => None,
         })
         .flatten()
-        .filter(|change| matches!(change, kir::Change::AbilitiesOf { .. }))
+        .filter(|change| kir::statics::change_reads_linked(change))
         .count();
     for ability in &d.triggered {
         if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()

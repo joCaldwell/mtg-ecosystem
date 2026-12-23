@@ -371,8 +371,15 @@ impl Walk<'_, '_> {
         body: &Node,
     ) -> Result<(), KirError> {
         let graveyard = matches!(set, SetExpr::Matching { zone: ZoneExpr::Graveyard { of }, .. } if of.is_you());
+        // CR 607.2a, 608.2f: the linked exiled cards are bound only for
+        // their owners to create tokens.
+        let linked = matches!(set, SetExpr::LinkedExile { .. });
+        if linked && !matches!(body, Node::Do(verb) if verb.creates_for_owners_of(var)) {
+            return unaudited("linked exile bound for another step than its owners' creation");
+        }
         if self.counted_pool.is_some()
             || !(graveyard
+                || linked
                 || matches!(
                     set,
                     SetExpr::Matching {
@@ -395,6 +402,7 @@ impl Walk<'_, '_> {
             // CR 608.2c: the step acts on exactly the snapshot that
             // later steps of the resolution call "those".
             Some(Node::Do(verb)) if !graveyard && verb.acted_set() == Some(&pool) => None,
+            _ if linked => None,
             Some(Node::Do(Verb::Draw { amount, .. })) => Some(amount),
             Some(Node::Choose {
                 domain:
@@ -420,12 +428,30 @@ impl Walk<'_, '_> {
             } = set
             {
                 Self::graveyard_card_filter(filter)?;
-            } else {
+            } else if !linked {
                 self.audit_verb_count(set)?;
+            }
+            // CR 120.1, 701.15a: the bound set is what the step would name.
+            if matches!(first, Some(Node::Do(Verb::Damage { .. }))) {
+                self.audit_damage_part(&DamageTo::Objects { set: set.clone() })?;
+            }
+            let goads = body.any_node(&mut |node| {
+                matches!(node, Node::Do(Verb::DesignateObjects {
+                    on,
+                    designation: ObjectDesignation::Goaded,
+                }) if *on == pool)
+            });
+            if goads && !matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())
+            {
+                return unaudited("goaded set of noncreatures");
             }
         }
         self.bind(var, RefKind::Pool)?;
-        self.counted_pool = Some(var);
+        if linked {
+            self.linked_pool = Some(var);
+        } else {
+            self.counted_pool = Some(var);
+        }
         if graveyard {
             self.graveyard_pools.push(var);
         }
@@ -434,6 +460,7 @@ impl Walk<'_, '_> {
             self.graveyard_pools.pop();
         }
         self.counted_pool = None;
+        self.linked_pool = None;
         self.bound.pop();
         result
     }
@@ -619,10 +646,12 @@ impl Walk<'_, '_> {
                     && body.any_verb(&mut |verb| {
                         matches!(
                             verb,
-                            Verb::RestrictCombat {
-                                restriction: CombatRequirement::AttackPlayer { .. },
-                                ..
-                            }
+                            Verb::SetCombatRules { rules, .. }
+                                if rules.iter().flat_map(CombatRule::players).any(|player| {
+                                    matches!(player, PlayerExpr::Is {
+                                        who: Ref::BoundVar { id }
+                                    } if *id == var)
+                                })
                         )
                     })
                 {

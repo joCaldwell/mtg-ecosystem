@@ -69,6 +69,8 @@ testkit_fields! {
         pub(in crate::engine) replacement_answers: Option<Arc<[replacement::OrderAnswer]>>,
         // Unanswered request on a failed stage. A fork starts with no request.
         pub(in crate::engine) replacement_request: Option<Box<replacement::OrderRequest>>,
+        // Entries whose gift was given, until each applies in the same step.
+        pub(in crate::engine) settled_entries: Vec<events::entry_gift::SettledEntry>,
         // The lineage of the leaf being applied, taken by its occurrence.
         pub(in crate::engine) quantity_log: Vec<replacement::QuantityApplication>,
         // Test-only (debug + testkit): skip the debug complete-projection
@@ -201,7 +203,6 @@ impl RulesTxn {
                         merged: Vec::new(),
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
-                        exile_on_leave: false,
                         entry_haste: false,
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {
@@ -234,12 +235,12 @@ impl RulesTxn {
                 retained_auxiliary_charge: 0,
                 revision: 0,
                 rule_steps: 0,
+                room: capacities::ROOMS[0],
                 players: (0..4)
                     .map(|p| Player {
                         temptations: Quantity::zero(),
-                        poison_counters: Quantity::zero(),
-                        energy_counters: Quantity::zero(),
-                        upkeeps: 0,
+                        counters: BTreeMap::new(),
+                        steps: StepCounts::default(),
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
                         mana: BTreeMap::new(),
@@ -252,7 +253,7 @@ impl RulesTxn {
                 objects,
                 active: Some(PlayerId(0)),
                 turn_owner: PlayerId(0),
-                turn: Shared::new(TurnState::new(1, prepared.config.initial_turn_step())),
+                turn: Shared::new(TurnState::new(1, 1, prepared.config.initial_turn_step())),
                 history: Shared::default(),
                 timestamps,
                 priority: PlayerId(0),
@@ -265,6 +266,7 @@ impl RulesTxn {
                 next_batch_id: 0,
                 next_event_sequence: 0,
                 cold: Shared::new(ColdRules {
+                    turn_order: TurnOrder::from_seat(PlayerId(0)),
                     mana_ability_uses: Shared::default(),
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
@@ -319,6 +321,8 @@ impl RulesTxn {
                     commander_returns: BTreeSet::new(),
                     pending_concessions: vec![],
                     detached: BTreeMap::new(),
+                    replacement_bodies: vec![],
+                    interrupted: vec![],
                 }),
             }),
             knowledge: KnowledgeState {
@@ -350,6 +354,7 @@ impl RulesTxn {
             step_first_batch: None,
             replacement_answers: None,
             replacement_request: None,
+            settled_entries: vec![],
             quantity_log: vec![],
             published: None,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
@@ -359,6 +364,7 @@ impl RulesTxn {
             let rules = game.rules_mut();
             rules.active = Some(starting);
             rules.turn_owner = starting;
+            rules.turn_order = TurnOrder::from_seat(starting);
             rules.priority = starting;
             rules.frame = Frame::Setup;
         }
@@ -392,6 +398,7 @@ impl RulesTxn {
             step_first_batch: self.step_first_batch,
             replacement_answers: self.replacement_answers.clone(),
             replacement_request: None,
+            settled_entries: self.settled_entries.clone(),
             quantity_log: vec![],
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             skip_projection_check: self.skip_projection_check,

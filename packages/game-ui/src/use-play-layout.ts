@@ -120,7 +120,10 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
     if (!box) return undefined;
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
-    return (hand: number) => fitCards({ ...box, rows, hand, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
+    const boards = [model.battlefield, ...(model.opponents ?? []).flatMap((seat) => seat.battlefield ? [seat.battlefield] : [])];
+    const table = { rows: Math.max(model.rowsAhead ?? 0, ...boards.map((board) => board.length)), tucked: Math.max(0, ...boards.flat(2).map((lane) => fitLane(lane.cards).tucked)) };
+    const attacked = !shownSeat?.seat.battlefield && model.battlefield.length === model.rowsAhead;
+    return (hand: number) => fitCards({ ...box, rows, table, attacked, hand, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
       prompt: promptRow, notice: noticeRow, rowSetting: settings.rows ?? 'auto', ...tableWidth ? { handWidth: tableWidth } : {} });
   }, [box, model, adapter, opening, seats, shownSeat, promptRow, noticeRow, settings.rows, tableWidth]);
   const fit = useMemo(() => fitted?.(model.hand.cards.length) ?? null, [fitted, model]);
@@ -129,7 +132,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
-    return [seat.id, offer?.short ?? offer?.label ?? '', fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
+    return [seat.id, offer?.short ?? offer?.label ?? '', seat.forecast === null || seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
   }).join());
   const sizing = {
     ...fit ? { '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px` } : {},

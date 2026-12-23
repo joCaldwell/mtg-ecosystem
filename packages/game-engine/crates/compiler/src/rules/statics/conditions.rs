@@ -16,8 +16,9 @@ pub(super) fn counted_set(
         }) => ZoneExpr::Battlefield,
         // CR 402.3: the number of cards in a player's hand is public; the
         // cards' characteristics are not, so only the unfiltered count reads.
+        // CR 401.3: so is the number of cards in a library.
         Some(ast::ZoneRef {
-            zone: ast::Zone::Hand,
+            zone: zone @ (ast::Zone::Hand | ast::Zone::Library),
             depth: None,
             position: None,
             owner,
@@ -30,9 +31,11 @@ pub(super) fn counted_set(
             {
                 return Err(gap("conditional:hand"));
             }
+            let of = PlayerExpr::static_controller();
             return Ok(SetExpr::Matching {
-                zone: ZoneExpr::Hand {
-                    of: PlayerExpr::static_controller(),
+                zone: match zone {
+                    ast::Zone::Hand => ZoneExpr::Hand { of },
+                    _ => ZoneExpr::Library { of },
                 },
                 filter: Pred::default(),
             });
@@ -66,9 +69,12 @@ pub(super) fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
                 _ => Err(gap(&format!("amount:{}", variant(value)))),
             }
         }
-        // CR 122.1: counters of one kind on the source itself.
-        ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
-            .map_err(|_| gap("conditional:amount:counter_count")),
+        // CR 122.1: counters of one kind on the source itself, or that you
+        // or your opponents have.
+        ast::Amount::CounterCount(_) => {
+            crate::operands::source_counter_amount(value, &PlayerExpr::static_controller())
+                .map_err(|_| gap("conditional:amount:counter_count"))
+        }
         ast::Amount::Devotion(n) => {
             let colors = match &*n.colors {
                 ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
@@ -82,7 +88,10 @@ pub(super) fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
                 colors,
             })
         }
-        other => Err(gap(&format!("conditional:amount:{}", variant(other)))),
+        // CR 607.2a, 611.3a: a stat of the card the source's linked ability
+        // exiled, never locked in.
+        other => crate::compose::linked_exile::measured(other)
+            .ok_or_else(|| gap(&format!("conditional:amount:{}", variant(other)))),
     }
 }
 

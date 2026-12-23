@@ -63,7 +63,7 @@ export interface SplitStep {
   readonly max: string | null;
   /** Core's gates and the group's room allow one more. */
   readonly up: boolean;
-  /** The draft holding `next`, capped at the room left. */
+  /** The draft holding `next`, capped at the room left; `''` empties it. */
   readonly to: (next: string) => LocalDraft;
 }
 
@@ -71,7 +71,9 @@ export interface SplitStep {
  * only sums what is left; core judges the answer. */
 export function splitAmounts(request: DecisionRequest, control: Quantities, draft: LocalDraft) {
   const shape = request.shape;
-  const value = (id: string) => BigInt(draftValue(draft, id) || '0');
+  const least = new Map(control.fields.map((field, i) => [field.id, (shape.shape === 'distribute' && shape.buckets[i]?.min) || '0']));
+  // An emptied amount still keeps room for its least.
+  const value = (id: string) => BigInt(draftValue(draft, id) || least.get(id)!);
   const sum = (fields: readonly { id: string }[]) => fields.reduce((n, field) => n + value(field.id), 0n);
   const groups = control.groups ?? [];
   const left = (group: number | undefined) => group !== undefined && groups[group]
@@ -84,10 +86,11 @@ export function splitAmounts(request: DecisionRequest, control: Quantities, draf
     const gated = shape.shape === 'distribute' && value(field.id) === 0n && shape.gates.some((gate) => gate.bucket === i
       && gate.requires.some(([at, least]) => value(String(at)) < BigInt(least)));
     return {
-      min: shape.shape === 'distribute' ? shape.buckets[i]?.min ?? '0' : '0',
+      min: least.get(field.id)!,
       max: field.maximum ?? (field.group !== undefined ? groups[field.group]?.total : control.total) ?? null,
-      up: !gated && (room === null || room > 0n),
+      up: !gated && (room === null || room > 0n || (least.get(field.id) !== '0' && !draftValue(draft, field.id))),
       to: (next) => {
+        if (!next) return setDraftValue(draft, field.id, '');
         const cap = room === null ? null : value(field.id) + room;
         return setDraftValue(draft, field.id, String(cap !== null && BigInt(next) > cap ? cap : BigInt(next)));
       },
@@ -125,10 +128,10 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
       const name = reason.reason === 'announce_x' ? 'X' : null;
       return done(<>
-        <TableActionStepper label={control.title} value={draft.quantity || min} min={min} max={max} disabled={disabled}
+        <TableActionStepper label={control.title} value={draft.quantity} min={min} max={max} disabled={disabled} blankable
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
         {cost && <TableActionNote>Costs <PlayManaText text={cost} /></TableActionNote>}
-      </>, false);
+      </>, false, max === null ? null : `up to ${max}`);
     }
     case 'quantities': {
       const { value, room: rooms, steps } = splitAmounts(request, control, draft);
@@ -144,15 +147,15 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         const restricted = spend && field.id.startsWith('restricted:');
         const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
         return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
-          media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={min} max={most}
-          up={up} disabled={disabled}
-          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : name(field)}</TableActionStepper>;
+          media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={min === '0' ? String(value(field.id)) : draftValue(draft, field.id)} min={min} max={most}
+          up={up} disabled={disabled} blankable={min !== '0'}
+          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : <PlayManaText text={name(field)} />}</TableActionStepper>;
       };
       const shown = control.fields.flatMap((field, i) => inPlace?.has(field.id) ? [] : [[field, i] as const]);
       const heads = new Set(shown.map(([field]) => field.group));
       const options = groups.length > 1
         ? groups.flatMap((group, g) => heads.has(g) ? [<Fragment key={group.id}>
-          <TableActionHeading>{group.label} · {group.total}</TableActionHeading>
+          <TableActionHeading><PlayManaText text={group.label} /> · {group.total}</TableActionHeading>
           {shown.flatMap(([field, i]) => field.group === g ? [stepper(field, i)] : [])}
         </Fragment>] : [])
         : shown.map(([field, i]) => stepper(field, i));
@@ -162,18 +165,18 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       return done(<>{control.slots.map((slot, s) => {
         const total = slot.options.reduce((n, option) => n + BigInt(draftValue(draft, `${s}/${option.id}`) || '0'), 0n);
         return <Fragment key={s}>
-          <TableActionHeading>{slot.label}</TableActionHeading>
+          <TableActionHeading><PlayManaText text={slot.label} /></TableActionHeading>
           {slot.options.map((option) => {
             const id = `${s}/${option.id}`;
             return <TableActionStepper key={id} label={option.label} media={mark(option)} value={draftValue(draft, id) || '0'} min="0"
               max={String(slot.repeat ? slot.maximum : 1)} up={total < BigInt(slot.maximum)} disabled={disabled}
-              onChange={(next) => onDraft(setDraftValue(draft, id, next))}>{option.label}</TableActionStepper>;
+              onChange={(next) => onDraft(setDraftValue(draft, id, next))}><PlayManaText text={option.label} /></TableActionStepper>;
           })}
         </Fragment>;
       })}</>, true);
     case 'mapping':
       return done(<>{control.rows.map((row) => <Fragment key={row.id}>
-        <TableActionHeading>{row.label}</TableActionHeading>
+        <TableActionHeading><PlayManaText text={row.label} /></TableActionHeading>
         {row.options.map((option) => {
           const on = draftValue(draft, row.id) === option.id;
           return <TableAction key={option.id} aria-pressed={on} disabled={disabled}

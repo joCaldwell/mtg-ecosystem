@@ -7,7 +7,7 @@ mod order_reads;
 pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
 mod state_triggers;
-mod witness;
+pub(super) mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{self, Atom, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
@@ -215,6 +215,7 @@ enum TriggerSubject {
     Object(ObjectId),
     Counter(ObjectId, kir::CounterKind, Option<u32>),
     BlockPair(BlockPair),
+    Prevention(u32),
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -587,9 +588,71 @@ impl EventObjectBinding {
             Err("one card read from a merged permanent's several".into())
         }
     }
+
+    fn of(facts: ObjectBefore, others: Vec<ObjectId>) -> Self {
+        Self {
+            facts: Box::new(facts),
+            last_known: None,
+            handles: vec![],
+            others,
+        }
+    }
+
+    /// CR 608.2h: a battlefield or stack appearance (the cast spell) keeps
+    /// its last-known facts once it leaves that zone.
+    fn departs(&self, facts: &ObjectBefore) -> bool {
+        self.facts.object == facts.object
+            && matches!(self.facts.zone, Zone::Battlefield | Zone::Stack)
+            && facts.zone == self.facts.zone
+    }
 }
 
 impl EventBinding {
+    /// The event a replacement or prevention effect changed (CR 614.6), as
+    /// its body reads it.
+    pub(super) fn replaced(
+        player: Option<(kir::EventPlayerRole, PlayerId)>,
+        objects: impl IntoIterator<Item = (EventObjectRole, ObjectBefore)>,
+        amount: Option<Quantity>,
+    ) -> Self {
+        Self {
+            players: player.into_iter().collect(),
+            objects: (objects.into_iter())
+                .map(|(role, facts)| (role, EventObjectBinding::of(facts, vec![])))
+                .collect(),
+            amounts: amount
+                .into_iter()
+                .map(|amount| (EventAmountRole::Occurrence, amount))
+                .collect(),
+        }
+    }
+
+    /// The object a replaced move made of the permanent that left.
+    pub(super) fn bind_successor(&mut self, facts: ObjectBefore, others: Vec<ObjectId>) {
+        if (self.objects).contains_key(&EventObjectRole::LeftBattlefield) {
+            let row = EventObjectBinding::of(facts, others);
+            self.objects
+                .insert(EventObjectRole::ZoneChangeSuccessor, row);
+        }
+    }
+
+    pub(super) fn reads_replaced(&self, facts: &ObjectBefore) -> bool {
+        self.objects.values().any(|row| row.departs(facts))
+    }
+
+    pub(super) fn refresh_replaced(&mut self, facts: &ObjectBefore) {
+        for row in self.objects.values_mut().filter(|row| row.departs(facts)) {
+            row.last_known = Some(Box::new(facts.clone()));
+        }
+    }
+
+    pub(super) fn all_facts(&self) -> impl Iterator<Item = &ObjectBefore> {
+        (self.objects.values())
+            .flat_map(|row| [Some(&row.facts), row.last_known.as_ref()])
+            .flatten()
+            .map(|facts| &**facts)
+    }
+
     pub(super) fn from_witness(
         witness: &TriggerEventWitness,
         pattern: Option<&EventPattern>,
@@ -627,12 +690,7 @@ impl EventBinding {
             }
             binding.objects.insert(
                 role,
-                EventObjectBinding {
-                    facts: Box::new(facts),
-                    last_known: None,
-                    handles: Vec::new(),
-                    others: witness.other_successors(role),
-                },
+                EventObjectBinding::of(facts, witness.other_successors(role)),
             );
         }
         binding.players = witness.player_bindings(binding.frozen_controller(witness));
@@ -841,11 +899,7 @@ impl EventBinding {
         row: &EventObjectBinding,
         facts: &ObjectBefore,
     ) -> bool {
-        // CR 608.2h: a battlefield or stack appearance (the cast spell)
-        // keeps its last-known facts once it leaves that zone.
-        row.facts.object == facts.object
-            && matches!(row.facts.zone, Zone::Battlefield | Zone::Stack)
-            && facts.zone == row.facts.zone
+        row.departs(facts)
             && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
@@ -1205,6 +1259,15 @@ pub enum TriggerEventWitness {
         /// CR 120.3, 603.2c: the total damage this event dealt to it.
         amount: Quantity,
     },
+    /// CR 615.13: what one prevention effect prevented of the damage one
+    /// event would have dealt to `player`. `ordinal` tells apart several
+    /// effects and players of one occurrence.
+    DamagePrevented {
+        player: PlayerId,
+        amount: Quantity,
+        ordinal: u32,
+        controller_at_match: PlayerId,
+    },
     /// CR 701.21a, 603.10a: a sacrificed permanent, with its battlefield
     /// facts immediately before the move.
     Sacrificed {
@@ -1504,6 +1567,7 @@ impl TriggerEventWitness {
             Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
+            | Self::DamagePrevented { .. }
             | Self::Milled { .. }
             | Self::CoinFlip { .. }
             | Self::Grouped { .. }
@@ -1651,7 +1715,12 @@ impl TriggerEventWitness {
                 },
                 Role::Sacrificed,
             ) => return Some(appearance(*object, Zone::Battlefield)),
-            (Self::CreatureAttacked { attacker, .. }, Role::Attacked) => attacker,
+            (
+                Self::CreatureAttacked { attacker, .. }
+                | Self::AttackerUnblocked { attacker, .. }
+                | Self::BecameBlocked { attacker, .. },
+                Role::Attacked,
+            ) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
             (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
             (
@@ -1776,7 +1845,9 @@ impl TriggerEventWitness {
                 Some(activation.player)
             }
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
-            (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
+            (Self::CardDrawn { player, .. }, Role::DrawingPlayer)
+            | (Self::LifeGained { player, .. }, Role::GainingPlayer)
+            | (Self::DamagePrevented { player, .. }, Role::DamagedPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
@@ -1829,9 +1900,9 @@ impl TriggerEventWitness {
             Self::CounterChanged { change, .. } if change.current > change.previous => {
                 Some(change.delta())
             }
-            Self::PermanentDamaged { amount, .. } | Self::LifeGained { amount, .. } => {
-                Some(amount.clone())
-            }
+            Self::PermanentDamaged { amount, .. }
+            | Self::DamagePrevented { amount, .. }
+            | Self::LifeGained { amount, .. } => Some(amount.clone()),
             // CR 120.9: sum the positive damage the occurrence grouped.
             Self::Grouped { members, .. } => {
                 members
@@ -1853,6 +1924,7 @@ impl TriggerEventWitness {
             Self::StepBegan { active, .. } => *active,
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
+            | Self::DamagePrevented { player, .. }
             | Self::Discarded { player, .. }
             | Self::CoinFlip { player, .. }
             | Self::KeywordAction { player, .. }
@@ -2543,8 +2615,8 @@ impl StackKind {
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
         match self {
-            Self::Triggered { binding, .. } => Ok(binding),
-            _ => Err("event binding outside a triggered invocation".into()),
+            Self::Triggered { binding, .. } | Self::Replacement { binding, .. } => Ok(binding),
+            _ => Err("event binding outside an event's invocation".into()),
         }
     }
 }

@@ -14,7 +14,8 @@ function focusables(menu: HTMLElement | null): HTMLElement[] {
 /** A card or seat menu in a `FloatPanel` beside its card (or at the
  * pointer): a deeper list drills into the same panel with Back, and
  * one-line entries open in place. Focus returns to the card unless the menu
- * was dismissed outside. */
+ * was dismissed outside, or by Escape after a pointer opened it: Space then
+ * goes on instead of pressing the card or button again. */
 export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
   label: string;
   items: readonly PlayMenuItem[];
@@ -29,6 +30,8 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const closed = useRef(false);
+  // Read before focus enters the menu.
+  const [byKeyboard] = useState(() => !!returnFocus?.matches(':focus-visible'));
   // The open path of deeper lists, by item id; empty at the top.
   const [path, setPath] = useState<readonly string[]>([]);
   const [entry, setEntry] = useState<string | null>(null);
@@ -80,7 +83,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
     if (e.key === 'Escape') {
       e.preventDefault();
       if (typing && entry) { refocus.current = entry; setEntry(null); return; }
-      if (path.length) back(); else close('inside');
+      if (path.length) back(); else close(byKeyboard ? 'inside' : 'outside');
       return;
     }
     if (e.key === 'ArrowLeft' && !typing && path.length) { e.preventDefault(); back(); return; }

@@ -89,16 +89,16 @@ fn conditional(
         (Header::Spell, "this spell's additional cost was paid")
             if super::costs::this_spell_cost_paid(clause) =>
         {
-            ModalCountCondition::SelectedOptionalCost {
-                optional_cost: site
-                    .optional_placement
-                    .ok_or_else(|| unsupported_modal("conditional-count-cost"))?
-                    .to_owned(),
+            if !site.optional_placement {
+                return Err(unsupported_modal("conditional-count-cost"));
+            }
+            ModalCountCondition::ChosenOption {
+                chosen_options: cast_options::own_sentence(),
             }
         }
         (Header::Spell, "this spell was kicked") if this_spell_kicked(clause) => {
-            ModalCountCondition::SelectedOptionalCost {
-                optional_cost: mtg_contracts::KICKER_COST.to_owned(),
+            ModalCountCondition::ChosenOption {
+                chosen_options: cast_options::own(CastKeyword::Kicker),
             }
         }
         // A trigger's modes are chosen as it is put on the stack, so its
@@ -591,8 +591,6 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
             || mode.functioning_zone != FunctioningZone::Stack
             // A variable occurrence's optional slot is its minimum.
             || (mode.has_optional_targets() && mode.variable_target_count().is_none())
-            || !mode.additional_costs.is_empty()
-            || !mode.optional_additional_costs.is_empty()
     }) {
         return Err(unsupported_modal("mode_program_shape"));
     }

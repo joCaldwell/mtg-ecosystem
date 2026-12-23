@@ -114,7 +114,8 @@ fn life(
 /// A number read from committed history: the life you or your opponents
 /// gained or lost this turn (CR 119.3), the mana or colours of mana spent to
 /// cast this spell (CR 105.1, 601.2h), or your spells cast this turn or
-/// your commander casts from the command zone (CR 601.2i, 903.8).
+/// your commander casts from the command zone (CR 601.2i, 903.8), or the
+/// creatures that attacked and the players you attacked (CR 508.1).
 /// `Ok(None)`: the amount does not read history. `Err` names the refusal.
 pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery>, &'static str> {
     let you = |who: &ast::AmountPlayerActionCountWho| {
@@ -201,8 +202,62 @@ pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery
             let event = counted_action(&count.action).map_err(|_| "player_action_count:action")?;
             HistoryQuery::count(HistoryWindow::Turn, event, HistoryPlayer::Controller)
         }
+        ast::Amount::AttackedPlayerCount(count) => {
+            let ast::AmountAttackedPlayerCountWhich::During(which) = count.which.as_ref() else {
+                return Err("attacked_player_count:being_attacked");
+            };
+            if !matches!(*which.by, ast::PlayerRef::You(_)) {
+                return Err("attacked_player_count:by");
+            }
+            attackers(
+                which.during,
+                HistoryPlayer::Controller,
+                match count.players {
+                    ast::AmountAttackedPlayerCountPlayers::Players => None,
+                    ast::AmountAttackedPlayerCountPlayers::Opponents => {
+                        Some(HistoryPlayer::Opponents)
+                    }
+                },
+                HistoryAggregate::DistinctDefenders {},
+            )
+        }
+        ast::Amount::CombatHistoryCount(count) => attackers(
+            count.during,
+            match count.by.as_deref() {
+                None => HistoryPlayer::Any,
+                Some(ast::PlayerRef::You(_)) => HistoryPlayer::Controller,
+                Some(_) => return Err("combat_history_count:by"),
+            },
+            None,
+            HistoryAggregate::DistinctParticipants {},
+        ),
         _ => return Ok(None),
     }))
+}
+
+/// CR 508.1a, 508.4: the attackers one player, or anyone, declared.
+fn attackers(
+    during: ast::PlayerFilterDamageHistoryWindowDuringDuring,
+    player: HistoryPlayer,
+    defender: Option<HistoryPlayer>,
+    aggregate: HistoryAggregate,
+) -> HistoryQuery {
+    use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
+    HistoryQuery {
+        window: match during {
+            During::ThisTurn => HistoryWindow::Turn,
+            During::ThisCombat => HistoryWindow::Combat,
+        },
+        player,
+        event: HistoryEvent::CombatDeclaration {
+            role: HistoryCombatRole::Attacker,
+            participant: Pred::default(),
+            defender,
+            counterpart: None,
+            candidate: false,
+        },
+        aggregate,
+    }
 }
 
 // CR 121.1, 701.7, 701.9: the ledger counts individual draws, discards
@@ -263,8 +318,9 @@ fn counted_action(action: &ast::PlayerHistoryAction) -> Result<HistoryEvent, Str
 }
 
 // CR 122.1, 122.6: "if you put a counter on a creature this turn" asks
-// whether the controller placed any counter on a permanent that matched as it
-// was just after the placement (CR 608.2i). Only existence this turn is read.
+// whether that player placed any counter on a permanent that matched as it
+// was just after the placement (CR 608.2i); "if a counter was put on this
+// creature" asks it of any player. Only existence this turn is read.
 fn counters_placed(
     put: &ast::PlayerHistoryActionPutCounters,
     player: HistoryPlayer,
@@ -273,19 +329,18 @@ fn counters_placed(
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
     let reject = |detail: &str| reject(&format!("player_action_history:{detail}"));
-    if player != HistoryPlayer::Controller {
-        return Err(reject("counter_placer"));
-    }
     if !matches!(
         *put.counter,
         ast::ObjectFilterCounterConstraintsItemCounter::Any
     ) {
         return Err(reject("counter_kind"));
     }
-    let ast::PlayerHistoryActionPutCountersOn::Filter(on) = put.on.as_ref() else {
-        return Err(reject("counter_holder"));
+    use ast::PlayerHistoryActionPutCountersOn as On;
+    let holder = match put.on.as_ref() {
+        On::Filter(on) => crate::operands::lower_event_filter(&on.filter)?,
+        On::Object(on) if crate::references::names_source(&on.what) => Pred::source(),
+        On::Object(_) => return Err(reject("counter_holder")),
     };
-    let holder = crate::operands::lower_event_filter(&on.filter)?;
     if during != ast::ConditionLifeChangeDuring::ThisTurn {
         return Err(reject("counters_window"));
     }
@@ -355,15 +410,29 @@ fn count_occurrences(
     Ok(check)
 }
 
-/// CR 120.1: the damage's source, any source, this object, or one filtered
-/// source as it was when it dealt the damage.
-fn damage_source(source: Option<&ast::ObjectRef>) -> Option<Pred> {
+/// CR 120.1: the damage's source: any, a printed one, or one of a printed
+/// list ("~ or a Dragon").
+fn damage_source(source: Option<&ast::PlayerFilterDamageHistorySource>) -> Option<Pred> {
+    use ast::PlayerFilterDamageHistorySource::{Array, ObjectRef};
+    match source {
+        None => Some(Pred::default()),
+        Some(ObjectRef(source)) => one_damage_source(source),
+        Some(Array(sources)) => Some(Pred(vec![kir::Atom::AnyOf {
+            alternatives: sources
+                .iter()
+                .map(one_damage_source)
+                .collect::<Option<_>>()?,
+        }])),
+    }
+}
+
+/// This object, or one filtered source as it was when it dealt the damage.
+fn one_damage_source(source: &ast::ObjectRef) -> Option<Pred> {
     Some(match source {
-        None => Pred::default(),
-        Some(ast::ObjectRef::This(_)) => Pred(vec![kir::Atom::Is {
-            object: kir::Ref::Source,
-        }]),
-        Some(ast::ObjectRef::Filter(source))
+        ast::ObjectRef::This(_) => Pred::source(),
+        // The card's own name, which a quoted ability's holder does not have.
+        ast::ObjectRef::SelfObject(_) if crate::references::names_source(source) => Pred::source(),
+        ast::ObjectRef::Filter(source)
             if !source.up_to.unwrap_or(false)
                 && source.group_constraints.is_none()
                 && source.random.is_none()
@@ -895,8 +964,8 @@ fn zone_change(
     .map(Some)
 }
 
-/// CR 603.10a, 608.2h: the recorded moves along `route` of objects
-/// matching `object` as they last existed, under `player` at the move.
+/// CR 603.6a, 603.10a, 608.2h: the recorded moves along `route` of objects
+/// matching `object` as they entered or last existed, under `player` then.
 fn move_count(
     window: HistoryWindow,
     (from, to): (HistoryZone, HistoryZone),
@@ -924,16 +993,27 @@ pub(crate) fn departure(
     owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
 ) -> bool {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
+    let ast::ObjectFilterZoneChangeHistory {
+        event,
+        from,
+        to,
+        controller_at_move: _,
+        during: ast::LitThisTurn::ThisTurn,
+        negated: None,
+    } = history
+    else {
+        return false;
+    };
     let from_battlefield = matches!(
-        history.from.as_deref(),
+        from.as_deref(),
         Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
             if zone.zone == ast::Zone::Battlefield
                 && zone.position.is_none()
                 && zone.depth.is_none()
                 && zone.owner.is_none()
     );
-    let to_graveyard = match history.to.as_deref() {
-        None => history.event == Event::Dies,
+    let to_graveyard = match to.as_deref() {
+        None => *event == Event::Dies,
         Some(zone) => {
             zone.zone == ast::Zone::Graveyard
                 && zone.position.is_none()
@@ -941,29 +1021,39 @@ pub(crate) fn departure(
                 && (zone.owner.is_none() || zone.owner.as_deref() == owner)
         }
     };
-    matches!(history.event, Event::Dies | Event::PutIntoZone) && from_battlefield && to_graveyard
+    matches!(event, Event::Dies | Event::PutIntoZone) && from_battlefield && to_graveyard
 }
 
-/// CR 608.2h, 700.4: "the number of [creatures] that died [under your
-/// control] this turn", one count of recorded departures read as the step
-/// is performed. `Ok(None)`: the filter counts no departures.
-pub(crate) fn departures(filter: &ast::ObjectFilter) -> Result<Option<kir::Amount>, Failure> {
+/// CR 608.2h-i, 700.4: "the number of [creatures] that died [under your
+/// control] this turn", or that "you had enter": one count of recorded moves
+/// read as the step is performed. `Ok(None)`: the filter counts no moves, as
+/// "creatures you control that entered this turn" counts the board.
+pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::Amount>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
     let Some(history) = filter.zone_change_history.as_deref() else {
         return Ok(None);
     };
-    if filter.zone.is_some() || history.event == Event::Enters {
+    let arrival = history.event == Event::Enters;
+    if filter.zone.is_some() || arrival && history.controller_at_move.is_none() {
         return Ok(None);
     }
     let reject = |detail: &str| {
         crate::operands::operand("amount", format!("count:zone_change_history:{detail}"))
     };
-    if !departure(
-        history,
-        Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any),
-    ) {
-        return Err(reject("route"));
+    let any_owner = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
+    let route = match history {
+        ast::ObjectFilterZoneChangeHistory {
+            negated: Some(_), ..
+        } => None,
+        history if arrival => move_route(
+            ast::PlayerFilterZoneChangeHistoryEvent::Enters,
+            history.from.as_deref(),
+            history.to.as_deref(),
+        ),
+        history => departure(history, Some(&any_owner))
+            .then_some((HistoryZone::Battlefield, HistoryZone::Graveyard)),
     }
+    .ok_or_else(|| reject("route"))?;
     let ast::LitThisTurn::ThisTurn = history.during;
     // CR 608.2h: "under your control" names the controller at each move.
     let player = match history.controller_at_move.as_deref() {
@@ -973,7 +1063,6 @@ pub(crate) fn departures(filter: &ast::ObjectFilter) -> Result<Option<kir::Amoun
     };
     let mut object = filter.clone();
     object.zone_change_history = None;
-    let route = (HistoryZone::Battlefield, HistoryZone::Graveyard);
     let query = move_count(HistoryWindow::Turn, route, &object, player, &reject)?;
     Ok(Some(query.amount()))
 }
@@ -1101,7 +1190,10 @@ fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
         _ => return None,
     };
-    let source = damage_source(source.as_deref())?;
+    let source = match source.as_deref() {
+        None => Pred::default(),
+        Some(source) => one_damage_source(source)?,
+    };
     let combat = combat_damage(*damage)?;
     let window = match during {
         During::ThisTurn => HistoryWindow::Turn,
@@ -1254,9 +1346,12 @@ pub(super) fn trigger_cast(
             if matches!(pattern, kir::EventPattern::Cast { .. })
                 && !pattern.casts_source()
                 && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-                    if object.role == object_role_label(kir::EventObjectRole::CastSpell)) =>
+                    if object.role == object_role_label(kir::EventObjectRole::CastSpell))
+                && is_kicked(kicked) =>
         {
-            kicked_cost(kicked)
+            // CR 702.33d: another spell's kicker is any it was printed with.
+            let paid = PaidOptions::Keyword(CastKeyword::Kicker);
+            Some(Check::occurred(HistoryQuery::paid_cost(paid)))
         }
         _ if *pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path) => {
             paid_cost_read(clause).map(|(_, query)| Check::occurred(query))
@@ -1275,23 +1370,32 @@ pub(crate) fn paid_cost_read(
             kicked_cost(kicked).map(|c| (Some(&*kicked.what), c.query))
         }
         ast::Condition::KeywordChoice(k) => {
-            let id = match k.keyword {
-                ast::LinkedChoiceKeyword::Escape => mtg_contracts::ESCAPE_COST,
-                ast::LinkedChoiceKeyword::Spectacle => mtg_contracts::SPECTACLE_COST,
+            let keyword = match k.keyword {
+                ast::LinkedChoiceKeyword::Escape => CastKeyword::Escape,
+                ast::LinkedChoiceKeyword::Spectacle => CastKeyword::Spectacle,
                 _ => return None,
             };
-            Some((k.what.as_deref(), HistoryQuery::paid_cost(id)))
+            Some((k.what.as_deref(), own_paid(keyword)))
         }
         _ => None,
     }
 }
 
-/// CR 702.33d: at least one payment of the declared kicker, including multikicker.
+/// CR 607.2i: this card's own options with the keyword.
+pub(crate) fn own_paid(keyword: CastKeyword) -> HistoryQuery {
+    HistoryQuery::paid_cost(PaidOptions::Own(cast_options::own(keyword)))
+}
+
+/// CR 702.33d: this card's kicker, including multikicker.
 pub(super) fn kicked_cost(kicked: &ast::ConditionKicked) -> Option<Check> {
-    (kicked.kicker_cost.is_none()
+    is_kicked(kicked).then(|| Check::occurred(own_paid(CastKeyword::Kicker)))
+}
+
+/// CR 702.33d: at least one payment of any kicker cost.
+fn is_kicked(kicked: &ast::ConditionKicked) -> bool {
+    kicked.kicker_cost.is_none()
         && kicked.comparison.op == ast::ComparisonOp::Ge
-        && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1)))
-    .then(|| Check::occurred(HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)))
+        && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1))
 }
 
 fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Option<Check> {

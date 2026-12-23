@@ -10,7 +10,8 @@ mod shape;
 pub use shape::*;
 mod check;
 pub use check::{
-    Unmet, subtract_restricted_mana, subtract_selected_mana, validate_selected_mana_cost,
+    Broken, Closing, Requirement, Unmet, subtract_restricted_mana, subtract_selected_mana,
+    validate_selected_mana_cost,
 };
 mod visible;
 pub use visible::*;
@@ -20,15 +21,17 @@ pub use effects::*;
 mod intent;
 #[cfg(feature = "test-intents")]
 pub use intent::TestRulesSpace;
-mod assignment;
-pub use assignment::{free_assignment, maximum_weight};
+pub mod declare;
 mod pick_search;
 pub use pick_search::{first_legal_pick, pick_feasible, pick_permits};
 mod pay_options;
+mod pay_split;
 mod pay_staged;
 mod payment_choices;
 pub use pay_options::equivalent_payments;
+pub use pay_split::ManaRun;
 pub use pay_staged::{
-    ManaAmount, PaymentProgress, PlannedMana, StagedPayment, only_spend, staged_payment,
+    Around, Debt, FundedSource, MadeMana, ManaFrom, ManaUses, PaidMana, PaymentProgress,
+    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, UsableMana, only_spend,
 };
 pub use payment_choices::distinct_payment_choices;

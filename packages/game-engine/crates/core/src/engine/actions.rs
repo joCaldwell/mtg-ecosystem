@@ -44,6 +44,16 @@ pub enum StackKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<ConditionEvidence>,
     },
+    /// CR 614.6, 615.5: what a replacement or prevention effect does right
+    /// after its event. It is never on the stack.
+    Replacement {
+        program: Box<SpellProgram>,
+        /// The event the effect changed.
+        binding: triggers::EventBinding,
+        /// CR 614.5: the effects that changed that event, this one last.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        applied: Vec<ReplacementKey>,
+    },
 }
 impl StackKind {
     pub(super) fn frozen_cast(&self) -> Option<StackId> {
@@ -53,12 +63,13 @@ impl StackKind {
         }
     }
 
-    pub(super) fn target_class(&self) -> mtg_contracts::StackTargetClass {
+    pub(super) fn target_class(&self) -> Option<mtg_contracts::StackTargetClass> {
         use mtg_contracts::StackTargetClass;
         match self {
-            Self::Spell => StackTargetClass::Spell,
-            Self::Activated { .. } => StackTargetClass::ActivatedAbility,
-            Self::Triggered { .. } => StackTargetClass::TriggeredAbility,
+            Self::Spell => Some(StackTargetClass::Spell),
+            Self::Activated { .. } => Some(StackTargetClass::ActivatedAbility),
+            Self::Triggered { .. } => Some(StackTargetClass::TriggeredAbility),
+            Self::Replacement { .. } => None,
         }
     }
 
@@ -105,7 +116,7 @@ impl StackKind {
         match self {
             Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
             Self::Triggered { grantor, .. } => grantor.as_deref(),
-            Self::Spell => None,
+            Self::Spell | Self::Replacement { .. } => None,
         }
     }
 
@@ -116,7 +127,7 @@ impl StackKind {
             Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
                 source_handles
             }
-            Self::Spell => return false,
+            Self::Spell | Self::Replacement { .. } => return false,
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))
@@ -132,7 +143,7 @@ impl StackKind {
                 ability: EffectiveTriggerAbility::Granted { key, .. },
                 ..
             } => Some(*key),
-            Self::Triggered { .. } | Self::Spell => None,
+            Self::Triggered { .. } | Self::Spell | Self::Replacement { .. } => None,
         }
     }
 }
@@ -392,6 +403,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn validate_activated_entries(&self) -> Result<(), String> {
+        validate_activated_entries(self)
+    }
+
+    #[inline]
     pub(crate) fn validate_actions_state(&self) -> Result<(), String> {
         validate_actions_state(self)
     }
@@ -436,6 +452,37 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
         Some(top),
     )
 }
+/// CR 115.4, 601.2c: how many distinct members one counted or variable
+/// occurrence may announce: the objects `legal` admits and, for "any target",
+/// the players `controller` may target.
+fn occurrence_members(
+    txn: &RulesTxn,
+    spec: &TargetSpec,
+    controller: PlayerId,
+    legal: impl Fn(ObjectId) -> Result<bool, String>,
+) -> Result<usize, String> {
+    let mut members = if spec.route() == Some(TargetRoute::Entity) {
+        txn.targetable_players(controller)?.len()
+    } else {
+        0
+    };
+    for object in txn.state.rules.objects.values() {
+        members += usize::from(legal(object.id)?);
+    }
+    Ok(members)
+}
+
+/// [`occurrence_members`] for the sole occurrence of the announcing `entry`.
+pub(super) fn entry_occurrence_members(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    spec: &TargetSpec,
+) -> Result<usize, String> {
+    occurrence_members(txn, spec, entry.controller, |object| {
+        txn.object_target_legal_before_x(entry, object, spec)
+    })
+}
+
 fn has_target_domain(
     txn: &RulesTxn,
     program: &SpellProgram,
@@ -444,11 +491,22 @@ fn has_target_domain(
     source_object: Option<ObjectId>,
     entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
-    // CR 601.2c, 107.3: the fewest objects any announcement needs; the
-    // caster may announce X as zero.
-    let minimum = program
-        .target_count_bounds(u32::MAX, Some(&Quantity::zero()))
-        .map_or(0, |(minimum, _)| minimum) as usize;
+    // CR 601.2c, 107.3: the fewest targets any announcement needs. The
+    // caster may announce X as zero and pay no optional cost; an entry that
+    // has announced them needs that many.
+    let announced = match entry {
+        Some(entry) if program.variable_target_count().is_some() => txn.announced_x(entry)?,
+        _ => None,
+    };
+    let exact = match entry {
+        Some(entry) => division::exact_target_count(txn, program, entry)?,
+        None => None,
+    };
+    let minimum = exact.unwrap_or_else(|| {
+        program
+            .target_count_bounds(u32::MAX, Some(&announced.unwrap_or_else(Quantity::zero)))
+            .map_or(0, |(minimum, _)| minimum)
+    }) as usize;
     if minimum == 0 {
         return Ok(true);
     }
@@ -469,24 +527,23 @@ fn has_target_domain(
         Ok(false)
     };
     // CR 115.3, 601.2c: one counted or variable occurrence needs that many
-    // distinct legal objects. Group domains are object domains only.
+    // distinct legal members.
     if let (true, Some(spec)) = (
         program.target_group().is_some() || program.variable_target_count().is_some(),
         program.targets.first(),
     ) {
         // The shared legality test the announcement and resolution use.
-        let mut eligible = 0usize;
-        for o in txn.state.rules.objects.values() {
-            eligible += usize::from(txn.object_target_legal_by(
-                o.id,
+        let eligible = occurrence_members(txn, spec, player, |object| {
+            txn.object_target_legal_by(
+                object,
                 player,
                 source,
                 source_object,
                 spec,
                 XBound::Unannounced,
                 removal::TargetBinding::entry(entry),
-            )?);
-        }
+            )
+        })?;
         return Ok(eligible >= minimum);
     }
     let required = &program.targets[..minimum];
@@ -890,6 +947,10 @@ fn resolving_entry_index_with_children(
     Ok(None)
 }
 fn invocation_lives(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    // CR 725.1b: ending the turn exiled the object that is still resolving.
+    if txn.state.rules.turn.ending {
+        return false;
+    }
     if entry.kind.is_spell() {
         let Some(source) = entry.source else {
             return false;
@@ -958,9 +1019,6 @@ fn validate_resolving_children(
         program.instructions.iter().zip(&frame.outcomes).enumerate()
     {
         txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
-        if instruction.is_entry_effect_move() {
-            RulesTxn::entry_move_outcome(entry, outcome)?;
-        }
     }
     if txn.state.rules.stack.iter().any(|item| item.id == entry.id) {
         let position = txn
@@ -984,7 +1042,7 @@ fn validate_resolving_children(
         {
             return Err("snapshot resolving owner/child binding".into());
         }
-    } else if txn.invocation_lives(entry) {
+    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Replacement { .. }) {
         return Err("snapshot detached invocation invariant".into());
     }
     Ok(())
@@ -1006,7 +1064,8 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     txn.revalidate_transfer_departure()?;
     txn.revalidate_search_departure()
 }
-fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
+/// The activated abilities on the stack, checked from the work that owns it.
+fn validate_activated_entries(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     // CR 608.2m: a resolving invocation held by its frame keeps its
     // source-exile payment evidence after leaving the stack.
@@ -1034,6 +1093,9 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             condition.as_ref(),
         )?;
     }
+    Ok(())
+}
+fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
     if let Frame::ResolutionChoice {
         frame,
         choice: ResolutionChoice::CopyTargets { progress },

@@ -93,6 +93,20 @@ impl Walk<'_, '_> {
                 players: PlayerExpr::Is { .. },
             } => kind("one damaged player as a player set"),
             DamageTo::Players { players } => self.player(players),
+            // CR 115.4: the members of a variable "any target" occurrence,
+            // players and permanents alike.
+            DamageTo::Objects {
+                set: SetExpr::Targets { slots },
+            } if matches!(slots.as_slice(), [slot]
+                if matches!(self.domain(*slot), Ok(TargetDomain::AnyDamageTarget))) =>
+            {
+                self.expect(
+                    &Ref::Target { slot: slots[0] },
+                    &[RefKind::Entity],
+                    "damage recipient",
+                )
+                .map(drop)
+            }
             DamageTo::Objects { set } => self.set(set),
         }
     }
@@ -255,7 +269,7 @@ impl Walk<'_, '_> {
             }))
     }
 
-    fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
+    pub(super) fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
         match part {
             DamageTo::Attacked { attacker } => match attacker {
                 Ref::Source | Ref::EventObject { .. } => Ok(()),

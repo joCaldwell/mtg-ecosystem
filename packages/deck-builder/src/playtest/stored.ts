@@ -48,6 +48,8 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.on_adventure && (o.face_down || !f.zones.exile.includes(id))) ||
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
+      // Only a face-down permanent says how it was turned (CR 708).
+      (o.face_down_kind !== undefined && (!o.face_down || !(onField || covered.has(id)))) ||
       ((o.entered !== undefined || o.control_changed !== undefined || o.timestamp !== undefined) && !onField) ||
       (o.damage !== undefined && !onField) ||
       // A blocker is on the battlefield, not attacking, and blocks attackers there.
@@ -61,6 +63,8 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       ((o.modes !== undefined || o.x !== undefined || o.costs !== undefined || o.fused) && !f.zones.stack.includes(id)) ||
       // Goads are by players in the game, on a permanent (CR 701.15b); so is the monstrous mark (CR 701.37b).
       ((o.goaded !== undefined || o.monstrous || o.remembered !== undefined || o.exiled_with !== undefined) && !onField) ||
+      // A card is a copy only as a permanent or part of one.
+      (o.copied !== undefined && (o.token || !s.cards[o.copied] || !(onField || covered.has(id)))) ||
       o.goaded?.some((seat) => seat > seats || (seat > 0 && f.opponents[seat - 1]!.defeated_turn !== null)) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||

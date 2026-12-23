@@ -74,6 +74,9 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
             return Err(tag("phase"));
         }
         N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
+        // CR 615.5: only a prevention's follow-up asks whether it prevented any.
+        N::Condition(ast::Condition::DamagePrevented(_)) if path.contains("/prevention/after/") => {
+        }
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
@@ -151,6 +154,8 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         // its options; an unsplit one is refused.
         || matches!(ability, A::ClassLevelBar(bar) if bar.abilities.is_empty())
         || matches!(ability, A::AnchorWords(anchor) if anchor.options.is_empty())
+        // CR 607.2h: an exert cost is admitted once split from its trigger.
+        || matches!(ability, A::ExertOnAttack(exert) if exert.reflexive.is_none())
 }
 
 fn admitted_effect(effect: &ast::Effect) -> bool {
@@ -163,7 +168,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | ast::EffectVariant76Effect::Bolster
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
-        E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
+        E::CreateReplacement(replacement) => crate::rules::creates_replacement(replacement),
         E::Variant53(status) => matches!(
             status.effect,
             ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
@@ -195,6 +200,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Choice(_)
                 | E::Color(_)
                 | E::CombatRule(_)
+                | E::PlayerCombatRule(_)
                 | E::CopyStackObject(_)
                 | E::CopyCard(_)
                 | E::ChooseNewTargets(_)
@@ -239,11 +245,13 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PlayerGainAbilities(_)
                 | E::PreventDamage(_)
+                | E::RedirectDamage(_)
                 | E::Prohibit(_)
                 | E::MultiplyPt(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)
+                | E::RemoveFromCombat(_)
                 | E::RemoveCounters(_)
                 | E::RepeatProcess(_)
                 | E::ReturnToHand(_)
@@ -260,8 +268,13 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::TimeTravel(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
+                | E::SetLifeTotal(_)
+                | E::ExchangeValues(_)
                 | E::Variant104(_)
                 | E::AddPhases(_)
+                | E::AddTurns(_)
+                | E::SkipTime(_)
+                | E::Variant4(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
@@ -416,6 +429,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
         ),
         T::Variant25(_) => true,
+        T::Exerts(t) => matches!(&*t.who, ast::PlayerRef::You(_)),
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
@@ -444,6 +458,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)
+                | T::DamageToPlayerPrevented(_)
                 | T::GainsLife(_)
                 | T::IsAttacked(_)
                 | T::IsDealtDamage(_)
@@ -482,6 +497,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlCount(_)
             | C::ControlsSubset(_)
             | C::Count(_)
+            | C::CurrentPhase(_)
             | C::DamageHistory(_)
             | C::DeclaredAttackers(_)
             | C::RingTempted(_)
@@ -498,6 +514,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::OpponentCount(_)
             | C::Pays(_)
             | C::PlayerActionHistory(_)
+            | C::PlayerCounters(_)
             | C::PrecedingAction(_)
             | C::Remains(_)
             | C::Status(_)
@@ -538,9 +555,11 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
     matches!(
         amount,
         A::Attribute(_)
+            | A::AttackedPlayerCount(_)
             | A::AttributeExtremum(_)
             | A::AttributeSum(_)
             | A::CastCount(_)
+            | A::CombatHistoryCount(_)
             | A::Chosen(_)
             | A::CommanderColorIdentityCount(_)
             | A::Count(_)
@@ -550,6 +569,8 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::DistinctCount(_)
             | A::Fixed(_)
             | A::Half(_)
+            | A::Third(_)
+            | A::LifeTotalExtremum(_)
             | A::KickerCount(_)
             | A::LifeChange(_)
             | A::LifeTotal(_)
@@ -583,6 +604,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::EndOfTurn(_)
             | D::EndOfCombat(_)
             | D::ThisTurn(_)
+            | D::ThisCombat(_)
             | D::YourNextTurn(_)
             | D::EndOfYourNextTurn(_)
     )

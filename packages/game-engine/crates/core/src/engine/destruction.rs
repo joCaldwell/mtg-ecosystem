@@ -1,19 +1,13 @@
 //! One destruction, proposed and settled (CR 701.8, 701.19, 702.12b, 702.89a,
-//! 704.5g-h, 122.1c): what replaces it, the state change of each replacement,
-//! and the instructions that create regeneration shields.
+//! 704.5g-h, 122.1c): what replaces it, and what that effect does instead.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use batch_settlement::{RegenerationPermission, SettlementAuthority};
 use events::{BatchAuthority, MoveContext};
-use mtg_contracts::StaticEffect;
 use mtg_contracts::kir::{
-    CounterKind, DestroyedInstead, Ref, ReplacementRule, Scope, SetExpr, StaticRule,
+    CounterKind, EventObjectRole, EventPlayerRole, ReplacedEvent, ReplacedKind, ReplacementUses,
 };
-use replacement::{OrderRequest, ReplacementAnswer, ReplacementChoice};
-
-pub(super) fn creates_shield(event: &ProposedEvent) -> bool {
-    matches!(event, ProposedEvent::CreateEffect { effect } if matches!(effect.kind, ResolvedEffectKind::RegenerationShield { .. }))
-}
+use replacement::{OrderRequest, ReplacementAnswer, ReplacementChoice, body};
 
 pub(super) fn destruction_object(e: &ProposedEvent) -> Option<ObjectId> {
     match e {
@@ -22,13 +16,6 @@ pub(super) fn destruction_object(e: &ProposedEvent) -> Option<ObjectId> {
             object,
             reason: CreatureLossReason::LethalDamage | CreatureLossReason::Deathtouch,
         } => Some(*object),
-        _ => None,
-    }
-}
-
-fn shield_target(effect: &ResolvedEffect) -> Option<ObjectId> {
-    match effect.kind {
-        ResolvedEffectKind::RegenerationShield { target } => Some(target),
         _ => None,
     }
 }
@@ -45,23 +32,12 @@ fn permission(authority: BatchAuthority<'_>) -> Option<RegenerationPermission> {
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn regeneration_target(
-        &self,
-        frame: &Resolving,
-        what: &SetExpr,
-    ) -> Result<Option<ObjectId>, String> {
-        regeneration_target(self, frame, what)
-    }
-
-    #[inline]
     pub(super) fn remove_object_bound_effects(&mut self, object: ObjectId) {
         remove_object_bound_effects(self, object)
     }
 
     /// Whether anything could replace a member's destruction, so the wave
-    /// settles across its own rule boundary. An Aura appended to the wave
-    /// (CR 702.89a) is destroyed only by a member's static rule, so such a
-    /// wave always has that boundary too. No per-member choice needs
+    /// settles across its own rule boundary. No per-member choice needs
     /// storing: each is selected from the wave's common prior.
     #[inline]
     pub(super) fn destruction_wave_is_replaceable(
@@ -98,38 +74,6 @@ impl RulesTxn {
     }
 }
 
-fn regeneration_target(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    what: &SetExpr,
-) -> Result<Option<ObjectId>, String> {
-    let entry = txn.entry(frame.stack_id)?;
-    let target = match what {
-        SetExpr::One {
-            object: Ref::Source,
-        } => entry.source_id()?,
-        SetExpr::One {
-            object: Ref::Target { slot },
-        } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
-                return Ok(None);
-            }
-            *txn.bound_object_target(entry, *slot as usize)
-                .ok_or("missing regeneration target")?
-        }
-        SetExpr::One {
-            object: Ref::AttachedTo,
-        } => match txn.source_host(entry)? {
-            Some(host) => host,
-            None => return Ok(None),
-        },
-        _ => return Err("regeneration requires one permanent".into()),
-    };
-    Ok(txn
-        .current(target)
-        .is_ok_and(|o| o.present_on_battlefield())
-        .then_some(target))
-}
 /// CR 400.7, 611.2c: a regeneration shield, an untap skip or a copy effect
 /// acts only on the incarnation it bound, so it ends as that incarnation
 /// moves, one still waiting for its "as long as" bound included.
@@ -140,15 +84,19 @@ fn remove_object_bound_effects(txn: &mut RulesTxn, object: ObjectId) {
     rules.pending_effects.retain(|effect| !bound(effect));
 }
 
-/// What an applicable effect does instead of a destruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Replacement {
-    /// CR 701.19a-b: by one shield, or by a static ability.
-    Regenerate { shield: Option<EffectId> },
-    /// CR 122.1c: remove a shield counter.
-    ShieldCounter,
-    /// CR 702.89a: remove all damage and destroy this Aura.
-    DestroyAura { aura: ObjectId },
+/// An effect that could replace a destruction. CR 122.1c: a shield counter
+/// is one of its own.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Applicable {
+    key: EffectKey,
+    /// CR 701.19c: read by that rule and by the told outcome alone.
+    regeneration: bool,
+}
+
+impl Applicable {
+    fn is_counter(self) -> bool {
+        matches!(self.key, EffectKey::ShieldCounter { .. })
+    }
 }
 
 /// What becomes of one proposed destruction.
@@ -156,63 +104,84 @@ pub(super) enum Fate {
     Proceeds,
     /// CR 702.12b: an indestructible permanent can't be destroyed.
     Prevented,
-    Replaced(Replacement),
+    Replaced(Applicable),
 }
 
 /// CR 616.1, 701.19, 702.89a: everything that could replace `object`'s
-/// destruction, in the order it is offered: one regeneration shield (all
-/// shields on one incarnation have the same result and expiry), its shield
-/// counters, then the static rules in battlefield order.
-fn live_replacements(
+/// destruction, in the order it is offered: the installed effects by age,
+/// its shield counters, then the static rules in battlefield order. Equal
+/// installed effects are one choice: the oldest is used first.
+fn live_destruction_replacements(
     txn: &RulesTxn,
     object: ObjectId,
-) -> Result<Vec<(EffectKey, Replacement)>, String> {
+) -> Result<Vec<Applicable>, String> {
+    let spent = body::lineage(txn);
+    // CR 101.2, 701.19c.
+    let banned = regeneration_banned(txn, object)?;
     let mut live = vec![];
-    let mut shields = txn.state.rules.effects.iter();
-    if let Some(shield) = shields.find(|effect| shield_target(effect) == Some(object)) {
-        live.push((
-            EffectKey::Resolved { id: shield.id },
-            Replacement::Regenerate {
-                shield: Some(shield.id),
-            },
-        ));
+    let mut add = |key, regeneration| {
+        // CR 614.5: no effect replaces what it did itself.
+        if !spent.contains(&ReplacementKey::Effect { effect: key }) && !(regeneration && banned) {
+            live.push(Applicable { key, regeneration });
+        }
+    };
+    let mut offered: Vec<&mtg_contracts::kir::Replacement> = vec![];
+    for (effect, replacement, bound) in replacement::installed_replacements(txn) {
+        let ReplacedEvent::Destroy {
+            object: affects,
+            regeneration,
+        } = &replacement.event
+        else {
+            continue;
+        };
+        if replacement::binds_permanent(txn, affects, effect, bound, object)?
+            && !offered.contains(&replacement)
+        {
+            offered.push(replacement);
+            add(EffectKey::Resolved { id: effect.id }, *regeneration);
+        }
     }
     if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
-        live.push((
-            EffectKey::ShieldCounter { object },
-            Replacement::ShieldCounter,
-        ));
+        add(EffectKey::ShieldCounter { object }, false);
     }
-    for (key, _, (affects, instead)) in replacement::live_rules(txn, destruction_rule)? {
-        let protects = match affects {
-            Scope::Source => key.source == object,
-            _ => affects.attachment().is_some() && txn.current(key.source)?.is_attached_to(object),
+    for rule in replacement::live_replacements(txn, &[ReplacedKind::Destroy])? {
+        let ReplacedEvent::Destroy {
+            object: affects,
+            regeneration,
+        } = &rule.replacement.event
+        else {
+            continue;
         };
-        if protects {
-            live.push((
-                EffectKey::StaticAbility {
-                    source: key.source,
-                    ability: key.ability,
-                },
-                match instead {
-                    DestroyedInstead::Regenerate => Replacement::Regenerate { shield: None },
-                    DestroyedInstead::DestroySource => {
-                        Replacement::DestroyAura { aura: key.source }
-                    }
-                },
-            ));
+        if replacement::watches_permanent(txn, affects, rule.holder, object)? {
+            let key = EffectKey::StaticAbility {
+                source: rule.source,
+                ability: rule.ability,
+            };
+            add(key, *regeneration);
         }
     }
     Ok(live)
 }
 
-fn destruction_rule(rule: &StaticRule) -> Option<(&Scope, DestroyedInstead)> {
-    match rule {
-        StaticRule::Replacement {
-            effect: ReplacementRule::Destroyed { affects, instead },
-        } => Some((affects, *instead)),
-        _ => None,
+/// CR 701.19c: whether an effect says `object` can't be regenerated.
+fn regeneration_banned(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    for effect in txn.state.rules.effects.iter() {
+        let ResolvedEffectKind::CantBeReplaced {
+            event:
+                ReplacedEvent::Destroy {
+                    object: affects,
+                    regeneration: true,
+                },
+            bound,
+        } = &effect.kind
+        else {
+            continue;
+        };
+        if replacement::binds_permanent(txn, affects, effect, bound, object)? {
+            return Ok(true);
+        }
     }
+    Ok(false)
 }
 
 /// The keys a destruction choice about `object` may offer. Whether the
@@ -224,8 +193,8 @@ pub(super) fn live_keys(txn: &RulesTxn, object: ObjectId) -> Result<Vec<EffectKe
     {
         return Ok(vec![]);
     }
-    let live = live_replacements(txn, object)?;
-    Ok(live.into_iter().map(|(key, _)| key).collect())
+    let live = live_destruction_replacements(txn, object)?;
+    Ok(live.into_iter().map(|by| by.key).collect())
 }
 
 /// Whether a saved destruction choice is one `txn` could still ask.
@@ -242,23 +211,11 @@ pub(super) fn offer_is_live(
             .all(|(i, key)| live.contains(key) && !offered[..i].contains(key)))
 }
 
-/// The result of the static destruction replacement `effect` names.
-pub(super) fn static_result(txn: &RulesTxn, effect: &EffectKey) -> Option<DestroyedInstead> {
-    let EffectKey::StaticAbility { source, ability } = effect else {
-        return None;
-    };
-    let definition = txn.copiable_definition(source).ok()?;
-    match &definition.static_abilities.get(*ability as usize)?.effect {
-        StaticEffect::Rule { rule, .. } => destruction_rule(rule).map(|(_, instead)| instead),
-        _ => None,
-    }
-}
-
 /// CR 616.1, 616.1g: settle one destruction before any replacement of the
 /// move it contains. `prior` is the group's common prior state, or the state
-/// before a lone event, so validating a leaf, appending to its group and
-/// applying it all select the same replacement, whatever other members have
-/// changed. Two or more applicable effects ask the permanent's controller.
+/// before a lone event, so validating a leaf and applying it select the same
+/// replacement, whatever other members have changed. Two or more applicable
+/// effects ask the permanent's controller.
 fn fate(
     prior: &RulesTxn,
     event: &ProposedEvent,
@@ -275,33 +232,32 @@ fn fate(
     if by_effect && destruction_is_prevented(prior, object, before)? {
         return Ok(Fate::Prevented);
     }
-    let mut live = live_replacements(prior, object)?;
+    let mut live = live_destruction_replacements(prior, object)?;
     // CR 122.1c: only an effect's destruction meets a shield counter;
     // state-based destruction (CR 704.5g, 704.5h) is no effect.
     if !by_effect {
-        live.retain(|(_, by)| *by != Replacement::ShieldCounter);
+        live.retain(|by| !by.is_counter());
     }
-    let regenerates = |by: &Replacement| matches!(by, Replacement::Regenerate { .. });
-    if live.iter().any(|(_, by)| regenerates(by)) {
+    if live.iter().any(|by| by.regeneration) {
         // CR 701.19c: "can't be regenerated" withholds only regeneration.
         if !permission
             .ok_or("regeneration requires its prepared destruction wave")?
             .allows()
         {
-            live.retain(|(_, by)| !regenerates(by));
+            live.retain(|by| !by.regeneration);
         }
-        // The recorded prior facts carry the shield an event consumes.
-        for (_, by) in &live {
-            if let Replacement::Regenerate { shield: Some(id) } = by
-                && !before.is_some_and(|prior| prior.effects.iter().any(|e| e.id == *id))
-            {
-                return Err("missing common-prior regeneration shield".into());
-            }
+    }
+    // The recorded prior facts carry the shield an event consumes.
+    for by in &live {
+        if let EffectKey::Resolved { id } = by.key
+            && !before.is_some_and(|prior| prior.effects.iter().any(|e| e.id == id))
+        {
+            return Err("missing common-prior destruction shield".into());
         }
     }
     match live.as_slice() {
         [] => return Ok(Fate::Proceeds),
-        [(_, by)] => return Ok(Fate::Replaced(*by)),
+        [by] => return Ok(Fate::Replaced(*by)),
         _ => {}
     }
     let chooser = prior.current(object)?.controller;
@@ -310,115 +266,75 @@ fn fate(
         holder: TargetEntity::Object { object },
         shown: prior.handle_for(chooser, object).is_ok().then_some(object),
         choice: ReplacementChoice::Destroy {
-            offered: live.iter().map(|(key, _)| *key).collect(),
+            offered: live.iter().map(|by| by.key).collect(),
         },
     };
     let ReplacementAnswer::Destroy { effect } = prior.replacement_answer(request)? else {
         return Err("expected a destruction replacement answer".into());
     };
-    let (_, by) = live
+    let by = live
         .into_iter()
-        .find(|(key, _)| *key == effect)
+        .find(|by| by.key == effect)
         .ok_or("destruction replaced by a foreign effect")?;
     Ok(Fate::Replaced(by))
 }
 
-/// The permission of an Aura's destruction that its own static rule
-/// proposes: nothing forbids that Aura's regeneration.
-pub(super) fn appended_authority() -> BatchAuthority<'static> {
-    BatchAuthority::Settlement(SettlementAuthority::Regeneration(
-        RegenerationPermission::for_appended_destruction(),
-    ))
-}
-
-/// CR 702.89a: the Aura destroyed instead of `event`'s permanent, as a new
-/// leaf of the same group. An Aura that a member already destroys or moves
-/// off the battlefield gets no second event, even if that member is itself
-/// replaced: CR 704.7 has one replacement answer simultaneous actions with
-/// the same result, and one event destroys a permanent once.
-pub(super) fn appended_aura<'e>(
-    common: &RulesTxn,
-    event: &ProposedEvent,
-    mut members: impl Iterator<Item = &'e ProposedEvent>,
-    before: &PreEventFacts,
-    authority: BatchAuthority<'_>,
-) -> Result<Option<ProposedEvent>, RuleError> {
-    let Fate::Replaced(Replacement::DestroyAura { aura }) =
-        fate(common, event, permission(authority), Some(before))?
-    else {
-        return Ok(None);
-    };
-    Ok((!members.any(|member| departs(member, aura)))
-        .then_some(ProposedEvent::DestroyPermanent { object: aura }))
-}
-
-/// Whether `event` destroys `permanent` or moves it off the battlefield.
-fn departs(event: &ProposedEvent, permanent: ObjectId) -> bool {
-    match event {
-        ProposedEvent::DestroyPermanent { object }
-        | ProposedEvent::StateBasedGraveyard { object, .. }
-        | ProposedEvent::Sacrifice { object, .. }
-        | ProposedEvent::PutInOwnerLibrary { object, .. }
-        | ProposedEvent::CeaseToken { object } => *object == permanent,
-        ProposedEvent::Move {
-            object,
-            destination,
-        } => *object == permanent && *destination != Zone::Battlefield,
-        _ => false,
-    }
-}
-
-/// CR 701.19a-b, 122.1c, 702.89a: the state change a replacement makes to
-/// the permanent itself.
+/// CR 614.6, 701.8a, 122.1c: `object` isn't destroyed. What `by` does
+/// instead, read in `prior`, runs right after this event.
 fn apply_chosen_replacement(
     txn: &mut RulesTxn,
+    prior: Option<&RulesTxn>,
     object: ObjectId,
-    by: Replacement,
-    grouped: bool,
+    by: Applicable,
 ) -> Result<EventFacts, String> {
-    let live = txn
-        .rules_mut()
-        .objects
-        .get_mut(&object.card)
-        .filter(|live| live.id == object)
-        .ok_or("missing object of a replaced destruction")?;
     let mut facts = EventFacts {
         object: Some(object),
         prevented: true,
-        undestroyed: Some(match by {
-            Replacement::Regenerate { .. } => Undestroyed::Regenerated,
-            Replacement::ShieldCounter => Undestroyed::ShieldCounter,
-            Replacement::DestroyAura { aura } => Undestroyed::AuraDestroyed { aura },
-        }),
         ..Default::default()
     };
-    match by {
-        Replacement::Regenerate { shield } => {
-            // A shield's receipt names the shield, and its tap is read from
-            // the two states. A static ability has no resolved effect to
-            // name, so its receipt records the tap itself.
-            facts.tapped = (shield.is_none() && !live.tapped).then_some(true);
-            facts.replacement = shield;
-            live.tapped = true;
-            live.marked_damage = Quantity::zero();
-            // CR 704.5h checks damage since the preceding SBA observation.
-            // The SBA wave separately consumes its checked deathtouch windows.
-            txn.remove_from_combat(object);
-            if let Some(shield) = shield {
-                txn.rules_mut().effects.retain(|e| e.id != shield);
-            }
+    if by.is_counter() {
+        let live = txn.rules_mut().objects.get_mut(&object.card);
+        live.filter(|live| live.id == object)
+            .ok_or("missing object of a replaced destruction")?
+            .remove_counters(&CounterKind::Shield, &Quantity::from(1));
+        facts.undestroyed = Some(Undestroyed::ShieldCounter);
+        return Ok(facts);
+    }
+    let read = prior.unwrap_or(txn);
+    let key = ReplacementKey::Effect { effect: by.key };
+    let effect =
+        replacement::applied_replacement(read, &key)?.ok_or("destruction replaced by no effect")?;
+    facts.undestroyed = Some(if by.regeneration {
+        Undestroyed::Regenerated
+    } else {
+        Undestroyed::Effect {
+            source: effect.source,
         }
-        Replacement::ShieldCounter => {
-            live.remove_counters(&CounterKind::Shield, &Quantity::from(1));
-        }
-        Replacement::DestroyAura { .. } => {
-            // Only a simultaneous group appends the Aura's destruction.
-            if !grouped {
-                return Err("an Aura's replacement needs a simultaneous group".into());
-            }
-            live.marked_damage = Quantity::zero();
+    });
+    let next = effect.replacement.uses == ReplacementUses::Next;
+    let before = read.object_before(object)?;
+    let controller = before.controller;
+    let mut body = body::of_effect(read, &key, body::descent(read, &[]), |_| {
+        Ok(triggers::EventBinding::replaced(
+            Some((EventPlayerRole::ControllerOfEventObject, controller)),
+            [(EventObjectRole::Spared, before)],
+            None,
+        ))
+    })?;
+    // CR 701.19a, 800.4a: a shield outlasts the player who made it, and the
+    // permanent's controller does what it says.
+    if let Some(body) = &mut body
+        && !txn.is_live(body.controller)
+    {
+        body.controller = controller;
+    }
+    if let EffectKey::Resolved { id } = by.key {
+        facts.replacement = Some(id);
+        if next {
+            txn.rules_mut().effects.retain(|effect| effect.id != id);
         }
     }
+    body::queue(txn, body)?;
     Ok(facts)
 }
 
@@ -437,9 +353,9 @@ fn destruction_wave_is_replaceable(
             continue;
         }
         let by_effect = matches!(event, ProposedEvent::DestroyPermanent { .. });
-        let replaceable = live_replacements(txn, object)?
+        let replaceable = live_destruction_replacements(txn, object)?
             .iter()
-            .any(|(_, by)| by_effect || *by != Replacement::ShieldCounter);
+            .any(|by| by_effect || !by.is_counter());
         if replaceable && !txn.has_keyword(object, KeywordAbility::Indestructible)? {
             return Ok(true);
         }
@@ -501,7 +417,7 @@ fn destroy_permanent(
             });
         }
         Fate::Replaced(by) => {
-            return apply_chosen_replacement(txn, object, by, movement.prior.is_some());
+            return apply_chosen_replacement(txn, movement.prior, object, by);
         }
         Fate::Proceeds => {}
     }
@@ -566,7 +482,7 @@ fn state_based_graveyard(
     let prior = movement.prior.unwrap_or(txn);
     let fate = fate(prior, &event, permission(authority), before);
     if let Fate::Replaced(by) = txn.defer_replacement(fate)? {
-        return apply_chosen_replacement(txn, object, by, movement.prior.is_some());
+        return apply_chosen_replacement(txn, movement.prior, object, by);
     }
     let destination = Zone::Graveyard {
         owner: txn.state.rules.cards[&object.card].owner,

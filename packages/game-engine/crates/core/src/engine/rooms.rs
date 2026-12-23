@@ -56,8 +56,9 @@ impl LockState {
 }
 
 /// CR 709.5d: a Room entering from a resolving half's spell gets that
-/// half's unlocked designation; any other entry gets neither. The mark is
-/// written through `rules_mut`, which drops the layer cache.
+/// half's unlocked designation; any other entry gets neither. A card that
+/// is no Room itself and enters as a copy of one had neither half cast. The
+/// mark is written through `rules_mut`, which drops the layer cache.
 pub(super) fn settle_doors(
     txn: &mut RulesTxn,
     id: ObjectId,
@@ -68,7 +69,10 @@ pub(super) fn settle_doors(
         Some(CardFace::Back) => SplitHalf::Right,
         _ => return Ok(()),
     };
-    if txn.current(id)?.zone != Zone::Battlefield || !is_room(txn, id)? {
+    if txn.current(id)?.zone != Zone::Battlefield
+        || txn.physical_definition(id.card)?.room.is_none()
+        || !is_room(txn, id)?
+    {
         return Ok(());
     }
     txn.rules_mut()
@@ -179,13 +183,19 @@ pub(super) fn unlock_batch(cause: &BatchCause, events: &[&ProposedEvent]) -> boo
 }
 
 /// A display label for a name: a locked Room has no name (CR 709.5, 201.2a),
-/// so labels show its printed doors instead.
-pub(crate) fn label(txn: &RulesTxn, card: CardId, name: &str) -> String {
-    match txn.physical_definition(card) {
-        Ok(root) if name.is_empty() && root.room.is_some() => {
-            let back = root.back_face.as_deref().map_or("", |b| b.name.as_str());
-            format!("{} // {back}", root.name)
-        }
-        _ => name.to_owned(),
+/// so labels show both its doors instead, or those of the physical card once
+/// the permanent is gone. No label is empty: a nameless token has no doors.
+pub(crate) fn label(txn: &RulesTxn, object: ObjectId, name: &str) -> String {
+    if !name.is_empty() {
+        return name.to_owned();
     }
+    let root = match txn.copiable_values(CopiableView::Live(object)) {
+        Ok(values) => values.room(txn).map(|room| room.map(|(root, _)| root)),
+        Err(_) => txn.physical_definition(object.card).map(Some),
+    };
+    let names = root.ok().flatten().filter(|root| root.room.is_some());
+    names.map_or_else(
+        || "Unnamed permanent".into(),
+        |root| LockState::Both.names(root).join(" // "),
+    )
 }

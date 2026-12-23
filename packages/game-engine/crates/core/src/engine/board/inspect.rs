@@ -92,7 +92,7 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         tokens.count() + usize::from(p.prepared)
     });
     out.unless(
-        slots.sum::<usize>() <= capacities::TOKEN_CAPACITY as usize,
+        slots.sum::<usize>() <= capacities::BOARD_TOKENS,
         &At::Board,
         Code::TooManyTokens,
     );
@@ -126,10 +126,10 @@ fn player_facts(
     lookup: &Lookup<'_>,
 ) {
     let at = &At::Player(seat);
-    let amounts = [&player.poison, &player.energy, &player.ring_temptations];
+    let amounts = player.counters.values().chain(player.mana.values());
     out.unless(
         player.starting_life > Quantity::zero()
-            && !(amounts.into_iter().chain(player.mana.values())).any(Quantity::is_negative),
+            && !(amounts.chain([&player.ring_temptations])).any(Quantity::is_negative),
         at,
         Code::BadValue,
     );
@@ -289,6 +289,11 @@ fn permanent_facts(
                 at,
                 Code::FaceDownKindUnknown,
             );
+            // CR 731.2a: no loader merges values a card copies.
+            if part.kind.copying().is_some() && parts.len() > 1 {
+                out.add(at, Code::CopyNotLoaded);
+                return None;
+            }
             part_definition(out, at, part, lookup)
         })
         .collect();
@@ -302,31 +307,30 @@ fn permanent_facts(
     }
 }
 
-/// The definition of a card or token a permanent is, unless it is refused.
+/// The definition of a card or token a permanent is, or of what a card is a
+/// copy of, unless either is refused.
 fn part_definition<'a>(
     out: &mut Refusals,
     at: &At,
     part: &Part<'_>,
     lookup: &Lookup<'a>,
 ) -> Option<Cow<'a, Definition>> {
-    let id = match (part.kind, part.kind.token()) {
-        (BoardPermanentKind::Card { oracle_id }, _) => oracle_id,
-        (_, Some(BoardTokenIs::CopyOf(id))) => id,
-        (_, Some(BoardTokenIs::Described(token))) => {
-            return match tokens::find(token, lookup) {
-                Ok(found) => Some(Cow::Owned(found.recipe.definition(String::new()))),
-                Err(code) => {
-                    out.add(at, code);
-                    None
-                }
-            };
-        }
-        (_, None) => {
-            out.add(at, Code::CopyNotLoaded);
-            return None;
-        }
+    let own = (part.kind.card()).map(|id| out.definition(at, id, lookup));
+    let values = match part.kind.values() {
+        None => return own?.map(Cow::Borrowed),
+        Some(BoardTokenIs::CopyOf(id)) => out.definition(at, id, lookup).map(Cow::Borrowed),
+        Some(BoardTokenIs::Described(token)) => tokens::find(token, lookup)
+            .map(|found| Cow::Owned(found.recipe.definition(String::new())))
+            .map_err(|code| out.add(at, code))
+            .ok(),
     };
-    out.definition(at, id, lookup).map(Cow::Borrowed)
+    if let Some(card) = own
+        && entry_copy(card?).is_none()
+    {
+        out.add(at, Code::CopyNotLoaded);
+        return None;
+    }
+    values
 }
 
 /// CR 702.143a.
@@ -402,12 +406,12 @@ impl Shown<'_> {
 }
 
 fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
-    face.face_programs().into_iter().any(|program| {
-        program
-            .instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| wanted(verb)))
-    })
+    let programs = face.face_programs().into_iter();
+    programs
+        .flat_map(|program| &program.instructions)
+        .map(|Instruction::Kernel { node, .. }| node)
+        .chain(face.replacement_bodies())
+        .any(|node| node.any_verb(&mut |verb| wanted(verb)))
 }
 
 /// How the text of all a permanent's cards remembers the cards it exiled.
@@ -523,7 +527,9 @@ fn exiled_facts(
         .any(|fact| {
             !matches!(
                 fact,
-                RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile
+                RememberedFact::ExiledUntilItLeaves
+                    | RememberedFact::LinkedExile
+                    | RememberedFact::Effect
             )
         });
     let one_kind = memory.kind().is_some();
@@ -542,9 +548,9 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match part.face_down {
         None | Some(BoardFaceDown::Unknown) => true,
-        // CR 111.6, 708.2a: only an effect turns a token face down, and no
-        // loader takes that yet.
-        Some(_) if part.kind.card().is_none() => false,
+        // CR 111.6, 708.2a: only an effect turns a token or a copy face
+        // down, and no loader takes that yet.
+        Some(_) if part.kind.values().is_some() => false,
         // CR 701.40a, 701.58a: any card can be manifested or cloaked.
         Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,
         Some(BoardFaceDown::Morph) => matches!(
@@ -574,20 +580,28 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
         at,
         Code::ZoneNotAllowed,
     );
-    let lasting = lasting_faces(card, face, down);
+    // CR 707.8: a card that is a copy has only the face it copied.
+    let (entered, lasting) = match part.kind.copying() {
+        Some(_) => (face, vec![face]),
+        None => (
+            entered_face(card, face, back.is_some(), down),
+            lasting_faces(card, face, down),
+        ),
+    };
     for fact in lasting.iter().flat_map(|face| face.remembered_facts()) {
         let code = match fact {
-            // By `exiled_facts`, for the whole permanent.
-            RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile => continue,
+            // By `exiled_facts` and `status_facts`, for the whole permanent.
+            RememberedFact::ExiledUntilItLeaves
+            | RememberedFact::LinkedExile
+            | RememberedFact::Effect => continue,
             RememberedFact::PaidCost => Code::RemembersPaidCost,
             RememberedFact::X => Code::RemembersX,
-            RememberedFact::Effect => Code::RemembersEffect,
         };
         out.add(at, code);
     }
     Shown {
         face,
-        entered: entered_face(card, face, back.is_some(), down),
+        entered,
         lasting,
     }
 }
@@ -633,6 +647,12 @@ fn status_facts(
             let silent = permanent.remembered.is_none() && !permanent.nothing_chosen;
             out.unless(silent, at, Code::BadValue);
         }
+    }
+    let mut lasting = shown.iter().flat_map(|card| &card.lasting);
+    let keeps = lasting.any(|face| face.remembered_facts().contains(&RememberedFact::Effect));
+    match keeps {
+        true => out.unless(permanent.no_effect_running, at, Code::RemembersEffect),
+        false => out.unless(!permanent.no_effect_running, at, Code::BadValue),
     }
 }
 

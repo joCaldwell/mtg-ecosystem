@@ -4,9 +4,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, BlockRestriction, BlockingSubject, Change, Cmp, Context, DelayedEvent,
-    EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation, PlayerExpr, Pred, Ref,
-    Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb, ZoneExpr,
+    Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
+    Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation,
+    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb,
+    ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -55,24 +56,26 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         }),
         command(StaticEffect::Rule {
             condition: None,
-            rule: StaticRule::Block {
+            rule: StaticRule::Combat {
                 affects,
-                restriction: BlockRestriction::Blockers {
-                    only: true,
-                    filter: Pred(vec![Atom::Power {
-                        cmp: Cmp::AtMost,
-                        value: Amount::SignedStatOf {
-                            object: Ref::Recipient,
-                            stat: Stat::Power,
-                        },
-                    }]),
-                },
+                rules: vec![CombatRule::Declare {
+                    act: CombatAct::BeBlocked,
+                    other: CombatOther::Creatures {
+                        filter: Pred(vec![Atom::Power {
+                            cmp: Cmp::AtMost,
+                            value: Amount::SignedStatOf {
+                                object: Ref::Recipient,
+                                stat: Stat::Power,
+                            },
+                        }]),
+                        except: true,
+                    },
+                    says: CombatSays::Cant,
+                }],
             },
         }),
     ];
     let program = |nodes: Vec<Node>| SpellProgram {
-        optional_additional_costs: vec![],
-        additional_costs: vec![],
         timing: SpellTiming::Instant,
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,
@@ -129,11 +132,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 blocker: Pred::creatures(),
             },
             vec![Node::Delayed {
-                event: DelayedEvent::step(
-                    BeginningStep::EndOfCombat,
-                    PlayerExpr::EachPlayer,
-                    false,
-                ),
+                event: DelayedEvent::step(BeginningStep::EndOfCombat, PlayerExpr::EachPlayer, None),
                 capture_from: None,
                 capture_event_object: Some(EventObjectRole::CombatCounterpart),
                 capture_target: None,

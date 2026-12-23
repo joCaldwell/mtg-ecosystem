@@ -1,14 +1,20 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
 //! describes them, read from each ability's costs, production and riders.
 use super::*;
+use crate::engine::effects::display::format_restricted_mana;
 use crate::engine::payments::ManaUse;
-use mtg_contracts::kir::{DamageHit, DamageTo};
+use crate::engine::triggers::{mana_origin, witness::tap_damage};
+use mtg_contracts::kir::{DamageHit, DamageTo, PlayerCounterKind};
+use mtg_contracts::mana_spend::{ManaUnitRule, RestrictedMana};
 use mtg_view::{ManaEffect, ManaOption};
 
 /// Most outputs one option lists, and most mana in one output; past either
 /// the color is asked as the ability resolves.
 const MAX_OUTPUTS: usize = 16;
 const MAX_OUTPUT_MANA: usize = 16;
+
+/// Most combinations of applied damage rules one offer compares at a time.
+const MAX_DAMAGE_ORDERS: usize = 64;
 
 impl RulesTxn {
     /// The abilities `player` may pick on `source`, in the source's pick
@@ -127,13 +133,16 @@ fn mana_option(
 ) -> Result<ManaOption, String> {
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
+            let outputs = vec![vec![color]];
+            let hurt = damage_effect(txn, player, tap_damage(txn, player, source, &outputs)?)?;
             return Ok(ManaOption {
-                outputs: vec![vec![color]],
+                outputs,
                 restricted: false,
                 eligible: false,
+                buckets: Default::default(),
                 cost: None,
                 hybrid: vec![],
-                effects: vec![],
+                effects: hurt.into_iter().collect(),
                 reversible: true,
             });
         }
@@ -154,12 +163,12 @@ fn mana_option(
     }
     let chosen = costs.chosen().map(|cost| cost.action);
     match chosen {
-        Some(ChosenCostAction::Sacrifice) => effects.push(ManaEffect::Sacrifice { source: false }),
         Some(ChosenCostAction::Tap) => effects.push(ManaEffect::TapOther),
-        Some(_) => effects.push(ManaEffect::Other),
+        // Each other action gives up a permanent or card the seat chooses.
+        Some(_) => effects.push(ManaEffect::Sacrifice { source: false }),
         None => {}
     }
-    // A cost beyond tapping, mana, hybrid mana, life, sacrifice and a fixed
+    // A cost beyond tapping, mana, hybrid mana, life, energy, sacrifice and a fixed
     // number of the source's counters is a further choice or resource. Each
     // term `moves_no_counter` refuses is named or `Other`, which keeps
     // `tap_stable`'s counter arm sound for Auto.
@@ -167,10 +176,13 @@ fn mana_option(
     if costs.0.iter().any(removes_fixed) {
         effects.push(ManaEffect::RemoveCounters);
     }
+    if let Some(amount) = costs.energy().cloned() {
+        effects.push(ManaEffect::Energy { amount });
+    }
     if costs.0.iter().any(|term| match term {
         CostTerm::RemoveSourceCounters { .. } => !removes_fixed(term),
-        CostTerm::RemovePlayerCounters { .. }
-        | CostTerm::PlaceCounters { .. }
+        CostTerm::RemovePlayerCounters { counter, .. } => *counter != PlayerCounterKind::Energy,
+        CostTerm::PlaceCounters { .. }
         | CostTerm::RemoveChosenCounters { .. }
         | CostTerm::Loyalty { .. } => true,
         CostTerm::Object {
@@ -185,14 +197,28 @@ fn mana_option(
     }) {
         effects.push(ManaEffect::Other);
     }
+    let mut hits = vec![];
     for rider in &ability.riders {
-        effects.push(rider_effect(rider));
+        match rider_effect(rider) {
+            ManaEffect::Damage { amount } => hits.push((source, amount)),
+            effect => effects.push(effect),
+        }
     }
+    let outputs = txn.mana_outputs(player, source, &ability)?;
+    if costs.0.contains(&CostTerm::TapSource) {
+        hits.extend(tap_damage(txn, player, source, &outputs)?);
+    }
+    effects.extend(damage_effect(txn, player, hits)?);
     effects.dedup();
+    let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
-        outputs: txn.mana_outputs(player, source, &ability)?,
+        buckets: match &ability.spend_restriction {
+            Some(rule) if eligible => bucket_keys(txn, player, source, rule, &outputs)?,
+            _ => Default::default(),
+        },
+        outputs,
         restricted: ability.spend_restriction.is_some(),
-        eligible: spend_eligible(txn, source, &ability, use_on)?,
+        eligible,
         cost: txn.mana_ability_quote(player, source, &ability)?,
         hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
@@ -288,6 +314,116 @@ pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
         },
         _ => ManaEffect::Other,
     }
+}
+
+/// By color, the key the pool will show for the mana `rule` binds as `source`
+/// makes it (CR 106.6, 603.7e).
+fn bucket_keys(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    rule: &ManaUnitRule,
+    outputs: &[Vec<Color>],
+) -> Result<BTreeMap<Color, String>, String> {
+    let colors: BTreeSet<Color> = outputs.iter().flatten().copied().collect();
+    if colors.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let restriction = bound_spend_rule(txn, source, rule)?.bind_origin(mana_origin(source));
+    let mut unit = RestrictedMana {
+        restriction,
+        color: Color::C,
+        amount: 1.into(),
+    };
+    Ok((colors.into_iter())
+        .map(|color| {
+            unit.color = color;
+            (color, format_restricted_mana(&unit, player, player).key)
+        })
+        .collect())
+}
+
+/// The one effect for all of `hits` on `player`, each by its own source. No
+/// amount when a hit has none.
+pub(in crate::engine) fn damage_effect(
+    txn: &RulesTxn,
+    player: PlayerId,
+    hits: Vec<(ObjectId, Option<Quantity>)>,
+) -> Result<Option<ManaEffect>, String> {
+    if hits.is_empty() {
+        return Ok(None);
+    }
+    let mut sum = Quantity::zero();
+    for (source, amount) in hits {
+        let dealt = amount.map(|amount| dealt_amount(txn, player, source, amount));
+        let Some(dealt) = dealt.transpose()?.flatten() else {
+            return Ok(Some(ManaEffect::Damage { amount: None }));
+        };
+        sum.add(&dealt);
+    }
+    Ok(Some(ManaEffect::Damage { amount: Some(sum) }))
+}
+
+/// CR 614.1a, 615.1: what a hit's `amount` becomes under the live static
+/// damage rules. `None` when their order matters (CR 616.1), when one may
+/// move the damage, or past `MAX_DAMAGE_ORDERS`. Installed prevention isn't
+/// counted, so the amount may be too high but never too low.
+fn dealt_amount(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    amount: Quantity,
+) -> Result<Option<Quantity>, String> {
+    let keys = txn.static_damage_keys()?;
+    if keys.is_empty() {
+        return Ok(Some(amount));
+    }
+    let kind = DamageKind::Noncombat;
+    let mut hit = resolve::mana_rider_damage(txn, player, source, amount, vec![])?;
+    // CR 113.8: a trigger may be another player's.
+    hit.controller = txn.current(source)?.controller;
+    let unpreventable = txn.damage_unpreventable(kind, &hit)?;
+    let mut dealt = None;
+    // The rules applied so far, in any order, and an amount they leave.
+    let mut states = BTreeSet::from([(BTreeSet::new(), hit.amount.clone())]);
+    while !states.is_empty() {
+        let mut next = BTreeSet::new();
+        for (applied, amount) in states {
+            hit.amount = amount;
+            let mut settled = true;
+            for key in keys.iter().filter(|key| !applied.contains(*key)) {
+                let EffectKey::StaticAbility { source, ability } = *key else {
+                    continue;
+                };
+                if hit.amount <= Quantity::zero() {
+                    break;
+                }
+                let Some((after, prevented, moved)) =
+                    txn.static_damage_application(kind, &hit, source, ability)?
+                else {
+                    continue;
+                };
+                if moved.is_some() {
+                    return Ok(None);
+                }
+                if unpreventable && prevented > Quantity::zero() {
+                    continue;
+                }
+                settled = false;
+                let mut applied = applied.clone();
+                applied.insert(*key);
+                next.insert((applied, after));
+            }
+            if settled && *dealt.get_or_insert_with(|| hit.amount.clone()) != hit.amount {
+                return Ok(None);
+            }
+        }
+        if next.len() > MAX_DAMAGE_ORDERS {
+            return Ok(None);
+        }
+        states = next;
+    }
+    Ok(dealt)
 }
 
 /// Whether `use_on` may spend the restricted mana `ability` adds (CR 106.6);

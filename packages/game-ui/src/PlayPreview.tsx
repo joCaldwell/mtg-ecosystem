@@ -48,6 +48,8 @@ export interface PreviewDock {
   readonly left: number;
   readonly top: number;
   readonly width: number;
+  /** The widest it may be in this window: its lines take it too when they move beside the face. */
+  readonly most: number;
   /** Over the decision bar: the preview grew past the room above it. */
   readonly above?: boolean;
   /** Where the decision bar, or the hand's room, begins: covered only for want of other room. */
@@ -62,11 +64,11 @@ export interface PreviewDock {
 
 /** On an open stage, places the lines that find no room under the face clear
  * of the choices, else over their faces, the pointed card's last; never over words. */
-function placeClear(lines: HTMLElement, { left, top, width, card, stage }: PreviewDock, height: number) {
+function placeClear(lines: HTMLElement, { left, top, width, most, card, stage }: PreviewDock, height: number) {
   if (!stage) return false;
   const face = boxAt({ left, top }, width, height);
   lines.dataset.beside = '';
-  for (const avoid of [[stage.group], [card], []]) for (const wide of [PREVIEW_W, PREVIEW_W * .75, PREVIEW_W / 2]) {
+  for (const avoid of [[stage.group], [card], []]) for (const wide of [most, most * .75, most / 2, PREVIEW_W / 2]) {
     lines.style.inlineSize = `${wide}px`;
     const spot = freeSpot(stage.area, [...stage.words, ...avoid, face], wide, lines.offsetHeight, { left: face.right + FIT.rowGap, top }, FIT.rowGap);
     if (!spot) continue;
@@ -82,7 +84,7 @@ function placeClear(lines: HTMLElement, { left, top, width, card, stage }: Previ
  * with more of the table (toward its middle): level with the face, else just
  * over or under the previewed card where they would cover it, and above the
  * dock's floor where they can be. */
-function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card }: PreviewDock) {
+function placeBeside(lines: HTMLElement, { left, top, width, most, floor, bounds, card }: PreviewDock) {
   const gap = FIT.rowGap, high = bounds.top + gap, low = bounds.bottom - gap;
   const before = left - gap - bounds.left, after = bounds.right - left - width - gap, room = Math.max(before, after);
   lines.dataset.beside = '';
@@ -99,10 +101,10 @@ function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card
     lines.toggleAttribute('data-over', clear === undefined);
     return { clear: clear !== undefined, fits: tall <= low - high };
   };
-  const narrow = Math.min(PREVIEW_W, room), first = at(narrow);
+  const narrow = Math.min(most, room), first = at(narrow);
   if (first.clear) return;
   // Wider only when that spares the card or the lines need it, else as slim as the space between the card and the face.
-  const wide = Math.min(PREVIEW_W * 2, room), between = (before >= after ? left - card.right : card.left - left - width) - 2 * gap;
+  const wide = Math.min(most * 2, room), between = (before >= after ? left - card.right : card.left - left - width) - 2 * gap;
   if (at(wide).clear || (between >= PREVIEW_W / 2 && between < narrow && at(between).clear)) return;
   at(first.fits ? narrow : wide);
 }
@@ -136,7 +138,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   const pile = card.covered ?? [], under = typeof focus === 'number' ? pile[focus] : undefined;
   const shown = (under ?? current).face;
   const face = !under && alternate && current.otherFace ? current.otherFace : shown;
-  const counters = current.counters ?? [], marks = current.marks ?? [];
+  const counters = current.counters ?? [], marks = (current.marks ?? []).filter((m) => m.key !== 'cost' || current !== card || !offers?.length); // its offer names the cost
   const stats = under ? null : current.liveStats ?? current.manualStats;
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)

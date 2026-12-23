@@ -3,9 +3,10 @@
 use crate::{
     ipc::{Heads, WorkerCommand, WorkerReply},
     process::{SpawnConfig, WorkerProcess},
-    protocol::{ExecutionStatus, SeatResume},
+    protocol::{CombatDraft, ExecutionStatus, SeatResume},
     worker::ClockControl,
 };
+use mtg_core::CombatForecast;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -30,6 +31,8 @@ async fn await_worker_reply(
 }
 
 pub const QUEUE_LIMIT: usize = 16;
+/// How long a draft's verdict waits for its forecast.
+const DRAFT_TIMEOUT: Duration = Duration::from_millis(250);
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrokerError {
@@ -101,6 +104,8 @@ pub struct Broker {
     #[doc(hidden)]
     pub advice_admission: Arc<Semaphore>,
     #[doc(hidden)]
+    pub draft_admission: Arc<Semaphore>,
+    #[doc(hidden)]
     pub heads: Arc<watch::Sender<Option<Heads>>>,
     #[doc(hidden)]
     pub running: Arc<watch::Sender<bool>>,
@@ -127,6 +132,7 @@ impl Broker {
             host_admission: Arc::new(Semaphore::new(1)),
             supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
+            draft_admission: Arc::new(Semaphore::new(1)),
             heads: Arc::new(watch::Sender::new(Some(process.ready().heads))),
             running: Arc::new(watch::Sender::new(false)),
         };
@@ -280,6 +286,24 @@ impl Broker {
             reader.read_for_advice(seat).map(advice)
         })
         .await
+    }
+
+    /// What `draft` would do; empty when the worker is busy or has no answer.
+    /// One is asked at a time: its permit lives until the worker replies, even
+    /// past the wait, so drafts never fill the queue.
+    pub(crate) async fn combat_draft(&self, draft: CombatDraft) -> Vec<CombatForecast> {
+        let Ok(permit) = Self::admit(&self.draft_admission) else {
+            return vec![];
+        };
+        let broker = self.clone();
+        let reply = tokio::spawn(async move {
+            let _permit = permit;
+            broker.call(WorkerCommand::CombatDraft { draft }).await
+        });
+        match tokio::time::timeout(DRAFT_TIMEOUT, reply).await {
+            Ok(Ok(Ok(WorkerReply::CombatDraft { forecast }))) => forecast,
+            _ => vec![],
+        }
     }
 
     async fn read_committed<T: Send + 'static>(

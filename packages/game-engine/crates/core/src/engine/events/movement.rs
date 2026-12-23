@@ -62,57 +62,70 @@ fn apply_move(
     if !o.merged.is_empty() {
         return leave_merged(txn, &o, owner, destination, movement, &modifiers).map(Some);
     }
-    let prior = movement.prior.unwrap_or(txn);
     let intended_exile = destination == Zone::Exile;
-    let draft = (destination == Zone::Battlefield)
-        .then(|| move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers))
-        .transpose()?;
-    let settlement =
-        super::replacement::settle_move(prior, *object, destination, movement, draft.as_ref());
-    let mut redirect = txn.defer_replacement(settlement)?;
-    let mut destination = redirect
-        .as_ref()
-        .map_or(destination, |redirect| redirect.destination);
-    let mut entering = if destination == Zone::Battlefield {
-        draft.ok_or("battlefield entry has no move proposal")?
-    } else {
-        move_draft::move_draft(
-            movement.prior.unwrap_or(txn),
-            &o,
-            owner,
-            destination,
-            intent,
-            &modifiers,
-        )?
+    let draft = |txn: &RulesTxn, destination| {
+        let prior = movement.prior.unwrap_or(txn);
+        move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers)
     };
+    let mut proposed = destination;
+    let mut entering = draft(txn, proposed)?;
     let mut copied = None;
     let mut attacking = None;
-    if destination == Zone::Battlefield {
-        let entered = movement
-            .prior
-            .unwrap_or(txn)
-            .enter_as_copy(*object, &mut entering, None);
+    // CR 616.1c: entering as a copy is applied before any other replacement
+    // of the entry.
+    let given = (proposed == Zone::Battlefield)
+        .then(|| entry_gift::take(txn, *object))
+        .flatten();
+    if let Some(given) = given {
+        // CR 614.6: without its gift it goes to the graveyard instead.
+        if given.paid {
+            copied = given.enter(&mut entering);
+        } else {
+            proposed = Zone::Graveyard { owner };
+        }
+    } else if proposed == Zone::Battlefield {
+        let prior = movement.prior.unwrap_or(txn);
+        let entered = prior.enter_as_copy(*object, &mut entering, None);
         match txn.defer_replacement(entered)? {
             battlefield_entry::EntryCopy::Entered(additions) => copied = additions,
             // CR 303.4g: from the stack it goes to its owner's graveyard;
             // from any other zone it stays where it is.
             battlefield_entry::EntryCopy::Hostless if o.zone == Zone::Stack => {
-                let graveyard = Zone::Graveyard { owner };
-                let prior = movement.prior.unwrap_or(txn);
-                let settlement =
-                    super::replacement::settle_move(prior, *object, graveyard, movement, None);
-                redirect = txn.defer_replacement(settlement)?;
-                destination = redirect.as_ref().map_or(graveyard, |r| r.destination);
-                if destination == Zone::Battlefield {
-                    return Err("hostless Aura redirected to the battlefield".into());
-                }
-                let prior = movement.prior.unwrap_or(txn);
-                entering =
-                    move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers)?;
+                proposed = Zone::Graveyard { owner };
             }
             battlefield_entry::EntryCopy::Hostless => return Ok(None),
         }
     }
+    // CR 614.12: what a card would be on the battlefield, should an effect
+    // put it there instead of discarding it.
+    let instead = (movement.discard)
+        .then(|| draft(txn, Zone::Battlefield))
+        .transpose()?;
+    let entrant = match &instead {
+        None => (proposed == Zone::Battlefield).then_some(&entering),
+        instead => instead.as_ref(),
+    };
+    let prior = movement.prior.unwrap_or(txn);
+    let settlement = super::replacement::settle_move(prior, *object, proposed, movement, entrant);
+    let redirect = txn.defer_replacement(settlement)?;
+    let settled = redirect.as_ref().map_or(proposed, |r| r.destination);
+    if settled != destination {
+        entering = draft(txn, settled)?;
+        copied = None;
+    }
+    let destination = settled;
+    // CR 614.6: read before anything of the move is written.
+    let settled = movement.prior.unwrap_or(txn);
+    let bodies = replacement::body::move_bodies(settled, *object, redirect.as_ref())?;
+    let revealed = replacement::body::reveals(settled, redirect.as_ref())?;
+    let given = replacement::body::entry_counters(settled, redirect.as_ref())?;
+    let modifiers = match given.as_slice() {
+        [] => modifiers,
+        counters => battlefield_entry::EntryModifiers {
+            counters,
+            ..modifiers
+        },
+    };
     let destination = &destination;
     let successor = entering.id;
     let face_down_entry = entering.face_down.is_some();
@@ -199,7 +212,7 @@ fn apply_move(
         }
     }
     depart(txn, &o)?;
-    land(txn, entering)?;
+    land(txn, entering, redirect.is_some())?;
     if let Some(defender) = attacking {
         txn.enter_attacking(successor, defender);
     }
@@ -211,15 +224,23 @@ fn apply_move(
         && !txn.state.rules.tokens.contains_key(&object.card);
     let cast = resolved_card.then_some(object.face);
     tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast })?;
-    show_arrival(txn, *object, &o, o.face_down.is_some(), successor)?;
-    Ok(Some(MoveOutcome {
+    show_arrival(
+        txn,
+        *object,
+        &o,
+        o.face_down.is_some() || revealed,
+        successor,
+    )?;
+    let moved = MoveOutcome {
         previous: *object,
         successor,
         from: o.zone,
         destination: *destination,
         redirect,
         components: vec![],
-    }))
+    };
+    replacement::body::queue_moved(txn, bodies, &moved)?;
+    Ok(Some(moved))
 }
 
 /// CR 731.3: a merged permanent leaves as one permanent; every object it was
@@ -239,6 +260,9 @@ fn leave_merged(
     let settled = super::replacement::settle_merged(prior, o, destination, movement);
     let settled = txn.defer_replacement(settled)?;
     let redirect = settled.redirect;
+    let prior = movement.prior.unwrap_or(txn);
+    let bodies = replacement::body::move_bodies(prior, o.id, redirect.as_ref())?;
+    let revealed = replacement::body::reveals(prior, redirect.as_ref())?;
     let mut arrivals = Vec::with_capacity(settled.places.len());
     for (previous, zone) in settled.places {
         if txn.state.rules.cards[&previous.card].owner != owner {
@@ -271,15 +295,17 @@ fn leave_merged(
     let hidden = o.face_down_component();
     let mut components = Vec::with_capacity(arrivals.len());
     let settled: Vec<_> = arrivals.iter().map(|(previous, _)| *previous).collect();
-    // The last placed in a pile is its top, and in a library its bottom.
+    // The last placed in a pile is its top, and under a library its bottom.
+    let on_top = redirect.is_some();
     let (library, piles): (Vec<_>, Vec<_>) = arrivals
         .into_iter()
-        .partition(|(_, entering)| matches!(entering.zone, Zone::Library { .. }));
+        .partition(|(_, entering)| !on_top && matches!(entering.zone, Zone::Library { .. }));
     for (previous, entering) in piles.into_iter().rev().chain(library) {
         let (successor, zone) = (entering.id, entering.zone);
-        land(txn, entering)?;
+        land(txn, entering, on_top)?;
         tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast: None })?;
-        show_arrival(txn, previous, o, hidden == Some(previous), successor)?;
+        let shown = hidden == Some(previous) || revealed;
+        show_arrival(txn, previous, o, shown, successor)?;
         components.push(ComponentMove {
             previous,
             successor,
@@ -291,14 +317,16 @@ fn leave_merged(
         .iter()
         .find(|part| part.previous == o.id)
         .ok_or("a merged permanent without its own component")?;
-    Ok(MoveOutcome {
+    let moved = MoveOutcome {
         previous: o.id,
         successor: host.successor,
         from: o.zone,
         destination: redirect.as_ref().map_or(destination, |r| r.destination),
         redirect,
         components,
-    })
+    };
+    replacement::body::queue_moved(txn, bodies, &moved)?;
+    Ok(moved)
 }
 
 /// CR 400.7: nothing remembers how often the object that left was used.
@@ -335,10 +363,14 @@ fn settle_arrival(
     // and to this actual exile incarnation.
     if entering.zone == Zone::Exile
         && redirect.is_some_and(|change| {
-            change
-                .applied
-                .iter()
-                .any(|key| matches!(key, MoveReplacementKey::Adventure { .. }))
+            change.applied.iter().any(|key| {
+                matches!(
+                    key,
+                    ReplacementKey::Rule {
+                        rule: MoveRule::Adventure { .. }
+                    }
+                )
+            })
         })
     {
         entering.exile_permission = Some(ExilePermission {
@@ -427,27 +459,25 @@ fn depart(txn: &mut RulesTxn, o: &Object) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts `entering` into its zone, a library's on the bottom.
-fn land(txn: &mut RulesTxn, entering: Object) -> Result<(), String> {
+/// Puts `entering` into its zone. In a library it is the bottom card, unless
+/// a replacement effect sent it there, which says "on top".
+fn land(txn: &mut RulesTxn, entering: Object, replaced: bool) -> Result<(), String> {
     let card = entering.id.card;
     if let Zone::Library { owner } = entering.zone {
-        txn.rules_mut()
-            .libraries
-            .entry(owner)
-            .or_default()
-            .push(card);
+        let library = txn.rules_mut().libraries.entry(owner).or_default();
+        library.insert(if replaced { 0 } else { library.len() }, card);
     }
     txn.rules_mut().objects.insert(card, entering);
     Ok(())
 }
 
 /// What every player learns or keeps knowing of `successor`, whose previous
-/// object was face down if `face_down`.
+/// object was face down or was revealed on the way if `shown`.
 fn show_arrival(
     txn: &mut RulesTxn,
     previous: ObjectId,
     o: &Object,
-    face_down: bool,
+    shown: bool,
     successor: ObjectId,
 ) -> Result<(), String> {
     let destination = txn.current(successor)?.zone;
@@ -455,7 +485,7 @@ fn show_arrival(
     // CR 708.9: a face-down permanent or spell leaving for any zone other
     // than the battlefield is revealed to all players as it moves. Public
     // zones show it; a hand or library keeps that public knowledge.
-    if face_down && txn.current(successor)?.face_down.is_none() {
+    if shown && txn.current(successor)?.face_down.is_none() {
         if destination != Zone::Battlefield {
             publish::table_events::push_reveal(
                 txn,
@@ -468,7 +498,9 @@ fn show_arrival(
         }
         match destination {
             Zone::Hand { owner } => txn.remember_revealed_hand(owner, &[successor])?,
-            Zone::Library { .. } => txn.remember_revealed_library_top(successor),
+            Zone::Library { .. } if !txn.state.rules.tokens.contains_key(&previous.card) => {
+                txn.remember_revealed_library_top(successor);
+            }
             _ => {}
         }
     } else if matches!(destination, Zone::Library { .. })

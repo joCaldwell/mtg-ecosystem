@@ -23,6 +23,8 @@ pub(in super::super) fn keeps_objects(node: &Node) -> bool {
             verb,
             kir::Verb::GainLife { .. }
                 | kir::Verb::LoseLife { .. }
+                | kir::Verb::SetLife { .. }
+                | kir::Verb::ExchangeLife { .. }
                 | kir::Verb::Tap { .. }
                 | kir::Verb::Untap { .. }
                 | kir::Verb::PutCounters { .. }
@@ -76,6 +78,8 @@ pub(super) fn may_move(node: &Node) -> bool {
             // CR 702.26b, d: no zone change, but a later read treats a
             // phased-out permanent as though it doesn't exist.
             V::PhaseOut { .. } => true,
+            // CR 725.1b: every spell on the stack is exiled.
+            V::EndTurn {} => true,
             // CR 800.4a: a player who loses the game leaves it with every
             // object they own.
             V::GameResult { .. } => true,
@@ -88,14 +92,20 @@ pub(super) fn may_move(node: &Node) -> bool {
             // are not checked while a spell or ability resolves.
             V::RetargetStackObject { .. }
             | V::AddPhases { .. }
+            | V::AddTurns { .. }
+            | V::Skip { .. }
+            | V::ClearStatus { .. }
             | V::SetDesignation { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }
+            | V::SetLife { .. }
+            | V::ExchangeLife { .. }
             | V::Fight { .. }
             | V::Damage { .. }
             | V::Tap { .. }
             | V::Untap { .. }
             | V::GiveCounters { .. }
+            | V::RemovePlayerCounters { .. }
             | V::PutCounters { .. }
             | V::AddExistingCounters { .. }
             | V::SetClassLevel { .. }
@@ -107,7 +117,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::AdditionalLandPlays { .. }
             | V::Attach { .. }
             | V::Continuous { .. }
-            | V::RestrictCombat { .. }
+            | V::SetCombatRules { .. }
             | V::InstallReplacement { .. }
             | V::InstallRule { .. }
             | V::ChangeFace { .. }

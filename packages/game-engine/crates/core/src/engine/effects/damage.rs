@@ -1,6 +1,7 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
-use mtg_contracts::kir::{CounterKind, PlayerAction};
+use crate::engine::kir::exchanged;
+use mtg_contracts::kir::CounterKind;
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -39,30 +40,6 @@ impl RulesTxn {
         damage_source_appearance(self, damage)
     }
 
-    // CR 500.4: as a step begins, every effect "until your next <step>"
-    // whose controller owns this turn ends; the ended effects, in creation
-    // order. CR 800.4j: the turn is its owner's even after they leave, so a
-    // departed controller's step still begins and ends it.
-    // CR 800.4m: at a turn change, if the controller left before their next
-    // turn began, an effect lasting until that turn, until the end of it,
-    // or until a step in it, ends at the boundary where their seat would
-    // have taken a turn. One whose controller leaves during that turn ends
-    // at its step or in its cleanup step instead (CR 800.4j, 514.2;
-    // `survives_cleanup`).
-    // Seat distance assumes turns pass only in seat order (`next_turn_state`
-    // via `next_live`). Extra turns (CR 500.7) would end every departed
-    // player's effect here; supporting them must first track, per
-    // controller, whether their next turn has begun. The live controller's
-    // step test does not use the distance and stays exact with extra turns.
-    #[inline]
-    pub(in crate::engine) fn expire_at_step_start(
-        &mut self,
-        previous: &TurnState,
-        previous_owner: PlayerId,
-    ) -> Vec<EffectId> {
-        expire_at_step_start(self, previous, previous_owner)
-    }
-
     /// CR 500.5a, 511.2, 725.2d: as the combat phase ends, every effect
     /// "until end of combat" ends. The ended effects, in creation order.
     #[inline]
@@ -96,7 +73,7 @@ impl RulesTxn {
         &self,
         tx: &DamageGroup,
         pair: &DamageEffectCandidate,
-    ) -> Result<DamageApplication, String> {
+    ) -> Result<Option<DamageApplication>, String> {
         damage_application(self, tx, pair)
     }
 
@@ -251,96 +228,6 @@ fn expire_end_of_combat(txn: &mut RulesTxn) -> Vec<EffectId> {
     ended
 }
 
-/// Reads the turn state after the transition: `txn.state.rules.turn` and
-/// `turn_owner` are the step that begins.
-fn expire_at_step_start(
-    txn: &mut RulesTxn,
-    previous: &TurnState,
-    previous_owner: PlayerId,
-) -> Vec<EffectId> {
-    let (next, owner) = (&txn.state.rules.turn, txn.state.rules.turn_owner);
-    let new_turn = next.number != previous.number;
-    // CR 514.3a: another cleanup step does begin, but no bound names
-    // cleanup (`BeginningStep` has none), so a repeated cleanup never ends
-    // one here.
-    let next_turn = next.clone();
-    let seats = txn.state.rules.players.len() as u8;
-    let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
-    let boundary = distance(owner);
-    // CR 701.15a, 800.4m: each dated goad ends at its own next turn,
-    // even while phased out or if that turn would have been skipped.
-    if new_turn {
-        let goaded: Vec<CardId> = txn
-            .state
-            .rules
-            .objects
-            .iter()
-            .filter_map(|(card, o)| {
-                (!o.designations.goaders.is_empty()
-                    && o.designations
-                        .goaders
-                        .iter()
-                        .any(|p| distance(*p) <= boundary))
-                .then_some(card)
-            })
-            .collect();
-        if !goaded.is_empty() {
-            let objects = &mut txn.rules_mut().objects;
-            for card in goaded {
-                if let Some(o) = objects.get_mut(&card) {
-                    o.designations.goaders.retain(|p| distance(*p) > boundary);
-                }
-            }
-        }
-    }
-    if txn.state.rules.effects.is_empty() {
-        return vec![];
-    }
-    let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
-    let expires = |effect: &ResolvedEffect| -> (bool, bool) {
-        let controller = effect.origin.controller;
-        // CR 500.4, 800.4j: the step begins in a turn its controller owns.
-        if let Until::ControllerNextStep { step: bound } = effect.duration.until
-            && owner == controller
-            && crate::engine::triggers::step_begins(bound, &next_turn)
-        {
-            return (true, true);
-        }
-        if !new_turn {
-            return (false, false);
-        }
-        let passed_over = match effect.duration.until {
-            Until::ControllerNextTurn => true,
-            // A live controller is never passed over: they take that turn,
-            // and its step or its cleanup step ends the effect, even if they
-            // leave during it (CR 800.4j, 514.2; `survives_cleanup`).
-            Until::EndOfControllerNextTurn | Until::ControllerNextStep { .. } => {
-                !live[controller.0 as usize]
-            }
-            _ => false,
-        };
-        (passed_over && distance(controller) <= boundary, false)
-    };
-    if !txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .any(|effect| expires(effect).0)
-    {
-        return vec![];
-    }
-    let mut ended = vec![];
-    txn.rules_mut().effects.retain(|effect| {
-        let (remove, record) = expires(effect);
-        if record {
-            ended.push(effect.id);
-        }
-        !remove
-    });
-    ended
-}
-
 fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     let holds = |effect: &ResolvedEffect| -> Result<Option<bool>, String> {
         let Until::AsLongAs { cond } = &effect.duration.until else {
@@ -417,11 +304,13 @@ fn intrinsic_protection_keys(
     Ok(keys)
 }
 
+/// What `pair`'s effect makes of its hit; None when it doesn't apply. A
+/// matching effect this engine cannot carry out is an error, never skipped.
 fn damage_application(
     txn: &RulesTxn,
     tx: &DamageGroup,
     pair: &DamageEffectCandidate,
-) -> Result<DamageApplication, String> {
+) -> Result<Option<DamageApplication>, String> {
     let d = tx
         .entries
         .iter()
@@ -431,7 +320,7 @@ fn damage_application(
         || d.applied.contains(&pair.effect)
         || txn.recipient_chooser(&d.recipient)?.is_none()
     {
-        return Err("damage effect no longer applicable".into());
+        return Ok(None);
     }
     let mut qualification = None;
     let mut recipient_after = None;
@@ -444,7 +333,7 @@ fn damage_application(
                     .is_ok_and(|o| o.present_on_battlefield())
                 || !txn.printed_protection_from_everything(*source)?
             {
-                return Err("wrong intrinsic protection source".into());
+                return Ok(None);
             }
             // CR 615, 702.16e: the protector as it prevented the damage is
             // kept, so a later read never asks the recipient as it is now.
@@ -461,15 +350,17 @@ fn damage_application(
                     .current(*source)
                     .is_ok_and(|o| o.present_on_battlefield())
             {
-                return Err("wrong quality protection recipient".into());
+                return Ok(None);
             }
             // CR 702.16e,g: multiple matching qualities prevent the same damage.
             let damage_source = txn.damage_source_appearance(d)?;
-            let quality = attachments::current_abilities(txn, *source, None)?
+            let Some(quality) = attachments::current_abilities(txn, *source, None)?
                 .qualities
                 .into_iter()
                 .find(|q| q.matches_characteristics(&damage_source.characteristics) == Some(true))
-                .ok_or("damage source outside protection qualities")?;
+            else {
+                return Ok(None);
+            };
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: Some(quality),
                 effect_source: txn.object_before(*source)?,
@@ -486,11 +377,11 @@ fn damage_application(
                     .effective_protection_colors(*source)?
                     .any(|printed| printed == *color)
             {
-                return Err("wrong fixed-color protection source".into());
+                return Ok(None);
             }
             let damage_source = txn.damage_source_appearance(d)?;
             if !damage_source.characteristics.colors.contains(color) {
-                return Err("damage source outside fixed-color protection".into());
+                return Ok(None);
             }
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: None,
@@ -508,12 +399,18 @@ fn damage_application(
                 .find(|e| e.id == *id)
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
-                ResolvedEffectKind::PreventDamage { .. } => {
-                    txn.resolved_prevention_application(tx, d, effect)?
+                ResolvedEffectKind::Replacement { .. } => {
+                    let Some((after, prevented, recipient)) =
+                        txn.installed_damage_application(tx, d, effect)?
+                    else {
+                        return Ok(None);
+                    };
+                    recipient_after = recipient;
+                    (after, prevented)
                 }
 
                 kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
-                _ => return Err("resolved effect not applicable".into()),
+                _ => return Ok(None),
             }
         }
         EffectKey::ShieldCounter { object } => {
@@ -523,7 +420,7 @@ fn damage_application(
                     .is_ok_and(|o| o.present_on_battlefield())
                 || txn.current(*object)?.counter_count(&CounterKind::Shield) <= Quantity::zero()
             {
-                return Err("wrong shield counter recipient".into());
+                return Ok(None);
             }
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: None,
@@ -544,8 +441,11 @@ fn damage_application(
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
-            let (after, prevented, recipient) =
-                txn.static_damage_application(tx.kind, d, *source, *ability)?;
+            let Some((after, prevented, recipient)) =
+                txn.static_damage_application(tx.kind, d, *source, *ability)?
+            else {
+                return Ok(None);
+            };
             recipient_after = recipient;
             (after, prevented)
         }
@@ -553,9 +453,9 @@ fn damage_application(
     // CR 615.12: no prevention effect, protection included, prevents
     // damage that can't be prevented; replacements still apply.
     if prevented > Quantity::zero() && txn.damage_unpreventable(tx.kind, d)? {
-        return Err("damage can't be prevented".into());
+        return Ok(None);
     }
-    Ok(DamageApplication {
+    Ok(Some(DamageApplication {
         qualification,
         damage: d.id,
         effect: pair.effect,
@@ -563,7 +463,7 @@ fn damage_application(
         after,
         prevented,
         recipient_after,
-    })
+    }))
 }
 
 fn damage_offer(
@@ -613,20 +513,18 @@ fn damage_offer(
     keys.extend(txn.static_damage_keys()?);
     for (player, recipient) in recipients {
         let intrinsic = txn.intrinsic_protection_keys(&recipient)?;
-        let pairs = tx
-            .entries
-            .iter()
-            .filter(|d| d.recipient == recipient)
-            .flat_map(|d| {
-                keys.iter()
-                    .chain(intrinsic.iter())
-                    .map(move |k| DamageEffectCandidate {
-                        effect: *k,
-                        damage: d.id,
-                    })
-            })
-            .filter(|p| txn.damage_application(tx, p).is_ok())
-            .collect::<Vec<_>>();
+        let mut pairs = vec![];
+        for d in tx.entries.iter().filter(|d| d.recipient == recipient) {
+            for effect in keys.iter().chain(&intrinsic) {
+                let pair = DamageEffectCandidate {
+                    effect: *effect,
+                    damage: d.id,
+                };
+                if txn.damage_application(tx, &pair)?.is_some() {
+                    pairs.push(pair);
+                }
+            }
+        }
         if !pairs.is_empty() {
             return Ok(Some((player, recipient.entity(), pairs)));
         }
@@ -661,7 +559,7 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
             e.id == id
                 && matches!(
                     e.kind,
-                    ResolvedEffectKind::PreventDamage {
+                    ResolvedEffectKind::Replacement {
                         remaining: Some(_),
                         ..
                     }
@@ -772,6 +670,11 @@ fn apply_effect_event(
                         false
                     }
                 }
+                (kernel!(ExchangeLife { player, object, stat } @ source_block), kind) => {
+                    *source_block == effect.origin.source_block
+                        && exchanged(txn, frame, player, object, *stat)?
+                            .is_some_and(|(exchange, _)| exchange == *kind)
+                }
                 (
                     Instruction::Kernel {
                         node: Node::Do(verb),
@@ -785,13 +688,11 @@ fn apply_effect_event(
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
-                    kind @ (ResolvedEffectKind::RegenerationShield { .. }
-                    | ResolvedEffectKind::MoveReplacement { .. }
-                    | ResolvedEffectKind::PreventDamage { .. }),
+                    kernel!(InstallReplacement { replacement: rule, .. } @ source_block),
+                    kind @ ResolvedEffectKind::Replacement { .. },
                 ) => {
                     *source_block == effect.origin.source_block
-                        && txn.instruction_replacement(frame, member, rule)?.as_ref() == Some(kind)
+                        && replacement::installed(txn, frame, member, rule)?.contains(kind)
                 }
                 (
                     Instruction::Kernel {
@@ -834,12 +735,12 @@ fn apply_effect_event(
                         && *count > Quantity::zero()
                 }
                 (
-                    kernel!(RestrictCombat { affects, restriction, .. } @ source_block),
-                    kind @ ResolvedEffectKind::CombatProhibition { .. },
+                    kernel!(SetCombatRules { affects, rules, .. } @ source_block),
+                    kind @ ResolvedEffectKind::Combat { .. },
                 ) => {
                     *source_block == effect.origin.source_block
                         && txn
-                            .combat_prohibition_kinds(frame, member, affects, *restriction)?
+                            .combat_rule_kinds(frame, member, affects, rules)?
                             .contains(kind)
                 }
                 (
@@ -850,6 +751,7 @@ fn apply_effect_event(
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
                     | ResolvedEffectKind::UntapSkip { .. }
+                    | ResolvedEffectKind::CantBeReplaced { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
@@ -868,27 +770,17 @@ fn apply_effect_event(
                 StackKind::Spell => {
                     txn.entry(frame.stack_id)?.effect_source_handles == effect.origin.source_handles
                 }
+                StackKind::Replacement { .. } => false,
             };
-            let valid_target_handles = match effect.kind.bound_objects() {
-                EffectObjects::Each(targets) => {
-                    targets.len() <= txn.event_group_limit()
-                        && effect.target_handles.len() == targets.len() * 4
-                        && targets.iter().enumerate().all(|(i, o)| {
-                            (0..4).all(|v| {
-                                txn.object_handle_id(PlayerId(v), *o)
-                                    == Ok(&effect.target_handles[i * 4 + v as usize])
-                            })
-                        })
-                }
-                EffectObjects::One(target) => {
-                    effect.target_handles.len() == 4
-                        && (0..4).all(|v| {
-                            txn.object_handle_id(PlayerId(v), target)
-                                == Ok(&effect.target_handles[v as usize])
-                        })
-                }
-                EffectObjects::None => effect.target_handles.is_empty(),
-            };
+            let targets = effect.kind.bound_objects();
+            let valid_target_handles = targets.len() <= txn.event_group_limit()
+                && effect.target_handles.len() == targets.len() * 4
+                && targets.iter().enumerate().all(|(i, o)| {
+                    (0..4).all(|v| {
+                        txn.object_handle_id(PlayerId(v), *o)
+                            == Ok(&effect.target_handles[i * 4 + v as usize])
+                    })
+                });
             if !produced || !valid || !valid_handles || !valid_target_handles {
                 return Err("invalid continuous effect facts".into());
             }
@@ -918,13 +810,11 @@ fn apply_effect_event(
                 .rules
                 .effects
                 .iter()
-                .filter(|e| !e.survives_cleanup(owner, turn))
+                .filter(|e| !e.survives_cleanup(owner, turn) || spent(txn, e))
                 .map(|e| e.id)
                 .collect();
             if !expired.is_empty() {
-                txn.rules_mut()
-                    .effects
-                    .retain(|e| e.survives_cleanup(owner, turn));
+                txn.rules_mut().effects.retain(|e| !expired.contains(&e.id));
             }
             // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
             // turn" ends; the copy it covered is in effect again.
@@ -970,6 +860,23 @@ fn apply_effect_event(
         }
         _ => Err("not an effects event".into()),
     }
+}
+
+/// CR 400.7: whether the effect replaces only how named permanents leave the
+/// battlefield, and each has left. CR 702.26d: phasing out isn't leaving.
+fn spent(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
+    let ResolvedEffectKind::Replacement {
+        replacement, bound, ..
+    } = &effect.kind
+    else {
+        return false;
+    };
+    let objects = bound.objects();
+    matches!(replacement.event, ReplacedEvent::Move { .. })
+        && !objects.is_empty()
+        && !objects
+            .iter()
+            .any(|id| txn.zone(*id) == Some(Zone::Battlefield))
 }
 
 #[derive(Default)]
@@ -1119,22 +1026,29 @@ fn write_damage(
         .map(|(i, p)| (p, i))
         .collect();
     let placements = settle_damage_placements(txn, &prior, counter_groups, &rank)?;
+    // CR 120.3a, 616.1: each player's damage is one loss of life. Ask about
+    // simultaneous losses in APNAP order.
+    let mut losses: Vec<_> = (totals.iter())
+        .filter_map(|(recipient, total)| match recipient {
+            DamageRecipient::Player { player } => Some((*player, total.ordinary.clone())),
+            DamageRecipient::Permanent { .. } => None,
+        })
+        .collect();
+    losses.sort_by_key(|(player, _)| rank[player]);
+    let mut lost = BTreeMap::new();
+    for (player, amount) in losses {
+        let settled = txn.defer_replacement(prior.replace_life_loss(player, &amount))?;
+        lost.insert(player, txn.apply_life_loss(settled)?);
+    }
     let mut results = vec![];
     for (recipient, total) in totals {
         match recipient {
             DamageRecipient::Player { player } => {
-                // CR 119.8: a player who can't lose life keeps their total.
-                let (previous, current) =
-                    if prior.player_restricted(player, PlayerAction::LoseLife)? {
-                        let life = txn.state.rules.players[player.0 as usize].life.clone();
-                        (life.clone(), life)
-                    } else {
-                        txn.rules_mut().players[player.0 as usize].lose_life(&total.ordinary)
-                    };
+                let change = lost.remove(&player).ok_or("missing life loss")?;
                 results.push(DamageResult {
                     recipient,
-                    previous,
-                    current,
+                    previous: change.previous,
+                    current: change.current,
                 });
             }
             DamageRecipient::Permanent { object } => {
@@ -1236,8 +1150,13 @@ fn settle_damage_placements(
                 };
                 // CR 120.4c, 614.16: damage itself produces the placement.
                 // A replacement can then make effect-only rules eligible.
-                let application =
-                    prior.counter_placement_application(object, &counter, false, Some(source));
+                let application = prior.counter_placement_application(
+                    TargetEntity::Object { object },
+                    &counter,
+                    false,
+                    Some(group.witness.placer),
+                    Some(source),
+                );
                 let application = txn.defer_replacement(application)?;
                 permanents
                     .entry(object)
@@ -1245,15 +1164,19 @@ fn settle_damage_placements(
                     .push((group.witness, application));
             }
             DamageRecipient::Player { player } => {
-                txn.settle_player_counter_placement(player, &group.amount, &Quantity::zero())?;
-                txn.record_quantity(replacement::QuantityApplication {
-                    holder: None,
-                    player: Some(player),
-                    counter: Some(recipient.damage_counter()),
-                    original: group.amount.clone(),
+                let counter = CounterAmount {
+                    counter: recipient.damage_counter(),
                     amount: group.amount,
-                    applied: vec![],
-                });
+                };
+                let application = prior.counter_placement_application(
+                    TargetEntity::Player { player },
+                    &counter,
+                    false,
+                    Some(group.witness.placer),
+                    Some(source),
+                );
+                let application = txn.defer_replacement(application)?;
+                txn.settle_player_counter_placement(application)?;
                 placements.push(group.witness);
             }
         }

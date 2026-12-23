@@ -257,6 +257,22 @@ impl Walker<'_> {
                 self.evaluated(path.to_owned());
                 self.member_row(path);
             }
+            P::ReplacementEventPlayer(player)
+                if let Some(affected) = self
+                    .paths
+                    .ability("")
+                    .and_then(|block| affected_player(self.paths, block, player, path)) =>
+            {
+                self.refer(path.to_owned(), affected);
+            }
+            // CR 615.5: the player the prevented damage would have been
+            // dealt to.
+            P::PreventionEventPlayer(_) if path.contains("/prevention/after/") => {
+                self.refer(
+                    path.to_owned(),
+                    kernel_player_ref(mtg_contracts::kir::EventPlayerRole::DamagedPlayer),
+                );
+            }
             // Located boundaries, each with its owner: other filtered
             // groups, "those players" and "a player" groups
             // (CAP-5 PRs 3 and 5); the chosen player, "any one of" and

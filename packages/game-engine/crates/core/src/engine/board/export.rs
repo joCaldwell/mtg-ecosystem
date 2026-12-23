@@ -31,6 +31,12 @@ pub fn export_board(txn: &RulesTxn) -> Result<Result<BoardExport, NotNow>, Strin
     Ok(Ok(BoardExport { board, dropped }))
 }
 
+/// Whether [`export_board`] would give a board now, or its reason not to: a
+/// few field reads.
+pub fn board_ready(txn: &RulesTxn) -> Result<(), NotNow> {
+    ready(txn).map(|_| ())
+}
+
 /// The active player, once nothing is left to happen but a player's action.
 fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
     let rules = &txn.state.rules;
@@ -55,7 +61,8 @@ fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
         && rules.pending_effects.is_empty()
         && rules.pending_concessions.is_empty()
         && rules.linked_returns.is_empty()
-        && rules.detached.is_empty();
+        && rules.detached.is_empty()
+        && rules.interrupted.is_empty();
     settled.then_some(active).ok_or(NotNow::Deciding)
 }
 
@@ -150,12 +157,14 @@ impl Export<'_> {
             retained_auxiliary_charge: _,
             revision: _,
             rule_steps: _,
+            room: _,
             timestamps: _,
             next_stack_id: _,
             next_batch_id: _,
             next_event_sequence: _,
         } = &*txn.state.rules;
         let ColdRules {
+            turn_order,
             mana_ability_uses,
             activation_uses,
             trigger_uses,
@@ -181,6 +190,8 @@ impl Export<'_> {
             pending_concessions: _,
             linked_returns: _,
             detached: _,
+            replacement_bodies: _,
+            interrupted: _,
             // The state-based check before priority clears these (CR 704.3).
             simultaneous_losses: _,
             losing_players: _,
@@ -212,9 +223,15 @@ impl Export<'_> {
         } = &**cold;
         let TurnState {
             number,
+            // Not kept: a loaded board counts its round from `number`.
+            round: _,
             step,
             lands_played,
             schedule,
+            // Only its own delayed triggers read which extra turn it is.
+            extra: _,
+            // Nobody has priority while the turn is ending.
+            ending: _,
         } = &**turn;
 
         let mut permanents: Vec<_> = objects
@@ -266,8 +283,11 @@ impl Export<'_> {
                 self.drop_fact(at, source, DropKind::UsedThisTurn);
             }
         }
-        for _ in 0..added_phases(*step, schedule) {
+        for _ in 0..lost_phases(*step, schedule) {
             self.drop_fact(At::Board, None, DropKind::AddedPhase);
+        }
+        if !turn_order.is_plain(active) {
+            self.drop_fact(At::Board, None, DropKind::TurnOrder);
         }
         Ok(BoardStart {
             seats,
@@ -285,14 +305,13 @@ impl Export<'_> {
         let txn = self.txn;
         let Player {
             temptations,
-            poison_counters,
-            energy_counters,
+            counters,
             life,
             mana,
             kept_mana,
             restricted_mana,
             // `ready` tells what it is compared with (CR 702.30a).
-            upkeeps: _,
+            steps: _,
             // The check before priority reads it (CR 704.5b).
             failed_draw: _,
             // Live, by the caller.
@@ -342,8 +361,7 @@ impl Export<'_> {
         Ok(BoardPlayer {
             life: life.clone(),
             starting_life: txn.prepared.config.initial_life(seat),
-            poison: poison_counters.clone(),
-            energy: energy_counters.clone(),
+            counters: counters.clone(),
             mana,
             citys_blessing: rules.citys_blessing.contains(&seat),
             ring_temptations: temptations.clone(),
@@ -397,7 +415,6 @@ impl Export<'_> {
             battlefield_entry_turn,
             transforms,
             marked_damage,
-            exile_on_leave,
             entry_haste,
             attack_ready,
             id,
@@ -442,6 +459,7 @@ impl Export<'_> {
             prepared,
             ring_bearer,
             goaders,
+            exerted,
             unlocked,
         } = designations;
 
@@ -454,6 +472,7 @@ impl Export<'_> {
         let mut inexact = self.inexact_values(object, copy)?;
         let mut chosen = None;
         let mut memory = inspect::ExileMemory::default();
+        let mut keeps_effect = false;
         let mut parts = vec![];
         for &part in object.components() {
             let first = part == *id;
@@ -488,9 +507,16 @@ impl Export<'_> {
             let paid = |fact: &RememberedFact| {
                 matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
             };
-            let lasting = inspect::lasting_faces(values.definition, shown, down);
+            // CR 707.8: a card that is a copy has only the face it copied.
+            let lasting = match kind.copying() {
+                Some(_) => vec![shown],
+                None => inspect::lasting_faces(values.definition, shown, down),
+            };
             lasting.iter().for_each(|face| memory.read(face));
-            if (lasting.iter()).any(|face| face.remembered_facts().iter().any(paid)) {
+            let facts = lasting.iter().flat_map(|face| face.remembered_facts());
+            let facts: BTreeSet<_> = facts.collect();
+            keeps_effect |= facts.contains(&RememberedFact::Effect);
+            if facts.iter().any(paid) {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
             }
@@ -523,11 +549,11 @@ impl Export<'_> {
         if entry_selection.is_some() && remembered.is_none() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        if *exile_on_leave || *entry_haste {
+        if *entry_haste {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
         // CR 800.4m: it lasts until that player's turn would have begun.
-        if goaders.iter().any(|goader| !txn.is_live(*goader)) {
+        if !exerted.is_empty() || goaders.iter().any(|goader| !txn.is_live(*goader)) {
             self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {
@@ -539,15 +565,9 @@ impl Export<'_> {
                 _ => return Err("an attachment's host is not present".into()),
             },
         };
-        let is_copy = |part: &BoardComponent| {
-            matches!(part.kind, BoardPermanentKind::Copy { card: Some(_), .. })
-        };
-        let exiled_with = match memory.kind() {
-            Some(linked_ability) if !parts.iter().any(is_copy) => {
-                Some(self.exiled_with(*id, &memory, linked_ability)?)
-            }
-            _ => None,
-        };
+        let exiled_with = (memory.kind())
+            .map(|linked_ability| self.exiled_with(*id, &memory, linked_ability))
+            .transpose()?;
         let merged = parts.split_off(1);
         let BoardComponent {
             handle,
@@ -582,6 +602,8 @@ impl Export<'_> {
             ring_bearer: *ring_bearer,
             remembered,
             nothing_chosen: chosen.is_some() && entry_selection.is_none(),
+            // One that is running is dropped by its own kind.
+            no_effect_running: keeps_effect,
             exiled_with,
             merged,
             unexplained: vec![],
@@ -653,7 +675,12 @@ impl Export<'_> {
                     Some(token) => self.txn.token_creator_oracle_id(token)?,
                     None => None,
                 };
-                BoardCopyOf::Token(Box::new(token_facts(values, maker)?))
+                // A copying card's text says what its exceptions changed.
+                let mut values = *values;
+                if own.is_some() {
+                    values.changes = &[];
+                }
+                BoardCopyOf::Token(Box::new(token_facts(&values, maker)?))
             }
         };
         Ok(match (of, own) {
@@ -686,7 +713,6 @@ impl Export<'_> {
             // CR 613.7: a later copy effect took a merge's place.
             let Some(CopiedValues::Merged {
                 host,
-                covered,
                 gained,
                 changes,
                 ..
@@ -695,10 +721,7 @@ impl Export<'_> {
                 return Ok(Some(None));
             };
             copy = host.as_deref();
-            // What merged under a card while it was face down gives nothing
-            // once another covers it, though it does on a board.
-            let hidden = covered.is_some() && copy.is_some();
-            inexact |= hidden || !gained.is_empty() || !changes.is_empty();
+            inexact |= !gained.is_empty() || !changes.is_empty();
         }
         // CR 707.2: the first card entered as a copy.
         inexact |= !object.merged.is_empty() && copy.is_some();
@@ -725,27 +748,43 @@ impl Export<'_> {
             Some(TokenTemplate::TokenCopy { original_copy, .. }) => original_copy.as_ref(),
             _ => None,
         };
-        let mut inexact = copied.is_some_and(|copy| !copy.gained().is_empty() || merged(copy))
+        // CR 707.9a-b: what a copying card's own text adds is given with it.
+        let given = match kind.copying() {
+            Some(_) => copied_by(self.txn, part.card, ValuesKey::of_card(part))?,
+            None => CopiedValues::plain(ValuesKey::of_card(part)),
+        };
+        let mut inexact = copied
+            .is_some_and(|copy| copy.gained() != given.gained() || merged(copy))
             || made_from.is_some_and(|copy| !copy.gained().is_empty() || merged(copy));
         // A token's own row gives the facts its exceptions changed.
         if matches!(kind, BoardPermanentKind::Copy { .. }) {
-            inexact |= copied.is_some_and(|copy| !copy.shown_changes().is_empty());
+            inexact |= copied.is_some_and(|copy| copy.shown_changes() != given.changes());
             if let Some((card, token)) = origin {
                 let changes = crate::engine::tokens::token_copy_exceptions(self.txn, card, token)?;
                 inexact |= !changes.is_empty();
             }
         }
         // CR 707.8a: a board's token copy has every face of the card, which
-        // a copy of a card that was itself a copy doesn't.
+        // a copy of a card that was itself a copy doesn't. CR 707.8: a card
+        // that copied such a token has a face the token had alone.
         if let BoardPermanentKind::Copy {
             of: BoardCopyOf::Card { oracle_id },
-            card: None,
+            card,
         } = kind
         {
             let printed = self.txn.prepared.catalog.definition_by_oracle_id(oracle_id);
             let printed = printed.ok_or("a copied card is not in the catalog")?;
-            let own = token_copy_definition(&values.changed_definition(), part.card);
-            inexact |= own != token_copy_definition(printed, part.card);
+            let (own, printed) = match card {
+                None => (values.changed_definition(), Some(printed)),
+                Some(_) => {
+                    let face = values.key().ok().map(ValuesKey::face);
+                    let printed = face.and_then(|face| printed.face(face));
+                    (values.definition.clone(), printed)
+                }
+            };
+            let own = token_copy_definition(&own, part.card);
+            let same = |printed| own == token_copy_definition(printed, part.card);
+            inexact |= !printed.is_some_and(same);
         }
         if !inexact {
             return Ok(None);
@@ -868,28 +907,30 @@ impl Export<'_> {
             let rows = players.iter().map(|player| self.player_row(*player));
             rows.flatten().collect()
         };
-        match (effect.kind.bound_objects(), &effect.kind) {
+        match (&*effect.kind.bound_objects(), &effect.kind) {
             // It names no card, only which ones may be played.
-            (EffectObjects::Each([]), Kind::PlayPermission { .. }) => {
-                players(&[effect.origin.controller])
-            }
-            (EffectObjects::Each(objects), _) => {
+            ([], Kind::PlayPermission { .. }) => players(&[effect.origin.controller]),
+            (objects, Kind::Continuous { .. }) => {
                 objects.iter().filter_map(|id| self.row(*id)).collect()
             }
-            (EffectObjects::One(object), _) => self.row(object).into_iter().collect(),
-            (EffectObjects::None, kind) => match kind {
+            (objects @ [_, ..], _) => objects.iter().filter_map(|id| self.row(*id)).collect(),
+            ([], kind) => match kind {
                 Kind::PlayerRestriction { players: named, .. }
                 | Kind::PlayerKeywords { players: named, .. }
                 | Kind::MaximumHandSize { players: named, .. } => players(named),
                 Kind::SpellRule { caster, .. } => players(&[*caster]),
                 Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
-                Kind::PreventDamage { to: Some(to), .. } => {
-                    let rows = to.iter().map(|entity| match entity {
-                        TargetEntity::Player { player } => self.player_row(*player),
-                        TargetEntity::Object { object } => self.row(*object),
-                    });
-                    rows.flatten().collect()
-                }
+                Kind::Replacement {
+                    replacement, bound, ..
+                } => match replacement.event.players().next() {
+                    Some(who) => players(&effects::display::affected_players(
+                        self.txn,
+                        effect.origin.controller,
+                        bound,
+                        who,
+                    )),
+                    None => vec![At::Board],
+                },
                 _ => vec![At::Board],
             },
         }
@@ -954,17 +995,21 @@ fn exile_status(txn: &RulesTxn, object: &Object, owner: PlayerId) -> Option<Boar
 }
 
 /// CR 702.26a, 702.26g, 702.26n: whose untap step a phased-out permanent phases
-/// in with, if any. A departed player's is the next player's.
+/// in with, if any. A departed player's is the next player's after them, and
+/// one that is due is the next to come.
 fn phases_in_with(txn: &RulesTxn, mut id: ObjectId) -> Result<Option<PlayerId>, String> {
     while let Some(PhaseReturn::Indirect { attached_to }) = txn.current(id)?.phased_out {
         id = attached_to;
     }
     Ok(match txn.current(id)?.phased_out {
+        Some(PhaseReturn::Direct { due: true, .. }) => txn.next_live(txn.state.rules.turn_owner),
         Some(PhaseReturn::Direct {
             controller_at_phase_out: player,
+            ..
         }) if !txn.is_live(player) => txn.next_live(player),
         Some(PhaseReturn::Direct {
             controller_at_phase_out,
+            ..
         }) => Some(controller_at_phase_out),
         _ => None,
     })
@@ -1032,17 +1077,10 @@ fn token_facts(
 
 /// CR 500.8: how many phases are still to come this turn that a game started
 /// from `step` won't have.
-fn added_phases(step: TurnStep, schedule: &PhaseSchedule) -> usize {
-    let after = |phase: Phase| {
-        std::iter::successors(Some(phase), |phase| Some(phase.printed_successor()))
-            .skip(1)
-            .take_while(|phase| *phase != Phase::Beginning)
-    };
-    let printed = schedule.begun.iter().rev().find(|entry| !entry.added);
+fn lost_phases(step: TurnStep, schedule: &PhaseSchedule) -> usize {
     let mut lost = schedule.to_come.clone();
-    lost.extend(printed.into_iter().flat_map(|entry| after(entry.phase)));
-    for phase in after(step.phase()) {
-        if let Some(index) = lost.iter().position(|left| *left == phase) {
+    for kept in PhaseSchedule::printed_at(step).to_come {
+        if let Some(index) = lost.iter().position(|left| left.phase == kept.phase) {
             lost.remove(index);
         }
     }

@@ -1,5 +1,8 @@
 use super::*;
-use mtg_contracts::kir::{self, ChoiceDomain, ColorsValue, Stat, ValueDomain};
+use mtg_contracts::kir::{
+    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
+    ValueDomain,
+};
 
 impl RulesTxn {
     #[inline]
@@ -107,12 +110,22 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             // CR 113.7a: the saved key names a printed face, and a copy
             // exception's ability is saved as the printed one it is.
             || txn.face_definition(e.origin.source_key).is_err()
+            || (e.origin.own_key).is_some_and(|key| txn.face_definition(key).is_err())
             || matches!(
                 e.origin.activated_ability,
                 Some(ActivatedAbilityIdentity::Gained { .. })
             )
         {
             return Err("effect origin stack identity invariant".into());
+        }
+        let known = e.origin.source_facts.as_deref();
+        if known.is_some() != e.kind.body().is_some()
+            || known.is_some_and(|facts| facts.object != e.origin.source)
+        {
+            return Err("effect origin source facts invariant".into());
+        }
+        if let Some(facts) = known {
+            txn.validate_fact_identity(facts)?;
         }
         // CR 113.7a, 113.10a: exactly a granted ability's effect names its
         // grant, the same grant its activated identity names, read from a
@@ -134,8 +147,6 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         } else if granted_activation.is_some() {
             return Err("effect origin grant invariant".into());
         }
-
-        prevention_fits_its_view(&e.kind)?;
 
         let programs = txn.origin_programs(&e.origin)?;
         let instructions = programs
@@ -163,87 +174,65 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                 && matches!(node, Node::Do(verb) if e.kind.produced_by(verb))
                 && match (node, &e.kind) {
                     (
-                        Node::Do(Verb::InstallReplacement {
-                            rule: mtg_contracts::kir::ReplacementRule::Destruction { what },
-                            until: Until::EndOfTurn,
-                        }),
-                        ResolvedEffectKind::RegenerationShield { target },
-                    ) => {
-                        once && e.duration.until == Until::EndOfTurn
-                            && txn
-                                .current(*target)
-                                .is_ok_and(|o| o.zone == Zone::Battlefield)
-                            && e.target_handles.len() == 4
-                            && (0..4).all(|viewer| {
-                                txn.object_handle_id(PlayerId(viewer), *target).is_ok_and(
-                                    |handle| *handle == e.target_handles[viewer as usize],
-                                )
-                            })
-                            && match what {
-                                SetExpr::One {
-                                    object: Ref::Source,
-                                } => *target == e.origin.source,
-                                // CR 301.5f, 608.2h: the source's host, or its
-                                // last known host, at resolution.
-                                SetExpr::One {
-                                    object: Ref::Target { .. } | Ref::AttachedTo,
-                                } => true,
-                                _ => false,
-                            }
-                    }
-                    (
-                        Node::Do(Verb::InstallReplacement {
-                            rule:
-                                rule @ mtg_contracts::kir::ReplacementRule::Move {
-                                    from,
-                                    to,
-                                    instead,
-                                    ..
-                                },
-                            until: Until::EndOfTurn,
-                        }),
-                        ResolvedEffectKind::MoveReplacement {
-                            affects,
-                            from: saved_from,
-                            to: saved_to,
-                            instead: saved_instead,
+                        Node::Do(Verb::InstallReplacement { replacement, until }),
+                        ResolvedEffectKind::Replacement {
+                            replacement: saved,
+                            bound,
+                            remaining,
                         },
                     ) => {
-                        once && e.duration.until == Until::EndOfTurn
-                            && from == saved_from
-                            && to == saved_to
-                            && instead == saved_instead
-                            && match (rule.battlefield_exile_subject(), affects) {
-                                (
-                                    Some(MoveSubject::Target { target: slot }),
-                                    MoveSubject::Target { target },
-                                ) => valid_move_replacement_target(txn, e, *target, slot),
-                                (
-                                    Some(MoveSubject::Matching { filter }),
-                                    MoveSubject::Matching { filter: saved },
-                                ) => &filter == saved && e.target_handles.is_empty(),
-                                (
-                                    Some(MoveSubject::Captured { filter, .. }),
-                                    MoveSubject::Captured {
-                                        objects,
-                                        filter: saved,
-                                    },
-                                ) => {
-                                    &filter == saved
-                                        && !objects.is_empty()
-                                        && valid_set_effect_targets(txn, e, objects)
-                                        && objects
-                                            .iter()
-                                            .enumerate()
-                                            .all(|(i, id)| valid_move_incarnation(txn, e, *id, i))
+                        once && e.duration.until == *until
+                            && if replacement.each_destroyed().is_some() {
+                                **saved == replacement.for_recipient()
+                            } else {
+                                **saved == *replacement
+                            }
+                            && match (&saved.uses, remaining) {
+                                (ReplacementUses::Amount { amount }, Some(left)) => {
+                                    *left > Quantity::zero() && left <= amount
                                 }
+                                (ReplacementUses::Each | ReplacementUses::Next, None) => true,
                                 _ => false,
                             }
+                            && valid_bindings(txn, e, &saved.event, &saved.named(), bound)
                     }
                     (
                         Node::Do(verb @ Verb::Move { .. }),
                         ResolvedEffectKind::Continuous { targets, .. },
                     ) => path.is_empty() && valid_entry_effect(txn, e, verb, targets),
+                    // CR 701.12g: the one value the exchange names is set.
+                    (
+                        Node::Do(Verb::ExchangeLife { object, stat, .. }),
+                        ResolvedEffectKind::Continuous {
+                            targets,
+                            changes: saved,
+                            announced_x: None,
+                        },
+                    ) => {
+                        use mtg_contracts::kir::Stat;
+                        once && e.duration.until == Until::Indefinite
+                            && matches!(
+                                (stat, saved.as_slice()),
+                                (
+                                    Stat::Power,
+                                    [ResolvedChange::SetPowerToughness {
+                                        power: Some(_),
+                                        toughness: None
+                                    }]
+                                ) | (
+                                    Stat::Toughness,
+                                    [ResolvedChange::SetPowerToughness {
+                                        power: None,
+                                        toughness: Some(_)
+                                    }]
+                                )
+                            )
+                            && txn.valid_continuous_capture(
+                                e,
+                                &SetExpr::One { object: *object },
+                                targets,
+                            )
+                    }
                     (
                         Node::Do(Verb::Continuous {
                             what,
@@ -350,79 +339,6 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && amount.as_fixed() == Some(count)
                             && *count > Quantity::zero()
                             && e.target_handles.is_empty()
-                    }
-                    (
-                        Node::Do(Verb::InstallReplacement {
-                            rule: mtg_contracts::kir::ReplacementRule::Damage { prevention },
-                            until: Until::EndOfTurn,
-                        }),
-                        kind @ ResolvedEffectKind::PreventDamage {
-                            kind: saved_kind,
-                            to,
-                            by,
-                            remaining,
-                            after,
-                        },
-                    ) => {
-                        use mtg_contracts::kir::{
-                            DamageTo, PlayerExpr, PreventionShield, PreventionSources,
-                        };
-                        let known =
-                            |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
-                        once && e.duration.until == Until::EndOfTurn
-                            && *saved_kind == prevention.kind
-                            && *after == prevention.after
-                            && match (&prevention.to, to.as_deref()) {
-                                (Some(DamageTo::Attacked { .. }), _) => false,
-                                (None, None) => true,
-                                (Some(DamageTo::Ref { who: Ref::Target { .. } }), Some([entity])) => {
-                                    match entity {
-                                        TargetEntity::Player { player } => {
-                                            txn.state.rules.original_seating.contains(player)
-                                        }
-                                        TargetEntity::Object { object } => known(object),
-                                    }
-                                }
-                                (Some(DamageTo::Ref { who: Ref::Controller { .. } }), Some(seats)) => {
-                                    seats == [TargetEntity::Player { player: e.origin.controller }]
-                                }
-                                (Some(DamageTo::Players { players: PlayerExpr::EachPlayer }), Some(seats)) => {
-                                    seats.windows(2).all(|pair| pair[0] < pair[1])
-                                        && seats.iter().all(|entity| matches!(entity,
-                                            TargetEntity::Player { player }
-                                                if txn.state.rules.original_seating.contains(player)))
-                                        && txn.live_players().into_iter().all(|player|
-                                            seats.contains(&TargetEntity::Player { player }))
-                                }
-                                _ => false,
-                            }
-                            && match (&prevention.by, by) {
-                                (None, None) => true,
-                                (
-                                    Some(PreventionSources::One { .. }),
-                                    Some(damage_rules::PreventedSources::One { object }),
-                                ) => known(object),
-                                (
-                                    Some(PreventionSources::Matching { filter }),
-                                    Some(damage_rules::PreventedSources::Matching {
-                                        filter: saved,
-                                    }),
-                                ) => filter == saved,
-                                _ => false,
-                            }
-                            && match (&prevention.shield, remaining) {
-                                (PreventionShield::All, None) => true,
-                                (PreventionShield::Next { amount }, Some(left)) => {
-                                    *left > Quantity::zero() && left <= amount
-                                }
-                                _ => false,
-                            }
-                            && e.target_handles.len()
-                                == if RulesTxn::prevention_object(kind).is_some() {
-                                    4
-                                } else {
-                                    0
-                                }
                     }
                     // CR 608.2h: the players read at resolution, in seat
                     // order; one who has since left stays named.
@@ -576,6 +492,22 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
                             && values.valid(txn)
                     }
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                rule @ mtg_contracts::kir::InstallableRule::CantBeReplaced { event },
+                            until,
+                        }),
+                        ResolvedEffectKind::CantBeReplaced {
+                            event: saved,
+                            bound,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && event == saved
+                            && valid_bindings(txn, e, event, &event.named(), bound)
+                    }
                     // CR 502.3, 400.7: a skip of the incarnation bound as it
                     // was installed; it is dropped as that one leaves. Phasing
                     // out is not leaving (CR 702.26d), so the skip stays.
@@ -598,37 +530,20 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
                     }
                     (
-                        Node::Do(Verb::RestrictCombat {
+                        Node::Do(Verb::SetCombatRules {
                             affects,
-                            restriction,
+                            rules,
                             until,
                         }),
-                        ResolvedEffectKind::CombatProhibition {
+                        ResolvedEffectKind::Combat {
                             affects: saved_scope,
-                            restriction: saved_restriction,
+                            rules: saved_rules,
                         },
                     ) => {
-                        use CombatProhibitionScope as S;
+                        use CombatScope as S;
                         once && *until == e.duration.until
                             && affects.admits_until(until)
-                            && match saved_restriction {
-                                mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
-                                    *player != e.origin.controller
-                                        && txn.state.rules.original_seating.contains(player)
-                                        && restriction.resolve(Some(*player)).as_ref()
-                                            == Some(saved_restriction)
-                                }
-                                // CR 109.5: "you" is the effect's controller.
-                                mtg_contracts::kir::CombatRequirement::CantAttackPlayer {
-                                    player,
-                                    ..
-                                } => {
-                                    *player == e.origin.controller
-                                        && restriction.resolve(Some(*player)).as_ref()
-                                            == Some(saved_restriction)
-                                }
-                                _ => restriction.resolve(None).as_ref() == Some(saved_restriction),
-                            }
+                            && combat_rules_bound(txn, e, rules, saved_rules)
                             && match (affects, saved_scope) {
                                 (
                                     S::Target {
@@ -664,7 +579,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     S::Target {
                                         target:
                                             SetExpr::One {
-                                                object: Ref::Target { .. } | Ref::AttachedTo,
+                                                object:
+                                                    Ref::Target { .. }
+                                                    | Ref::AttachedTo
+                                                    | Ref::EventObject { .. },
                                             },
                                     },
                                     S::Target { target },
@@ -696,8 +614,24 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
-                                (S::Matching { filter }, S::Matching { filter: saved }) => {
-                                    filter == saved && e.target_handles.is_empty()
+                                (
+                                    S::Matching { filter, of, except },
+                                    S::Matching {
+                                        filter: saved,
+                                        of: player,
+                                        except: other,
+                                    },
+                                ) => {
+                                    filter == saved
+                                        && e.target_handles.is_empty()
+                                        && of.is_some() == player.is_some()
+                                        && player.is_none_or(|player| {
+                                            txn.state.rules.original_seating.contains(&player)
+                                        })
+                                        && other.is_none_or(|other| {
+                                            except.is_some()
+                                                && txn.state.rules.cards.contains_key(&other.card)
+                                        })
                                 }
                                 _ => false,
                             }
@@ -713,14 +647,6 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
-/// The whole precondition of a prevention shield's view (`projection.rs`)
-/// and of its saved handles: a `to` of two or more entities holds only
-/// players (`to_players`), and the row names at most one object across `to`
-/// and `by` (`to_object` or `by_object`), the one object whose 4 handles
-/// `prevention_object` captures. It holds for every row, independently of
-/// the provenance match below; the checker admits no other shape
-/// (`kir::check::modify`, `audit_resolved_prevention`).
-///
 /// CR 601.2a, 601.2i: the player who cast, or is still announcing, the
 /// spell `id` names. `None` for an id not yet issued or never a spell.
 fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
@@ -746,26 +672,71 @@ fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
         })
 }
 
-/// A PR that admits a multi-object, mixed or recipient-plus-named-source
-/// shield replaces this check and owes, together: saved handles for each
-/// object (4 per object, in announced order), the view's object list, and
-/// real-card witnesses.
-pub(super) fn prevention_fits_its_view(kind: &ResolvedEffectKind) -> Result<(), String> {
-    let ResolvedEffectKind::PreventDamage { to, by, .. } = kind else {
-        return Ok(());
-    };
-    let to = to.as_deref().unwrap_or_default();
-    let to_objects = to
-        .iter()
-        .filter(|entity| matches!(entity, TargetEntity::Object { .. }))
-        .count();
-    let by_object = matches!(by, Some(damage_rules::PreventedSources::One { .. }));
-    if (to.len() > 1 && to_objects > 0) || to_objects + usize::from(by_object) > 1 {
-        return Err("prevention shield invariant: the view sends to_players, \
-                    to_object and by_object, and 4 handles capture one object"
-            .into());
-    }
-    Ok(())
+/// CR 400.7, 608.2h: each name of an installed replacement effect is bound
+/// to what the instruction could name, with 4 handles for each object.
+fn valid_bindings(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    event: &ReplacedEvent,
+    named: &[Ref],
+    bound: &replacement::Bindings,
+) -> bool {
+    // These bind permanents, and a permanent that left is still authentic.
+    let departs = matches!(
+        event,
+        ReplacedEvent::Destroy { .. } | ReplacedEvent::Move { .. }
+    );
+    bound.cover(named)
+        && effect.target_handles.len() == bound.objects().len() * 4
+        && bound.iter().all(|binding| match &binding.to {
+            // CR 609.7a: the source a player chose, or what an earlier
+            // instruction affected.
+            replacement::Bound::Objects { objects } if !departs => {
+                matches!(binding.of, Ref::BoundVar { .. } | Ref::StepResult { .. })
+                    && !objects.is_empty()
+                    && objects
+                        .iter()
+                        .all(|id| txn.state.rules.cards.contains_key(&id.card))
+            }
+            replacement::Bound::Objects { objects } => {
+                matches!(binding.of, Ref::StepResult { .. })
+                    && !objects.is_empty()
+                    && valid_set_effect_targets(txn, effect, objects)
+                    && objects
+                        .iter()
+                        .enumerate()
+                        .all(|(i, id)| valid_move_incarnation(txn, effect, *id, i))
+            }
+            replacement::Bound::One {
+                entity: TargetEntity::Player { player },
+            } => match binding.of {
+                Ref::Controller { .. } => *player == effect.origin.controller,
+                _ => txn.state.rules.original_seating.contains(player),
+            },
+            replacement::Bound::One {
+                entity: TargetEntity::Object { object },
+            } => {
+                if matches!(binding.of, Ref::StepResult { .. } | Ref::Controller { .. })
+                    || binding.of == Ref::Source && *object != effect.origin.source
+                {
+                    return false;
+                }
+                match event {
+                    _ if !departs => txn.state.rules.cards.contains_key(&object.card),
+                    // A regeneration shield ends as its permanent leaves.
+                    ReplacedEvent::Destroy { .. } => {
+                        txn.zone(*object) == Some(Zone::Battlefield)
+                            && valid_move_incarnation(txn, effect, *object, 0)
+                    }
+                    _ => match binding.of {
+                        Ref::Target { slot } => {
+                            valid_move_replacement_target(txn, effect, *object, slot)
+                        }
+                        _ => valid_move_incarnation(txn, effect, *object, 0),
+                    },
+                }
+            }
+        })
 }
 
 fn valid_move_replacement_target(
@@ -774,17 +745,10 @@ fn valid_move_replacement_target(
     target: ObjectId,
     slot: u32,
 ) -> bool {
-    let origin = &effect.origin;
-    if origin.granted.is_some()
-        || origin.activated_ability.is_some()
-        || effect.target_handles.len() != 4
-        || txn.entry(origin.stack_id).is_ok_and(|entry| {
-            !entry.kind.is_spell() || txn.bound_object_target(entry, slot as usize) != Some(&target)
-        })
-    {
-        return false;
-    }
-    valid_move_incarnation(txn, effect, target, 0)
+    let announced = txn
+        .entry(effect.origin.stack_id)
+        .map(|entry| txn.bound_object_target(entry, slot as usize) == Some(&target));
+    announced.unwrap_or(true) && valid_move_incarnation(txn, effect, target, 0)
 }
 
 fn valid_move_incarnation(
@@ -802,13 +766,17 @@ fn valid_move_incarnation(
                 == Ok(&effect.target_handles[index * 4 + viewer as usize])
         });
     }
+    // CR 800.4a: what left with its owner made no move.
+    if (txn.state.rules.cards.get(&target.card)).is_some_and(|card| !txn.is_live(card.owner)) {
+        return true;
+    }
     // CR 400.7: the alias persists when its incarnation leaves. The journal
     // replays the installation to authenticate all four retired aliases.
     txn.state.rules.history.records.iter().any(|record| {
         matches!(&record.fact, history_query::HistoryFact::Moved {
             from: Some(Zone::Battlefield), appearance, ..
         } if appearance.object == Some(target))
-            && record.turn == effect.duration.turn
+            && record.turn >= effect.duration.turn
     })
 }
 
@@ -839,7 +807,7 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
     }
     // CR 611.2b: a pending effect waits only inside the resolution that
     // created it; `finish_spell` discards any whose bound never held.
-    let resolving = |id| rules.frame.holds(&rules.frames, id);
+    let resolving = |id| rules.resumes(id);
     let mut ids: BTreeSet<_> = rules.effects.iter().map(|effect| effect.id).collect();
     if !rules
         .pending_effects
@@ -1079,6 +1047,81 @@ fn created_by_sibling(
             && created.instruction == origin.cursor
             && matches!((origin.path.split_last(), created.path.split_last()),
                 (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
+}
+
+/// CR 107.3a, 608.2h: `rule` with the {X} it prices at fixed as `saved` has it.
+fn fixed_price(mut rule: LiveRule, saved: &LiveRule) -> LiveRule {
+    if let (
+        CombatRule::Declare {
+            says: CombatSays::Price {
+                mana, multiplier, ..
+            },
+            ..
+        },
+        CombatRule::Declare {
+            says: CombatSays::Price { mana: paid, .. },
+            ..
+        },
+    ) = (&mut rule, saved)
+        && multiplier.is_some()
+        && paid.generic > Quantity::zero()
+    {
+        *multiplier = None;
+        mana.generic = paid.generic.clone();
+    }
+    rule
+}
+
+/// Whether `saved` are the printed combat rules with each player and
+/// permanent they name bound: "you" to the effect's controller, any other to
+/// one the match has. A rule whose player or permanent was gone is not saved
+/// (CR 608.2h).
+fn combat_rules_bound(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    printed: &[CombatRule],
+    saved: &[LiveRule],
+) -> bool {
+    let rules = &txn.state.rules;
+    let mut saved = saved.iter().peekable();
+    for printed in printed {
+        let bound = saved.peek().is_some_and(|saved| {
+            let mut named = saved.players();
+            let bound = printed.bind(
+                |who| {
+                    let said = named.next().ok_or(())?;
+                    BoundPlayer::bind(who, |one| match (one, said) {
+                        (
+                            PlayerExpr::Is {
+                                who: Ref::Controller { .. },
+                            },
+                            _,
+                        ) => Ok(effect.origin.controller),
+                        (_, BoundPlayer::Is(player) | BoundPlayer::AllBut(player))
+                            if rules.original_seating.contains(player) =>
+                        {
+                            Ok(*player)
+                        }
+                        _ => Err(()),
+                    })
+                },
+                |_| {
+                    let object = saved.object().ok_or(())?;
+                    let known = rules.cards.contains_key(&object.card);
+                    known.then_some(*object).ok_or(())
+                },
+            );
+            bound.is_ok_and(|bound| fixed_price(bound, saved) == **saved)
+        });
+        let names_another =
+            printed.object().is_some() || printed.players().any(|who| !who.all_but().0.is_you());
+        if bound {
+            saved.next();
+        } else if !names_another && printed.multiplier().is_none() {
+            return false;
+        }
+    }
+    saved.next().is_none()
 }
 
 /// CR 608.2c, 611.2c: whether the instruction that made `effect` also made

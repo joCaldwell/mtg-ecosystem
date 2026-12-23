@@ -127,10 +127,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             Ok(node)
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    if nodes
-        .iter()
-        .all(|n| matches!(n, kir::Node::Do(Verb::InstallRule { .. })))
-    {
+    if nodes.iter().all(|n| {
+        matches!(
+            n,
+            kir::Node::Do(Verb::InstallRule { .. } | Verb::GrantPlay { .. })
+        )
+    }) {
         return Ok(Instruction::Kernel {
             node: kir::Node::Seq(nodes),
             source_block: cx.source_block,

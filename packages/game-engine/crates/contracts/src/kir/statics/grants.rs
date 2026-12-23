@@ -127,6 +127,24 @@ pub(in crate::kir) fn reads_linked(condition: &Cond) -> bool {
     })
 }
 
+/// CR 607.2a: a static's change that reads the cards linked to its source.
+pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
+    let total = |amount: &Amount| {
+        matches!(
+            super::amounts::pt_operand(amount),
+            Amount::Total {
+                set: SetExpr::LinkedExile { .. },
+                ..
+            }
+        )
+    };
+    match change {
+        Change::AbilitiesOf { .. } => true,
+        Change::PowerToughness { power, toughness } => total(power) || total(toughness),
+        _ => false,
+    }
+}
+
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
 /// and its source is the holder. A static condition gates the grant in
 /// layer 6 (CR 611.3a, 613.1f), so the trigger exists only while it holds
@@ -207,22 +225,37 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
             }
             StaticEffect::Rule {
                 rule:
-                    StaticRule::Block {
+                    StaticRule::Combat {
                         affects:
                             Scope::Matching {
                                 filter,
                                 zone: ZoneExpr::Battlefield,
                                 member: None,
                             },
-                        restriction,
+                        rules,
                     },
                 condition: None,
             } => {
                 // CR 509.1b: read with the other block rules at declaration.
                 declaration_pred_valid(filter)
                     && !super::super::check::names_object(filter)
-                    && block_restriction_valid(restriction, |f| {
-                        !super::super::check::names_object(f)
+                    && !rules.is_empty()
+                    && rules.iter().all(|rule| {
+                        matches!(
+                            rule,
+                            CombatRule::Declare {
+                                other: CombatOther::Creatures { .. },
+                                ..
+                            } | CombatRule::Declare {
+                                says: CombatSays::Count { .. },
+                                ..
+                            }
+                        ) && rule.valid(
+                            |_| false,
+                            |_| false,
+                            |f| !super::super::check::names_object(f),
+                            |_| false,
+                        )
                     })
             }
             StaticEffect::Rule {

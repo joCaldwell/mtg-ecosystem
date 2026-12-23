@@ -76,7 +76,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
 /** What the effect gives that the first of these cards to miss it does not have now. */
 function Unmet({ effect, cards }: { effect: PlayEffect; cards: readonly string[] }) {
   const text = cards.map((card) => effect.unmetOn?.[card]).find(Boolean);
-  return text ? <span className={styles.unmet}>{text}</span> : null;
+  return text ? <span className={styles.unmet}><PlayManaText text={text} /></span> : null;
 }
 
 /** Effects that share a source and a duration, in order: each group is told once. */

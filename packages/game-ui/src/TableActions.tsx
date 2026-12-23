@@ -48,16 +48,28 @@ export function TableActions({ label, busy, backdrop, className, children }: {
 }
 
 /** A find-by-name field in the row, for a long list of choices such as
- * creature types; `count` is how many the text leaves. */
-export function TableActionFind({ label, value, count, onChange }: {
+ * creature types; `count` is how many the text leaves. `start` puts the
+ * cursor in it as it appears, unless a dialog or another field has it. */
+export function TableActionFind({ label, value, count, start, onChange }: {
   label: string;
   value: string;
   count: number;
+  start?: boolean | undefined;
   onChange: (value: string) => void;
 }) {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!start) return;
+    // The bar is hidden while it measures itself; the next frame shows it.
+    const frame = requestAnimationFrame(() => {
+      const page = field.current?.ownerDocument;
+      if (page && !page.querySelector('dialog[open]') && !page.activeElement?.closest('input, textarea, [contenteditable]')) field.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [start]);
   return <label className={styles.find}>
     <PlayIcon name="search" />
-    <input type="search" aria-label={label} placeholder="Find" value={value} onChange={(e) => onChange(e.target.value)}
+    <input ref={field} type="search" aria-label={label} placeholder="Find" value={value} onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); } }} />
     <small aria-live="polite">{count}</small>
   </label>;
@@ -68,8 +80,9 @@ export function TableActionFind({ label, value, count, onChange }: {
  * names the key that performs it, such as Space; `keysIdle` dims them
  * while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width.
- * `card`: one it names that the table no longer shows, previewed at the button. */
-export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * `card`: one it names that the table no longer shows, previewed at the button.
+ * `lights`: one it names that the table shows, lit while the button is pointed at or has keyboard focus. */
+export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card, lights, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
   keysIdle?: boolean | undefined;
@@ -77,12 +90,17 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
   badge?: ReactNode | undefined;
   busy?: boolean | undefined;
   card?: PlayCard | undefined;
+  lights?: string | undefined;
   ref?: ButtonRef;
 }) {
   const play = useContext(PlayContext);
-  const show = (element: HTMLElement) => play?.hover(card!, element, true), hide = () => play?.hover(null, null);
-  const preview = card && { 'data-play-id': card.id, onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') show(e.currentTarget); },
-    onPointerLeave: hide, onFocus: (e: FocusEvent<HTMLElement>) => show(e.currentTarget), onBlur: hide };
+  const light = play?.light;
+  const [pointed, setPointed] = useState(false), [focused, setFocused] = useState(false);
+  const lit = pointed || focused;
+  useEffect(() => lit && lights ? light?.([lights]) : undefined, [lit, lights, light]);
+  const show = (element: HTMLElement) => { if (card) play?.hover(card, element, true); }, hide = () => { if (card) play?.hover(null, null); };
+  const preview = (card || lights) && { ...(card && { 'data-play-id': card.id }), onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') { setPointed(true); show(e.currentTarget); } },
+    onPointerLeave: () => { setPointed(false); hide(); }, onFocus: (e: FocusEvent<HTMLElement>) => { setFocused(e.currentTarget.matches(':focus-visible')); show(e.currentTarget); }, onBlur: () => { setFocused(false); hide(); } };
   return <button type="button" {...preview} className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
     aria-keyshortcuts={keys?.length && !keysIdle ? keys.join(' ') : undefined} {...props}>
     {children}{badge != null && <span className={styles.badge}>{badge}</span>}
@@ -94,8 +112,11 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
  * and +: typing keeps the last amount in range, never an error, and the
  * arrow keys step. `up`/`down` false holds a step back, such as + once
  * nothing is left to assign. Its width follows `max`'s digits, so it never
- * changes as the amount does. `children` names it beside its `media`. */
-export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, onChange, children }: {
+ * changes as the amount does. `children` names it beside its `media`.
+ * While what is typed is no amount, `min` counts at once and shows once the
+ * field is left; with `blankable` the owner is told `''` instead, and the
+ * field stays empty until it holds one, so nothing unseen can be confirmed. */
+export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, blankable, onChange, children }: {
   label: string;
   media?: ReactNode;
   value: string;
@@ -104,11 +125,12 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   up?: boolean | undefined;
   down?: boolean | undefined;
   disabled?: boolean | undefined;
+  blankable?: boolean | undefined;
   onChange: (value: string) => void;
   children?: ReactNode;
 }) {
   const [text, setText] = useState<string | null>(null);
-  const low = BigInt(min), high = max === null ? null : BigInt(max), now = BigInt(value || min);
+  const low = BigInt(min), high = max === null ? null : BigInt(max), now = BigInt(value || 0);
   const clamp = (n: bigint) => String(high !== null && n > high ? high : n < low ? low : n);
   const less = !disabled && down && now > low, more = !disabled && up && (high === null || now < high);
   const step = (by: 1n | -1n) => { setText(null); if (by > 0 ? more : less) onChange(clamp(now + by)); };
@@ -120,10 +142,9 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
       onChange={(e) => {
         const typed = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
         setText(typed);
-        if (!typed) return;
-        const n = BigInt(typed);
         // In range, the field shows the value its owner kept, which may cap it lower.
-        if (n >= low) { onChange(clamp(n)); setText(null); }
+        if (typed && BigInt(typed) >= low) { onChange(clamp(BigInt(typed))); setText(null); }
+        else onChange(blankable ? '' : min);
       }}
       onBlur={() => setText(null)}
       onKeyDown={(e) => {
@@ -387,18 +408,28 @@ export function useSpaceAction(scope: RefObject<Element | null>, run: (() => voi
       e.stopPropagation();
       current.current();
     }
-    // A mouse click leaves no focus on the table's buttons and cards, so the
-    // next Space passes instead of pressing what was just clicked. Keyboard
-    // presses (detail 0) keep focus.
+    owner.addEventListener('keydown', key, true);
+    return () => owner.removeEventListener('keydown', key, true);
+  }, [scope, ctrl]);
+  useClickKeepsNoFocus(scope);
+}
+
+/** A mouse click leaves no focus on the table's buttons and cards, so the
+ * next Space goes on instead of pressing what was just clicked. Keyboard
+ * presses (detail 0) keep focus. */
+export function useClickKeepsNoFocus(scope: RefObject<Element | null>) {
+  useEffect(() => {
+    const owner = scope.current?.ownerDocument;
+    if (!owner) return;
     function click(e: MouseEvent) {
       const target = e.target as Element | null;
       if (e.detail === 0 || !target || typeof target.closest !== 'function' || !scope.current?.contains(target)) return;
       const control = target.closest('button, [role="button"]');
-      if (!control || control.closest('[role="menu"], [role="dialog"], dialog')) return;
+      // An open list closes as its combobox loses focus.
+      if (!control || control.closest('[role="menu"], [role="dialog"], dialog, [role="combobox"]')) return;
       setTimeout(() => { if (owner!.activeElement === control) (control as HTMLElement).blur(); });
     }
-    owner.addEventListener('keydown', key, true);
     owner.addEventListener('click', click);
-    return () => { owner.removeEventListener('keydown', key, true); owner.removeEventListener('click', click); };
-  }, [scope, ctrl]);
+    return () => owner.removeEventListener('click', click);
+  }, [scope]);
 }

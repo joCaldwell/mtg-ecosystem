@@ -211,6 +211,35 @@ fn lower_clause(
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
+        // CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
+        // [of the turn]".
+        C::CurrentPhase(now) => {
+            let ast::ConditionCurrentPhase {
+                phase,
+                whose,
+                ordinal,
+            } = now.as_ref();
+            let ordinal = ordinal
+                .map(|n| u32::try_from(n).ok().and_then(std::num::NonZeroU32::new))
+                .map(|n| n.ok_or_else(|| reject("current_phase:ordinal")))
+                .transpose()?;
+            let phase = Cond::CurrentPhase {
+                phase: crate::operands::phase_kind(*phase),
+                ordinal,
+            };
+            match whose {
+                None => phase,
+                Some(who) => Cond::All {
+                    conditions: vec![
+                        phase,
+                        Cond::Among {
+                            player: PlayerExpr::active(),
+                            players: turn_player(site, &format!("{path}/whose"), who)?,
+                        },
+                    ],
+                },
+            }
+        }
         C::Not(negated) => not(lower_part(
             site,
             &format!("{path}/of"),
@@ -452,30 +481,10 @@ fn lower_clause(
                     Ok(kir::Amount::LifeOf { player })
                 });
             }
-            if matches!(
-                who.as_ref(),
-                ast::PlayerRef::APlayer(_) | ast::PlayerRef::AnOpponent(_)
-            ) {
-                let players = if matches!(who.as_ref(), ast::PlayerRef::APlayer(_)) {
-                    PlayerExpr::EachPlayer
-                } else {
-                    PlayerExpr::opponents_of(site.you.clone())
-                };
-                let (cmp, n) = compared(site, comparison)?;
-                let member = site.vars.bind();
-                return Ok(Cond::AnyPlayer {
-                    var: member.id(),
-                    players,
-                    condition: Box::new(fixed_compare(
-                        kir::Amount::LifeOf {
-                            player: PlayerExpr::Is {
-                                who: kir::Ref::BoundVar { id: member.id() },
-                            },
-                        },
-                        cmp,
-                        n,
-                    )),
-                });
+            if let Some(some) = some_player(site, who, comparison, |player| kir::Amount::LifeOf {
+                player,
+            })? {
+                return Ok(some);
             }
             let who = player(site, &format!("{path}/who"), who)?;
             // CR 103.4: "at least N life more than your starting life
@@ -502,6 +511,33 @@ fn lower_clause(
                 let (cmp, n) = compared(site, comparison)?;
                 fixed_compare(kir::Amount::LifeOf { player: who }, cmp, n)
             }
+        }
+        // CR 122.1: the counters of one kind a player has.
+        C::PlayerCounters(counters) => {
+            let ast::ConditionPlayerCounters {
+                who,
+                counter,
+                comparison,
+            } = counters.as_ref();
+            let counter = Some(
+                crate::operands::named_player_counter(counter)
+                    .ok_or_else(|| reject("player_counters:kind"))?,
+            );
+            let held = |player| kir::Amount::PlayerCounters { player, counter };
+            if let Some(some) = some_player(site, who, comparison, held)? {
+                return Ok(some);
+            }
+            require(
+                site,
+                !matches!(
+                    who.as_ref(),
+                    ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
+                ),
+                "player_counters:each",
+            )?;
+            let who = turn_player(site, &format!("{path}/who"), who)?;
+            let (cmp, n) = compared(site, comparison)?;
+            fixed_compare(held(who), cmp, n)
         }
         // CR 400.7: "if this land entered this turn", the source itself.
         C::ZoneChangeHistory(history) => {
@@ -1171,6 +1207,31 @@ fn fixed_compare(left: kir::Amount, cmp: Cmp, n: Quantity) -> Cond {
         cmp,
         right: kir::Amount::fixed(n),
     }
+}
+
+/// CR 102.2-102.3: "a player" or "an opponent" whose public measure passes
+/// the comparison: some member of the domain. `None` for any other player.
+fn some_player(
+    site: &Site<'_>,
+    who: &ast::PlayerRef,
+    comparison: &ast::Comparison,
+    read: impl Fn(PlayerExpr) -> kir::Amount,
+) -> Result<Option<Cond>, Failure> {
+    let players = match who {
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(site.you.clone()),
+        _ => return Ok(None),
+    };
+    let (cmp, n) = compared(site, comparison)?;
+    let member = site.vars.bind();
+    let measure = read(PlayerExpr::Is {
+        who: kir::Ref::BoundVar { id: member.id() },
+    });
+    Ok(Some(Cond::AnyPlayer {
+        var: member.id(),
+        players,
+        condition: Box::new(fixed_compare(measure, cmp, n)),
+    }))
 }
 
 /// CR 102.2–3, 608.2c,h: compare one player's measure with yours.

@@ -107,9 +107,6 @@ pub fn pick_permits(
             JointRule::Distinct { slots } if slots.contains(&(i as u32)) => !slots
                 .iter()
                 .any(|&j| picks.get(j as usize).is_none_or(|p| p.contains(&id))),
-            JointRule::Total { max, .. } => {
-                picks.iter().map(Vec::len).sum::<usize>() < *max as usize
-            }
             JointRule::PickedAtMost { candidates, count } => {
                 !candidates.contains(&id)
                     || picks.iter().flatten().filter(|x| **x == id).count() < *count as usize
@@ -124,7 +121,7 @@ pub fn pick_permits(
         })
 }
 /// Whether `picks`, completed from slot `i`, can satisfy every rule.
-// Stop-first completion search. Prune impossible cardinality/menace prefixes
+// Stop-first completion search. Prune impossible prefixes
 // before branching; ordinary one-slot picks require no combinatorial enumeration.
 pub fn pick_feasible(
     slots: &[Slot],
@@ -132,7 +129,6 @@ pub fn pick_feasible(
     picks: &mut [Vec<u32>],
     i: usize,
 ) -> bool {
-    let total: usize = picks.iter().map(Vec::len).sum();
     for r in rules {
         match r {
             JointRule::WeightAtLeast { weights, min } => {
@@ -141,44 +137,6 @@ pub fn pick_feasible(
                 }
                 if rules.len() == 1 {
                     return true;
-                }
-            }
-            JointRule::Maximize { edges, .. } => {
-                if !crate::assignment::can_maximize(slots, rules, edges, picks, i) {
-                    return false;
-                }
-            }
-            JointRule::Total { min, max } => {
-                let free: usize = slots[i..]
-                    .iter()
-                    .zip(&picks[i..])
-                    .map(|(s, p)| s.max as usize - p.len())
-                    .sum();
-                if total > *max as usize || total + free < *min as usize {
-                    return false;
-                }
-            }
-            JointRule::PickedAtLeast { candidates, count } => {
-                for id in candidates {
-                    let n = picks.iter().flatten().filter(|x| *x == id).count();
-                    if n == 0 || n >= *count as usize {
-                        continue;
-                    }
-                    let possible: usize = slots[i..]
-                        .iter()
-                        .zip(&picks[i..])
-                        .filter(|(s, _)| s.allowed.contains(id))
-                        .map(|(s, p)| {
-                            if s.repeat {
-                                s.max as usize - p.len()
-                            } else {
-                                usize::from(!p.contains(id) && p.len() < s.max as usize)
-                            }
-                        })
-                        .sum();
-                    if n + possible < *count as usize {
-                        return false;
-                    }
                 }
             }
             JointRule::Filled {

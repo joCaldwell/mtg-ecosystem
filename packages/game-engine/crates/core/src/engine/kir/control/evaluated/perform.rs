@@ -1152,6 +1152,19 @@ fn collect_recipients(
                 }
             }
         }
+        // CR 115.4, 608.2b: the members of a variable "any target" occurrence
+        // still legal, players and permanents alike.
+        DamageTo::Objects {
+            set: SetExpr::Targets { .. },
+        } if !entry.entity_targets.is_empty()
+            && txn.program_for(entry)?.variable_target_count().is_some() =>
+        {
+            for (&target, legal) in entry.entity_targets.iter().zip(&frame.legal_targets) {
+                if *legal {
+                    push(target, out)?;
+                }
+            }
+        }
         DamageTo::Objects { set } => {
             // "each A and each B" folds into one filter whose whole predicate
             // is the printed alternatives. Recipients follow printed place:
@@ -1186,11 +1199,12 @@ fn damage_source_handles(
 ) -> Result<Vec<publish::StoredObjectHandle>, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     if source.object == entry.source_id()? {
-        return Ok(match &entry.kind {
+        match &entry.kind {
             StackKind::Activated { source_handles, .. }
-            | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
-            StackKind::Spell => entry.effect_source_handles.clone(),
-        });
+            | StackKind::Triggered { source_handles, .. } => return Ok(source_handles.clone()),
+            StackKind::Spell => return Ok(entry.effect_source_handles.clone()),
+            StackKind::Replacement { .. } => {}
+        }
     }
     if let StackKind::Triggered { binding, .. } = &entry.kind
         && let Some(handles) = binding.handles(source.object)
@@ -1571,6 +1585,31 @@ impl Task {
             task: Box::new(self),
         });
         txn.give_counters(&players, counter, &n, cause, resume)
+    }
+
+    /// CR 122.1, 608.2h, 729.1: the counters this step removes from its one
+    /// player, no more than they have; `None` when that is none.
+    pub(in crate::engine) fn player_counter_removal(
+        &self,
+        txn: &RulesTxn,
+        player: &PlayerExpr,
+        counter: kir::PlayerCounterKind,
+        amount: &Amount,
+    ) -> Result<Option<EventGroup>, String> {
+        let Resolved::Present(player) = txn.measured_player(self, player)? else {
+            return Ok(None);
+        };
+        let Resolved::Present(amount) = txn.evaluated_amount(self, amount)? else {
+            return Ok(None);
+        };
+        let amount = amount.min(txn.player_counter_total(player, Some(counter)));
+        Ok(amount.is_positive().then_some(EventGroup::Occurrence {
+            proposed: ProposedEvent::RemovePlayerCounters {
+                player,
+                counter,
+                amount,
+            },
+        }))
     }
 }
 

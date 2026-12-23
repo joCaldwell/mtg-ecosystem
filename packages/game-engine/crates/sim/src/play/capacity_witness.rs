@@ -3,7 +3,7 @@
 //! (`archive-manifest-r7-candidate-e68e2fbd…`), play Develop decisions except
 //! that every attack declaration is empty. Krenko's "{T}: Create X 1/1 red
 //! Goblin creature tokens, where X is the number of Goblins you control." then
-//! doubles each board until the engine's 256 live-token capacity truncates the
+//! doubles each board until the engine's 512 live-token room truncates the
 //! game. That capacity is a finite engine resource, not a rules outcome. These
 //! full games run in the slow tier (`npm run check:engine:slow`); the per-PR
 //! typed-fault witness is mtg-witness `token_creation`'s small Krenko board.
@@ -17,7 +17,7 @@ use mtg_contracts::{
     },
     canonical,
 };
-use mtg_core::{Answer, DeckRole, DynamicDeckEntry, Reason, Shape};
+use mtg_core::{DeckRole, DynamicDeckEntry, Reason, Shape};
 use std::collections::BTreeMap;
 
 const KRENKO_MOB_BOSS: &str =
@@ -118,6 +118,14 @@ pub(crate) fn bulk_artifact(
     (artifact, decks)
 }
 
+/// The pinned fixture source of each Oracle ID, for `witness_catalog`.
+macro_rules! fixture_cards {
+    ($($id:literal),* $(,)?) => {
+        &[$(include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))),*]
+    };
+}
+pub(super) use fixture_cards;
+
 /// Exact pinned card source lowered whole into one catalog.
 pub(crate) fn witness_catalog(raws: &[&str]) -> Catalog {
     let mut definitions: Vec<_> = raws
@@ -202,9 +210,7 @@ pub(crate) fn drive<C: Serialize + Clone>(
         );
         let observation = observe(&game, request.player, QUANTUM, &mut work, &mut queries).unwrap();
         let answer = match (&request.reason, &request.shape) {
-            (Reason::Attackers, Shape::Pick { slots, .. }) => Answer::Pick {
-                picks: vec![vec![]; slots.len()],
-            },
+            (Reason::Attackers, Shape::Declare(problem)) => problem.default_answer(),
             _ => strategy.choose_with_game(&observation, &game).unwrap(),
         };
         game.respond(request.player, request.id, answer.clone())
@@ -259,15 +265,12 @@ mod tests {
 
     #[test]
     fn a_legendary_vehicle_commands_a_deck_of_its_colour_identity() {
-        macro_rules! c {
-            ($($id:literal),*) => { &[$(include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))),*] };
-        }
-        let cat = witness_catalog(c!(
+        let cat = witness_catalog(fixture_cards![
             "73b3682f-396a-4ebe-aaac-6ce3ee36283a",
             "de2440de-e948-4811-903c-0bbe376ff64d",
             "05d24b0c-904a-46b6-b42a-96a4d91a0dd4",
             "bc71ebf6-2056-41f7-be35-b2e5c34afa99"
-        ));
+        ]);
         let v: &[DeckRow] = &[
             ("Weatherlight", DeckRole::Commander, 1),
             ("Wastes", DeckRole::Main, 99),

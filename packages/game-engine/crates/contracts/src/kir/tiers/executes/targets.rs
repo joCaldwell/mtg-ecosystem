@@ -181,7 +181,9 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::Share { .. }
         | Amount::CommanderIdentityColors { .. }
         | Amount::SignedStatOf { .. } => return false,
-        Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => {
+            return normalize_group_amount(of);
+        }
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
         Amount::Difference {
             minuend,
@@ -210,7 +212,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
 /// Compare independent leaves after erasing the member slot from their typed
 /// operands. `group_leaf_slot` proves all target reads name that same member.
 fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
-    use kir::{Change, CombatProhibitionScope, DamageTo, Destination, Ref, SetExpr};
+    use kir::{Change, CombatScope, DamageTo, Destination, Ref, SetExpr};
     if node.group_leaf_slot() != Some(member) {
         return None;
     }
@@ -228,9 +230,9 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
             }
             who
         }
-        Verb::RestrictCombat {
+        Verb::SetCombatRules {
             affects:
-                CombatProhibitionScope::Target {
+                CombatScope::Target {
                     target: SetExpr::One { object: target },
                 },
             ..
@@ -379,14 +381,11 @@ fn validate_variable_targets(p: &SpellProgram) -> Result<(), String> {
         return cell("target", "variable_count_requires_one_batch_occurrence");
     }
     // CR 601.2c: one optional pick per player of an admitted set, each
-    // limited to the objects its player controls.
+    // limited to the permanents its player controls or the cards in its
+    // player's graveyard.
     if let Some(players) = p.per_player_targets() {
-        let pick = kir::Atom::ControlledBy {
-            player: kir::PlayerExpr::Is {
-                who: kir::Ref::PickPlayer,
-            },
-        };
         let spec = &p.targets[0];
+        let pick = spec.domain.pick_atom();
         if !(matches!(players, kir::PlayerExpr::EachPlayer)
             || matches!(players, kir::PlayerExpr::OpponentsOf { player } if player.is_you()))
         {
@@ -459,7 +458,7 @@ fn validate_counted_target_group(
                     | kir::Verb::PutCounters { .. }
                     | kir::Verb::Damage { .. }
                     | kir::Verb::Continuous { .. }
-                    | kir::Verb::RestrictCombat { .. }
+                    | kir::Verb::SetCombatRules { .. }
             )
         )
     };
@@ -485,7 +484,7 @@ fn validate_counted_target_group(
         // rule change, so the run installs no ordering between members.
         Some(
             kir::Verb::PutCounters { .. }
-            | kir::Verb::RestrictCombat { .. }
+            | kir::Verb::SetCombatRules { .. }
             | kir::Verb::InstallRule {
                 rule: kir::InstallableRule::Activation(_),
                 ..

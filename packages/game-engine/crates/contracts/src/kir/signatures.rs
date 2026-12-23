@@ -7,6 +7,8 @@ pub enum EvaluatedVerb {
     Draw,
     GainLife,
     LoseLife,
+    /// CR 119.5: a gain or loss of the difference to the stated total.
+    SetLife,
     Damage,
     PutCounters,
     /// CR 701.34a: another counter of each kind already there.
@@ -29,6 +31,7 @@ pub enum EvaluatedVerb {
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,
+    ClearStatus,
     Counter,
     Destroy,
     ChangeFace,
@@ -128,7 +131,7 @@ impl OperandClass {
     pub fn set(set: &SetExpr) -> Option<Self> {
         match set {
             SetExpr::One { object } => Self::reference(object),
-            SetExpr::Matching { .. } => Some(Self::Measure),
+            SetExpr::Matching { .. } | SetExpr::DamageSources { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),
@@ -162,6 +165,8 @@ impl OperandClass {
 pub enum QuantityDomain {
     NonNegative,
     Positive,
+    /// CR 107.1b: a life total can be set to a negative number.
+    Signed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,15 +288,13 @@ const fn quantity(domain: QuantityDomain) -> OperandSlot {
     }
 }
 
-const PLAYER_AMOUNT: &[OperandSlot] = &[
-    OperandSlot {
-        field: "player",
-        accepts: PLAYER_CLASSES,
-        quantity: None,
-        absent: Absent::SkipVerb,
-    },
-    quantity(QuantityDomain::NonNegative),
-];
+const PLAYER: OperandSlot = OperandSlot {
+    field: "player",
+    accepts: PLAYER_CLASSES,
+    quantity: None,
+    absent: Absent::SkipVerb,
+};
+const PLAYER_AMOUNT: &[OperandSlot] = &[PLAYER, quantity(QuantityDomain::NonNegative)];
 
 /// CR 120.1-120.3, 608.2h: the object that deals the damage, its recipients
 /// and the amount. A source that left reads last-known information.
@@ -444,6 +447,12 @@ const LOSS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::LoseLife,
     ..GAIN
 };
+const SET_LIFE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::SetLife,
+    slots: &[PLAYER, quantity(QuantityDomain::Signed)],
+    projections: &[],
+    ..GAIN
+};
 const DAMAGE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Damage,
     slots: DAMAGE_SLOTS,
@@ -546,6 +555,10 @@ const PHASE_OUT: VerbSignature = VerbSignature {
     projections: &[],
     ..TAP_STATUS
 };
+const CLEAR_STATUS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ClearStatus,
+    ..PHASE_OUT
+};
 /// CR 701.8a, 608.2h: the permanents the destruction moved off the
 /// battlefield and their number, read by last-known information.
 const DESTROY: VerbSignature = VerbSignature {
@@ -600,7 +613,15 @@ const LIBRARY_ACTOR: OperandSlot = OperandSlot {
 };
 const SHUFFLE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Shuffle,
-    slots: &[LIBRARY_ACTOR],
+    slots: &[OperandSlot {
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::Target,
+            OperandClass::TargetRelation,
+            OperandClass::ObjectRelation,
+        ],
+        ..LIBRARY_ACTOR
+    }],
     ..CHANGE_FACE
 };
 const SEARCH: VerbSignature = VerbSignature {
@@ -794,6 +815,10 @@ pub enum Evaluated<'a> {
     PhaseOut {
         what: &'a SetExpr,
     },
+    ClearStatus {
+        what: &'a SetExpr,
+        status: ClearedStatus,
+    },
     Destroy {
         what: &'a SetExpr,
         regeneration_forbidden: bool,
@@ -853,6 +878,7 @@ impl<'a> Evaluated<'a> {
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
+            | Self::ClearStatus { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
@@ -896,12 +922,13 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. } | Self::PhaseOut { what } | Self::Destroy { what, .. } => {
-                OperandClass::sets(what)
-                    .into_iter()
-                    .map(|class| (slot(0), class))
-                    .collect()
-            }
+            Self::TapStatus { what, .. }
+            | Self::PhaseOut { what }
+            | Self::ClearStatus { what, .. }
+            | Self::Destroy { what, .. } => OperandClass::sets(what)
+                .into_iter()
+                .map(|class| (slot(0), class))
+                .collect(),
             Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
                 vec![(slot(0), OperandClass::set(what))]
             }
@@ -990,7 +1017,7 @@ impl<'a> Evaluated<'a> {
 
 impl Verb {
     /// CR 611.2e: the targeted move creates these fixed changes on its
-    /// actual entrant. The source move has separate unearth obligations.
+    /// actual entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
@@ -998,7 +1025,7 @@ impl Verb {
                     SetExpr::One {
                         object: Ref::Target { .. },
                     },
-                to: Destination::BattlefieldWithEffects { changes, .. },
+                to: Destination::BattlefieldWithEffects { changes },
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }
@@ -1009,9 +1036,8 @@ impl Verb {
     pub fn member_result_step(&self) -> Option<u32> {
         match self {
             Self::Continuous { what, .. }
-            | Self::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target: what },
-                restriction: CombatRequirement::AttackPlayer { .. },
+            | Self::SetCombatRules {
+                affects: CombatScope::Target { target: what },
                 ..
             } => match what {
                 SetExpr::Pool {
@@ -1058,6 +1084,13 @@ impl Verb {
                 },
             )),
             Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
+            Self::ClearStatus { what, status } => Some((
+                &CLEAR_STATUS,
+                Evaluated::ClearStatus {
+                    what,
+                    status: *status,
+                },
+            )),
             Self::Destroy {
                 what,
                 regeneration_forbidden,
@@ -1151,12 +1184,6 @@ impl Verb {
             )),
             // CR 608.2n: spell_departure handles the resolving spell
             // before evaluation. An ability moves its source normally.
-            Self::Move {
-                what: SetExpr::One {
-                    object: Ref::Source,
-                },
-                to: Destination::BattlefieldWithEffects { .. },
-            } => None,
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
             Self::Discard {
                 player,
@@ -1180,6 +1207,9 @@ impl Verb {
             }
             Self::LoseLife { player, amount } => {
                 Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
+            }
+            Self::SetLife { player, amount } => {
+                Some((&SET_LIFE, Evaluated::PlayerAmount { player, amount }))
             }
             Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
             Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
@@ -1296,7 +1326,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
-                Verb::RestrictCombat { .. } | Verb::Continuous { .. } =>
+                Verb::SetCombatRules { .. } | Verb::Continuous { .. } =>
                     verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
                         matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.
@@ -1330,7 +1360,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                                 && hit.to.iter().all(|to| member_recipient(var, to))
                         })
                 }
-                Verb::LoseLife { player, amount } => {
+                Verb::LoseLife { player, amount } | Verb::SetLife { player, amount } => {
                     member(player)
                         && (amount.as_fixed().is_some() || super::check::member_amount(var, amount))
                 }
@@ -1787,6 +1817,15 @@ pub fn optional_feasible(node: &Node) -> bool {
                 .iter()
                 .all(|change| !change.grants_keywords() || !change.possible_keywords().is_empty())
         }
+        // CR 608.2b/d, 611.2c: a combat rule on one creature; core offers it
+        // while that creature and whoever the rule names remain.
+        Node::Do(Verb::SetCombatRules {
+            affects:
+                CombatScope::Target {
+                    target: SetExpr::One { .. },
+                },
+            ..
+        }) => true,
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,
         // CR 608.2d: test the action with the current battlefield pool
@@ -1857,6 +1896,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::CopyCard
                     | V::GainLife
                     | V::LoseLife
+                    | V::SetLife
                     | V::Mill
                     | V::Discard
                     | V::Damage
@@ -1864,6 +1904,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::Move
                     | V::TapStatus
                     | V::PhaseOut
+                    | V::ClearStatus
                     | V::Destroy
                     | V::Shuffle
                     | V::PartitionLibrary,

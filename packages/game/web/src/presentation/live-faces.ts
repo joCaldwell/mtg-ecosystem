@@ -1,7 +1,7 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
@@ -72,17 +72,21 @@ export function counters(object: VisibleObject): PlayBadge[] {
   });
 }
 
-/** A Room permanent (CR 709.5): a split card on the battlefield with the Room subtype. */
-const isRoom = (object: VisibleObject) => object.zone.zone === 'battlefield' && !object.face_down
-  && object.faces?.layout === 'split' && !!object.characteristics?.subtypes.includes('Room');
+/** The printed halves of a Room permanent (CR 709.5): its own card's, or those
+ * of the Room it copies (CR 707.2), whose own card says nothing of them. */
+function roomHalves(object: VisibleObject, printed: Printings): Printed['faces'] | undefined {
+  const halves = printed.cards.get(object.copied_oracle_id ?? object.oracle_id)?.faces;
+  return object.zone.zone === 'battlefield' && !object.face_down && object.characteristics?.subtypes?.includes('Room')
+    && halves && isRoom(halves) ? halves : undefined;
+}
 
 /** A Room's doors, left then right, when core reports either locked: locked
  * is every half not in `designations.unlocked` (CR 709.5c); the names and
  * unlock costs are the printed halves'. */
 export function roomDoors(object: VisibleObject, printed: Printings): readonly [PlayDoor, PlayDoor] | undefined {
-  const halves = printed.cards.get(object.copied_oracle_id ?? object.oracle_id)?.faces;
+  const halves = roomHalves(object, printed);
   const unlocked = object.designations?.unlocked ?? [];
-  if (!isRoom(object) || halves?.length !== 2 || unlocked.length === 2) return undefined;
+  if (!halves || unlocked.length === 2) return undefined;
   const door = (half: 0 | 1): PlayDoor => ({ name: halves[half]!.name, locked: !unlocked.includes(half ? 'right' : 'left'),
     ...(halves[half]!.mana_cost ? { cost: halves[half]!.mana_cost! } : {}) });
   return [door(0), door(1)];
@@ -141,8 +145,13 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
       manaCost: null, typeLine: typeLine ?? t?.type_line ?? null, text: t?.oracle_text ?? keywordText(object.token.keywords), stats } };
   }
   const card = printed.cards.get(copied ?? object.oracle_id);
-  const faces = object.faces ?? null;
-  const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
+  const own = object.faces ?? null;
+  const up = own ? (own.active_face === 'back' ? own.back_name : own.front_name) : null;
+  // CR 707.2: a copy still sends its own card's faces, which describe it only
+  // while `names` agrees (a split card's, while it copies that same card).
+  const faces = !copied || (own?.layout === 'split' ? card?.faces.some((f) => f.name === own.front_name) : object.names?.includes(up!)) ? own : null;
+  const room = roomHalves(object, printed);
+  const active = faces ? up : null;
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
@@ -164,6 +173,14 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     ...(own && recolored.length ? { colors: recolored } : {}),
   });
   const tokenText = object.token ? keywordText(object.token.keywords) : null;
+  if (room) {
+    // A Room permanent has only its unlocked doors' names, costs and text (CR 709.5b), as core lists them.
+    const pair = facePair(room.map((f, i) => shown(f, i === 0)), 0);
+    const doors = room.filter((f) => object.names?.includes(f.name));
+    const text = doors.flatMap((f) => f.oracle_text ? [exceptedText(f.oracle_text, object.copy_exceptions)] : []).join('\n') || null;
+    const manaCost = pair.face.manaCost === null ? null : doors.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
+    return { ...pair, face: { ...pair.face, name: doors.map((f) => f.name).join(' // ') || LOCKED_ROOM, manaCost, text } };
+  }
   if (!face || !card) return { face: { name: active ?? object.token?.name ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).
@@ -173,13 +190,6 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   // CR 702.102b: a fused split spell is both halves, on the stack too.
   const whole = faces.layout === 'split' && (faces.active_face === 'fused' || faces.active_face === null && object.zone.zone !== 'stack');
   if (!whole) return pair;
-  if (isRoom(object)) {
-    // A Room permanent has only its unlocked doors' names, costs and text (CR 709.5b), as core lists them.
-    const doors = card.faces.filter((f) => object.names?.includes(f.name));
-    const text = doors.flatMap((f) => f.oracle_text ? [exceptedText(f.oracle_text, object.copy_exceptions)] : []).join('\n') || null;
-    const manaCost = pair.face.manaCost === null ? null : doors.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
-    return { ...pair, face: { ...pair.face, name: doors.map((f) => f.name).join(' // ') || 'Locked Room', manaCost, text } };
-  }
   const { name, manaCost, text } = fusedHalves(card.faces.map((f) => ({ name: f.name, manaCost: f.mana_cost ?? null, text: f.oracle_text ?? null })));
   if (faces.active_face !== 'fused') return { ...pair, face: { ...pair.face, name } };
   return { ...pair, face: { ...pair.face, name, manaCost: pair.face.manaCost === null ? null : manaCost, text: exceptedText(text, object.copy_exceptions) } };

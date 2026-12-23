@@ -202,6 +202,16 @@ pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -
 
 const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 impl Atom {
+    /// CR 608.2h: "that player controls": the player, unless it is "you".
+    pub fn named_controller(&self) -> Option<&Ref> {
+        match self {
+            Self::ControlledBy {
+                player: PlayerExpr::Is { who },
+            } if !matches!(who, Ref::Controller { .. }) => Some(who),
+            _ => None,
+        }
+    }
+
     /// CR 105.2a: exactly one of the five colors.
     pub fn monocolored() -> Self {
         Atom::AnyOf {
@@ -335,6 +345,17 @@ impl Atom {
 pub struct Pred(pub Vec<Atom>);
 
 impl Pred {
+    /// What the filter says of an object besides whose it is
+    /// ([`Atom::named_controller`]).
+    pub fn without_named_controllers(&self) -> Self {
+        Self(
+            (self.0.iter())
+                .filter(|atom| atom.named_controller().is_none())
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// CR 702.16a: the quality as printed and shown in prevention choices.
     pub fn protection_name(&self) -> Option<String> {
         let mut words = vec![];
@@ -629,6 +650,14 @@ pub enum SetExpr {
         filter: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         except: Option<u32>,
+    },
+    /// CR 609.7a: the sources of damage a player may choose from, each with
+    /// `filter`'s properties (CR 609.7b): permanents, spells on the stack,
+    /// objects that an object on the stack or a waiting effect or trigger
+    /// refers to, and face-up objects in the command zone.
+    DamageSources {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
     },
     /// Characteristic reads of the actual publicly moved cards (CR 608.2h).
     /// Only count and existence readers accept this set.

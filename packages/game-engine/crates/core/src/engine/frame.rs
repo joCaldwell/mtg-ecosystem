@@ -378,6 +378,25 @@ impl Frame {
         }
     }
 
+    /// The innermost invocation this frame resumes. A failed step's frames
+    /// may be half built, so a link that leads nowhere ends the walk.
+    pub(super) fn innermost(&self, frames: &[Frame]) -> Option<StackId> {
+        let mut frame = self;
+        for _ in 0..=frames.len() {
+            let mut found = None;
+            walk(frame, &mut |held| {
+                if let Held::Invocation(id) = held {
+                    found = Some(id);
+                }
+            });
+            if found.is_some() {
+                return found;
+            }
+            frame = frames.get(frame.parent()?.0)?;
+        }
+        None
+    }
+
     /// Whether this frame will resume the invocation `id`.
     pub fn holds(&self, frames: &[Frame], id: StackId) -> bool {
         let mut found = false;
@@ -459,19 +478,15 @@ fn release_detached(txn: &mut RulesTxn) {
     if txn.state.rules.detached.is_empty() {
         return;
     }
-    let rules = txn.rules_mut();
-    let frame = &rules.frame;
-    let frames = &rules.frames;
-    let mut frozen_casts = Vec::new();
-    rules.cold.detached.retain(|id, entry| {
-        if frame.holds(frames, *id) {
-            return true;
+    let rules = &txn.state.rules;
+    let released = (rules.detached.keys().copied())
+        .filter(|id| !rules.resumes(*id))
+        .collect::<Vec<_>>();
+    for id in released {
+        let entry = txn.rules_mut().detached.remove(&id);
+        if let Some(cast) = entry.and_then(|entry| entry.kind.frozen_cast()) {
+            txn.retire_frozen_cast(cast);
         }
-        frozen_casts.extend(entry.kind.frozen_cast());
-        false
-    });
-    for cast in frozen_casts {
-        txn.retire_frozen_cast(cast);
     }
     txn.prune_linked_reads();
 }

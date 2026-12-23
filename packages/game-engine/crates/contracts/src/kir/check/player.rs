@@ -34,16 +34,24 @@ impl VerbDesc for Player {
             }
             Verb::Draw { player, amount }
             | Verb::GainLife { player, amount }
-            | Verb::LoseLife { player, amount } => {
+            | Verb::LoseLife { player, amount }
+            | Verb::SetLife { player, amount } => {
                 walk.player(player)?;
                 walk.amount(amount)
+            }
+            Verb::ExchangeLife { player, object, .. } => {
+                walk.single_player(player)?;
+                walk.expect(object, &[RefKind::Object], "exchanged creature")
+                    .map(|_| ())
             }
             // CR 104.2b: a game has one winner, so "wins the game" names one player.
             Verb::GameResult {
                 player,
                 result: PlayerResult::Wins,
             } => walk.single_player(player),
-            Verb::GameResult { player, .. } => walk.player(player),
+            Verb::GameResult { player, .. }
+            | Verb::AddTurns { player, .. }
+            | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
                 player,
@@ -91,6 +99,7 @@ impl VerbDesc for Player {
                                     Verb::Draw { .. }
                                         | Verb::GainLife { .. }
                                         | Verb::LoseLife { .. }
+                                        | Verb::SetLife { .. }
                                         | Verb::GameResult { .. }
                                         | Verb::Discard { .. }
                                         | Verb::Sacrifice {
@@ -100,6 +109,8 @@ impl VerbDesc for Player {
                                         }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
+                                        | Verb::AddTurns { .. }
+                                        | Verb::Skip { .. }
                                 )
                             })
                         },
@@ -115,7 +126,7 @@ impl VerbDesc for Player {
                 }
                 Ok(())
             }
-            Verb::AddPhases { .. } => Ok(()),
+            Verb::AddPhases { .. } | Verb::EndTurn {} => Ok(()),
             _ => foreign(verb),
         }
     }
@@ -173,10 +184,32 @@ impl VerbDesc for Player {
                     },
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
-                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } => Ok(()),
+                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } | Verb::EndTurn {} => {
+                        Ok(())
+                    }
+                    // CR 208.3, 701.12g: the source's own power or toughness.
+                    Verb::ExchangeLife {
+                        player,
+                        object: Ref::Source,
+                        stat: Stat::Power | Stat::Toughness,
+                    } if walk.env.context != Context::Spell => walk.audit_evaluated_player(player),
+                    Verb::ExchangeLife { .. } => unaudited("exchanged value"),
                     // CR 500.8: one or more whole combat or main phases.
-                    Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
+                    Verb::AddPhases { phases } if !phases.is_empty() => Ok(()),
                     Verb::AddPhases { .. } => kind("no phase added"),
+                    Verb::AddTurns { player, count } if *count > 0 => {
+                        walk.audit_evaluated_player(player)
+                    }
+                    Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::Skip {
+                        player,
+                        what,
+                        times,
+                        during,
+                    } if what.skipped_by_effect(*times, *during) => {
+                        walk.audit_evaluated_player(player)
+                    }
+                    Verb::Skip { .. } => kind("skipped part"),
                     _ => foreign(verb),
                 }?;
                 Ok(Tiers::EXECUTES)
@@ -186,7 +219,7 @@ impl VerbDesc for Player {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AddPhases { .. } => Ok(()),
+            Verb::AddPhases { .. } | Verb::AddTurns { .. } | Verb::Skip { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }
@@ -196,8 +229,12 @@ impl VerbDesc for Player {
             Verb::SetDesignation { .. } => {
                 out.insert(Capability::PlayerDesignationV1);
             }
-            Verb::GainLife { player, .. } | Verb::LoseLife { player, .. } => {
-                life_capabilities(matches!(verb, Verb::GainLife { .. }), player, out)
+            Verb::GainLife { player, .. } => life_capabilities(true, player, out),
+            Verb::LoseLife { player, .. } => life_capabilities(false, player, out),
+            // CR 119.5: the difference is gained or lost.
+            Verb::SetLife { player, .. } | Verb::ExchangeLife { player, .. } => {
+                life_capabilities(true, player, out);
+                life_capabilities(false, player, out);
             }
             Verb::Draw { player, amount } => draw_capabilities(player, amount, out),
             // CR 701.9b: discarding the cards a choice named asks nothing more.
@@ -235,7 +272,11 @@ impl VerbDesc for Player {
                     _ => {}
                 }
             }
-            Verb::GameResult { .. } | Verb::AddPhases { .. } => {}
+            Verb::GameResult { .. }
+            | Verb::AddPhases { .. }
+            | Verb::AddTurns { .. }
+            | Verb::Skip { .. }
+            | Verb::EndTurn {} => {}
             Verb::CreateEmblem { .. } => {
                 out.insert(Capability::EmblemsV1);
             }

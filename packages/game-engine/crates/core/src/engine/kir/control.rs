@@ -20,8 +20,8 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement,
-    ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
+    ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, PaidX,
+    PaidXValue, ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
@@ -359,8 +359,8 @@ enum AskKind {
     ObjectPayment {
         payer: PlayerId,
     },
-    /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
-    /// current member's slot, and every object kept so far, once (CR 101.4b).
+    /// CR 101.4: the members still to choose, in APNAP order, and every object
+    /// kept so far by the members before them, once (CR 101.4b).
     /// A `decider` answers for every member. For a yes or no of each member
     /// (CR 608.2d), `answers` holds earlier answers in APNAP order instead of picks.
     #[serde(rename = "choose_for_each")]
@@ -368,7 +368,6 @@ enum AskKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decider: Option<PlayerId>,
         remaining: Vec<PlayerId>,
-        slot: usize,
         picks: Vec<(PlayerId, ObjectId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         answers: Vec<(PlayerId, bool)>,
@@ -482,9 +481,24 @@ impl Task {
         let (PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }) = player else {
             return None;
         };
+        self.named_object(txn, object)
+    }
+
+    /// CR 400.7, 608.2b: the exact object `object` names as its step is
+    /// performed. Its identity still requires viewer permission.
+    pub(in crate::engine) fn named_object(&self, txn: &RulesTxn, object: &Ref) -> Option<ObjectId> {
         match txn.evaluated_object(self, object).ok()? {
             Resolved::Present(id) => Some(id),
             Resolved::Absent(_) => None,
+        }
+    }
+
+    /// CR 701.20a, 701.20e: the one card the inspection bound to `var`
+    /// shows. Its identity still requires viewer permission.
+    pub(in crate::engine) fn sole_inspected(&self, var: u32) -> Option<ObjectId> {
+        match self.bindings.get(&var)? {
+            Binding::Inspected { cards, .. } if cards.len() == 1 => cards.first().copied(),
+            _ => None,
         }
     }
 
@@ -840,6 +854,9 @@ impl Task {
     pub(in crate::engine) fn has_public_object_choice(&self) -> bool {
         self.object_pick().is_some()
     }
+    pub(in crate::engine) fn has_each_choice(&self) -> bool {
+        matches!(self.stage, Stage::Ask(AskKind::Each { .. }))
+    }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
     }
@@ -1165,7 +1182,7 @@ pub(in crate::engine) fn unfinished_temptations(
     use mtg_contracts::kir::KeywordAction;
     let rules = &txn.state.rules;
     let mut players = BTreeSet::new();
-    for frame in rules.frames.iter().chain([&rules.frame]) {
+    for frame in rules.all_frames() {
         if let Frame::Kernel { task } = frame
             && let Stage::FinishPlayerAction { player, .. } = task.stage
             && let (Node::Perform { action, .. }, _) = txn.node_at(task)?

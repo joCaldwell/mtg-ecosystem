@@ -426,7 +426,17 @@ impl Walk<'_, '_> {
                 // choice is offered (core `live_result`); a spell's own
                 // steps have no source permanent to act for. CR 701.17c: a
                 // mill's public cards need none, in a spell too.
-                if let SetExpr::LiveResult { step, zone, .. } = from {
+                if let SetExpr::DamageSources { filter } = from {
+                    // CR 609.7a: "a source of your choice".
+                    self.pred(filter)?;
+                    if !self.scan
+                        && (!chooser.is_you()
+                            || !damage_source_pred_valid(filter)
+                            || names_object(filter))
+                    {
+                        return unaudited("damage source choice");
+                    }
+                } else if let SetExpr::LiveResult { step, zone, .. } = from {
                     self.set(from)?;
                     // CR 701.17c: only the milling player picks among the
                     // cards their mill moved.
@@ -530,6 +540,11 @@ impl Walk<'_, '_> {
                         minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
                     self.permanent_choices.push((*var, from.clone(), single));
                 }
+                // `audit_control_set` admits graveyard cards alone.
+                let graveyard = matches!(from, SetExpr::Targets { .. });
+                if graveyard {
+                    self.graveyard_pools.push(*var);
+                }
                 let binding_attachment = attachment.is_some();
                 if binding_attachment {
                     self.attachment_choices.push(*var);
@@ -539,23 +554,35 @@ impl Walk<'_, '_> {
                 if own {
                     self.own_library.push(*var);
                 }
+                let looked = matches!(from, SetExpr::Revealed { var: pool, .. }
+                    if self.looked.contains(pool));
+                if looked {
+                    self.looked.push(*var);
+                }
                 // A single attachment choice only binds an operand of
                 // this action. Its host can read the enclosing token step.
                 let outer = std::mem::replace(&mut self.partition, partition);
                 let result = if binding_attachment {
                     self.control_body(body, true)
                 } else {
-                    self.nested(body, true)
+                    let once = node.installs_for_chosen_object();
+                    self.nested_with(body, true, !once)
                 };
                 self.partition = outer;
                 if own {
                     self.own_library.pop();
+                }
+                if looked {
+                    self.looked.pop();
                 }
                 if binding_attachment {
                     self.attachment_choices.pop();
                 }
                 if permanents {
                     self.permanent_choices.pop();
+                }
+                if graveyard {
+                    self.graveyard_pools.pop();
                 }
                 self.bound.pop();
                 result
@@ -891,7 +918,11 @@ impl Walk<'_, '_> {
         }
         if !matches!(
             from,
-            SetExpr::Matching { .. } | SetExpr::LiveResult { .. } | SetExpr::Union { .. }
+            SetExpr::Matching { .. }
+                | SetExpr::LiveResult { .. }
+                | SetExpr::Union { .. }
+                | SetExpr::DamageSources { .. }
+                | SetExpr::Targets { .. }
         ) {
             return unaudited("choice needs a current public object set");
         }
@@ -901,7 +932,7 @@ impl Walk<'_, '_> {
             SetExpr::LiveResult {
                 zone: ResultZone::Battlefield,
                 ..
-            }
+            } | SetExpr::DamageSources { .. }
         ) && minimum == maximum
             && minimum.as_fixed() == Some(&Quantity::from(1))
         {
@@ -914,6 +945,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 ..
             } | SetExpr::Union { .. }
+                | SetExpr::Targets { .. }
         ) && minimum.as_fixed() == Some(&Quantity::zero())
             && matches!(maximum, Amount::Count { set } if set == from)
         {

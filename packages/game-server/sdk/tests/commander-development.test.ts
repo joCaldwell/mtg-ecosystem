@@ -14,13 +14,13 @@ const viewChars=name=>{const {color_identity:_,...rest}=structuredClone(definiti
 const object=(name,handle,zone,extra={})=>({oracle_id:definition(name).oracle_id,handle,owner:0,controller:0,zone,tapped:false,attack_ready:true,marked_damage:'0',characteristics:viewChars(name),...extra});
 const land=(handle,zone={zone:'battlefield'},extra={})=>object('Plains',handle,zone,extra);
 const dog=(zone={zone:'command',owner:0},extra={})=>object('Isamaru, Hound of Konda','commander-handle',zone,extra);
-const slot=(allowed,min=1,max=min,subject=null,role='choice')=>({role:{role},subject,allowed,min,max,repeat:false});
+const slot=(allowed,min=1,max=min,subject=null)=>({role:{role:'choice'},subject,allowed,min,max,repeat:false});
 const decision=(reason,candidates,shape)=>({player:0,token:'viewer-decision-token',reason,candidates,shape});
 const pick=(reason,candidates,slots)=>decision(reason,candidates,{shape:'pick',slots,rules:[]});
 const priority=(...actions)=>pick({reason:'priority'},[{action:'pass'},...actions].map(action=>({candidate:'action',action})),[slot(Array.from({length:actions.length+1},(_,i)=>i))]);
 const pay=(step,cost,available={},sources=[])=>decision({reason:step==='produce'?'mana':'spend_mana',source:null},sources.map(object=>({candidate:'action',action:{action:'activate_mana',object}})),{shape:'pay',cost,pool:{unrestricted:available},step:step==='produce'?{step,equivalent:true,tap_payers:[],tapped:[],sources:sources.map((_,i)=>({candidate:i,options:[{outputs:[['W']],reversible:true}]}))}:{step}});
 const expectedPick=(index)=>({answer:'pick',picks:[[index]]});
-const observation=(decision=priority())=>({observation_version:57,decision,view:{viewer:0,active:0,priority:0,turn_owner:0,turn:{number:2,step:'precombat_main',lands_played:1,schedule:{begun:[{phase:'beginning',added:false},{phase:'precombat_main',added:false}],to_come:[]}},live_turn_order:[0,1,2,3],commanders:[{designation:'public-commander',next_tax:'0',oracle_id:commander.oracle_id,history:{owner:0,color_identity:commander.characteristics.color_identity,combat_damage:{},command_casts:{}}}],objects:[],players:Array.from({length:4},(_,player)=>({player,status:'live',hand_count:0,library_count:90,graveyard:[],life:'40',mana:{}})),stack:[],combat:[]}});
+const observation=(decision=priority())=>({observation_version:57,decision,view:{viewer:0,active:0,priority:0,turn_owner:0,turn:{number:2,round:1,step:'precombat_main',lands_played:1,schedule:{begun:[{phase:'beginning',added:false},{phase:'precombat_main',added:false}],to_come:[]}},live_turn_order:[0,1,2,3],commanders:[{designation:'public-commander',next_tax:'0',oracle_id:commander.oracle_id,history:{owner:0,color_identity:commander.characteristics.color_identity,combat_damage:{},command_casts:{}}}],objects:[],players:Array.from({length:4},(_,player)=>({player,status:'live',hand_count:0,library_count:90,graveyard:[],life:'40',mana:{}})),stack:[],combat:[]}});
 function choose(o,m=manifest()){
  const before=JSON.stringify({o,m});
  stream({protocol_version:2,entries:[{cursor:'1',publication:{kind:'view_replaced',observation:o}}],next:'1',has_more:false},'0');
@@ -43,7 +43,7 @@ test('priority chooses an offered own Plains, then an affordable commander, resp
  const wrong=manifest();wrong.decks.forEach(d=>{d.commanders=['00000000-0000-0000-0000-000000000000'];});
  assert.throws(()=>policy(o,0,wrong),/commander_policy_unsupported/);
 });
-const attacks=()=>pick({reason:'attackers'},[{candidate:'object',object:'commander-handle'},...([3,2].map(player=>({candidate:'player',player})))],[slot([1,2],0,1,0,'attack_with')]);
+const attacks=()=>decision({reason:'attackers'},[{candidate:'object',object:'commander-handle'},...([3,2].map(player=>({candidate:'player',player})))],{shape:'declare',act:'attack',rows:[{subject:0,allowed:[1,2],most:1,wants:0,others:0}],pairs:[],ends:[],limits:[]});
 test('callback retains private bindings and sends the six indexed decisions once through GameClient',async()=>{
  const states=[];
  const p=observation(priority({action:'play_land',object:'plains'}));p.view.turn.lands_played=0;p.view.objects=[dog(),land('plains',{zone:'hand',owner:0})];states.push(p);

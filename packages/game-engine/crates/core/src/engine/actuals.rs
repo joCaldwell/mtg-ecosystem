@@ -98,13 +98,35 @@ pub struct Origin {
     pub term: Option<u32>,
 }
 
-/// One applied replacement instance (CR 614.5, 616.1): a static ability of
-/// one permanent, so two copies of a static ability are distinct instances.
+/// One replacement instance (CR 614.5, 616.1). Two copies of a static ability
+/// are distinct instances.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReplacementKey {
-    pub source: ObjectId,
-    pub ability: u32,
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplacementKey {
+    /// A printed static ability or an effect an instruction installed.
+    Effect { effect: EffectKey },
+    /// A game rule about a zone change.
+    Rule { rule: MoveRule },
+}
+
+impl ReplacementKey {
+    pub fn static_ability(source: ObjectId, ability: u32) -> Self {
+        Self::Effect {
+            effect: EffectKey::StaticAbility { source, ability },
+        }
+    }
+
+    /// The permanent or card whose static ability this is, and its index
+    /// among that object's current static abilities.
+    pub fn as_static(&self) -> Option<(ObjectId, u32)> {
+        match self {
+            Self::Effect {
+                effect: EffectKey::StaticAbility { source, ability },
+            } => Some((*source, *ability)),
+            _ => None,
+        }
+    }
 }
 
 /// The proposal, its original fact and the replacements applied in order;
@@ -115,7 +137,6 @@ pub struct Lineage {
     pub proposal: OccurrenceId,
     pub original: Box<ProposedEvent>,
     pub applied: Vec<ReplacementKey>,
-    pub applied_moves: Vec<MoveReplacementKey>,
     /// A resolved replacement effect, such as a consumed regeneration shield.
     pub resolved_effect: Option<EffectId>,
 }
@@ -308,6 +329,8 @@ pub enum Facet {
         resolving_source: Option<Box<ObjectBefore>>,
         assigned: Quantity,
         replacements: Vec<EffectKey>,
+        /// CR 120.3b,d: dealt as poison or -1/-1 counters.
+        counters: bool,
     },
     /// CR 603.11, 607.2a: `object`'s own static ability `ability` applied
     /// to it: madness exiled it (CR 702.35a).
@@ -513,9 +536,7 @@ impl Origin {
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }
             | C::Fixture => (Root::Rule, None),
-            C::LinkedReturn | C::TriggeredMana { .. } | C::PreventionFollowUp { .. } => {
-                (Root::Effect, None)
-            }
+            C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
         };
         let step = match cause {
             C::Instruction {
@@ -673,10 +694,7 @@ fn committed_damage_placements(
                     && prior.is_battlefield_creature(object)?
             }
             DamageRecipient::Player { player } => {
-                application.holder.is_none()
-                    && application.player == Some(player)
-                    && application.original == application.amount
-                    && application.applied.is_empty()
+                application.holder.is_none() && application.player == Some(player)
             }
         };
         if !exact_holder
@@ -725,7 +743,18 @@ fn committed_damage_placements(
             DamageRecipient::Player { player } => {
                 let previous = &prior.state.rules.players[player.0 as usize].life;
                 let mut expected = previous.clone();
-                if !prior.player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)? {
+                // CR 120.3a: a replaced loss keeps its row.
+                let replaced = (occurrence.quantities.iter()).find(|row| {
+                    row.player == Some(player) && row.holder.is_none() && row.counter.is_none()
+                });
+                if let Some(row) = replaced {
+                    if row.original != amount {
+                        return Err("replaced life loss differs from the damage".into());
+                    }
+                    expected.subtract(&row.amount);
+                } else if !prior
+                    .player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)?
+                {
                     expected.subtract(&amount);
                 }
                 Some((previous, expected))
@@ -763,20 +792,7 @@ fn committed_counter_changes(
         .map(|damage| committed_damage_placements(prior, occurrence, damage))
         .transpose()?
         .unwrap_or_default();
-    let chosen_by = counter_placement::chosen_placer(prior, proposed)?;
-    let putter = match cause {
-        BatchCause::Instruction { .. } if let Some(binding) = &outcome.placement_action => {
-            Some(binding.participant.controller)
-        }
-        BatchCause::Instruction { .. } if chosen_by.is_some() => chosen_by,
-        BatchCause::Instruction { player, .. }
-        | BatchCause::AbilityActivation { player, .. }
-        | BatchCause::Payment { player, .. }
-        | BatchCause::SpecialAction { player, .. }
-        | BatchCause::PreventionFollowUp { player, .. } => Some(*player),
-        BatchCause::PrecombatMainLore => prior.state.rules.active,
-        _ => None,
-    };
+    let putter = counter_placement::placer(prior, cause, proposed)?;
     let mut changes = vec![];
     let mut on_object = |object, with_entry: Option<EventId>| -> Result<(), String> {
         let next = txn.current(object)?;
@@ -938,18 +954,24 @@ fn committed_counter_changes(
     for player in counter_players {
         let previous = &prior.state.rules.players[player.0 as usize];
         let current = &txn.state.rules.players[player.0 as usize];
-        for (kind, before, after) in [
-            (
-                "poison",
-                &previous.poison_counters,
-                &current.poison_counters,
-            ),
-            (
-                "energy",
-                &previous.energy_counters,
-                &current.energy_counters,
-            ),
-        ] {
+        for kind in mtg_contracts::kir::PlayerCounterKind::ALL {
+            let (before, after) = (previous.counter_count(kind), current.counter_count(kind));
+            let counter = kind.counter();
+            let mut added = Quantity::zero();
+            for row in quantities.iter().filter(|row| {
+                row.holder.is_none()
+                    && row.player == Some(player)
+                    && row.counter.as_ref() == Some(&counter)
+            }) {
+                added.add(&row.amount);
+            }
+            if after > before || added > Quantity::zero() {
+                let mut delta = after.clone();
+                delta.subtract(&before);
+                if delta != added {
+                    return Err("player counter addition differs from committed operation".into());
+                }
+            }
             if before != after {
                 let placed_by = if after <= before {
                     vec![]
@@ -966,9 +988,9 @@ fn committed_counter_changes(
                 };
                 changes.push(CounterChange {
                     holder: CounterHolder::Player { player },
-                    counter: CounterKind::Named { name: kind.into() },
-                    previous: before.clone(),
-                    current: after.clone(),
+                    counter,
+                    previous: before,
+                    current: after,
                     placed_by,
                     timestamp: None,
                     with_entry: None,
@@ -1097,16 +1119,17 @@ fn occurrence_actuals(
             }
             // CR 603.11, 607.2a: the moved object's own static replaced
             // the move (CR 702.35a); the event names its new object.
-            if let Some(ability) =
-                m.redirect
-                    .iter()
-                    .flat_map(|r| &r.applied)
-                    .find_map(|key| match key {
-                        MoveReplacementKey::Static {
-                            source, ability, ..
-                        } if *source == m.previous => Some(*ability),
-                        _ => None,
-                    })
+            if let Some(PrintedStatic { ability, .. }) = m
+                .redirect
+                .as_ref()
+                .filter(|redirect| {
+                    redirect
+                        .applied
+                        .iter()
+                        .filter_map(ReplacementKey::as_static)
+                        .any(|(source, _)| source == m.previous)
+                })
+                .and_then(|redirect| redirect.printed)
             {
                 facets.push(Facet::StaticApplied {
                     object: m.successor,
@@ -1132,9 +1155,15 @@ fn occurrence_actuals(
             ..
         } => match action {
             ZoneAction::Discard { .. } | ZoneAction::Sacrifice { .. } => {
-                let [member] = members.as_mut_slice() else {
-                    return Err("single-card zone action must move one card".into());
+                // CR 122.6, 701.9c: a card put onto the battlefield instead of
+                // being discarded may have entered with counters.
+                let placed = occurrence.counter_changes.len();
+                let [member, rest @ ..] = members.as_mut_slice() else {
+                    return Err("a zone action moved no card".into());
                 };
+                if rest.len() != placed {
+                    return Err("single-card zone action must move one card".into());
+                }
                 member.push(Facet::ZoneAction(*action));
             }
             ZoneAction::Mill { player } => {
@@ -1152,18 +1181,6 @@ fn occurrence_actuals(
             members.push(vec![Facet::TapStatus {
                 object: *object,
                 tapped: *tapped,
-                before: Box::new(before.object_before(*object)?),
-            }]);
-        }
-        EventFacts {
-            object: Some(object),
-            replacement: Some(_),
-            prevented: true,
-            ..
-        } if !before.current(*object)?.tapped && txn.current(*object)?.tapped => {
-            members.push(vec![Facet::TapStatus {
-                object: *object,
-                tapped: true,
                 before: Box::new(before.object_before(*object)?),
             }]);
         }
@@ -1207,6 +1224,7 @@ fn occurrence_actuals(
                     hits: actual,
                     results,
                     life_gains,
+                    placements,
                     ..
                 }),
             ..
@@ -1256,6 +1274,7 @@ fn occurrence_actuals(
                     resolving_source,
                     assigned: entry.original_amount.clone(),
                     replacements: entry.applied.clone(),
+                    counters: placements.iter().any(|p| p.hits.contains(&hit.id)),
                 }]);
             }
             for result in results {
@@ -1288,11 +1307,25 @@ fn occurrence_actuals(
         ..
     } = &occurrence.actual
     {
-        members.push(vec![Facet::KeywordAction {
+        let completion = occurrence.actual.completion.clone();
+        // CR 607.2h: the static ability whose offered cost this paid.
+        let applied = match completion.as_deref() {
+            Some(CompletedAction::Paid {
+                object,
+                ability: Some(ability),
+                ..
+            }) => Some(Facet::StaticApplied {
+                object: object.object,
+                ability: *ability,
+            }),
+            _ => None,
+        };
+        let action = Facet::KeywordAction {
             player: *player,
             action: *action,
-            completion: occurrence.actual.completion.clone(),
-        }]);
+            completion,
+        };
+        members.push([action].into_iter().chain(applied).collect());
     }
     if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
         let count = match occurrence.quantities.as_slice() {
@@ -1444,10 +1477,8 @@ fn counter_placement_route(
         return Ok(Route::Damage);
     }
     let (route, placer) = match (cause, &occurrence.proposed, change.holder) {
-        // CR 615.5: a prevention's follow-up places counters as its
-        // instruction does.
         (
-            BatchCause::Instruction { player, .. } | BatchCause::PreventionFollowUp { player, .. },
+            BatchCause::Instruction { player, .. },
             ProposedEvent::PutCounters { object, counters },
             CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.iter().any(|row| row.counter == change.counter) => {
@@ -1465,14 +1496,12 @@ fn counter_placement_route(
             BatchCause::Instruction { player, .. },
             ProposedEvent::GivePlayerCounters {
                 player: recipient,
-                poison,
-                energy,
+                counters,
             },
             CounterHolder::Player { player: holder },
         ) if *recipient == holder
             && matches!(&change.counter, CounterKind::Named { name }
-                if (name == "poison" && change.delta() == *poison)
-                    || (name == "energy" && change.delta() == *energy)) =>
+            if counters.keys().any(|kind| name == kind.name())) =>
         {
             (Route::Instruction, *player)
         }
@@ -1557,8 +1586,7 @@ fn member_lineage(
         return Ok(Some(Lineage {
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
-            applied: vec![],
-            applied_moves: redirect.applied.clone(),
+            applied: redirect.applied.clone(),
             resolved_effect: None,
         }));
     }
@@ -1575,7 +1603,6 @@ fn member_lineage(
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
             applied: vec![],
-            applied_moves: vec![],
             resolved_effect: Some(*effect),
         }));
     }
@@ -1595,10 +1622,13 @@ fn member_lineage(
             .quantities
             .iter()
             .find(|q| q.player == Some(*player)),
-        Facet::Life(change) if change.current >= change.previous => occurrence
+        Facet::Life(change) => occurrence.quantities.iter().find(|q| {
+            q.player == Some(change.player) && q.holder == change.source && q.counter.is_none()
+        }),
+        Facet::Mill { player, .. } => occurrence
             .quantities
             .iter()
-            .find(|q| q.player == Some(change.player) && q.holder == change.source),
+            .find(|q| q.player == Some(*player)),
         // All buckets share one replacement sequence. The facet and the
         // original proposal retain the per-bucket amounts (CR 614.5, 616.1f).
         Facet::ManaProduced {
@@ -1611,13 +1641,15 @@ fn member_lineage(
         // A damage balance can join multiple replacement paths. Those
         // paths are kept on the occurrence alongside the placement groups.
         Facet::Counters(change) if occurrence.actual.damage.is_none() => {
-            let CounterHolder::Object { object, .. } = change.holder else {
-                return None;
+            let (holder, player) = match change.holder {
+                CounterHolder::Object { object, .. } => (Some(object), None),
+                CounterHolder::Player { player } => (None, Some(player)),
             };
-            let found = occurrence.quantities.iter().find(|q| {
-                q.holder == Some(object) && q.counter.as_ref() == Some(&change.counter)
-            })?;
-            Some(found)
+            occurrence.quantities.iter().find(|q| {
+                q.holder == holder
+                    && q.player == player
+                    && q.counter.as_ref() == Some(&change.counter)
+            })
         }
         _ => None,
     });
@@ -1632,13 +1664,12 @@ fn member_lineage(
     if let Some(Facet::Life(change)) = facets.iter().find(|f| f.kind() == FacetKind::Life)
         && change.amount() != application.amount
     {
-        return Err("life gain differs from its replaced quantity".into());
+        return Err("life change differs from its replaced quantity".into());
     }
     Ok(Some(Lineage {
         proposal: occurrence.id.clone(),
         original: Box::new(occurrence.proposed.clone()),
         applied: application.applied.clone(),
-        applied_moves: vec![],
         resolved_effect: None,
     }))
 }

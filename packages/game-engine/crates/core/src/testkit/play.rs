@@ -4,10 +4,14 @@ use super::*;
 /// One published `Revealed` table event: `(player, from, cards, source, looked)`.
 pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
 
-/// Answer routine priority, combat, discard and trigger-order decisions with defaults.
+/// Answer routine priority, combat, damage split, discard and trigger-order decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
+        Reason::OpeningHand { .. } => decision.select(Candidate::Flag { flag: Flag::Keep }),
+        Reason::OpeningHandAction => Answer::Pick {
+            picks: vec![vec![]],
+        },
         Reason::Attackers => decision.attack(vec![]),
         Reason::Blockers => decision.block(vec![]),
         Reason::OrderTriggers => Answer::Order {
@@ -17,8 +21,25 @@ pub fn default_answer(decision: &Decision<Rules>) -> Answer {
             let n = decision.required_count();
             decision.pick_objects(decision.objects_offered().into_iter().take(n).collect())
         }
+        Reason::CombatDamage { .. } => match &decision.shape {
+            Shape::Distribute {
+                default_amounts, ..
+            } => Answer::Distribute {
+                amounts: default_amounts.clone(),
+            },
+            _ => panic!("unexpected decision {decision:?}"),
+        },
         _ => panic!("unexpected decision {decision:?}"),
     }
+}
+
+/// The offered counted-event replacement `source` generates.
+pub fn replacement_from(decision: &Decision<Rules>, source: ObjectId) -> Option<&Candidate<Rules>> {
+    decision.candidates.iter().find(|candidate| {
+        matches!(candidate, Candidate::Replacement {
+            choice: ReplacementOption::Effect { source: Some(from), .. },
+        } if *from == source)
+    })
 }
 
 impl Game {
@@ -73,6 +94,7 @@ impl Game {
     pub fn observe_seat(&self, seat: u8) -> Observation {
         match self.observe(PlayerId(seat), Budget::unlimited()) {
             QueryResult::Complete(QueryValue::Observation(seen)) => seen,
+            QueryResult::Rejected(why) => panic!("no observation for seat {seat}: {why:?}"),
             _ => panic!("missing observation for seat {seat}"),
         }
     }

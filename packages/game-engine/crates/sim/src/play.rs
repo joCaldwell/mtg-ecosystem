@@ -15,6 +15,8 @@ mod opening_hand_witness;
 mod replay_reuse_tests;
 #[cfg(test)]
 mod reveal_witness;
+#[cfg(test)]
+mod unpaid_cast_witness;
 pub const DECISION_LIMIT: usize = 100_000;
 pub const TURN_LIMIT: u64 = 1_000;
 pub const WORK_LIMIT: usize = 2_000_000;
@@ -645,8 +647,8 @@ fn timed_losses(game: &Game) -> Vec<((PlayerId, mtg_core::PlayerLossReason), u64
     let mut timed = Vec::new();
     for batch in game.trace().batches() {
         for row in &batch.occurrences {
-            if let mtg_core::ProposedEvent::TurnTransition { next, .. } = &row.proposed {
-                turn = next.number;
+            if let mtg_core::ProposedEvent::TurnTransition { advance } = &row.proposed {
+                turn = advance.next.number;
             }
         }
         timed.extend(batch.player_losses().map(|loss| (loss, turn)));

@@ -132,24 +132,14 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn instruction_replacement(
-        &self,
-        frame: &Resolving,
-        task: Option<&crate::engine::kir::Task>,
-        rule: &mtg_contracts::kir::ReplacementRule,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        instruction_replacement(self, frame, task, rule)
-    }
-
-    #[inline]
     pub(in crate::engine) fn install_replacement(
         &mut self,
         frame: Resolving,
-        rule: &mtg_contracts::kir::ReplacementRule,
+        replacement: &mtg_contracts::kir::Replacement,
         until: &Until,
         source_block: u32,
     ) -> Result<(), String> {
-        install_replacement(self, frame, rule, until, source_block)
+        install_replacement(self, frame, replacement, until, source_block)
     }
 
     #[inline]
@@ -197,8 +187,11 @@ fn carry_spell_changes(
         .effects
         .iter()
         .enumerate()
-        .filter(|(_, effect)| {
-            matches!(&effect.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&spell))
+        .filter(|(_, effect)| match &effect.kind {
+            ResolvedEffectKind::Continuous { targets, .. } => targets.contains(&spell),
+            // CR 609.7a: so does an effect on a chosen source of damage.
+            ResolvedEffectKind::Replacement { bound, .. } => bound.objects().contains(&spell),
+            _ => false,
         })
         .map(|(index, _)| index)
         .collect();
@@ -209,6 +202,15 @@ fn carry_spell_changes(
     let handles = txn.capture_trigger_source_handles(permanent)?;
     for index in carried {
         let effect = &mut txn.rules_mut().effects[index];
+        if let ResolvedEffectKind::Replacement { bound, .. } = &mut effect.kind {
+            let members = bound.objects();
+            if bound.carry(spell, permanent) {
+                let each = effect.target_handles.chunks_mut(handles.len());
+                for (_, kept) in members.iter().zip(each).filter(|(id, _)| **id == spell) {
+                    kept.clone_from_slice(&handles);
+                }
+            }
+        }
         if let ResolvedEffectKind::Continuous {
             targets, changes, ..
         } = &mut effect.kind
@@ -269,7 +271,7 @@ fn color_layer_with_sources<'txn>(
         });
     // CR 613.8a: static color scopes cannot read colors, and a
     // resolved change always affects its captured objects.
-    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved))? {
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved)) {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
@@ -346,7 +348,7 @@ fn proposal_characteristics<'a>(
             }
         }
     }
-    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter())? {
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter()) {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
@@ -354,38 +356,19 @@ fn proposal_characteristics<'a>(
 
 /// CR 105.3, 613.7: layer-5 changes in timestamp order (resolved effects
 /// after statics with the same timestamp, CR 613.7n; statics of different
-/// controllers in APNAP order, CR 613.7m). A set replaces the colors, an add
-/// joins them. A same-place pair that doesn't commute (two different sets, or
-/// a set and an add) needs an order the rules leave to a choice.
+/// controllers in APNAP order, CR 613.7m, and one controller's in
+/// object-table order). A set replaces the colors, an add joins them.
 fn fold_colors<'a>(
     base: &[mtg_contracts::Color],
     changes: impl Iterator<Item = (Stamp, ChangeOp, &'a [mtg_contracts::Color])>,
-) -> Result<Option<Vec<mtg_contracts::Color>>, String> {
+) -> Option<Vec<mtg_contracts::Color>> {
     let mut all: Vec<_> = changes
         .map(|((time, rank), op, set)| ((time, rank.unwrap_or(u8::MAX)), op, set))
         .collect();
     if all.is_empty() {
-        return Ok(None);
+        return None;
     }
     all.sort_by_key(|(place, ..)| *place);
-    // CR 613.7: changes before the last setter's place cannot decide the
-    // result, so only a tie from that place on needs an order.
-    let from = all
-        .iter()
-        .rev()
-        .find(|(_, op, _)| *op == ChangeOp::Set)
-        .map_or(0, |(last, ..)| {
-            all.partition_point(|(place, ..)| place < last)
-        });
-    let all = &all[from..];
-    if all.windows(2).any(|pair| {
-        let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
-        left == right
-            && !(*lop == ChangeOp::Add && *rop == ChangeOp::Add)
-            && (lop, lset) != (rop, rset)
-    }) {
-        return Err("simultaneous continuous setters require timestamp order".into());
-    }
     let mut colors = base.to_vec();
     for (_, op, set) in all {
         match op {
@@ -397,7 +380,7 @@ fn fold_colors<'a>(
             }
         }
     }
-    Ok(Some(colors))
+    Some(colors)
 }
 
 fn characteristic_power_toughness(
@@ -523,6 +506,25 @@ fn characteristic_amount(
                 .into_iter()
                 .map(|(_, c)| c.printed_mana_value())
                 .fold(Quantity::zero(), Quantity::max)
+        }
+        // CR 607.2a, 611.3a, 613.4c: the cards the source's linked ability
+        // exiled, read each time. A card's own stats come from its defining
+        // ability and the effects that reach exile, never from a layer-7
+        // result of a permanent (CR 613.8a). CR 107.1b: no bonus is negative.
+        Amount::Total {
+            set: SetExpr::LinkedExile { .. },
+            stat,
+        } => txn
+            .total_stat(txn.linked_cards(source.id), *stat)?
+            .max(Quantity::zero()),
+        Amount::PlayerCounters { player, counter } => {
+            txn.static_player_counters(player, source.controller, *counter)
+        }
+        // CR 604.3, 613.4a: a card outside the battlefield reads its owner.
+        Amount::LifeOf { player } if *player == PlayerExpr::static_controller() => {
+            txn.state.rules.players[usize::from(source.controller.0)]
+                .life
+                .clone()
         }
         Amount::Devotion { player, colors } if *player == PlayerExpr::static_controller() => {
             txn.devotion(source.controller, colors)?
@@ -682,7 +684,7 @@ fn derived_characteristics_with_sources(
                     if power_stat { power } else { toughness }.as_ref()?.clone(),
                 ))
             });
-            latest_setter(setters.into_iter().chain(resolved))
+            Ok(latest_setter(setters.into_iter().chain(resolved)))
         };
         if let Some(power) = base(true)? {
             c.power = Some(power);
@@ -841,79 +843,15 @@ fn live_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .collect()
 }
 
-fn instruction_replacement(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    task: Option<&crate::engine::kir::Task>,
-    rule: &mtg_contracts::kir::ReplacementRule,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::ReplacementRule;
-    match rule {
-        ReplacementRule::Damage { prevention } => txn.prevention_kind(frame, prevention),
-        ReplacementRule::Destruction { what } => Ok(txn
-            .regeneration_target(frame, what)?
-            .map(|target| ResolvedEffectKind::RegenerationShield { target })),
-        ReplacementRule::Destroyed { .. } => {
-            Err("only a printed static ability replaces destructions".into())
-        }
-        ReplacementRule::Move {
-            from, to, instead, ..
-        } => {
-            let affects = match rule
-                .battlefield_exile_subject()
-                .ok_or("unchecked move replacement")?
-            {
-                MoveSubject::Target { target } => {
-                    let slot = target as usize;
-                    if frame.legal_targets.get(slot) != Some(&true) {
-                        return Ok(None);
-                    }
-                    let target = *txn
-                        .bound_object_target(txn.entry(frame.stack_id)?, slot)
-                        .ok_or("missing move replacement target")?;
-                    if !txn
-                        .current(target)
-                        .is_ok_and(Object::present_on_battlefield)
-                    {
-                        return Ok(None);
-                    }
-                    MoveSubject::Target { target }
-                }
-                MoveSubject::Matching { filter } => MoveSubject::Matching { filter },
-                MoveSubject::Captured {
-                    objects: step,
-                    filter,
-                } => {
-                    // CR 120.8, 400.7: actual damage after prevention, never
-                    // the intended recipients or their later incarnations.
-                    let objects = txn.step_objects(task.ok_or("missing damage sequence")?, step)?;
-                    if objects.is_empty() {
-                        return Ok(None);
-                    }
-                    MoveSubject::Captured { objects, filter }
-                }
-            };
-            Ok(Some(ResolvedEffectKind::MoveReplacement {
-                affects,
-                from: from.clone(),
-                to: to.clone(),
-                instead: instead.clone(),
-            }))
-        }
-    }
-}
-
 fn install_replacement(
     txn: &mut RulesTxn,
     frame: Resolving,
-    rule: &mtg_contracts::kir::ReplacementRule,
+    replacement: &mtg_contracts::kir::Replacement,
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    match txn.instruction_replacement(&frame, None, rule)? {
-        Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
-        None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-    }
+    let kinds = crate::engine::replacement::installed(txn, &frame, None, replacement)?;
+    txn.commit_rule_effects(frame, kinds, until, source_block)
 }
 
 fn commit_resolved_effect(
@@ -1000,25 +938,23 @@ fn resolved_effect(
         StackKind::Activated { source_handles, .. }
         | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
         StackKind::Spell => txn.entry(frame.stack_id)?.effect_source_handles.clone(),
-    };
-    let target_handles = match kind.bound_objects() {
-        EffectObjects::Each(targets) => {
-            let capacity = txn.event_group_limit();
-            if targets.len() > capacity {
-                return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
-                    capacity,
-                    requested: targets.len(),
-                }));
-            }
-            let mut handles = Vec::new();
-            for target in targets {
-                handles.extend(txn.capture_trigger_source_handles(*target)?);
-            }
-            handles
+        StackKind::Replacement { .. } => {
+            return Err("a replacement's body creates no lasting effect".into());
         }
-        EffectObjects::One(target) => txn.capture_trigger_source_handles(target)?,
-        EffectObjects::None => vec![],
     };
+    let targets = kind.bound_objects();
+    let capacity = txn.event_group_limit();
+    if targets.len() > capacity {
+        return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
+            capacity,
+            requested: targets.len(),
+        }));
+    }
+    let mut target_handles = Vec::new();
+    for target in targets.iter() {
+        target_handles.extend(txn.capture_trigger_source_handles(*target)?);
+    }
+    drop(targets);
     let entry = txn.entry(frame.stack_id)?;
     let granted = entry.kind.granted_origin();
     let source_key = entry.program_key()?;
@@ -1033,6 +969,7 @@ fn resolved_effect(
             activated_ability,
             granted,
             source_key,
+            own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,
@@ -1041,6 +978,9 @@ fn resolved_effect(
             cursor: frame.cursor,
             path: path.to_vec(),
             source_block: block,
+            source_facts: (kind.body().is_some())
+                .then(|| txn.source_facts(entry).map(Box::new))
+                .transpose()?,
         },
         duration: EffectDuration {
             until: until.clone(),

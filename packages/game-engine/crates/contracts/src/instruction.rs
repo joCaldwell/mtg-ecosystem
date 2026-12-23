@@ -17,25 +17,18 @@ pub enum Instruction {
 }
 
 impl Instruction {
-    /// CR 702.84a: the source form of a move with entry effects.
-    pub fn is_entry_effect_move(&self) -> bool {
-        matches!(
-            self.verb(),
-            Some(kir::Verb::Move {
-                what: kir::SetExpr::One {
-                    object: kir::Ref::Source
-                },
-                to: kir::Destination::BattlefieldWithEffects { .. },
-            })
-        )
-    }
-
     /// CR 400.7j, 603.7c: the delayed body follows one battlefield
-    /// move and any continuous effects on the way, joined or separate.
+    /// move and any effects created on the way, joined or separate.
     pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
         use kir::{Node, Verb};
         let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
             return false;
+        };
+        let lasting = |verb: &Verb| {
+            matches!(
+                verb,
+                Verb::Continuous { .. } | Verb::InstallReplacement { .. }
+            )
         };
         let nodes = match node {
             Node::Seq(nodes) => nodes.as_slice(),
@@ -48,10 +41,14 @@ impl Instruction {
             && kir::battlefield_producer(verb, &[])
             && rest
                 .iter()
-                .all(|node| matches!(node, Node::Do(Verb::Continuous { .. })))
-            && later.iter().all(|i| {
-                i.source_block() == block && matches!(i.verb(), Some(Verb::Continuous { .. }))
-            })
+                .all(|node| matches!(node, Node::Do(verb) if lasting(verb)))
+            && (later.iter()).all(|i| i.source_block() == block && i.verb().is_some_and(lasting))
+    }
+
+    /// CR 500.7, 603.7c: this adds one turn, the controller's, so "that
+    /// turn" in the next instruction can only mean it.
+    pub fn adds_own_turn(&self) -> bool {
+        matches!(self.verb(), Some(kir::Verb::AddTurns { player, count: 1 }) if player.is_you())
     }
 
     /// CR 111.1, 707.2: the recipes at the token's recorded node.

@@ -199,6 +199,7 @@
 }
 /* Between lanes the host picks the row: the field shows only a faint gold outline. */
 .field[data-target] { outline-color: #ffd28b66; }
+.opening[data-target] { outline: 1px solid #ffd28b66; outline-offset: -1px; }
 .box {
   position: absolute;
   border: 1px solid var(--game-accent);
@@ -306,6 +307,10 @@
     translateY(var(--game-fan-rest-drop)) rotate(var(--game-fan-rest-turn));
   transition: transform var(--game-fast) ease-out;
   pointer-events: auto;
+}
+/* Turned cards part further at the top than at the foot: a strip widens with them. */
+.hand[data-fan] > [data-play-slot]:has(~ :is([data-play-slot]:not([data-lifted]), [data-play-gap])) > [data-play-card]::before {
+  clip-path: polygon(0 0, calc(var(--game-hand-step, 100%) + .375rem) 0, var(--game-hand-step, 100%) 100%, 0 100%);
 }
 /* The card pointed at or focused stands straight and rises 10% to read. */
 .hand[data-fan] > [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] {

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
-import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey, type TurnStep } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
@@ -14,7 +14,16 @@ import { livePicture, liveThumb } from './live-media.tsx';
 import { sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 
+const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
+const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'st', two: 'nd', few: 'rd' };
+/** 2 as "2nd". */
+const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
 const NO_TRAIL: readonly TrailStep[] = [];
+/** A stop's chip in fewer words, where its step's name is too long for the bar. */
+const SHORT_STOPS: Partial<Record<TurnStep, string>> = {
+  beginning_combat: 'Combat stop', declare_attackers: 'Attackers stop', declare_blockers: 'Blockers stop',
+  first_strike_damage: 'First strike stop', combat_damage: 'Damage stop', end_combat: 'End of combat', end: 'End stop',
+};
 
 interface RuleDraft {
   readonly whose: RuleWhose;
@@ -211,7 +220,7 @@ export function useLiveBar({
     name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',
     image: passedImage(lastPassed) };
   // The valve names a yield it paused (the latest), small above "→ what it
-  // targets", in place of the image, so both lines fit a 1024 px bar.
+  // targets" (its image goes first on a narrow bar: LiveBar.module.css).
   const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
   const head = paused && pausedLabel(paused);
   const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
@@ -220,12 +229,15 @@ export function useLiveBar({
   const first = target?.split(',')[0];
   const fewer = (lead: string, last: string) => [...first !== target ? [`${lead}${first}`] : [], last];
   const stopWords = `${stepName(view.turn.step)} stop`;
+  const shortStop = SHORT_STOPS[view.turn.step];
+  const stopLines = [stopWords, ...shortStop ? [shortStop] : []];
   const notice = why?.kind === 'valve' ? target
-    ? head ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
-      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours'), media: liveThumb(cardAt, printed, why.objects[0], null) }
+    ? { media: liveThumb(cardAt, printed, why.objects[0], null), ...head
+      ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
+      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours') } }
     : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: [stopWords], media: livePicture(stopAfter.image), quiet: true }
-      : { text: stopWords, quiet: true } : null;
+    : why?.kind === 'stop' ? { ...stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: stopLines, media: livePicture(stopAfter.image) }
+      : { text: stopWords, shorter: stopLines.slice(1) }, oneLine: stopLines, quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
@@ -244,20 +256,28 @@ export function useLiveBar({
   } : null;
 
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`;
-  // A combat has first-strike damage only once core reaches it (CR 510.4);
-  // a turn can have several combats (CR 500.8), so this keys by combat.
-  const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
+  // The phases begun this turn end with the one that is on. A turn can have several combats (CR 500.8).
+  const { begun, to_come: later } = view.turn.schedule;
+  const combats = begun.filter((p) => p.phase === 'combat').length, inCombat = begun.at(-1)?.phase === 'combat';
+  // From the 2nd combat on, the bar says which one is on in place of the turn; its title says both.
+  const turnWord = view.turn.extra ? 'extra turn' : 'turn', nthCombat = inCombat && combats > 1 ? `${nth(combats)} combat` : null;
+  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? `Seat ${view.turn_owner + 1}`, "'s "];
+  const ownerLabel = view.setup ? { name: '', turn: 'Opening hands', title: 'Opening hands' }
+    : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '') };
+  // Core lists the coming turns only when they don't just go around the table.
+  const coming = (view.turn.coming ?? []).map((t) => ({ name: t.player === view.viewer ? 'You' : seatName(t.player), extra: t.extra }));
+  const next = coming[0] ? { name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}` } : null;
+  const toCome = new Set(later.map((p) => p.phase));
+  // The Combat step names the combat that is on, else the next to come, else the last.
+  const combatNumber = !inCombat && toCome.has('combat') ? combats + 1 : combats;
+  // A combat has first-strike damage only once core reaches it (CR 510.4), so this keys by combat.
   const combatKey = `${view.turn.number}:${combats}`;
-  // A combat is ahead if one was added, or the printed combat hasn't begun.
-  const printedPhase = view.turn.schedule.begun.filter((p) => !p.added).at(-1)?.phase;
-  const combatToCome = view.turn.schedule.to_come.includes('combat') || printedPhase === 'beginning' || printedPhase === 'precombat_main';
   const [firstStrike, setFirstStrike] = useState<string | null>(null);
   if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
 
   return {
-    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel,
-    combats, combatToCome, firstStrike: firstStrike === combatKey,
+    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
+    combatNumber, toCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,
     stackMenuAnchor: stackMenu?.anchor ?? null,

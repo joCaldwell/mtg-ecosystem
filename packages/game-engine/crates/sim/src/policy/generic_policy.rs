@@ -1,10 +1,11 @@
 //! Strategy over public IR and permitted observations. These are deliberately
 //! coarse value estimates; only core decides legality and executes rules.
 use super::*;
+use crate::announced::{ability_program, spell_program};
 use mtg_contracts::{
-    CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I, KeywordAbility,
-    SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain, TargetSpec,
-    TriggerCondition, announced_x, fixed, kernel,
+    CardFace, CastOption, CastRole, CastZone, ChosenObjectCost, Definition, FaceLayout,
+    FunctioningZone, Instruction as I, KeywordAbility, SpellProgram, SpellResolution, SpellTiming,
+    StaticEffect, TargetDomain, TargetSpec, TriggerCondition, announced_x, fixed, kernel,
     kir::{self, SetExpr},
     source_object, target_object, target_player,
 };
@@ -253,16 +254,29 @@ fn removal_target(i: &I) -> Option<u32> {
     }
 }
 fn reactive_program(p: &SpellProgram) -> bool {
-    !p.additional_costs.is_empty()
-        || p.instructions.iter().any(|i| {
-            matches!(scored_wipe(i), Some(SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield,
-                filter,
-            }) if matches!(filter.0.as_slice(), [
-                kir::Atom::Type { kind: CardKind::Creature },
-                kir::Atom::Attacking { defender: None },
-            ]))
-        })
+    p.instructions.iter().any(|i| {
+        matches!(scored_wipe(i), Some(SetExpr::Matching {
+            zone: kir::ZoneExpr::Battlefield,
+            filter,
+        }) if matches!(filter.0.as_slice(), [
+            kir::Atom::Type { kind: CardKind::Creature },
+            kir::Atom::Attacking { defender: None },
+        ]))
+    })
+}
+/// A program worth holding for a reactive window, or the card's own spell
+/// when casting it takes more than mana.
+fn reactive_spell(d: &Definition, p: &SpellProgram) -> bool {
+    has_required_cost(d) && d.spell.as_ref() == Some(p) || reactive_program(p)
+}
+/// CR 601.2h: what the card's own spell sacrifices; an activated program's
+/// cost is its ability's.
+fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a ChosenObjectCost> {
+    d.printed_sacrifice()
+        .filter(|_| d.spell.as_ref() == Some(p))
+}
+fn has_required_cost(d: &Definition) -> bool {
+    d.cast_options.iter().any(CastOption::required)
 }
 // A sole ordinary destruction has no other mandatory benefit to preserve.
 fn sole_target_destruction(p: &SpellProgram, slot: u32) -> bool {
@@ -276,7 +290,7 @@ fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {
         CardKind::Instant | CardKind::Sorcery
     ) && d.spell.as_ref() == Some(p)
         && p.resolution == SpellResolution::Instructions
-        && p.additional_costs.is_empty()
+        && !has_required_cost(d)
         && !p.targets.is_empty()
         && p.targets.iter().all(|t| {
             t.domain == TargetDomain::BattlefieldPermanent
@@ -298,7 +312,7 @@ fn defensive_untap_spell(d: &Definition, p: &SpellProgram) -> bool {
         && d.spell.as_ref() == Some(p)
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
-        && p.additional_costs.is_empty()
+        && !has_required_cost(d)
         && matches!(
             p.instructions.as_slice(),
             [kernel!(Untap {
@@ -322,7 +336,6 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && p.timing == SpellTiming::Instant
         && p.functioning_zone == FunctioningZone::Stack
         && p.resolution == SpellResolution::Instructions
-        && p.additional_costs.is_empty()
         && matches!(
             p.instructions.as_slice(),
             [kernel!(Untap {
@@ -360,7 +373,6 @@ fn contains_untap(p: &SpellProgram) -> bool {
 }
 fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
     d.characteristics.kind == CardKind::Artifact
-        && p.additional_costs.is_empty()
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
         && p.targets.len() == 1
@@ -383,6 +395,16 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
 }
 fn in_viewers_hand(view: &PermittedView, object: &VisibleObject) -> bool {
     object.zone == (Zone::Hand { owner: view.viewer })
+}
+
+/// The most times a turn a seat uses one ability of one object, which
+/// another permanent can make free.
+const MAX_USES: usize = 16;
+
+/// CR 712.6c-e: the face of `o`, a card printed as `d`, that is up.
+fn face_up<'a>(o: &VisibleObject, d: &'a Definition) -> &'a Definition {
+    let up = o.faces.as_ref().and_then(|faces| faces.active_face);
+    up.and_then(|face| d.face(face.into())).unwrap_or(d)
 }
 
 impl Strategy<'_> {
@@ -415,7 +437,8 @@ impl Strategy<'_> {
             match &t.ability {
                 VisibleTriggerAbility::Intrinsic { index } => {
                     let d = self.def(t.oracle_id.as_deref()?).ok()?;
-                    (d, &d.triggered.get(*index as usize)?.program)
+                    let a = d.triggered.get(*index as usize)?;
+                    (d, ability_program(s, &a.program, a.modal.as_ref())?)
                 }
                 VisibleTriggerAbility::Granted { grant, installer } => {
                     // CR 113.7: the recipient is the ability's source, even
@@ -432,7 +455,8 @@ impl Strategy<'_> {
                         live.and_then(|g| super::mana_policy::granted_ability(self.catalog, g))
                         && let Some(d) = source
                     {
-                        return Some((d, &a.program));
+                        let program = ability_program(s, &a.program, a.modal.as_ref())?;
+                        return Some((d, program));
                     }
                     // CR 113.7a: the grant can outlive either object. A departed
                     // grantor's Oracle ID alone does not identify a face. Use
@@ -440,7 +464,8 @@ impl Strategy<'_> {
                     let lookup = |d: &'a Definition| {
                         mtg_core::granted_triggered(d, grant.clone())
                             .ok()
-                            .map(|a| (d, &a.program))
+                            .and_then(|a| ability_program(s, &a.program, a.modal.as_ref()))
+                            .map(|program| (d, program))
                     };
                     let (grantor, program) = match grant
                         .grantor()
@@ -471,14 +496,19 @@ impl Strategy<'_> {
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
         } else if let Some(a) = &s.ability {
+            let source = a.source.current.as_ref().and_then(visible);
             let d = self.def(&a.oracle_id).ok()?;
+            let d = source
+                .filter(|o| o.values_oracle_id() == a.oracle_id)
+                .map_or(d, |o| face_up(o, d));
             let ActivatedAbilityIdentity::Printed { index } = a.ability else {
                 return None;
             };
-            (d, &d.activated.get(index as usize)?.program)
+            let a = d.activated.get(index as usize)?;
+            (d, ability_program(s, &a.program, a.modal.as_ref())?)
         } else {
             let d = face(visible(s.spell.as_ref()?)?)?;
-            (d, d.spell.as_ref()?)
+            (d, spell_program(s, d)?)
         };
         Some((d, p))
     }
@@ -593,16 +623,17 @@ impl Strategy<'_> {
     }
 
     fn harmful_attachment(&self, d: &Definition) -> bool {
-        use mtg_contracts::kir::{Change, CombatRequirement, StaticRule};
+        use mtg_contracts::kir::{Change, CombatRule, StaticRule};
         d.static_abilities.iter().any(|ability| match &ability.effect {
             StaticEffect::Continuous { affects, changes, .. } if affects.attachment().is_some() => changes.iter().any(|change| {
                 matches!(change, Change::PowerToughness { power, toughness }
                     if [power, toughness].into_iter().filter_map(|n| n.as_fixed()).any(Quantity::is_negative))
             }),
-            StaticEffect::Rule { rule: StaticRule::Combat {
-                affects,
-                requirement: CombatRequirement::CantAttackOrBlock, ..
-            }, .. } => affects.attachment().is_some(),
+            StaticEffect::Rule { rule: StaticRule::Combat { affects, rules }, .. } => {
+                affects.attachment().is_some()
+                    && CombatRule::restrictions(rules)
+                        .any(|ban| ban == mtg_contracts::CreatureRestriction::CantAttackOrBlock)
+            }
             _ => false,
         })
     }
@@ -620,11 +651,14 @@ impl Strategy<'_> {
                     )
             }),
             kernel!(InstallReplacement {
-                rule: kir::ReplacementRule::Destruction {
-                    what: target_object!(target_slot)
+                replacement: kir::Replacement {
+                    event: kir::ReplacedEvent::Destroy { object, .. },
+                    ..
                 },
                 ..
-            }) => *target_slot == slot,
+            }) => object.named().iter().any(
+                |(what, _)| matches!(what, kir::Ref::Target { slot: target } if *target == slot),
+            ),
             i if let Some((
                 target_object!(target_slot),
                 kir::Change::PowerToughness {
@@ -718,12 +752,12 @@ impl Strategy<'_> {
                         // including self, so autonomous activations cannot cycle.
                         && self.def(o.values_oracle_id()).is_ok_and(|target|
                             !target.activated.iter().any(|a| contains_untap(&a.program)))
-                }).max_by_key(|o| (self.value(o), o.handle.0.as_str())).map(|o| o.handle.clone());
+                }).max_by_key(|o| (self.value(o), &o.handle)).map(|o| o.handle.clone());
             }
             return self.defensive_untap_target(v, d, p, t, candidates);
         }
         self.desirable_objects(v, d, p, t, candidates)
-            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .max_by_key(|o| (self.value(o), &o.handle))
             .map(|o| o.handle.clone())
     }
     /// The objects `object_target` ranks for an ordinary target slot.
@@ -829,7 +863,7 @@ impl Strategy<'_> {
                     .is_yes()
                 })
             })
-            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .max_by_key(|o| (self.value(o), &o.handle))
             .map(|o| o.handle.clone())
     }
     pub(super) fn player_target(
@@ -943,7 +977,7 @@ impl Strategy<'_> {
                                 .map(|(d, _)| d.characteristics.printed_mana_value())
                         })
                         .unwrap_or_default(),
-                    s.handle.clone().map(|h| h.0),
+                    s.handle.clone(),
                 )
             })
             .and_then(|s| s.handle.clone())
@@ -1164,18 +1198,18 @@ impl Strategy<'_> {
             .iter()
             .any(|c| c.oracle_id == o.oracle_id && c.history.owner == v.viewer)
     }
+    /// The candidates, the one to sacrifice first at the front.
     pub(super) fn sacrifice_choices(
         &self,
         v: &PermittedView,
         candidates: &[ObjectHandle],
-        count: usize,
     ) -> Result<Vec<ObjectHandle>, String> {
         let mut choices = v
             .objects
             .iter()
             .filter(|o| candidates.contains(&o.handle))
             .collect::<Vec<_>>();
-        if choices.len() < count {
+        if choices.len() < candidates.len() {
             return Err("sacrifice candidates missing from view".into());
         }
         let program = self.top_program(v).map(|(_, program)| program);
@@ -1185,11 +1219,7 @@ impl Strategy<'_> {
                 self.sacrifice_rank(v, o),
             )
         });
-        Ok(choices
-            .into_iter()
-            .take(count)
-            .map(|o| o.handle.clone())
-            .collect())
+        Ok(choices.into_iter().map(|o| o.handle.clone()).collect())
     }
     fn expendable(&self, o: &VisibleObject) -> bool {
         o.token.is_some()
@@ -1207,6 +1237,8 @@ impl Strategy<'_> {
                     hit.to.as_slice(),
                     [kir::DamageTo::Ref {
                         who: kir::Ref::Target { .. }
+                    } | kir::DamageTo::Objects {
+                        set: SetExpr::Targets { .. }
                     }]
                 )
             })
@@ -1273,7 +1305,16 @@ impl Strategy<'_> {
         }
         player
             .map(|player| PlayerTargetEntity::Player { player })
-            .or_else(|| candidates.first().cloned())
+            .or_else(|| {
+                let own = |c: &PlayerTargetEntity| match c {
+                    PlayerTargetEntity::Player { player } => *player == v.viewer,
+                    PlayerTargetEntity::Object { object } => v
+                        .objects
+                        .iter()
+                        .any(|o| o.handle == *object && o.controller == v.viewer),
+                };
+                candidates.iter().find(|c| !own(c)).cloned()
+            })
     }
     /// CR 608.2h: membership of a kernel set, as far as the view shows it.
     fn in_kernel_set(&self, v: &PermittedView, o: &VisibleObject, what: &SetExpr) -> bool {
@@ -1586,7 +1627,7 @@ impl Strategy<'_> {
         // permanents (CR 601.2b).
         let upper = if d.announces_x() || !d.cost_announces_x() {
             mana_upper
-        } else if let Some(cost) = p.printed_sacrifice().filter(|cost| cost.announces_x()) {
+        } else if let Some(cost) = spell_sacrifice(d, p).filter(|cost| cost.announces_x()) {
             self.sacrifice_objects(v, &cost.filter).len()
         } else {
             v.players
@@ -1596,15 +1637,19 @@ impl Strategy<'_> {
                 .map_or(0, |life| life.saturating_sub(1))
         };
         // CR 601.2b-c: an exact- or up-to-X group names at most the
-        // objects this policy would choose, and a "mana value X or less"
+        // targets this policy would choose, opponents among them for "any
+        // target" (CR 115.4), and a "mana value X or less"
         // card needs X of at least its printed mana value (exactly it for
         // "mana value X").
         let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
-        let wanted = p
-            .targets
-            .first()
-            .filter(|_| counted)
-            .map(|t| self.desirable_objects(v, d, p, t, None).count());
+        let wanted = p.targets.first().filter(|_| counted).map(|t| {
+            let opponents = if t.domain == TargetDomain::AnyDamageTarget {
+                v.players.iter().filter(|r| r.player != v.viewer).count()
+            } else {
+                0
+            };
+            opponents + self.desirable_objects(v, d, p, t, None).count()
+        });
         let x_filtered = p
             .targets
             .first()
@@ -1721,7 +1766,7 @@ impl Strategy<'_> {
             return false;
         }
         // CR 107.3a: an X of sacrifices may be 0.
-        if let Some(cost) = p.printed_sacrifice()
+        if let Some(cost) = spell_sacrifice(d, p)
             && !cost.announces_x()
             && !self
                 .sacrifice_objects(v, &cost.filter)
@@ -1768,7 +1813,7 @@ impl Strategy<'_> {
         // Only the ordinary spell is recognized here. An activated program
         // does not acquire this policy.
         self.program_ready(v, d, p)
-            && (reactive_program(p) || tapped_destroy_spell(d, p) || defensive_untap_spell(d, p))
+            && (reactive_spell(d, p) || tapped_destroy_spell(d, p) || defensive_untap_spell(d, p))
     }
 
     fn cast(
@@ -1802,49 +1847,36 @@ impl Strategy<'_> {
         {
             return None;
         }
-        if !self.definition_ready(v, d) && (d.alternative_spell.is_none() || game.is_none()) {
+        if !self.definition_ready(v, d)
+            && (game.is_none()
+                || d.alternative()
+                    .is_none_or(|(_, option)| option.program().is_none()))
+        {
             return None;
         }
         // Keep reactive modes available for their priority window rather than
         // spending the card on its unconditional mode during development.
         if let Some(p) = &d.spell
             && p.timing == SpellTiming::Instant
-            && reactive_program(p)
+            && reactive_spell(d, p)
             && !self.reactive_ready(v, d, p)
         {
             return None;
         }
-        // CR 702.34a, 702.138a: flashback and escape replace the mana
-        // cost. Retrace and jump-start add a discard (CR 702.81a, 702.133a).
         let graveyard = o.zone == (Zone::Graveyard { owner: v.viewer });
         // CR 709.3a: d is the chosen face. An observation alone can
         // price its printed graveyard route only.
         if game.is_none() && graveyard && !d.can_cast_from_graveyard() {
             return None;
         }
-        let alternative_graveyard_mana = graveyard && (d.flashback.is_some() || d.escape.is_some());
-        // CR 702.138a: an escape cast exiles other graveyard cards.
-        if graveyard
-            && let Some(escape) = &d.escape
-            && v.objects
-                .iter()
-                .filter(|g| g.zone == o.zone && g.handle != o.handle && g.token.is_none())
-                .count()
-                < escape.exile_other as usize
-        {
-            return None;
-        }
-        if graveyard
-            && d.retrace
-            && !v.objects.iter().any(|h| {
-                in_viewers_hand(v, h)
-                    && self
-                        .def(h.values_oracle_id())
-                        .is_ok_and(|hd| hd.characteristics.kind == CardKind::Land)
-            })
-        {
-            return None;
-        }
+        // CR 118.9: the graveyard route may replace the mana cost. The quote
+        // checks what it takes besides.
+        let route = (d.opening(CastZone::Graveyard))
+            .filter(|_| graveyard)
+            .map(|(_, option)| option);
+        let route_mana = route
+            .filter(|option| option.role == CastRole::Instead)
+            .map(CastOption::mana_paid);
         let quote = game.map(|game| (game, &o.handle, face));
         // CR 601.2c, 601.2f: when a reduction counts the targets still to be
         // announced, this quote is only the highest the total can lock at;
@@ -1857,7 +1889,7 @@ impl Strategy<'_> {
             })
         };
         let x = if let Some(p) = &d.spell
-            && !alternative_graveyard_mana
+            && route_mana.is_none()
             && d.announces_x()
         {
             match self.choose_x(v, d, p, quote) {
@@ -1875,11 +1907,7 @@ impl Strategy<'_> {
                 .ok(),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
-            None if graveyard
-                && (d.retrace || d.escape.is_some() || !d.graveyard_costs.is_empty()) =>
-            {
-                return None;
-            }
+            None if route.is_some_and(|option| !option.terms.is_empty()) => return None,
             None if d.static_abilities.iter().any(|a| {
                 matches!(
                     &a.effect,
@@ -1896,10 +1924,7 @@ impl Strategy<'_> {
                 return None;
             }
             None => {
-                let mut cost = match (&d.flashback, graveyard) {
-                    (Some(flashback), true) => flashback.clone(),
-                    _ => d.characteristics.mana_cost.clone(),
-                };
+                let mut cost = route_mana.unwrap_or_else(|| d.characteristics.mana_cost.clone());
                 cost.generic.add(&mtg_contracts::x_part(
                     d.characteristics.mana_cost_x,
                     x.as_ref(),
@@ -1915,10 +1940,7 @@ impl Strategy<'_> {
                 Some(cost)
             }
         };
-        let unchanged_cost = d.characteristics.hybrid_mana.is_empty()
-            && d.spell
-                .as_ref()
-                .is_none_or(|p| p.additional_costs.is_empty());
+        let unchanged_cost = d.characteristics.hybrid_mana.is_empty() && !has_required_cost(d);
         let mut selected_cost = None;
         let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(
@@ -1940,22 +1962,20 @@ impl Strategy<'_> {
             // CR 118.9: try the printed alternative if the ordinary cast
             // has no legal, funded plan.
             None => {
-                let printed = d
-                    .alternative_cost
-                    .as_ref()
+                let (_, printed) = d
+                    .alternative()
                     .filter(|_| d.characteristics.hybrid_mana.is_empty() && x.is_none())?;
                 // Only the engine quote includes the tax, increases and
                 // reductions that lock with the alternative (CR 601.2f); an
                 // observation alone never plans one.
                 let (game, card, face) = quote?;
-                let (identity, alt) = game
+                let (key, alt) = game
                     .quote_face_alternative_cast_cost(v.viewer, card, face)
                     .ok()
-                    .flatten()
-                    .filter(|(identity, _)| *identity == printed.identity)?;
+                    .flatten()?;
                 let (choices, plan) =
                     self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
-                selected_cost = Some(identity);
+                selected_cost = Some(printed.wire_name(key));
                 (alt, choices, plan)
             }
         };
@@ -1965,25 +1985,17 @@ impl Strategy<'_> {
         if selected_cost.is_none()
             && unchanged_cost
             && let Some((game, card, face)) = quote
-            && let Some(additional) = d.spell.as_ref().and_then(|program| {
-                program
-                    .optional_additional_costs
-                    .iter()
-                    .find(|cost| cost.repeatable && cost.chosen_object().is_none())
-            })
-            && let Ok(with_additional) = game.quote_optional_cast_cost(
-                v.viewer,
-                card,
-                face,
-                x.as_ref(),
-                std::slice::from_ref(&additional.identity),
-            )
+            && let Some((key, additional)) = d
+                .keyed_cast_options()
+                .find(|(_, option)| option.repeats() && option.chosen_object().is_none())
+            && let Ok(with_additional) =
+                game.quote_optional_cast_cost(v.viewer, card, face, x.as_ref(), &[key])
             && let Some((_, funded)) =
                 self.casting_mana_plan(v, d, Some(card), with_additional.clone(), None)
         {
             cost = with_additional;
             plan = funded;
-            selected_cost = Some(additional.identity.clone());
+            selected_cost = Some(additional.wire_name(key));
         }
         self.memory.payment.announced_cost = unchanged_cost.then_some(cost);
         self.memory.hybrid_choices = choices;
@@ -2359,15 +2371,16 @@ impl Strategy<'_> {
                 index: ability as u32,
             },
         };
+        let action = PaymentAction::Activate(o.handle.clone(), ability);
+        let used = &self.memory.payment.used[usize::from(v.viewer.0)];
         if !in_zone
+            || used.iter().filter(|used| **used == action).count() >= MAX_USES
             || self
                 .memory
                 .offered_activations
                 .as_ref()
                 .is_some_and(|actions| !actions.contains(&offered))
-            || self.memory.payment.failed[usize::from(v.viewer.0)].iter().any(|failed| {
-                matches!(failed, PaymentAction::Activate(handle, index) if handle == &o.handle && *index == ability)
-            })
+            || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&action)
             // An X ability's readiness is judged at the X it announces.
             || (a.x_mana == 0 && !self.program_ready(v, d, &a.program))
         {
@@ -2389,7 +2402,9 @@ impl Strategy<'_> {
                     .find(|r| r.player == v.viewer)
                     .is_none_or(|r| match amount {
                         kir::Amount::Fixed { value } => r.life <= *value,
-                        kir::Amount::Half { round_up, .. } => r.life <= r.life.halved(*round_up),
+                        kir::Amount::Fraction { round_up, .. } => {
+                            r.life <= r.life.divided(2, *round_up)
+                        }
                         // CR 105.1: at most five colors.
                         kir::Amount::CommanderIdentityColors { .. } => {
                             r.life <= mtg_contracts::Quantity::from(5)
@@ -2509,13 +2524,23 @@ impl Strategy<'_> {
             (hybrid, None, plan)
         };
         let cost = a.announced_cost(&hybrid, x.as_ref());
+        // Nothing runs out when an ability costs nothing: once a turn is enough.
+        // A symbol paid with life (CR 107.4f) leaves no mana but isn't free.
+        if hybrid.is_empty()
+            && cost.colored.is_empty()
+            && cost.generic == Quantity::zero()
+            && (terms.0.iter()).all(|term| matches!(term, mtg_contracts::CostTerm::Mana { .. }))
+        {
+            self.memory.payment.failed[usize::from(v.viewer.0)].push(action.clone());
+        }
         self.memory.mana_plan = plan;
         self.memory.hybrid_choices = hybrid;
         self.memory.planned_x = x;
         self.memory.payment.reserved_energy = terms.energy().cloned();
         self.memory.payment.exclude = (tap || sac).then(|| o.handle.clone());
         self.memory.payment.announced_cost = Some(cost);
-        self.memory.payment.action = Some(PaymentAction::Activate(o.handle.clone(), ability));
+        self.memory.payment.used[usize::from(v.viewer.0)].push(action.clone());
+        self.memory.payment.action = Some(action);
         Some(Action::ActivateAbility {
             object: o.handle.clone(),
             ability: ActivatedAbilityIdentity::Printed {
@@ -2698,7 +2723,7 @@ impl Strategy<'_> {
                     continue;
                 }
                 let d = self.def(o.values_oracle_id())?;
-                let transformed_cast = graveyard && d.transformed_cast_cost().is_some();
+                let transformed_cast = graveyard && d.transformed_cast().is_some();
                 let Some(p) = &d.spell else { continue };
                 let taxed = command
                     && v.commanders.iter().any(|c| {
@@ -2759,6 +2784,7 @@ impl Strategy<'_> {
             let Ok(d) = self.def(o.values_oracle_id()) else {
                 continue;
             };
+            let d = face_up(o, d);
             for ability in 0..d.activated.len() {
                 if let Some(r) = self.activation(v, o, d, ability) {
                     return Ok(r);

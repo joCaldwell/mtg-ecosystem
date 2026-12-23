@@ -347,6 +347,7 @@ mod broker {
             host_admission: Arc::new(Semaphore::new(1)),
             supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
+            draft_admission: Arc::new(Semaphore::new(1)),
             heads: Arc::new(watch::Sender::new(Some([0; 4]))),
             running: Arc::new(watch::Sender::new(false)),
         }
@@ -530,6 +531,7 @@ mod broker {
                 expected_revision: resume.next,
                 token: observation.decision.unwrap().id,
                 staged: vec![],
+                reserve: None,
             }
         };
         let opening = request_at(fixture.worker.resume(0).unwrap());
@@ -624,7 +626,8 @@ mod broker {
             .0,
             400
         );
-        assert_eq!(ask(Some(0), path, " ".repeat(8193)).await.0, 413);
+        let over = mtg_server::protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES + 1;
+        assert_eq!(ask(Some(0), path, " ".repeat(over)).await.0, 413);
         assert_eq!(
             ask(
                 Some(0),
@@ -681,6 +684,7 @@ mod broker {
             option: activations[0].option,
             output: activations[0].output,
             hybrid: vec![],
+            pays: None,
         };
         assert_eq!(staged.fill, std::slice::from_ref(&plains));
         let staging = PaymentAdviceRequest {
@@ -1197,6 +1201,88 @@ mod policy {
         }
         assert_eq!([answer(n), answer(s)], ["cancel", "cancel"]);
     }
+    // CR 306.8, 508.1b: the smaller attacker is enough for the planeswalker.
+    #[test]
+    fn scripted_attacks_a_planeswalker_it_can_remove_and_a_player() {
+        use serde_json::json;
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        for (at, power, loyalty) in [(0, "3", "0"), (1, "2", "0"), (9, "0", "2")] {
+            let object = &mut o["view"]["objects"][at];
+            object["zone"] = json!({"zone": "battlefield"});
+            object["characteristics"]["power"] = power.into();
+            object["loyalty_counters"] = loyalty.into();
+        }
+        let walker = &mut o["view"]["objects"][9];
+        walker["characteristics"]["kind"] = "planeswalker".into();
+        let objects = [0, 1, 9].map(|at| o["view"]["objects"][at]["handle"].clone());
+        let row = |subject| json!({"subject": subject, "allowed": [2, 3], "most": 1, "wants": 0, "others": 0});
+        o["decision"]["reason"] = json!({"reason": "attackers"});
+        o["decision"]["shape"] = json!({"shape": "declare", "act": "attack",
+            "rows": [row(0), row(1)], "pairs": [], "ends": [], "limits": []});
+        o["decision"]["candidates"] = json!([
+            {"candidate": "object", "object": objects[0]},
+            {"candidate": "object", "object": objects[1]},
+            {"candidate": "object", "object": objects[2]},
+            {"candidate": "player", "player": 1}]);
+        let observation = serde_json::from_value(o).unwrap();
+        let picks = vec![vec![3], vec![2]];
+        let answer = super::seats("bot,person,person,person").decide(0, &observation, 0);
+        assert_eq!(answer.unwrap(), Answer::Pick { picks });
+    }
+    // CR 608.2d: up to three of two permanents of its own and one opponent's.
+    #[test]
+    fn scripted_picks_by_what_happens_to_the_chosen() {
+        use serde_json::json;
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        o["view"]["objects"][2]["controller"] = 1.into();
+        let objects = [0, 1, 2].map(|at| {
+            o["view"]["objects"][at]["zone"] = json!({"zone": "battlefield"});
+            json!({"candidate": "object", "object": o["view"]["objects"][at]["handle"]})
+        });
+        o["decision"]["reason"] = json!({"reason": "resolve_entity_choice"});
+        o["decision"]["candidates"] = json!(objects);
+        o["decision"]["shape"] = json!({"shape": "pick", "rules": [],
+            "slots": [{"role": {"role": "choice"}, "allowed": [0, 1, 2], "min": 0, "max": 3, "repeat": false}]});
+        let mut picks = |fate: serde_json::Value| {
+            o["decision_context"] = json!({"name": "", "prompt": "", "fate": fate});
+            let observation = serde_json::from_value(o.clone()).unwrap();
+            let answer = super::seats("bot,person,person,person").decide(0, &observation, 0);
+            serde_json::to_value(answer.unwrap()).unwrap()["picks"][0].clone()
+        };
+        assert_eq!(picks(json!(null)), json!([]));
+        assert_eq!(picks(json!("destroyed")), json!([2]));
+        assert_eq!(picks(json!("kept")).as_array().unwrap().len(), 2);
+    }
+    // CR 734.1: no target or an unpaid attack rewinds. `Scripted`, which activates, plays on.
+    #[test]
+    fn practice_hands_over_the_turn_after_a_rewound_action() {
+        use {mtg_server::practice::Practice, serde_json::json};
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        o["view"]["turn"]["step"] = "precombat_main".into();
+        o["view"]["turn"]["lands_played"] = 1.into();
+        o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "pass"}},
+            {"candidate": "action", "action": {"action": "activate_ability",
+            "object": o["view"]["objects"][0]["handle"], "ability": {"ability": "printed", "index": 0}}}]);
+        let mut shape = o["decision"]["shape"].clone();
+        let priority = json!([{"reason": "priority"}, shape, false]);
+        shape["slots"][0]["allowed"] = json!([]);
+        let targets = json!([{"reason": "targets", "specs": []}, shape, true]);
+        let attack = json!([{"reason": "attackers"}, {"shape": "declare", "act": "attack",
+            "rows": [], "pairs": [], "ends": [], "limits": []}, false]);
+        let bot = Automation::parse("bot,person,person,person@0").unwrap();
+        let mut seats = Practice::seats(bot, &super::fixture_catalog().into());
+        let mut play = |turn: u64, decision: &serde_json::Value| {
+            o["view"]["turn"]["number"] = turn.into();
+            let d = &mut o["decision"];
+            [d["reason"], d["shape"], d["cancel"]] = [0, 1, 2].map(|i| decision[i].clone());
+            let answer = seats.decide(0, &serde_json::from_value(o.clone()).unwrap(), 0);
+            serde_json::to_value(answer.unwrap()).unwrap()["picks"].to_string()
+        };
+        let cancelled = [&priority, &targets, &priority].map(|d| play(1, d));
+        assert_eq!(cancelled, ["[[0]]", "null", "[[1]]"]);
+        let returned = [&priority, &attack, &priority, &attack, &priority].map(|d| play(2, d));
+        assert_eq!(returned, ["[[0]]", "[]", "[[0]]", "[]", "[[1]]"]);
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
@@ -1209,19 +1295,26 @@ mod policy {
             max: 1,
             repeat: false,
         };
-        let shape = Shape::Pick {
+        let mut obs = super::opening_observation();
+        let d = obs.decision.as_mut().unwrap();
+        d.cancel = true;
+        d.shape = Shape::Pick {
             slots: vec![slot.clone(), slot.clone()],
             rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
         };
-        assert_eq!(
-            alternatives(&shape)[0],
-            Answer::Pick {
-                picks: vec![vec![0], vec![1]]
-            }
-        );
-
-        let mut obs = super::opening_observation();
-        let d = obs.decision.as_mut().unwrap();
+        let picks = [[0, 1], [1, 0]].map(|p| p.map(|i| vec![i]).to_vec());
+        let [first, second] = picks.map(|picks| Answer::Pick { picks });
+        assert_eq!(alternatives(d), [first, second, Answer::Cancel]);
+        // A required pick with nothing to pick leaves only Cancel (CR 734.1).
+        d.shape = Shape::Pick {
+            slots: vec![Slot {
+                allowed: vec![],
+                ..slot.clone()
+            }],
+            rules: vec![],
+        };
+        assert_eq!(alternatives(d), [Answer::Cancel]);
+        d.cancel = false;
         d.reason = mtg_core::Reason::ChosenObjectCost {
             action: mtg_core::CostChoiceAction::Tap,
         };
@@ -1234,7 +1327,7 @@ mod policy {
             slots: vec![Slot {
                 allowed: vec![0, 1, 2, 3],
                 max: 4,
-                ..slot
+                ..slot.clone()
             }],
             rules: vec![JointRule::WeightAtLeast {
                 weights: [0, 2, 4, 1].map(Into::into).to_vec(),
@@ -1245,14 +1338,35 @@ mod policy {
         let picks = vec![vec![1, 2, 3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
 
+        let offer_shape = Shape::Pick {
+            slots: vec![slot],
+            rules: vec![],
+        };
         // A passive seat attacks if it must (CR 508.1d) and declines every "you may".
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::Attackers;
-        let (slots, rules) = (vec![slot], vec![]);
-        d.shape = Shape::Pick { slots, rules };
+        let row = |subject, wants| mtg_core::DeclareRow {
+            subject,
+            allowed: vec![3],
+            most: 1,
+            wants,
+            others: 0,
+        };
+        let mut problem = mtg_core::Declare {
+            act: mtg_contracts::kir::Declaration::Attack,
+            rows: vec![row(0, 0), row(1, 1)],
+            pairs: vec![],
+            ends: vec![],
+            limits: vec![],
+            default: None,
+        };
+        problem.default = Some(mtg_core::declare::repair(&problem, &[vec![], vec![]]));
+        d.shape = Shape::Declare(problem);
         let mut seats = super::seats("passive,bot,bot,bot");
-        let picks = vec![vec![0]];
+        let picks = vec![vec![], vec![3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
+        let d = obs.decision.as_mut().unwrap();
+        (d.reason, d.shape) = (mtg_core::Reason::OptionalEffect, offer_shape);
         let offer = [Flag::Accept, Flag::Decline].map(|flag| Candidate::Flag { flag });
         obs.decision.as_mut().unwrap().candidates = offer.into();
         let picks = vec![vec![1]];
@@ -1368,6 +1482,7 @@ mod protocol {
             next: Counter::new(u64::MAX),
             state: ResumeState::Pending,
             lifecycle: None,
+            stop: None,
             outcome: None,
         };
         let validator = jsonschema::draft7::options()
@@ -1737,6 +1852,7 @@ mod resume_reader {
                     cursor: mtg_server::protocol::Counter::new(cursor),
                     publication: mtg_server::protocol::Publication::Lifecycle {
                         status: status.clone(),
+                        stop: None,
                     },
                 }],
                 next: mtg_server::protocol::Counter::new(cursor),
@@ -2031,13 +2147,20 @@ mod views {
     }
 }
 
+#[path = "."]
 mod worker {
+    // Private to the library: compiled here rather than exposed for the test.
+    #[allow(dead_code)]
+    #[path = "../../src/ipc/halt.rs"]
+    mod halt;
     use mtg_contracts::{Catalog, canonical, digest};
     use mtg_core::{Answer, Budget, CoreInputIdentity, Game, PlayerId};
     use mtg_server::codec::exact as strict_read;
+    use mtg_server::ipc::{WorkerErrorCode, WorkerReply};
     use mtg_server::protocol::{
         BoardAnswer, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter,
-        ExecutionStatus, Publication, RejectionReason, RulesResult, SubmissionResult,
+        ExecutionStatus, GoOnOffer, LimitKind, Publication, RejectionReason, RulesResult,
+        SubmissionResult,
     };
     use mtg_server::recent::Recent;
     use mtg_server::recovery_hashes::{AfterHashPool, BATCH_SIZE};
@@ -2064,8 +2187,9 @@ mod worker {
     }
 
     use std::{
-        fs::OpenOptions,
+        fs::{self, OpenOptions},
         io::Write,
+        os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
         time::{Duration, Instant},
     };
@@ -2173,6 +2297,38 @@ mod worker {
         )
         .unwrap();
     }
+    /// A seat's stream as its client holds it: cursor, view, changes applied, turns begun.
+    #[derive(Default)]
+    struct Followed(u64, Option<serde_json::Value>, usize, Vec<u64>);
+    /// Applies what `seat`'s stream has gained, checking every change against its digest.
+    fn follow(w: &Worker, seat: u8, stream: &mut Followed) -> serde_json::Value {
+        loop {
+            let Followed(cursor, view, changed, turns) = &mut *stream;
+            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
+            for entry in page.entries {
+                match entry.publication {
+                    Publication::ViewReplaced { observation, .. } => {
+                        turns.push(observation.view.turn.number);
+                        *view = Some(serde_json::to_value(observation).unwrap());
+                    }
+                    Publication::ViewChanged {
+                        changes, digest, ..
+                    } => {
+                        let view = view.as_mut().unwrap();
+                        super::views::apply(view, &changes);
+                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
+                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
+                        *changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            *cursor = page.next.get();
+            if !page.has_more {
+                return view.clone().unwrap();
+            }
+        }
+    }
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
         use mtg_server::policy::{PolicyInput, Scripted, SeatPolicy, Threaded};
@@ -2201,41 +2357,15 @@ mod worker {
         );
         // Seat 0 and automated seat 3 follow their streams: each change rebuilds
         // its digest within one turn; each turn starts full.
-        let mut s = [(0, None, 0, vec![]), (0, None, 0, vec![])];
-        let mut follow = |w: &Worker, seat: u8, i: usize| loop {
-            let (cursor, view, changed, turns) = &mut s[i];
-            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
-            for entry in page.entries {
-                match entry.publication {
-                    Publication::ViewReplaced { observation, .. } => {
-                        turns.push(observation.view.turn.number);
-                        *view = Some(serde_json::to_value(observation).unwrap());
-                    }
-                    Publication::ViewChanged {
-                        changes, digest, ..
-                    } => {
-                        let view = view.as_mut().unwrap();
-                        super::views::apply(view, &changes);
-                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
-                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
-                        *changed += 1;
-                    }
-                    _ => {}
-                }
-            }
-            *cursor = page.next.get();
-            if !page.has_more {
-                return view.clone().unwrap();
-            }
-        };
+        let mut s = [Followed::default(), Followed::default()];
         let mut human = Scripted::default();
         let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
         for id in 0..60 {
             while matches!(status, ExecutionStatus::Running) {
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
             }
-            follow(&worker, 0, 0);
-            follow(&worker, 3, 1);
+            follow(&worker, 0, &mut s[0]);
+            follow(&worker, 3, &mut s[1]);
             // Only the human seat is ever left to act.
             assert!(matches!(status, ExecutionStatus::Waiting));
             assert_eq!(worker.host.ready, [true, false, false, false]);
@@ -2249,14 +2379,15 @@ mod worker {
             ));
             status = ExecutionStatus::Running;
         }
-        for (seat, i, got) in [(0, 0, follow(&worker, 0, 0)), (3, 1, follow(&worker, 3, 1))] {
+        for (seat, stream) in [0, 3].into_iter().zip(&mut s) {
+            let got = follow(&worker, seat, stream);
             let mtg_server::protocol::ResumeState::Available { observation } =
                 worker.resume(seat).unwrap().state
             else {
                 panic!("committed view")
             };
             assert_eq!(got, serde_json::to_value(observation).unwrap());
-            assert!(s[i].2 > 0 && s[i].3.windows(2).any(|p| p[0] < p[1]));
+            assert!(stream.2 > 0 && stream.3.windows(2).any(|p| p[0] < p[1]));
         }
         // The scripted seat plays: lands reach its battlefield.
         assert!(
@@ -2337,57 +2468,162 @@ mod worker {
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
     }
+    /// Two records that leave the game as it was, for `Worker::step`.
+    fn pause_and_resume(w: &mut Worker, t: Instant) -> Result<ExecutionStatus, String> {
+        w.clock(ClockControl::Pause, t)?;
+        w.clock(ClockControl::Resume, now(w))
+    }
+    /// Submits the open decision's pass, or (`act`) its first other candidate.
+    fn pick(worker: &mut Worker, id: u64, act: bool) {
+        let (seat, offer) = decision(worker);
+        let pass = mtg_core::Candidate::Action {
+            action: mtg_core::Action::Pass,
+        };
+        let choice = (offer.candidates.iter()).find(|c| (**c != pass) == act);
+        let answer = offer.pick_one(choice.unwrap()).unwrap();
+        let token = offer.id;
+        let command = request(worker, seat, id, CommandBody::Decision { token, answer });
+        worker.submit(seat, command, now(worker)).unwrap();
+    }
+    const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
+    const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
+    /// A board's seat with one card in hand and `mana` floating; seat 3 is empty.
+    fn board_seat(seat: u8, hand: &str, mana: serde_json::Value) -> serde_json::Value {
+        if seat == 3 {
+            return serde_json::json!("unused");
+        }
+        let card = |zone: &str, i: u8, oracle_id: &str| {
+            serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": oracle_id,
+                "counters": [], "unexplained": []})
+        };
+        let library: Vec<_> = (0..9).map(|i| card("library", i, FOREST)).collect();
+        serde_json::json!({"playing": {
+            "life": "31", "starting_life": "40", "counters": {}, "mana": mana,
+            "citys_blessing": false, "ring_temptations": "0", "commanders": [],
+            "hand": [card("hand", 0, hand)], "library": library, "graveyard": [],
+            "exile": [], "command": [], "unexplained": []}})
+    }
+    fn permanent(
+        handle: &str,
+        player: u8,
+        kind: serde_json::Value,
+        damage: &str,
+        goaded_by: &[u8],
+    ) -> serde_json::Value {
+        serde_json::json!({"handle": handle, "kind": kind, "owner": player, "controller": player,
+            "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
+            "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
+            "goaded_by": goaded_by, "back_face": false, "phased_out": false,
+            "ring_bearer": false, "unexplained": []})
+    }
+    /// Seat 0's main phase on turn 6.
+    fn board_start(
+        seats: &[serde_json::Value],
+        battlefield: &[serde_json::Value],
+    ) -> mtg_core::BoardStart {
+        serde_json::from_value(serde_json::json!({
+            "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
+            "battlefield": battlefield, "unexplained": []}))
+        .unwrap()
+    }
+    /// The catalog for `board`, with the cards `extra` names from fixture `ir`.
+    fn board_cards(ir: &str, extra: &[&str], board: &mtg_core::BoardStart) -> Catalog {
+        let mut cards = catalog();
+        cards
+            .definitions
+            .retain(|d| !extra.contains(&&*d.oracle_id));
+        let more = Catalog::read(ir).unwrap().definitions;
+        (cards.definitions).extend(more.into_iter().filter(|d| extra.contains(&&*d.oracle_id)));
+        (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+        mtg_core::board_catalog(&cards, board).unwrap()
+    }
+    /// The seat drafting an attack reads what every seat's view says once it is declared.
+    #[test]
+    fn a_drafted_attack_is_forecast_for_its_seat_and_then_shown_to_all() {
+        use mtg_server::protocol::{Draft, DraftCheckRequest};
+        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
+        let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
+        let board = Box::new(board_start(
+            &seats,
+            &[permanent("bears", 0, bears, "0", &[])],
+        ));
+        let (cards, seed) = (
+            mtg_core::board_catalog(&catalog(), &board).unwrap(),
+            [3; 32],
+        );
+        let start = MatchStart::Board { board, seed };
+        let temp = Temp::new();
+        let mut worker = Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
+        let mut id = 0;
+        let offer = loop {
+            settle(&mut worker);
+            let (_, offer) = decision(&worker);
+            if offer.reason == mtg_core::Reason::Attackers {
+                break offer;
+            }
+            id += 1;
+            pick(&mut worker, id, false);
+        };
+        let mtg_core::Shape::Declare(declare) = &offer.shape else {
+            panic!("{offer:?}")
+        };
+        let picks = vec![vec![declare.rows[0].allowed[0]]];
+        let asked = DraftCheckRequest {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            expected_revision: Counter::new(worker.host.viewer_cursors[0]),
+            token: offer.id.clone(),
+            draft: Draft::Pick {
+                picks: picks.clone(),
+            },
+        };
+        let (verdict, draft) = asked.check(worker.resume(0).unwrap()).unwrap();
+        let mut draft = draft.unwrap();
+        let rows = worker.combat_draft(&draft).unwrap();
+        assert!(verdict.admissible);
+        assert_eq!(rows[0].result.as_ref().unwrap().life, 29.into());
+        draft.seat = 1;
+        assert_eq!(worker.combat_draft(&draft), None);
+        let (token, answer) = (offer.id, Answer::Pick { picks });
+        let command = request(&worker, 0, id + 1, CommandBody::Decision { token, answer });
+        let mut streams: [Followed; 4] = Default::default();
+        let mut shown = |w: &Worker| -> Vec<Option<serde_json::Value>> {
+            let views = (0..).zip(&mut streams).map(|(seat, s)| follow(w, seat, s));
+            views.map(|v| v.get("combat_forecast").cloned()).collect()
+        };
+        assert_eq!(shown(&worker), vec![None; 4]);
+        worker.submit(0, command, now(&worker)).unwrap();
+        settle(&mut worker);
+        let rows = serde_json::to_value(rows).unwrap();
+        assert_eq!(shown(&worker), vec![Some(rows); 4]);
+        // The damage dealt is the damage forecast, and takes the rows out of every stream.
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
+        while observe(&worker.game, 0).unwrap().view.players[1].life != 29.into() {
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        assert_eq!(shown(&worker), vec![None; 4]);
+    }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
-        const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
-        const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
         // Bake into a Pie, which is on no seat's list.
         const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
-        let seats = [0, 1, 2, 3].map(|seat| {
-            let cards = |zone: &str, n| -> Vec<_> {
-                let card = |i| {
-                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": FOREST,
-                        "counters": [], "unexplained": []})
-                };
-                (0..n).map(card).collect()
-            };
-            if seat == 3 {
-                return serde_json::json!("unused");
-            }
-            serde_json::json!({"playing": {
-                "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
-                "citys_blessing": false, "ring_temptations": "0", "commanders": [],
-                "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
-                "exile": [], "command": [], "unexplained": []}})
-        });
+        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let food = serde_json::json!({"token": {
             "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
             "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
             "text": "{2}, {T}, Sacrifice this token: You gain 3 life.", "makers": [FOOD_MAKER]}});
         let board = |damage: &str| -> mtg_core::BoardStart {
-            let permanent = |handle: &str, kind, damage: &str, goaded_by: &[u8]| {
-                serde_json::json!({"handle": handle, "kind": kind, "owner": 1, "controller": 1,
-                    "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
-                    "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
-                    "goaded_by": goaded_by, "back_face": false, "phased_out": false,
-                    "ring_bearer": false, "unexplained": []})
-            };
             let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
-            serde_json::from_value(serde_json::json!({
-                "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
-                "battlefield": [permanent("bears", bears, damage, &[2]),
-                    permanent("food", food.clone(), "0", &[])],
-                "unexplained": []}))
-            .unwrap()
+            board_start(
+                &seats,
+                &[
+                    permanent("bears", 1, bears, damage, &[2]),
+                    permanent("food", 1, food.clone(), "0", &[]),
+                ],
+            )
         };
-        let mut cards = catalog();
         let composed =
             include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
-        let composed = Catalog::read(composed).unwrap().definitions;
-        let maker = composed.into_iter().find(|d| d.oracle_id == FOOD_MAKER);
-        cards.definitions.extend(maker);
-        (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-        let cards = mtg_core::board_catalog(&cards, &board("1")).unwrap();
+        let cards = board_cards(composed, &[FOOD_MAKER], &board("1"));
         let board = |damage| {
             let (board, seed) = (Box::new(board(damage)), [3; 32]);
             MatchStart::Board { board, seed }
@@ -2416,18 +2652,7 @@ mod worker {
         assert_eq!(handles.collect::<Vec<_>>(), ["bears", "food"]);
         // Seat 0 plays its land, then taps it for mana.
         for id in 1..=2 {
-            let (seat, offer) = decision(&worker);
-            let pass = mtg_core::Candidate::Action {
-                action: mtg_core::Action::Pass,
-            };
-            let act = (offer.candidates.iter()).position(|c| *c != pass).unwrap();
-            let answer = Answer::Pick {
-                picks: vec![vec![act as u32]],
-            };
-            let token = offer.id;
-            let body = CommandBody::Decision { token, answer };
-            let command = request(&worker, seat, id, body);
-            worker.submit(seat, command, now(&worker)).unwrap();
+            pick(&mut worker, id, true);
             settle(&mut worker);
         }
         // CR 508.1d: the passive seat's goaded bears must attack seat 0. The turn
@@ -2451,13 +2676,42 @@ mod worker {
         assert_eq!(worker.board(), Ok(BoardAnswer::NotNow { reason }));
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
         drop(worker);
-        let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();
+        let open = |hook| {
+            Worker::recover_forcing_fault(&temp.pod(), cards.clone(), "a1", Instant::now(), hook)
+        };
+        let mut recovered = open(None).unwrap();
         assert_eq!(recovered.head, head);
         assert_eq!(recovered.state_sha256().unwrap(), state);
         let objects = observe(&recovered.game, 0).unwrap().view.objects;
         let mut tokens = objects.iter().filter_map(|object| object.token.as_ref());
         let food = tokens.next().unwrap();
         assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
+        // A rule fault keeps the last main phase, though from before the snapshot.
+        recovered.set_automation(super::seats("person,passive,bot,bot"));
+        let mut kept = None;
+        for id in 3.. {
+            settle(&mut recovered);
+            match recovered.board().unwrap() {
+                BoardAnswer::Ready { export } => kept = mtg_contracts::canonical(&export).ok(),
+                BoardAnswer::NotNow { .. } if kept.is_some() => break,
+                BoardAnswer::NotNow { .. } => {}
+            }
+            pick(&mut recovered, id, false);
+        }
+        for _ in 0..40 {
+            recovered.step(now(&recovered), pause_and_resume).unwrap();
+        }
+        drop(recovered);
+        let mut worker = open(None).unwrap();
+        pick(&mut worker, 99, false);
+        worker.forced_fault = Some(worker.state_sha256().unwrap());
+        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.advance(now(&worker)).unwrap();
+        let fault = worker.forced_fault.clone();
+        drop(worker);
+        open(fault).unwrap();
+        let file = temp.pod().join(mtg_server::worker::KEPT_BOARD_FILE);
+        assert_eq!(std::fs::read_to_string(file).ok(), kept);
     }
     #[test]
     fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {
@@ -2485,7 +2739,10 @@ mod worker {
                 panic!("one entry")
             };
             let status = ExecutionStatus::ResourcePaused;
-            assert_eq!(entry.publication, Publication::Lifecycle { status });
+            assert_eq!(
+                entry.publication,
+                Publication::Lifecycle { status, stop: None }
+            );
         }
         assert!(worker.clock(ClockControl::Resume, now(&worker)).is_err());
         let (head, host) = (worker.head.clone(), worker.host.clone());
@@ -2498,6 +2755,161 @@ mod worker {
         assert!(open(None).is_err());
         let recovered = open(Some(before)).unwrap();
         assert_eq!((recovered.head, recovered.host), (head, host));
+    }
+    /// Seat 0 has cast Secure the Wastes for `x` Warriors and passed, and play
+    /// has gone on as far as it can; with what opens the match again.
+    fn wastes(x: i64) -> (Temp, Worker, impl Fn(&Temp) -> Result<Worker, String>) {
+        const WASTES: &str = "b2347910-d6c6-4681-8316-7ef27056485c";
+        let seats = [0, 1, 2, 3].map(|seat| match seat {
+            0 => board_seat(0, WASTES, serde_json::json!({"W": (x + 1).to_string()})),
+            _ => board_seat(seat, FOREST, serde_json::json!({})),
+        });
+        let board = board_start(&seats, &[]);
+        let composed =
+            include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+        let cards = board_cards(composed, &[WASTES], &board);
+        let (temp, board, seed) = (Temp::new(), Box::new(board), [3; 32]);
+        let mut worker = Worker::create(
+            &temp.pod(),
+            cards.clone(),
+            MatchStart::Board { board, seed },
+            "a1",
+            Instant::now(),
+        )
+        .unwrap();
+        settle(&mut worker);
+        pick(&mut worker, 1, true);
+        let mut scripted = mtg_server::policy::Scripted::default();
+        for id in 2.. {
+            settle(&mut worker);
+            if !matches!(worker.host.phase, WorkerPhase::Waiting) {
+                break;
+            }
+            let (seat, offer) = decision(&worker);
+            let answer = match offer.reason {
+                mtg_core::Reason::AnnounceX => Answer::Number { value: x.into() },
+                mtg_core::Reason::Priority => {
+                    pick(&mut worker, id, false);
+                    continue;
+                }
+                _ => scripted_answer(
+                    seat,
+                    &observe(&worker.game, seat).unwrap(),
+                    &mut scripted,
+                    0,
+                ),
+            };
+            let token = offer.id;
+            let command = request(&worker, seat, id, CommandBody::Decision { token, answer });
+            worker.submit(seat, command, now(&worker)).unwrap();
+        }
+        let open =
+            move |temp: &Temp| Worker::recover(&temp.pod(), cards.clone(), "a1", Instant::now());
+        (temp, worker, open)
+    }
+    /// What `seat` is told of a limit when it opens the game.
+    fn told(worker: &Worker, seat: u8) -> Option<mtg_server::protocol::LimitStop> {
+        worker.resume(seat).unwrap().stop
+    }
+    /// Seat `seat` sends Go on to room `to`.
+    fn go_on(worker: &mut Worker, seat: u8, id: u64, to: u32) -> SubmissionResult {
+        let command = request(worker, seat, id, CommandBody::GoOn { to });
+        worker.submit(seat, command, now(worker)).unwrap()
+    }
+    #[test]
+    fn a_token_limit_pauses_and_go_on_gives_room() {
+        let (temp, mut worker, open) = wastes(600);
+        // The seat that cast it and one that didn't: their own views name it.
+        for seat in [0, 1] {
+            let told = told(&worker, seat).unwrap();
+            assert_eq!((told.limit, told.number), (LimitKind::Tokens, Some(512)));
+            assert_eq!(told.cause.unwrap().names.unwrap(), ["Secure the Wastes"]);
+            let (to, next, player) = (1024, 1024, PlayerId(0));
+            assert_eq!(told.go_on, Some(GoOnOffer { to, next, player }));
+        }
+        let mut view = observe(&worker.game, 1).unwrap().view;
+        assert!(mtg_server::worker::limit_cause(&view, 0).is_some());
+        view.objects.iter_mut().for_each(|o| o.face_down = true);
+        assert_eq!(mtg_server::worker::limit_cause(&view, 0), None);
+        let paused = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        worker = open(&temp).unwrap();
+        assert_eq!((worker.head.clone(), worker.host.clone()), paused);
+
+        for control in [ClockControl::Resume, ClockControl::Pause] {
+            assert!(worker.clock(control, now(&worker)).is_err());
+        }
+        let pass = request(&worker, 0, 90, CommandBody::Concede);
+        for (result, why) in [
+            (
+                go_on(&mut worker, 1, 91, 1024),
+                RejectionReason::InvalidResponse,
+            ),
+            (
+                go_on(&mut worker, 0, 92, 2048),
+                RejectionReason::InvalidResponse,
+            ),
+            (
+                worker.submit(0, pass, now(&worker)).unwrap(),
+                RejectionReason::ResourcePaused,
+            ),
+        ] {
+            let SubmissionResult::Rejected { reason, .. } = result else {
+                panic!("play stands still")
+            };
+            assert_eq!(reason, why);
+        }
+        let went = go_on(&mut worker, 0, 93, 1024);
+        assert!(matches!(went, SubmissionResult::Accepted { .. }));
+        let execution = worker
+            .command_execution(0, &format!("{:032x}", 93))
+            .unwrap();
+        assert_eq!(
+            execution.unwrap().status,
+            CommandExecutionStatus::ConsumedByRules
+        );
+        // Going on: running, and still told of the limit it goes past.
+        let resume = worker.resume(0).unwrap();
+        assert_eq!(resume.lifecycle, Some(ExecutionStatus::Running));
+        assert!(resume.stop.is_some());
+        settle(&mut worker);
+        assert_eq!(told(&worker, 0), None);
+        let objects = observe(&worker.game, 0).unwrap().view.objects;
+        assert_eq!(objects.iter().filter(|o| o.token.is_some()).count(), 600);
+        let after = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        let recovered = open(&temp).unwrap();
+        assert_eq!((recovered.head, recovered.host), after);
+    }
+    #[test]
+    fn a_last_stop_offers_nothing_and_keeps_the_last_view() {
+        let (temp, mut worker, open) = wastes(3000);
+        for (id, to) in [(91, 1024), (92, 2048)] {
+            go_on(&mut worker, 0, id, to);
+            settle(&mut worker);
+        }
+        let last = told(&worker, 0).unwrap();
+        assert_eq!((last.number, last.go_on), (Some(2048), None));
+        drop(worker);
+        let worker = open(&temp).unwrap();
+        assert_eq!(told(&worker, 0).unwrap().number, Some(2048));
+
+        // A view too large to send: the pause is committed in its place.
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let view = worker.resume(0).unwrap().state;
+        let reason = PauseReason::LimitStop;
+        let pause = ClockControl::ResourcePause { reason };
+        worker.clock(pause, now(&worker)).unwrap();
+        drop(worker);
+        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        let resume = worker.resume(0).unwrap();
+        assert_eq!(resume.state, view);
+        let stop = resume.stop.unwrap();
+        assert_eq!(
+            (stop.limit, stop.cause, stop.go_on),
+            (LimitKind::View, None, None)
+        );
     }
     /// Hold Main 1 and every stack object for the human.
     fn main_pilot() -> mtg_server::protocol::AutopilotRequest {
@@ -2519,6 +2931,22 @@ mod worker {
             pay: None,
             answer: None,
         }
+    }
+    /// Seat 0 sends `main_pilot`, with `pay`; also whether the payment began.
+    fn pilot(
+        worker: &mut Worker,
+        pay: Option<mtg_server::protocol::AutoPay>,
+    ) -> (ExecutionStatus, bool) {
+        let mut paying = false;
+        let mut request = main_pilot();
+        request.pay = pay;
+        let status = worker
+            .step(Instant::now(), |worker, _| {
+                paying = worker.set_autopilot(0, request)?;
+                Ok(worker.host_state().phase.execution_status())
+            })
+            .unwrap();
+        (status, paying)
     }
     #[test]
     fn stale_autopilot_answer_does_not_install_its_yield() {
@@ -2548,18 +2976,6 @@ mod worker {
         worker.set_automation(super::seats("person,bot,bot,bot"));
         // Every step ends at its bound, so each can publish.
         worker.step_budget = Duration::ZERO;
-        let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
-            let mut paying = false;
-            let mut request = main_pilot();
-            request.pay = pay;
-            let status = worker
-                .step(Instant::now(), |worker, _| {
-                    paying = worker.set_autopilot(0, request)?;
-                    Ok(worker.host_state().phase.execution_status())
-                })
-                .unwrap();
-            (status, paying)
-        };
         let run = |worker: &mut Worker, mut status: ExecutionStatus| {
             for _ in 0..10_000 {
                 if !matches!(status, ExecutionStatus::Running) {
@@ -2613,6 +3029,16 @@ mod worker {
                 }
                 assert_eq!(host.answer(&changed), None);
                 assert!(host.pay.is_none());
+                // CR 605.4a: a color question is the seat's; then the run goes on.
+                let pay = mtg_server::autopilot::plan(&worker.catalog, &observation, None);
+                host.pay = Some(pay.unwrap());
+                changed.decision = Some(decision.clone());
+                changed.decision.as_mut().unwrap().reason = Reason::ManaColor {
+                    source: None,
+                    amount: None,
+                };
+                assert_eq!(host.answer(&changed), None);
+                assert!(host.answer(&observation).is_some());
                 let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
                 let (next, paying) = pilot(
                     &mut worker,
@@ -2621,6 +3047,7 @@ mod worker {
                         token: decision.id,
                         taps: vec![],
                         plan: None,
+                        reserve: None,
                     }),
                 );
                 assert!(paying);
@@ -2649,6 +3076,256 @@ mod worker {
             status = ExecutionStatus::Running;
         }
         panic!("the human never paid for a spell");
+    }
+    /// CR 601.2g-h, 605.3a: what the preview shows, auto-pay does: a pick
+    /// pays its part, and by hand the unpicked reserve stays.
+    #[test]
+    fn auto_pay_leaves_the_mana_the_preview_shows() {
+        use mtg_contracts::Color::{self, B, U};
+        use mtg_core::CostPart::{self, Color as Of, Generic};
+        use mtg_core::{Candidate, ObjectHandle};
+        use mtg_server::protocol::{
+            AutoPay, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana, ReservePick,
+        };
+        const ISLAND: &str = "b2c6aa39-2d2a-459c-a555-fb48ba993373";
+        const MOUNTAIN: &str = "a3fb7228-e76b-4e96-a40e-20b5fed75685";
+        const SIGNET: &str = "2fda4fe7-8b0c-489c-a000-6d358e614e34";
+        const SPHERE: &str = "0bd8917c-bec4-4603-bc3f-8e0c2afae56a";
+        const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
+        const ADEPT: &str = "fd9b5462-6578-4bf6-8026-23eaf5af3eee";
+        type Staged = &'static [(usize, Option<CostPart>)];
+        struct Row {
+            spell: &'static str,
+            /// Each land or artifact, and whether it is untapped afterwards.
+            board: &'static [(&'static str, bool)],
+            staged: Staged,
+            /// Whether {B} floats, and by hand the part it is picked for.
+            floats: bool,
+            reserve: Option<Option<CostPart>>,
+            auto: bool,
+            /// What still floats; none when the picks are refused.
+            left: Option<&'static [Color]>,
+        }
+        let row = |spell, board, staged, reserve, auto, left: Option<&'static [Color]>| Row {
+            floats: spell != ADEPT,
+            spell,
+            board,
+            staged,
+            reserve,
+            auto,
+            left,
+        };
+        for (n, row) in [
+            row(
+                SPHERE,
+                &[(MOUNTAIN, false)],
+                &[(0, None)],
+                None,
+                false,
+                Some(&[B][..]),
+            ),
+            row(
+                SPHERE,
+                &[(MOUNTAIN, true)],
+                &[(0, None)],
+                Some(Some(Generic)),
+                false,
+                Some(&[]),
+            ),
+            row(SPHERE, &[], &[], Some(None), true, Some(&[])),
+            // The Mountain funds the Signet; the reserve isn't touched.
+            row(
+                CROW,
+                &[(MOUNTAIN, false), (SIGNET, false)],
+                &[(1, None), (0, None)],
+                Some(None),
+                false,
+                Some(&[B]),
+            ),
+            row(
+                CROW,
+                &[(ISLAND, false), (ISLAND, false), (MOUNTAIN, true)],
+                &[(0, Some(Generic))],
+                Some(None),
+                true,
+                Some(&[B]),
+            ),
+            // Only the Signet makes the second {U}.
+            row(
+                ADEPT,
+                &[(ISLAND, false), (MOUNTAIN, false), (SIGNET, false)],
+                &[(0, Some(Of(U)))],
+                Some(None),
+                true,
+                Some(&[]),
+            ),
+            // The {U} is still owed, so the Mountain funds the Signet, which waits
+            // for it when staged first.
+            row(
+                ADEPT,
+                &[(ISLAND, false), (MOUNTAIN, false), (SIGNET, false)],
+                &[(0, None)],
+                None,
+                true,
+                Some(&[]),
+            ),
+            row(
+                ADEPT,
+                &[(ISLAND, false), (MOUNTAIN, false), (SIGNET, false)],
+                &[(0, None), (2, None)],
+                None,
+                true,
+                Some(&[]),
+            ),
+            // Both Signets wait. The Mountain funds the second, which makes
+            // the {U} still owed and the mana that funds the first.
+            row(
+                ADEPT,
+                &[(SIGNET, false), (SIGNET, false), (MOUNTAIN, false)],
+                &[(0, Some(Of(U))), (1, None)],
+                None,
+                true,
+                Some(&[]),
+            ),
+            row(
+                CROW,
+                &[(ISLAND, true), (MOUNTAIN, true)],
+                &[(1, Some(Of(U)))],
+                None,
+                false,
+                None,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mana = |seat| match seat {
+                0 if row.floats => serde_json::json!({"B": "1"}),
+                _ => serde_json::json!({}),
+            };
+            let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let handles: Vec<_> = (0..row.board.len()).map(|i| format!("land{i}")).collect();
+            let lands: Vec<_> = (row.board.iter().zip(&handles))
+                .map(|((id, _), handle)| {
+                    let card = serde_json::json!({"card": {"oracle_id": id}});
+                    permanent(handle, 0, card, "0", &[])
+                })
+                .collect();
+            let board = board_start(&seats, &lands);
+            let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
+            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT];
+            let cards = board_cards(ir, &extra, &board);
+            let start = MatchStart::Board {
+                board: Box::new(board),
+                seed: [3; 32],
+            };
+            let temp = Temp::new();
+            let mut worker =
+                Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
+            worker.set_automation(super::seats("person,passive,bot,bot"));
+            settle(&mut worker);
+            let (_, offer) = decision(&worker);
+            let cast = (offer.candidates.iter()).find(|c| {
+                matches!(
+                    c,
+                    Candidate::Action {
+                        action: mtg_core::Action::Cast { .. }
+                    }
+                )
+            });
+            let body = CommandBody::Decision {
+                answer: offer.pick_one(cast.unwrap()).unwrap(),
+                token: offer.id.clone(),
+            };
+            let cast = request(&worker, 0, 1, body);
+            worker.submit(0, cast, now(&worker)).unwrap();
+            settle(&mut worker);
+            // The real handles, found again by card.
+            let view = observe(&worker.game, 0).unwrap();
+            let mut taken: Vec<ObjectHandle> = vec![];
+            for (id, _) in row.board {
+                let found = view.view.objects.iter().find(|o| {
+                    o.zone == mtg_core::Zone::Battlefield
+                        && o.oracle_id == *id
+                        && !taken.contains(&o.handle)
+                });
+                taken.push(found.unwrap().handle.clone());
+            }
+            let staged: Vec<_> = (row.staged.iter())
+                .map(|(at, pays)| PlannedMana {
+                    source: taken[*at].clone(),
+                    option: 0,
+                    output: Some(0),
+                    hybrid: vec![],
+                    pays: *pays,
+                })
+                .collect();
+            let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
+                let pick = pick.map(|part| ReservePick {
+                    color: B,
+                    bucket: None,
+                    pays: mtg_core::ReserveUse::Part { part },
+                    amount: 1.into(),
+                });
+                pick.into_iter().collect()
+            });
+            let token = view.decision.unwrap().id;
+            let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
+            let ask = PaymentAdviceRequest {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                expected_revision: expected_revision.clone(),
+                token: token.clone(),
+                staged: staged.clone(),
+                reserve: reserve.clone(),
+            };
+            let resume = worker.resume(0).unwrap();
+            let shown = PaymentAdviceResponse::for_publication(&worker.catalog, ask, resume);
+            let shown = shown.unwrap().staged;
+            assert_eq!(shown.is_some(), row.left.is_some(), "row {n}");
+            let (mut plan, mut reserve, mut progress) = (staged, reserve, None);
+            if let Some(shown) = shown {
+                progress = Some(shown.paid);
+                if row.auto {
+                    assert!(progress.is_some_and(|paid| !paid.covered), "row {n}");
+                    plan.extend(shown.fill);
+                    reserve
+                        .iter_mut()
+                        .for_each(|r| r.extend(shown.fill_reserve.clone()));
+                    progress = shown.projected;
+                }
+            }
+            let pay = AutoPay {
+                expected_revision,
+                token,
+                plan: Some(plan),
+                taps: vec![],
+                reserve,
+            };
+            let (mut status, paying) = pilot(&mut worker, Some(pay));
+            assert_eq!(paying, row.left.is_some(), "row {n}");
+            let Some(left) = row.left else { continue };
+            while status == ExecutionStatus::Running {
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+            }
+            let view = observe(&worker.game, 0).unwrap().view;
+            assert!(
+                view.stack.iter().all(|spell| spell.cast_complete),
+                "row {n}"
+            );
+            let untapped = |handle: &ObjectHandle| {
+                let object = view.objects.iter().find(|o| o.handle == *handle);
+                object.is_some_and(|o| !o.tapped)
+            };
+            let kept: Vec<_> = taken.iter().map(untapped).collect();
+            let expected: Vec<_> = row.board.iter().map(|(_, kept)| *kept).collect();
+            assert_eq!(kept, expected, "row {n}");
+            let progress = progress.unwrap();
+            let told: Vec<_> = progress.left.iter().filter_map(|mana| mana.color).collect();
+            let pool = (view.players[0].mana.iter()).filter(|(_, amount)| !amount.is_zero());
+            let floats: Vec<_> = pool.map(|(color, _)| *color).collect();
+            assert!(progress.covered, "row {n}");
+            assert_eq!((&told[..], &floats[..]), (left, left), "row {n}");
+        }
     }
     #[test]
     fn seat_resume_is_committed_pure_private_and_survives_recovery() {
@@ -3019,11 +3696,7 @@ mod worker {
             worker.advance(now(&worker)).unwrap();
             id += 1;
         };
-        let snap = |w: &mut Worker, t| {
-            w.clock(ClockControl::Pause, t)?;
-            w.clock(ClockControl::Resume, now(w))
-        };
-        worker.step(now(&worker), snap).unwrap();
+        worker.step(now(&worker), pause_and_resume).unwrap();
         let req = request(&worker, seat, id, body);
         worker.submit(seat, req, now(&worker)).unwrap();
         let before = worker.host.viewer_cursors;
@@ -3083,8 +3756,20 @@ mod worker {
         let cursors = worker.host.viewer_cursors;
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         db.execute_batch("CREATE TRIGGER fail_record BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
-        assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
+        let reason = worker
+            .submit(seat, input.clone(), now(&worker))
+            .unwrap_err();
         assert!(worker.halted);
+        assert_eq!(
+            halt::failure(&temp.pod(), &reason),
+            WorkerReply::Error {
+                code: WorkerErrorCode::Unavailable
+            }
+        );
+        let note = temp.pod().join(halt::FILE);
+        assert!(fs::read_to_string(&note).unwrap().contains("injected"));
+        let mode = fs::metadata(&note).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         assert_eq!(worker.head, head);
         assert_eq!(worker.state_sha256().ok(), head.state_sha256);
         assert!(worker.game.journal().is_empty());

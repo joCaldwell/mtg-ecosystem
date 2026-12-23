@@ -22,7 +22,8 @@
 //! * "unless": a condition of kind `unless`; "if" and "unless" never stand
 //!   in for each other.
 //! * "up to" (CR 601.2c, 700.2): an `upTo` operand or a chosen count whose
-//!   minimum is zero.
+//!   minimum is zero. "For any number of opponents, [act on] target ..." is
+//!   an `upTo` target of each opponent, so it counts as one too.
 //! * CR 118.12: "If [a player] does" is `you-do`, "If [a player] doesn't" is
 //!   `you-dont`.
 //!
@@ -44,6 +45,20 @@ fn disagrees() -> Failure {
         "compose.effects",
         "printed choice, limit or condition disagrees with the AST",
     )
+}
+
+fn granted_permission(effect: &ast::Effect) -> Option<&ast::CardPlayInstruction> {
+    match effect {
+        ast::Effect::GrantPlayPermission(x) => Some(&x.permission),
+        _ => None,
+    }
+}
+
+fn static_permission(effect: &ast::StaticEffect) -> Option<&ast::CardPlayInstruction> {
+    match effect {
+        ast::StaticEffect::PlayPermission(x) => Some(&x.permission),
+        _ => None,
+    }
 }
 
 /// The block's own words, lowercased: no reminder text, no quoted ability.
@@ -243,19 +258,42 @@ fn printed(text: &str, statics: bool) -> Counts {
     };
     // A replacement or per-event prevention prints its event as "if ...
     // would ..." within one clause. CR 106.12b also permits a static mana
-    // replacement to name the tap event directly in its "if" clause.
-    let would = text
+    // replacement to name the tap event directly in its "if" clause, and
+    // "causes you to discard" names a discard's.
+    let clauses: Vec<Vec<&str>> = text
         .split(['.', ',', ';', ':', '\u{2014}'])
         .map(|clause| {
-            let words: Vec<&str> = clause
+            clause
                 .split(|c: char| !(c.is_alphabetic() || c == '\''))
                 .filter(|w| !w.is_empty())
-                .collect();
+                .collect()
+        })
+        .collect();
+    // CR 614.1a: "if [event] would [happen] while [condition]" and "... and
+    // it wasn't [condition]".
+    let while_would = clauses
+        .iter()
+        .filter(|words| {
+            let would = words.iter().position(|word| *word == "would");
+            would.is_some_and(|at| {
+                let event = &words[at..];
+                (statics && event.contains(&"while"))
+                    || event.windows(3).any(|w| w == ["and", "it", "wasn't"])
+            })
+        })
+        .count();
+    let would = clauses
+        .iter()
+        .map(|words| {
             (0..words.len())
                 .filter(|&i| {
                     let event = &words[i + 1..];
                     words[i] == "if"
                         && (event.contains(&"would")
+                            || (statics
+                                && event
+                                    .windows(4)
+                                    .any(|w| w == ["causes", "you", "to", "discard"]))
                             || (statics
                                 && event.ends_with(&["for", "mana"])
                                 && event.iter().any(|word| matches!(*word, "tap" | "tapped"))))
@@ -263,6 +301,12 @@ fn printed(text: &str, statics: bool) -> Counts {
                 .count()
         })
         .sum::<usize>();
+    // CR 615.8: "the next time [event] would [happen]" prints no "if".
+    let next_would = clauses
+        .iter()
+        .filter(|words| words.starts_with(&["the", "next", "time"]) && words.contains(&"would"))
+        .count();
+    let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
@@ -272,18 +316,25 @@ fn printed(text: &str, statics: bool) -> Counts {
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
             // CR 702.138c: "escapes with" means "if this permanent escaped".
-            + phrases(&["escapes", "with"]))
+            + phrases(&["escapes", "with"])
+            // CR 509.1c: "all creatures able to block it do so" is an "if
+            // able" requirement; "attacks or blocks ... if able" is two.
+            + phrases(&["able", "to", "block"])
+            + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
+            + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
         .saturating_sub(would)
-        .saturating_sub(phrases(&["or", "if"])),
-        would,
+        .saturating_sub(phrases(&["or", "if"]))
+            + while_would,
+        would: would + next_would,
         unless: words("unless"),
-        limit: phrases(&["up", "to"]),
+        limit: phrases(&["up", "to"]) + chosen_opponents,
         unbounded_targets: phrases(&["any", "number", "of", "target"]),
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
         unbounded_choices: phrases(&["any", "number", "of"])
             - phrases(&["any", "number", "of", "target"])
-            - phrases(&["block", "any", "number", "of"]),
+            - phrases(&["block", "any", "number", "of"])
+            - chosen_opponents,
         duration: if statics {
             0
         } else {
@@ -348,7 +399,7 @@ impl Carriers {
             _ => {}
         });
         // CR 508.1h, 509.1d: the declaration cost reads the payer clause whole.
-        if let Some(rule) = resolution::closed_declaration_cost(ability) {
+        for rule in resolution::closed_declaration_costs(ability) {
             clauses.push((format!("{rule}/who"), PrintedClause::Unless));
         }
         // CR 602.5, 605.1a: "can't be activated unless they're mana
@@ -373,6 +424,13 @@ impl Carriers {
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::BeginOnBattlefield(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // CR 508.1c, 509.1b: "can't attack unless at least two other
+            // creatures attack" prints the rule itself as its "unless".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(x)) = node
+                && let ast::CombatRule::DeclaredWith(_) = &*x.rule
+            {
+                clauses.push((format!("{path}/rule/minimum"), PrintedClause::Unless));
             }
             // CR 603.2d: "If [event] causes a triggered ability ... to
             // trigger" prints its cause as the static's "if".
@@ -399,12 +457,24 @@ impl Carriers {
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 508.1g: "you may exert this creature as it attacks" prints
+            // the attacking player's choice of the cost.
+            if let ast::AbilityNode::Ability(ast::Ability::ExertOnAttack(_)) = node {
+                clauses.push((format!("{path}/what"), PrintedClause::May));
+            }
             // CR 707.5, 614.1c: "you may have this [permanent] enter as a
             // copy" prints the controller's choice to copy.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::EntryCopy(copy)) = node
                 && copy.optional.is_some()
             {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // CR 614.1a: "you may [Y] instead" prints the choice to apply
+            // the replacement.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Replacement(x)) = node
+                && x.replacement.optional.is_some()
+            {
+                clauses.push((format!("{path}/replacement/optional"), PrintedClause::May));
             }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".
@@ -414,37 +484,44 @@ impl Carriers {
             }
             // CR 609.4b: the permission's mana spending prints its own "may".
             let permission = match node {
-                ast::AbilityNode::Effect(ast::Effect::GrantPlayPermission(x)) => {
-                    Some(&x.permission)
-                }
-                ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermission(x)) => {
-                    Some(&x.permission)
-                }
+                ast::AbilityNode::Effect(x) => granted_permission(x),
+                ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
                 clauses.push((payment, PrintedClause::May));
             }
+            // A fronted "may" applies to the whole group of permissions for
+            // one player from one zone. Keep all other clauses.
+            let (at, group): (_, Vec<_>) = match node {
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) => (
+                    "effects",
+                    (group.effects.iter()).map(static_permission).collect(),
+                ),
+                ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) => (
+                    "steps",
+                    (group.steps.iter()).map(granted_permission).collect(),
+                ),
+                _ => ("", vec![]),
+            };
+            if let [Some(first), rest @ ..] = group.as_slice()
+                && rest
+                    .iter()
+                    .all(|x| x.is_some_and(|x| x.who == first.who && x.from == first.from))
+            {
+                let repeated: Vec<_> = (1..group.len())
+                    .map(|i| format!("{path}/{at}/{i}/permission"))
+                    .collect();
+                clauses.retain(|(at, clause)| {
+                    !matches!(clause, PrintedClause::May) || !repeated.contains(at)
+                });
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,
             // so only the first carries it; windows that differ each count.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) = node {
-                // A fronted “may” applies to the whole group of permissions
-                // for one player from one zone. Keep all other clauses.
-                if let [ast::StaticEffect::PlayPermission(first), rest @ ..] = group.effects.as_slice()
-                    && !rest.is_empty()
-                    && rest.iter().all(|member| matches!(member, ast::StaticEffect::PlayPermission(x)
-                        if x.permission.who == first.permission.who && x.permission.from == first.permission.from))
-                {
-                    let repeated: Vec<_> = (1..group.effects.len())
-                        .map(|i| format!("{path}/effects/{i}/permission"))
-                        .collect();
-                    clauses.retain(|(at, clause)| {
-                        !matches!(clause, PrintedClause::May) || !repeated.contains(at)
-                    });
-                }
                 let windows: Vec<_> = group
                     .effects
                     .iter()

@@ -666,7 +666,8 @@ fn activation_life(amount: &ast::Amount) -> Result<kir::Amount, Failure> {
                     return Err(unsupported("compose.cost", "half life cost: exact"));
                 }
             };
-            Ok(kir::Amount::Half {
+            Ok(kir::Amount::Fraction {
+                divisor: 2,
                 of: Box::new(kir::Amount::LifeOf { player: you() }),
                 round_up,
             })
@@ -752,14 +753,24 @@ fn same_slot<A>(left: &CostTerm<ManaCost, A>, right: &CostTerm<ManaCost, A>) -> 
 pub(super) fn spell_additional(
     costs: &[ast::Cost],
     line: &str,
-    spell: &mut SpellProgram,
-) -> Result<(), Failure> {
+    definition: &Definition,
+) -> Result<CastOption, Failure> {
+    let required = |term| {
+        let role = CastRole::Extra {
+            required: true,
+            repeat: false,
+        };
+        CastOption {
+            terms: vec![term],
+            ..CastOption::new(None, role)
+        }
+    };
     let reject =
         |detail: &str| unsupported("additional-cost", format!("kind:additional-cost:{detail}"));
     let [cost] = costs else {
         return Err(reject("terms"));
     };
-    if !spell.additional_costs.is_empty() {
+    if definition.required_terms().next().is_some() {
         return Err(reject("printed"));
     }
     if let ast::Cost::PayLife(pay) = cost {
@@ -775,8 +786,7 @@ pub(super) fn spell_additional(
         if line != format!("As an additional cost to cast this spell, pay {printed} life.") {
             return Err(reject("printed"));
         }
-        spell.additional_costs.push(CostTerm::PayLife { amount });
-        return Ok(());
+        return Ok(required(CostTerm::PayLife { amount }));
     }
     if !matches!(
         cost,
@@ -796,14 +806,9 @@ pub(super) fn spell_additional(
     if !(cost.fixed_count() == Some(1) || cost.announces_x()) || cost.another {
         return Err(reject("chosen_count"));
     }
-    spell.additional_costs.push(CostTerm::Object {
+    Ok(required(CostTerm::Object {
         cost: ObjectCost::Chosen(cost),
-    });
-    Ok(())
-}
-
-pub(super) fn optional_identity(block: usize) -> String {
-    format!("additional_cost:{block}")
+    }))
 }
 
 pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
@@ -816,35 +821,31 @@ pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
 pub(super) fn optional_additional(
     costs: &[ast::Cost],
     line: &str,
-    block: usize,
-    spell: &mut SpellProgram,
-) -> Result<(), Failure> {
+    definition: &Definition,
+) -> Result<CastOption, Failure> {
     let reject = || unsupported("additional-cost", "kind:additional-cost:optional");
     let [ast::Cost::Blight(blight)] = costs else {
         return Err(reject());
     };
     let amount = fixed_positive_amount(&blight.amount)?;
     if line != format!("As an additional cost to cast this spell, you may blight {amount}.")
-        || !spell.additional_costs.is_empty()
-        || !spell.optional_additional_costs.is_empty()
+        || definition
+            .cast_options
+            .iter()
+            .any(|option| option.optional() || option.required())
     {
         return Err(reject());
     }
-    spell
-        .optional_additional_costs
-        .push(OptionalCostDeclaration {
-            identity: optional_identity(block),
-            source_block: block as u32,
-            terms: vec![CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Chosen {
-                    filter: kir::Pred::creatures(),
-                },
-                counter: kir::CounterKind::MinusOneMinusOne,
-                amount,
-            }],
-            repeatable: false,
-            permanent_completion: None,
-            condition: None,
-        });
-    Ok(())
+    let placed = CostTerm::PlaceCounters {
+        subject: CounterPlacementSubject::Chosen {
+            filter: kir::Pred::creatures(),
+        },
+        counter: kir::CounterKind::MinusOneMinusOne,
+        amount,
+    };
+    let role = CastRole::Extra {
+        required: false,
+        repeat: false,
+    };
+    Ok(keywords::cast_option(None, role, &[placed]))
 }

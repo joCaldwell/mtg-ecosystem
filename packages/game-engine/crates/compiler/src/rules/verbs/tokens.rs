@@ -1,5 +1,6 @@
 //! "Create tokens" (CR 111).
 use super::*;
+use crate::compose::linked_exile;
 
 /// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
 /// players the step names, create tokens of one exact recipe: a
@@ -21,16 +22,23 @@ pub(super) fn lower(
     }
     let count = amount(cx, count, for_each)?;
     let (token, tapped, attacking) = recipe(cx, token)?;
-    let controller = match who {
-        None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who) => pilot_player(cx, who)?,
-    };
-    Ok(cx.act(Verb::CreateTokens {
+    let create = |controller| Verb::CreateTokens {
         controller,
         parts: vec![kir::TokenPart { count, token }],
         tapped,
         attacking,
-    }))
+    };
+    let controller = match who {
+        None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
+        Some(who) if linked_exile::owner_is_read(who) => {
+            return Ok(Instruction::Kernel {
+                node: linked_exile::owner_acts(cx.vars, create),
+                source_block: cx.source_block,
+            });
+        }
+        Some(who) => pilot_player(cx, who)?,
+    };
+    Ok(cx.act(create(controller)))
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
@@ -40,9 +48,9 @@ pub(super) fn lower(
 /// object, read as it last existed once it has left, CR 608.2h), whose
 /// copiable values the engine reads as the step is performed (CR
 /// 707.2-707.3, 707.8a, 708.2), with the printed exceptions (CR 707.9,
-/// [`token_copy_change`]). Entering tapped is the token's entry, not a
-/// copied value (CR 707.2, 614.1c). Copies of any other object or entering
-/// in combat reject by name.
+/// [`token_copy_change`]). Entering tapped or attacking is the token's
+/// entry, not a copied value (CR 707.2, 508.4, 614.1c). Copies of any other
+/// object reject by name.
 fn copy_of(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
@@ -59,13 +67,13 @@ fn copy_of(
         or_planeswalker_they_control,
         blocking,
     } = copy;
-    if attacking.is_some()
-        || attacking_defender.is_some()
-        || or_planeswalker_they_control.is_some()
-        || blocking.is_some()
-    {
-        return Err(operand("token", "copy_of:entry"));
-    }
+    let attacking = entry_attack(
+        cx,
+        *attacking,
+        attacking_defender.as_deref(),
+        or_planeswalker_they_control.is_some(),
+        blocking.is_some(),
+    )?;
     if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
         return Err(operand("token", "copy_of:creator"));
     }
@@ -79,9 +87,7 @@ fn copy_of(
         })
         .collect::<Result<Vec<_>, _>>()?
         .concat();
-    let count = Amount::Fixed {
-        value: fixed_positive_amount(count)?,
-    };
+    let count = amount(cx, count, None)?;
     let original = copied_permanent(cx, copy_of, "token", true)?;
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
@@ -93,7 +99,7 @@ fn copy_of(
             },
         }],
         tapped: *tapped == Some(true),
-        attacking: None,
+        attacking,
     }))
 }
 
@@ -229,21 +235,23 @@ fn amount(
         }
         return board_for_each(cx, for_each, count);
     }
+    // A player's counters go to the shared evaluator below.
+    let on_object = |amount: &ast::Amount| {
+        matches!(amount, ast::Amount::CounterCount(count)
+            if matches!(*count.on, ast::AmountCounterCountOn::ObjectRef(_)))
+    };
     match count {
         ast::Amount::Count(counted) if counted.of.controlled_by.is_some() => {
             named_board_count(cx, &counted.of)
         }
         ast::Amount::Count(counted) => lower_count(counted, cx.context),
-        ast::Amount::CounterCount(_) => source_counter_amount(count),
+        ast::Amount::CounterCount(_) if on_object(count) => {
+            source_counter_amount(count, &PlayerExpr::you(cx.context))
+        }
         // CR 122.1: "N for each counter on this" keeps the source's counter
         // read; any other product goes to the shared evaluator below.
-        ast::Amount::Product(product)
-            if product
-                .factors
-                .iter()
-                .any(|factor| matches!(factor, ast::Amount::CounterCount(_))) =>
-        {
-            source_counter_amount(count)
+        ast::Amount::Product(product) if product.factors.iter().any(on_object) => {
+            source_counter_amount(count, &PlayerExpr::you(cx.context))
         }
         ast::Amount::Fixed(_) => Ok(Amount::Fixed {
             value: fixed_positive_amount(count)?,

@@ -1,6 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
-import type { LogPart, VisibleObject } from './log-lines.ts';
+import { seatWords, type LogPart, type VisibleObject } from './log-lines.ts';
 import { anonymousTrigger, namedApart, sourceOracle, type View } from './live-printings.ts';
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
@@ -29,23 +29,39 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
 }
 
+/** CR 707.5: what a permanent that enters as a copy copied. One an effect made a copy since has a line for that. */
+export const copying = (to: VisibleObject | undefined, events: readonly VisibleTableEvent[]): LogPart[] => (to?.copied_oracle_id && to.oracle_id && !to.token && !to.face_down
+  && !events.some((e) => e.kind === 'became_copy' && e.object === to.handle) ? [' as a copy of ', { oracle_id: to.copied_oracle_id }] : []);
+
 /** A row's name from the one view it was in. */
 export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
 
-function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined, turn?: number): void {
-  const trigger = entry.triggered?.ability;
+/** The players core names on a trigger's stack row, as that row words them, so triggers about different players read apart.
+ * With `find`, the objects it names too, but its own source, which the line starts with. */
+const reads = (entry: StackIdentity, view: View, find?: (handle: string) => VisibleObject | undefined): LogPart[] => (entry.event_reads ?? []).flatMap((read): LogPart[] => {
+  if (read.kind === 'player') return [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`];
+  const source = entry.triggered?.source;
+  if (read.kind !== 'object' || read.object === source?.current || read.object === source?.announced) return [];
+  const object = find?.(read.object);
+  // The card its own source became as it died has another handle (CR 400.7), and is not the card it was a copy of.
+  const itself = read.role === 'zone_change_successor' && object?.oracle_id === (find?.(source?.announced ?? '')?.oracle_id || entry.triggered?.oracle_id);
+  return object && !itself ? [`\u00a0· ${read.label}: `, { object }] : [];
+});
+
+function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {
+  const trigger = entry.triggered?.ability, about = reads(entry, view, trigger && !entry.copy ? find : undefined);
   if (entry.handle && name) lines.called.set(entry.handle, name);
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)], {}, turn).pushes = entry.handle ?? undefined;
-  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`], {}, turn);
-  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`], {}, turn);
-  else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered'], {}, turn);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
+  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`, ...about], {}, turn);
+  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`, ...about], {}, turn);
+  else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered', ...about], {}, turn);
 }
 
 /** CR 608.2a–b, 701.6a. A push and its departure can both fall between
  * views. A withdrawal never completed announcement (CR 734.1). Answers the
  * objects these lines account for: each spell, and the card a spell this
  * view never showed on the stack became. */
-export function departures(lines: Lines, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, casting: Record<string, ZoneName | null>): Set<string> {
+export function departures(lines: Lines, view: View, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, casting: Record<string, ZoneName | null>): Set<string> {
   const named = new Set<string>();
   const pushes = new Map<string, { entry: Pushed; at: number }>();
   // An ability keeps the name it went on the stack under, though its source turned over since.
@@ -67,21 +83,21 @@ export function departures(lines: Lines, prior: PreviousStack, events: readonly 
       lines.at = push?.at ?? -1;
       const object = became ?? (entry.spell ? was.get(entry.spell) : undefined);
       if (became) named.add(became.handle);
-      if (!entry.spell) abilityLine(lines, entry, name);
+      if (!entry.spell) abilityLine(lines, view, entry, name, (h) => now.get(h) ?? was.get(h));
       else if (object && !entry.copy) cast(lines, entry, object, casting[entry.spell] ?? events.find((m): m is Moved => m.kind === 'moved' && m.successor === entry.spell)?.from.zone ?? null);
     }
     lines.at = i;
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     // CR 702.34a: a card that leaves the stack for exile, not its graveyard, says so.
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`]
-      : entry.spell && !entry.copy && e.destination?.zone === 'exile' ? [', then exiled'] : [];
+      : entry.spell && !entry.copy && e.destination?.zone === 'exile' ? [', then exiled'] : entry.spell && e.successor ? copying(now.get(e.successor), events) : [];
     const by = e.outcome.result === 'countered'
       ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
     // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
     const kind = name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
-    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
+    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
   }
   lines.at = undefined;
   return named;
@@ -90,17 +106,23 @@ export function departures(lines: Lines, prior: PreviousStack, events: readonly 
 export function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
   const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry), ...chosenCosts(entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
 }
 
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
 const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [`\u00a0· X = ${entry.x}`] : []);
+
+/** CR 601.2b: the mana costs a spell was cast for, such as kicker or overload, once each with how often; what others took reads under the line. */
+function chosenCosts(entry: StackIdentity): LogPart[] {
+  const said = ('selected_additional_costs' in entry ? entry.selected_additional_costs ?? [] : []).flatMap((cost) => cost.mana ? [cost.text] : []);
+  return [...new Set(said)].map((text) => { const n = said.filter((other) => other === text).length; return `\u00a0· ${text}${n > 1 ? ` ×${n}` : ''}`; });
+}
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
 export function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
-    abilityLine(lines, entry, stackName(entry, was, now), lines.now);
+    abilityLine(lines, view, entry, stackName(entry, was, now), (h) => now.get(h) ?? was.get(h), lines.latest());
   }
 }

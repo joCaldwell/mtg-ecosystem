@@ -287,7 +287,7 @@ fn facts(
     let entries = authority.entry_overrides();
     let entry_effect = events.iter().any(|event| {
         matches!(event, ProposedEvent::Move { object, .. }
-        if authority.entry_effects(*object).characteristic_block.is_some())
+        if authority.entry_effect(*object).is_some())
     });
     let mut damage_sources = vec![];
     let effects_event = entry_effect
@@ -308,8 +308,8 @@ fn facts(
                 .iter()
                 .filter(|effect| {
                     events.iter().any(|event| {
-                            matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target }
-                                if destruction::destruction_object(event) == Some(target)) ||
+                            destruction::destruction_object(event).is_some_and(|object|
+                                effect.kind.shields() == Some(object)) ||
                             matches!(event, ProposedEvent::LandPlayed { player }
                                 if effect.additional_land_plays(*player, txn.state.rules.turn.number).is_some())
                         })
@@ -352,7 +352,9 @@ fn facts(
         if let Some((object, target)) = attachment_event(event, entries) {
             explicit_attachments.insert(object);
             objects.insert(object);
-            objects.extend(target.and_then(AttachmentHost::object));
+            // A host given up for another entrant is gone.
+            let host = target.and_then(AttachmentHost::object);
+            objects.extend(host.filter(|id| txn.current(*id).is_ok()));
         }
         match event {
             ProposedEvent::CompleteAction { completion } => {
@@ -494,13 +496,7 @@ fn facts(
                 {
                     stack.insert(effect.origin.stack_id);
                 }
-                match effect.kind.footprint_objects() {
-                    EffectObjects::Each(targets) => objects.extend(targets),
-                    EffectObjects::One(target) => {
-                        objects.insert(target);
-                    }
-                    EffectObjects::None => {}
-                }
+                objects.extend(effect.kind.footprint_objects().iter());
             }
             ProposedEvent::Damage { .. } | ProposedEvent::CleanupEffects => {
                 if let ProposedEvent::Damage { group } = event {
@@ -615,7 +611,8 @@ fn facts(
             }
             ProposedEvent::ClearDamage {
                 objects: checked, ..
-            } => {
+            }
+            | ProposedEvent::RemoveFromCombat { objects: checked } => {
                 objects.extend(checked);
             }
             ProposedEvent::Attach { .. } => {}
@@ -661,20 +658,26 @@ fn facts(
                 players.insert(*player);
             }
             ProposedEvent::LandPlayed { .. } | ProposedEvent::TurnTransition { .. } => {
-                if let ProposedEvent::TurnTransition { next, owner } = event
-                    && next.number != txn.state.rules.turn.number
+                if let ProposedEvent::TurnTransition { advance } = event
+                    && advance.next.step == TurnStep::Untap
                 {
-                    objects.extend(
-                        txn.installed_phasing()
-                            .phase_in_at_untap(txn, txn.state.rules.turn_owner)?,
-                    );
+                    let active = Some(advance.owner).filter(|owner| txn.is_live(*owner));
+                    objects.extend(txn.installed_phasing().phase_in_at_untap(
+                        txn,
+                        active,
+                        &advance.began,
+                    ));
+                }
+                if let ProposedEvent::TurnTransition { advance } = event
+                    && !advance.began.is_empty()
+                {
                     objects.extend(
                         txn.state
                             .rules
                             .battlefield_cards()
                             .iter()
                             .filter_map(|c| txn.state.rules.objects.get(c))
-                            .filter(|o| o.controller == *owner)
+                            .filter(|o| o.controller == advance.owner)
                             .map(|o| o.id),
                     );
                 }
@@ -875,14 +878,15 @@ fn commit_ordered_payment_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
-/// CR 400.7, 608.2b, 611.2e: only the Move for this exact card can
-/// affect its successor. An immediate step still has its Resolve frame.
+/// CR 400.7, 608.2b, 611.2e: the card a Move changes as it enters, and the
+/// Move's source block. Only the Move for this exact card can affect its
+/// successor. An immediate step still has its Resolve frame.
 /// A saved entry choice resumes at the same instruction via Kernel.
-fn entry_effects(
+fn entry_effect(
     txn: &RulesTxn,
     cause: &BatchCause,
     events: &[&ProposedEvent],
-) -> Result<Option<(ObjectId, battlefield_entry::EntryEffects)>, String> {
+) -> Result<Option<(ObjectId, u32)>, String> {
     use mtg_contracts::kir::{Destination, Ref, SetExpr};
     let Some(ProposedEvent::Move {
         object,
@@ -899,8 +903,8 @@ fn entry_effects(
     let entry = txn.entry(frame.stack_id)?;
     let Some(
         kernel!(Move {
-        what: SetExpr::One { object: subject },
-        to: Destination::BattlefieldWithEffects { haste, exile_on_leave, changes },
+        what: SetExpr::One { object: Ref::Target { slot } },
+        to: Destination::BattlefieldWithEffects { .. },
     } @ block),
     ) = txn
         .program_for(entry)?
@@ -913,28 +917,13 @@ fn entry_effects(
         return Err("unbound entry effects".into());
     }
     let from = txn.current(*object)?.zone;
-    match subject {
-        Ref::Source
-            if events.len() == 1
-                && entry.source_id()? == *object
-                && from
-                    == (Zone::Graveyard {
-                        owner: entry.controller,
-                    }) => {}
-        Ref::Target { slot }
-            if txn.bound_object_target(entry, *slot as usize) == Some(object)
-                && frame.legal_targets.get(*slot as usize) == Some(&true)
-                && matches!(from, Zone::Graveyard { .. }) => {}
-        _ => return Err("entry effects require the resolving move's card".into()),
+    if txn.bound_object_target(entry, *slot as usize) != Some(object)
+        || frame.legal_targets.get(*slot as usize) != Some(&true)
+        || !matches!(from, Zone::Graveyard { .. })
+    {
+        return Err("entry effects require the resolving move's card".into());
     }
-    Ok(Some((
-        *object,
-        battlefield_entry::EntryEffects {
-            haste: *haste,
-            exile_on_leave: *exile_on_leave,
-            characteristic_block: (!changes.is_empty()).then_some(*block),
-        },
-    )))
+    Ok(Some((*object, *block)))
 }
 
 fn commit_batch_inner(
@@ -1044,7 +1033,7 @@ fn commit_batch_inner(
         }
         _ => None,
     };
-    let entry_effects = entry_effects(txn, &cause, &events)?;
+    let entry_effect = entry_effect(txn, &cause, &events)?;
     if payment
         .iter()
         .flatten()
@@ -1087,6 +1076,14 @@ fn commit_batch_inner(
             return Err("unbound player counter payment".into());
         }
         BatchAuthority::BoundPayment(payment)
+    } else if debit.is_some()
+        && matches!(bound, BoundBatch::None)
+        && txn.active_kernel_node().is_ok_and(|(_, node, _)| {
+            matches!(node.verb(), Some(mtg_contracts::kir::Verb::RemovePlayerCounters { .. }))
+        })
+    {
+        txn.authorize_player_counter_removal(&cause, &group)?;
+        BatchAuthority::RemovePlayerCounters
     } else if debit.is_some() {
         if !matches!(bound, BoundBatch::None) || txn.accepted_counter_payment()? != (cause.clone(),group.clone()) {
             return Err("unbound resolution counter payment".into());
@@ -1099,13 +1096,13 @@ fn commit_batch_inner(
         } else if !entry_override.is_empty()
             || land.is_some()
             || resolving_spell.is_some()
-            || entry_effects.is_some()
+            || entry_effect.is_some()
         {
             BatchAuthority::BattlefieldEntry {
                 entries: entry_override,
                 land,
                 resolving_spell,
-                entry_effects,
+                entry_effect,
             }
         } else if rooms::unlock_batch(&cause, &events) {
             BatchAuthority::Unlock
@@ -1119,16 +1116,6 @@ fn commit_batch_inner(
                 return Err("unauthorized precombat main lore placement".into());
             }
             BatchAuthority::PlaceMainPhaseLore
-        } else if let (
-            BatchCause::PreventionFollowUp { .. },
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::PutCounters { .. },
-            },
-        ) = (&cause, &group)
-        {
-            // CR 615.5: a prevention's follow-up places counters as an
-            // effect, outside any resolving counter step.
-            BatchAuthority::PlaceCounters
         } else if matches!(&txn.state.rules.frame,Frame::CounterPlacement{transaction} if transaction.transfer.is_some()) {
             txn.authorize_counter_batch(&cause,&group)?;
             BatchAuthority::TransferCounters
@@ -1149,24 +1136,6 @@ fn commit_batch_inner(
         {
             txn.authorize_counter_removal(&cause, &group)?;
             BatchAuthority::RemoveCounters
-        } else if events
-            .iter()
-            .any(|event| destruction::creates_shield(event))
-        {
-            let Frame::Resolve { frame } = &txn.state.rules.frame else {
-                return Err("regeneration shield requires a resolving instruction".into());
-            };
-            let EventGroup::Occurrence {
-                proposed: ProposedEvent::CreateEffect { effect },
-            } = &group
-            else {
-                return Err("regeneration shield requires a single occurrence".into());
-            };
-            txn.validate_resolving(frame)?;
-            if cause != txn.instruction_cause(frame, effect.origin.source_block)? {
-                return Err("regeneration shield creation cause mismatch".into());
-            }
-            BatchAuthority::CreateRegenerationShield
         } else if events
             .iter()
             .any(|event| matches!(event, ProposedEvent::CounterStackObject { .. }))
@@ -1221,16 +1190,13 @@ fn commit_batch_inner(
         } else {
             BatchAuthority::Ordinary
         };
-    let before = Shared::new(txn.facts(&events, authority)?);
-    let batch_id = txn.state.rules.next_batch_id;
-    let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     if txn.in_rule_step {
         // The enclosing rule-step staging owns rollback. No intermediate
         // state is observable, and every failed batch aborts that step.
-        return txn.apply_batch(cause, group, before, batch_id, next_batch, authority);
+        return settle_batch(txn, cause, &group, &events, authority);
     }
     let mut staged = txn.fork();
-    match staged.apply_batch(cause, group, before, batch_id, next_batch, authority) {
+    match settle_batch(&mut staged, cause, &group, &events, authority) {
         Ok(result) => {
             txn.commit_staged_state(staged);
             txn.state_token = crate::engine::next_identity_token();
@@ -1242,6 +1208,28 @@ fn commit_batch_inner(
             Err(error)
         }
     }
+}
+
+/// Commits what the batch's entrants are given, then the batch.
+fn settle_batch(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: &EventGroup,
+    events: &[&ProposedEvent],
+    authority: BatchAuthority<'_>,
+) -> Result<CommittedBatch, String> {
+    entry_gift::settle_moves(txn, &cause, events, authority)?;
+    let before = Shared::new(txn.facts(events, authority)?);
+    let batch_id = txn.state.rules.next_batch_id;
+    let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
+    txn.apply_batch(
+        cause,
+        group.clone(),
+        before,
+        batch_id,
+        next_batch,
+        authority,
+    )
 }
 
 fn apply_batch(
@@ -1361,21 +1349,7 @@ fn apply_group(
             } else {
                 (Vec::new().into_iter(), Vec::new())
             };
-            // CR 702.89a: the Auras destroyed in place of members, each once.
-            // They are members of this group too, settled before it commits.
-            let mut auras: Vec<ProposedEvent> = vec![];
-            for index in 0.. {
-                let (event, authority) = match occurrences.get(index) {
-                    Some(event) => (std::borrow::Cow::Borrowed(event), authority),
-                    None => match auras.get(index - occurrences.len()) {
-                        Some(aura) => (
-                            std::borrow::Cow::Owned(aura.clone()),
-                            destruction::appended_authority(),
-                        ),
-                        None => break,
-                    },
-                };
-                let event = &*event;
+            for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority)?;
                 // CR 111.1, 608.2f: stage creations once below. Independent
                 // forks would reuse the first ID for every entry choice.
@@ -1406,20 +1380,6 @@ fn apply_group(
                     txn.rules_mut().typed_fault = validation.state.rules.typed_fault.clone();
                     return Err(error);
                 }
-                let members = occurrences.iter().chain(&auras);
-                if let Some(aura) =
-                    destruction::appended_aura(&common, event, members, &before, authority)?
-                {
-                    auras.push(aura);
-                    let (requested, capacity) =
-                        (occurrences.len() + auras.len(), txn.event_group_limit());
-                    if requested > capacity {
-                        return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
-                            requested,
-                            capacity,
-                        }));
-                    }
-                }
                 facts.push(before);
             }
             if !orders.is_empty() {
@@ -1429,12 +1389,7 @@ fn apply_group(
                     .ok_or("replacement order chooser outside turn order")?;
                 return txn.defer_replacement(Err(RuleError::ReplacementOrder(request)));
             }
-            let members = occurrences.iter().map(|event| (event, authority));
-            let appended = auras
-                .iter()
-                .map(|aura| (aura, destruction::appended_authority()));
-            for (i, ((event, authority), before)) in members.chain(appended).zip(facts).enumerate()
-            {
+            for (i, (event, before)) in occurrences.iter().zip(facts).enumerate() {
                 path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
                 txn.apply_leaf(
                     event,
@@ -1460,9 +1415,6 @@ fn apply_group(
                 )?;
                 path.pop();
             }
-            if txn.state.rules.timestamps != common.state.rules.timestamps {
-                txn.reject_simultaneous_timestamp_order()?;
-            }
             if let (BatchAuthority::BoundPayment(terms), [term]) = (authority, path.as_slice())
                 && let Some(Some(proof)) = terms.get(*term as usize)
             {
@@ -1477,7 +1429,7 @@ fn apply_group(
                 cause,
                 Some(group),
                 &out[offset..],
-                occurrences.iter().chain(&auras).any(changes_control_inputs),
+                occurrences.iter().any(changes_control_inputs),
             )?;
         }
     }
@@ -1620,7 +1572,10 @@ fn apply_leaf(
         replaced.as_ref().unwrap_or(proposed),
         Some(&before),
         authority,
-        MoveContext::for_leaf(batch, path, cause, common),
+        MoveContext {
+            placer: counter_placement::placer(prior, cause, proposed)?,
+            ..MoveContext::for_leaf(batch, path, cause, common)
+        },
     )?;
     if let Some(key) = replaced_by {
         txn.stamp_token_replacement(&actual, key)?;

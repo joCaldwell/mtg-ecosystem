@@ -2,8 +2,8 @@
 //! DTOs. A candidate is visible only after its state, idempotency and latest-publication commit.
 use crate::codec::exact as strict_read;
 use crate::protocol::{
-    CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus, Publication,
-    RejectionReason, RulesResult, SubmissionResult,
+    CombatDraft, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus,
+    Publication, RejectionReason, RulesResult, SubmissionResult,
 };
 use crate::recent::{Page, Recent};
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
@@ -16,18 +16,24 @@ use crate::store::{
 use crate::views::{Encoded, Staged};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
-    Advance, Answer, Budget, CommittedObservation, CoreInputIdentity, Game, InputProcessingCause,
-    InputProcessingFact, Observation, PlayerId, Prepared, QueryResult, QueryValue, TraceMode,
-    VisibleTableEvent,
+    Advance, Answer, Budget, CombatForecast, CommittedObservation, CoreInputIdentity, Game,
+    InputProcessingCause, InputProcessingFact, Observation, PlayerId, Prepared, QueryResult,
+    QueryValue, TraceMode, VisibleTableEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::Instant,
 };
+mod kept_board;
+mod limit_stop;
 mod rule_fault;
+pub use kept_board::FILE as KEPT_BOARD_FILE;
+pub use limit_stop::LimitStopState;
+#[doc(hidden)]
+pub use limit_stop::cause as limit_cause;
 pub use rule_fault::{REFUSED as RULE_FAULT_REFUSED, RuleFaultDiagnostic};
 
 #[doc(hidden)]
@@ -86,6 +92,8 @@ pub enum PauseReason {
     /// An advance faulted; the match stays at its last good boundary and
     /// cannot continue.
     RuleFault,
+    /// A resource limit; `HostState::limit_stop` says which.
+    LimitStop,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +115,9 @@ pub struct HostState {
     /// Set exactly while the phase is a `RuleFault` pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_fault: Option<RuleFaultDiagnostic>,
+    /// The limit play stopped at, until an advance gets past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_stop: Option<LimitStopState>,
 }
 impl Default for HostState {
     fn default() -> Self {
@@ -118,6 +129,7 @@ impl Default for HostState {
             viewer_cursors: [0; 4],
             outstanding: vec![],
             rule_fault: None,
+            limit_stop: None,
         }
     }
 }
@@ -163,6 +175,24 @@ pub enum CoreOperation {
     Concede {
         seat: PlayerId,
     },
+    GoOn {
+        seat: PlayerId,
+        to: u32,
+    },
+}
+impl CoreOperation {
+    fn of(seat: u8, command: &CommandBody) -> Self {
+        let seat = PlayerId(seat);
+        match command {
+            CommandBody::Decision { token, answer } => Self::Decision {
+                seat,
+                token: token.clone(),
+                answer: answer.clone(),
+            },
+            CommandBody::Concede => Self::Concede { seat },
+            CommandBody::GoOn { to } => Self::GoOn { seat, to: *to },
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -193,6 +223,7 @@ impl CommandStamp {
                 },
             ),
             CoreOperation::Concede { seat } => (seat.0, CommandBody::Concede),
+            CoreOperation::GoOn { seat, to } => (seat.0, CommandBody::GoOn { to: *to }),
             CoreOperation::Advance { .. } => {
                 return Err("advance cannot have a command stamp".into());
             }
@@ -337,6 +368,9 @@ pub struct Worker {
     pub decoder: crate::protocol::CommandDecoder,
     #[doc(hidden)]
     pub game: Game,
+    /// The newest committed game a board can be made of (kept_board.rs).
+    held_board: Option<Game>,
+    directory: PathBuf,
     #[doc(hidden)]
     pub store: MatchStore,
     #[doc(hidden)]
@@ -433,6 +467,12 @@ fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
 }
 #[doc(hidden)]
 pub fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
+    let mut observation = observe_rules(game, seat)?;
+    observation.combat_forecast = std::mem::take(&mut game.combat_forecasts()[usize::from(seat)]);
+    Ok(observation)
+}
+/// `observe` without its combat forecast.
+fn observe_rules(game: &Game, seat: u8) -> Result<Observation, String> {
     match game.observe(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
         QueryResult::Complete(QueryValue::Observation(value)) => Ok(value),
         QueryResult::Complete(_) => Err("observation query returned wrong value".into()),
@@ -440,12 +480,21 @@ pub fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
         QueryResult::Incomplete { .. } => Err("query resource bound".into()),
     }
 }
-fn observe_committed(game: &Game, seat: u8) -> Result<CommittedObservation, String> {
-    match game.observe_committed_view(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
-        Ok(Some(view)) => Ok(view),
-        Ok(None) => Ok(CommittedObservation::from_observation(observe(game, seat)?)),
-        Err(reason) => Err(format!("query rejected: {reason:?}")),
-    }
+/// `forecasts` is the game's `combat_forecasts`, run once for all seats.
+fn observe_committed(
+    game: &Game,
+    seat: u8,
+    forecasts: &[Vec<CombatForecast>; 4],
+) -> Result<CommittedObservation, String> {
+    let budget = Budget::new(QUANTUM * QUERY_LIMIT);
+    let mut view = match game.observe_committed_view(PlayerId(seat), budget) {
+        Ok(Some(view)) => view,
+        Ok(None) => CommittedObservation::from_observation(observe_rules(game, seat)?),
+        Err(reason) => return Err(format!("query rejected: {reason:?}")),
+    };
+    view.combat_forecast
+        .clone_from(&forecasts[usize::from(seat)]);
+    Ok(view)
 }
 fn debit(host: &mut HostState, elapsed: u64) {
     if !matches!(host.phase, WorkerPhase::Waiting) {
@@ -496,6 +545,10 @@ fn write_canonical_host_state(host: &HostState, out: &mut Vec<u8>) -> Result<(),
     let start = out.len();
     out.extend_from_slice(br#"{"decisions":"#);
     serde_json::to_writer(&mut *out, &host.decisions).map_err(|e| e.to_string())?;
+    if let Some(stop) = &host.limit_stop {
+        out.extend_from_slice(br#","limit_stop":"#);
+        mtg_contracts::canonical_into(stop, out)?;
+    }
     out.extend_from_slice(br#","outstanding":"#);
     if host.outstanding.is_empty() {
         out.extend_from_slice(b"[]");
@@ -664,8 +717,9 @@ fn publications(
     if coherent {
         after.ready = [false; 4];
         let mut buf = Vec::with_capacity(16 * 1024);
+        let forecasts = game.combat_forecasts();
         for seat in 0..4u8 {
-            let committed = observe_committed(game, seat)?;
+            let committed = observe_committed(game, seat, &forecasts)?;
             let index = usize::from(seat);
             after.ready[index] = committed.decision.is_some();
             let decision = committed.decision.as_ref().map(|d| d.id.0.clone());
@@ -692,7 +746,7 @@ fn publications(
             let canon_end = buf.len();
             buf.push(b'}');
             let canonical_bytes = &buf[canon_start..canon_end];
-            if canonical_bytes.len() > MAX_VIEW_BYTES {
+            if buf.len() > MAX_VIEW_BYTES {
                 return Err("publication resource bound".into());
             }
             #[cfg(debug_assertions)]
@@ -720,22 +774,24 @@ fn publications(
             }
         }
     }
-    let shared = if let Some(result) = terminal {
-        (!matches!(before.phase, WorkerPhase::Finished { .. }))
-            .then(|| Encoded::of(&Publication::Outcome { result }))
-    } else if (matches!(after.phase, WorkerPhase::Paused { .. })
-        || matches!(before.phase, WorkerPhase::Paused { .. }))
-        && before.phase.execution_status() != after.phase.execution_status()
-    {
-        Some(Encoded::of(&Publication::Lifecycle {
-            status: after.phase.execution_status(),
-        }))
+    if let Some(result) = terminal {
+        if !matches!(before.phase, WorkerPhase::Finished { .. }) {
+            let outcome = Encoded::of(&Publication::Outcome { result })?;
+            for row in &mut output.rows {
+                row.push(outcome.clone());
+            }
+        }
     } else {
-        None
-    };
-    if let Some(shared) = shared.transpose()? {
-        for row in &mut output.rows {
-            row.push(shared.clone());
+        let status = after.phase.execution_status();
+        let moved = (matches!(after.phase, WorkerPhase::Paused { .. })
+            || matches!(before.phase, WorkerPhase::Paused { .. }))
+            && before.phase.execution_status() != status;
+        for (seat, row) in output.rows.iter_mut().enumerate() {
+            let stop = after.stop(seat);
+            if moved || before.stop(seat) != stop {
+                let status = status.clone();
+                row.push(Encoded::of(&Publication::Lifecycle { status, stop })?);
+            }
         }
     }
     for (index, row) in output.rows.iter().enumerate() {
@@ -746,6 +802,7 @@ fn publications(
     Ok(output)
 }
 fn finish_advance(host: &mut HostState, stop: &AdvanceStop) -> (bool, Option<RulesResult>) {
+    host.limit_stop = None;
     match stop {
         AdvanceStop::Suspended => {
             host.phase = WorkerPhase::Running;
@@ -867,11 +924,15 @@ impl Worker {
         let head = store.head()?;
         let host = HostState::default();
         let host_sha256 = digest(&host)?;
+        let mut held_board = None;
+        kept_board::hold(&mut held_board, &profile, &game);
         Ok(Self {
             decoder: crate::protocol::CommandDecoder::new()?,
             identity,
             profile,
             game,
+            held_board,
+            directory: directory.into(),
             store,
             head,
             host,
@@ -973,11 +1034,12 @@ impl Worker {
                     return Err("snapshot boundary differs from its record".into());
                 }
                 let mut recent = Recent::default();
+                let forecasts = game.combat_forecasts();
                 for seat in 0..4u8 {
                     let index = usize::from(seat);
                     let mut entries = store.latest_entries(seat)?.1;
                     entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
-                    let view = observe_committed(&game, seat)?;
+                    let view = observe_committed(&game, seat, &forecasts)?;
                     recent.seed(index, &entries, view)?;
                 }
                 let cursor = ReplayCursor {
@@ -1017,6 +1079,8 @@ impl Worker {
                 (cursor, [0; 4])
             }
         };
+        let mut held_board = None;
+        kept_board::hold(&mut held_board, &profile, &cursor.game);
         let snapshot_sequence = cursor.expected_head.sequence;
         let mut hashes = AfterHashPool::new()?;
         let mut commands = std::collections::BTreeSet::new();
@@ -1036,6 +1100,7 @@ impl Worker {
                 // eleven Game values, plus three history-free digest skeleton
                 // State clones. Actual total RSS remains capped externally.
                 let (job, key) = cursor.stage_record(&store, &decoder, record)?;
+                kept_board::hold(&mut held_board, &profile, &cursor.game);
                 if let Some(job) = job {
                     hashes.enqueue(job)?;
                 }
@@ -1101,6 +1166,8 @@ impl Worker {
             identity,
             profile,
             game: cursor.game,
+            held_board,
+            directory: directory.into(),
             store,
             head: cursor.expected_head,
             host: cursor.host,
@@ -1166,14 +1233,24 @@ impl Worker {
     /// The game as a board. It shows every hidden card, so only a match that
     /// began from a board and has one human seat gives it.
     pub fn board(&self) -> Result<crate::protocol::BoardAnswer, String> {
-        let people = self.automated_seats.iter().filter(|bot| !**bot).count();
-        if self.profile != mtg_core::BOARD_PROFILE || people != 1 {
+        if !self.one_persons_board() {
             return Err("not one person's board match".into());
         }
         Ok(match mtg_core::export_board(&self.game)? {
             Ok(export) => crate::protocol::BoardAnswer::Ready { export },
             Err(reason) => crate::protocol::BoardAnswer::NotNow { reason },
         })
+    }
+    /// What `draft` would do, read from a copy of the game; None once its seat
+    /// has moved on, or without an answer.
+    pub fn combat_draft(&self, draft: &CombatDraft) -> Option<Vec<CombatForecast>> {
+        let cursor = self.host.viewer_cursors.get(usize::from(draft.seat))?;
+        let current = !self.halted
+            && draft.expected_revision == Counter::new(*cursor)
+            && self.open_decision(draft.seat).as_ref() == Some(&draft.token);
+        current
+            .then(|| (self.game).draft_combat_forecast(PlayerId(draft.seat), &draft.picks))?
+            .ok()
     }
     pub fn command_execution(
         &self,
@@ -1263,6 +1340,7 @@ impl Worker {
                 let ready_observations = std::mem::take(&mut pubs.ready_observations);
                 self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
+                kept_board::hold(&mut self.held_board, &self.profile, &self.game);
                 self.host = host;
                 self.host_sha256 = after_host_sha256;
                 self.head = head;
@@ -1400,28 +1478,11 @@ impl Worker {
         let elapsed = self.elapsed(now)?;
         let mut host = self.host.clone();
         debit(&mut host, elapsed);
-        let reason = if matches!(host.phase, WorkerPhase::Finished { .. }) {
-            Some(RejectionReason::AlreadyFinished)
-        } else if matches!(host.phase, WorkerPhase::Paused { .. }) {
-            Some(RejectionReason::ResourcePaused)
-        } else if request.expected_revision.get() != self.store.viewer_cursor(seat)? {
-            Some(RejectionReason::StaleRevision)
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
+        let revision = self.store.viewer_cursor(seat)?;
+        if let Some(reason) = limit_stop::refusal(&host, seat, &request, revision) {
             return self.reject(seat, request, request_json, reason, host, elapsed, now);
         }
-        let operation = match &request.command {
-            CommandBody::Decision { token, answer } => CoreOperation::Decision {
-                seat: PlayerId(seat),
-                token: token.clone(),
-                answer: answer.clone(),
-            },
-            CommandBody::Concede => CoreOperation::Concede {
-                seat: PlayerId(seat),
-            },
-        };
+        let operation = CoreOperation::of(seat, &request.command);
         let mut candidate = self.game.fork();
         if let Err(reason) = apply_input(&mut candidate, &operation) {
             let rejection = if reason == "query resource bound" {
@@ -1434,7 +1495,8 @@ impl Worker {
             };
             return self.reject(seat, request, request_json, rejection, host, elapsed, now);
         }
-        bind_pending(&candidate, &mut host, &operation, &request.command_id)?;
+        let execution_updates =
+            accept_input(&candidate, &mut host, &operation, &request.command_id)?;
         let backed = matches!(
             &request.command,
             CommandBody::Decision {
@@ -1442,25 +1504,34 @@ impl Worker {
                 ..
             }
         );
-        host.phase = WorkerPhase::Running;
-        host.ready = [false; 4];
         let result = SubmissionResult::Accepted {
             command_id: request.command_id.clone(),
         };
+        // Only Go on publishes: it leaves a pause.
+        let pubs = publications(
+            &candidate,
+            &self.recent,
+            &self.host,
+            &mut host,
+            false,
+            None,
+            None,
+            [false; 4],
+        )?;
         let stamp = CommandStamp::from_request(&request);
         let prepared = prepare_command_commit(seat, request.command_id, request_json, &result)?;
         self.commit(
             CandidateState {
                 game: candidate,
                 host,
-                execution_updates: vec![],
+                execution_updates,
             },
             Action::Core {
                 operation,
                 command: Some(stamp),
             },
             elapsed,
-            Staged::default(),
+            pubs,
             Some(prepared),
             now,
         )?;
@@ -1597,17 +1668,22 @@ impl Worker {
             Err(reason)
                 if reason.contains("resource bound") || reason.contains("JavaScript safe") =>
             {
-                let mut paused = self.host.clone();
-                debit(&mut paused, elapsed);
-                paused.phase = WorkerPhase::Paused {
-                    reason: if reason.starts_with("publication")
-                        || reason.contains("JavaScript safe")
-                    {
+                let control = ClockControl::ResourcePause {
+                    reason: if reason.starts_with("publication") {
+                        PauseReason::LimitStop
+                    } else if reason.contains("JavaScript safe") {
                         PauseReason::PublicationLimit
                     } else {
                         PauseReason::QueryLimit
                     },
                 };
+                let mut paused = self.host.clone();
+                debit(&mut paused, elapsed);
+                apply_control(&mut paused, &self.game, control)?;
+                if paused.phase == limit_stop::PHASE {
+                    // Before the commit, so whoever reads the pause finds the file.
+                    self.keep_board();
+                }
                 let pubs = publications(
                     &self.game,
                     &self.recent,
@@ -1624,17 +1700,7 @@ impl Worker {
                         host: paused,
                         execution_updates: vec![],
                     },
-                    Action::Clock {
-                        control: ClockControl::ResourcePause {
-                            reason: if reason.starts_with("publication")
-                                || reason.contains("JavaScript safe")
-                            {
-                                PauseReason::PublicationLimit
-                            } else {
-                                PauseReason::QueryLimit
-                            },
-                        },
-                    },
+                    Action::Clock { control },
                     elapsed,
                     pubs,
                     None,
@@ -1680,7 +1746,7 @@ impl Worker {
         {
             return Ok(committed.clone());
         }
-        observe_committed(&self.game, seat)
+        observe_committed(&self.game, seat, &self.game.combat_forecasts())
     }
     fn observe_seat(&self, seat: u8) -> Result<Observation, String> {
         if let Some((seq, ready)) = &self.cached_ready
@@ -1694,11 +1760,13 @@ impl Worker {
     /// Whether every seat's recorded change base equals the state's committed
     /// view, so recovery from a snapshot at this state restores the same base.
     fn views_match_committed(&self) -> bool {
+        let forecasts = self.game.combat_forecasts();
         (0..4u8).all(|seat| {
             let Some(previous) = self.recent.view(usize::from(seat)) else {
                 return false;
             };
-            observe_committed(&self.game, seat).is_ok_and(|committed| previous == &committed)
+            observe_committed(&self.game, seat, &forecasts)
+                .is_ok_and(|committed| previous == &committed)
         })
     }
     fn snapshot_due(&self) -> bool {
@@ -1734,6 +1802,7 @@ impl Worker {
             Ok(Some(head)) => {
                 if take_snapshot {
                     self.snapshot_sequence = head.sequence;
+                    self.keep_board();
                 }
                 self.head = head;
             }
@@ -1975,10 +2044,17 @@ impl Worker {
         {
             return Ok(false);
         }
-        if pay.plan.is_none() && !pay.taps.is_empty() {
+        let reserved = pay.reserve.as_ref().map_or(0, Vec::len);
+        if pay.plan.is_none() && (!pay.taps.is_empty() || pay.reserve.is_some())
+            || reserved > crate::protocol::MAX_STAGED
+        {
             return Ok(false);
         }
-        let client = pay.plan.map(|plan| (plan, pay.taps));
+        let client = pay.plan.map(|plan| crate::autopilot::SeatPlan {
+            plan,
+            taps: pay.taps,
+            reserve: pay.reserve,
+        });
         let Some(paying) = crate::autopilot::plan(&self.catalog, &observation, client) else {
             return Ok(false);
         };
@@ -2079,12 +2155,8 @@ impl Worker {
         // match pauses. A dry run journals nothing and, like the policy's
         // time, is charged to no seat's clock.
         let searching = Instant::now();
-        let shape = &committed
-            .decision
-            .as_ref()
-            .ok_or("automated seat lost its decision")?
-            .shape;
-        let retry = crate::policy::alternatives(shape)
+        let decision = (committed.decision.as_ref()).ok_or("automated seat lost its decision")?;
+        let retry = crate::policy::alternatives(decision)
             .into_iter()
             .filter(|answer| refused.as_ref() != Some(answer))
             .find(|answer| {
@@ -2176,7 +2248,7 @@ impl Worker {
         let elapsed = self.elapsed(now)?;
         let mut host = self.host.clone();
         debit(&mut host, elapsed);
-        apply_control(&mut host, control)?;
+        apply_control(&mut host, &self.game, control)?;
         // A tick that changes no phase writes nothing: its elapsed time stays
         // uncharged here and the next committed operation records it. A crash
         // before then never charges that time.
@@ -2210,6 +2282,28 @@ impl Worker {
         )?;
         Ok(self.host.phase.execution_status())
     }
+}
+/// Runs `host` on after `operation` was applied to `game`. The rules consume a
+/// player's input at a later step; Go on is done at once.
+fn accept_input(
+    game: &Game,
+    host: &mut HostState,
+    operation: &CoreOperation,
+    command_id: &str,
+) -> Result<Vec<ExecutionUpdate>, String> {
+    let updates = if let CoreOperation::GoOn { seat, .. } = operation {
+        vec![ExecutionUpdate {
+            seat: seat.0,
+            command_id: command_id.into(),
+            status: CommandExecutionStatus::ConsumedByRules,
+        }]
+    } else {
+        bind_pending(game, host, operation, command_id)?;
+        vec![]
+    };
+    host.phase = WorkerPhase::Running;
+    host.ready = [false; 4];
+    Ok(updates)
 }
 fn bind_pending(
     game: &Game,
@@ -2249,7 +2343,9 @@ fn bind_pending(
                 player: *seat,
             },
         ),
-        CoreOperation::Advance { .. } => return Err("advance cannot bind a new command".into()),
+        CoreOperation::Advance { .. } | CoreOperation::GoOn { .. } => {
+            return Err("operation binds no core input".into());
+        }
     };
     if host.outstanding.len() >= 4
         || host
@@ -2328,10 +2424,11 @@ fn apply_input(game: &mut Game, operation: &CoreOperation) -> Result<(), String>
             game.submit(receipt)
         }
         CoreOperation::Concede { seat } => game.concede(*seat),
+        CoreOperation::GoOn { to, .. } => game.raise_room(*to),
         CoreOperation::Advance { .. } => Err("not a core input".into()),
     }
 }
-fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), String> {
+fn apply_control(host: &mut HostState, game: &Game, control: ClockControl) -> Result<(), String> {
     if matches!(host.phase, WorkerPhase::Finished { .. }) {
         return Err("finished worker cannot change clock state".into());
     }
@@ -2361,6 +2458,9 @@ fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), Stri
                 WorkerPhase::Running
             };
         }
+        ClockControl::ResourcePause {
+            reason: PauseReason::LimitStop,
+        } => limit_stop::pause_at_view(host, game),
         ClockControl::ResourcePause { reason } => {
             if !matches!(
                 reason,
@@ -2431,70 +2531,62 @@ impl ReplayCursor {
         let mut expected_command = None;
         let mut execution_updates = vec![];
         match &record.action {
-            Action::Core { operation, command } => {
-                if matches!(
-                    host.phase,
-                    WorkerPhase::Paused { .. } | WorkerPhase::Finished { .. }
-                ) {
-                    return Err("record applies core work while stopped".into());
-                }
-                match operation {
-                    CoreOperation::Advance {
-                        budget,
-                        expected_return,
-                        processed,
-                    } => {
-                        if *budget != QUANTUM
-                            || command.is_some()
-                            || !matches!(host.phase, WorkerPhase::Running)
-                        {
-                            return Err("invalid automatic operation contract".into());
-                        }
-                        let report = rule_fault::replay_advance(
-                            &self.game,
-                            &mut candidate,
-                            *budget,
-                            self.forced_fault.as_deref(),
-                        )?;
-                        let actual = AdvanceStop::from_advance(report.advance)
-                            .map_err(|_| "recorded advance now faults")?;
-                        if actual != *expected_return || report.processed != *processed {
-                            return Err("recorded advance return/consumption facts differ".into());
-                        }
-                        execution_updates = process_facts(
-                            &mut host,
-                            &report.processed,
-                            self.expected_head.boundary,
-                            candidate.rule_boundary(),
-                        )?;
-                        (coherent, terminal) = finish_advance(&mut host, &actual);
+            Action::Core { operation, command } => match operation {
+                CoreOperation::Advance {
+                    budget,
+                    expected_return,
+                    processed,
+                } => {
+                    if *budget != QUANTUM
+                        || command.is_some()
+                        || !matches!(host.phase, WorkerPhase::Running)
+                    {
+                        return Err("invalid automatic operation contract".into());
                     }
-                    CoreOperation::Decision { .. } | CoreOperation::Concede { .. } => {
-                        let (seat, request) = command
-                            .as_ref()
-                            .ok_or("accepted operation lacks command metadata")?
-                            .request(operation)?;
-                        decoder.decode(&canonical(&request)?)?;
-                        if seat >= 4
-                            || request.expected_revision.get()
-                                != before.viewer_cursors[usize::from(seat)]
-                        {
-                            return Err("accepted record uses wrong viewer revision".into());
-                        }
-                        apply_input(&mut candidate, operation)?;
-                        bind_pending(&candidate, &mut host, operation, &request.command_id)?;
-                        host.phase = WorkerPhase::Running;
-                        host.ready = [false; 4];
-                        expected_command = Some((
-                            seat,
-                            request.clone(),
-                            SubmissionResult::Accepted {
-                                command_id: request.command_id.clone(),
-                            },
-                        ));
+                    let report = rule_fault::replay_advance(
+                        &self.game,
+                        &mut candidate,
+                        *budget,
+                        self.forced_fault.as_deref(),
+                    )?;
+                    let actual = AdvanceStop::from_advance(report.advance)
+                        .map_err(|_| "recorded advance now faults")?;
+                    if actual != *expected_return || report.processed != *processed {
+                        return Err("recorded advance return/consumption facts differ".into());
                     }
+                    execution_updates = process_facts(
+                        &mut host,
+                        &report.processed,
+                        self.expected_head.boundary,
+                        candidate.rule_boundary(),
+                    )?;
+                    (coherent, terminal) = finish_advance(&mut host, &actual);
                 }
-            }
+                CoreOperation::Decision { .. }
+                | CoreOperation::Concede { .. }
+                | CoreOperation::GoOn { .. } => {
+                    let (seat, request) = command
+                        .as_ref()
+                        .ok_or("accepted operation lacks command metadata")?
+                        .request(operation)?;
+                    decoder.decode(&canonical(&request)?)?;
+                    let revision = (before.viewer_cursors.get(usize::from(seat)))
+                        .ok_or("accepted record has invalid seat")?;
+                    if limit_stop::refusal(&host, seat, &request, *revision).is_some() {
+                        return Err("accepted record holds a refused command".into());
+                    }
+                    apply_input(&mut candidate, operation)?;
+                    execution_updates =
+                        accept_input(&candidate, &mut host, operation, &request.command_id)?;
+                    expected_command = Some((
+                        seat,
+                        request.clone(),
+                        SubmissionResult::Accepted {
+                            command_id: request.command_id.clone(),
+                        },
+                    ));
+                }
+            },
             Action::Rejected {
                 seat,
                 request,
@@ -2504,26 +2596,12 @@ impl ReplayCursor {
                     return Err("rejected record has invalid seat".into());
                 }
                 decoder.decode(&canonical(request)?)?;
-                let expected = if matches!(host.phase, WorkerPhase::Finished { .. }) {
-                    RejectionReason::AlreadyFinished
-                } else if matches!(host.phase, WorkerPhase::Paused { .. }) {
-                    RejectionReason::ResourcePaused
-                } else if request.expected_revision.get()
-                    != before.viewer_cursors[usize::from(*seat)]
-                {
-                    RejectionReason::StaleRevision
+                let revision = before.viewer_cursors[usize::from(*seat)];
+                let refused = limit_stop::refusal(&host, *seat, request, revision);
+                let expected = if let Some(reason) = refused {
+                    reason
                 } else {
-                    let operation = match &request.command {
-                        CommandBody::Decision { token, answer } => CoreOperation::Decision {
-                            seat: PlayerId(*seat),
-                            token: token.clone(),
-                            answer: answer.clone(),
-                        },
-                        CommandBody::Concede => CoreOperation::Concede {
-                            seat: PlayerId(*seat),
-                        },
-                    };
-                    match apply_input(&mut candidate, &operation) {
+                    match apply_input(&mut candidate, &CoreOperation::of(*seat, &request.command)) {
                         Ok(()) => return Err("rejected record contains a valid core input".into()),
                         Err(reason) if reason == "query resource bound" => {
                             host.phase = WorkerPhase::Paused {
@@ -2562,7 +2640,7 @@ impl ReplayCursor {
                     },
                 ));
             }
-            Action::Clock { control } => apply_control(&mut host, *control)?,
+            Action::Clock { control } => apply_control(&mut host, &self.game, *control)?,
             Action::RuleFault { budget } => {
                 rule_fault::replay(&self.game, &mut host, *budget, self.forced_fault.as_deref())?
             }

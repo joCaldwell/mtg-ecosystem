@@ -244,25 +244,26 @@ impl Walk<'_, '_> {
         }
     }
 
-    pub(super) fn audit_regenerate(&self, what: &SetExpr) -> Result<(), KirError> {
-        match what {
-            SetExpr::One {
-                object: Ref::Source,
-            } if self.env.context != Context::Spell => Ok(()),
+    pub(super) fn audit_regenerate(&self, what: &Ref) -> Result<(), KirError> {
+        let named = match what {
+            Ref::Source => self.env.context != Context::Spell,
             // CR 301.5f, 303.4m, 701.19: "regenerate enchanted creature".
-            SetExpr::One {
-                object: Ref::AttachedTo,
-            } => Ok(()),
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } if matches!(
+            Ref::AttachedTo => true,
+            Ref::Target { slot } => matches!(
                 self.domain(*slot)?,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(())
-            }
-            _ => unaudited("regeneration recipient"),
+            ),
+            // CR 400.7: the permanent the trigger's event names.
+            Ref::EventObject { role } => self
+                .env
+                .event
+                .is_some_and(|event| event.supplies_battlefield_object(*role)),
+            _ => false,
+        };
+        if named {
+            Ok(())
+        } else {
+            unaudited("regeneration recipient")
         }
     }
 }

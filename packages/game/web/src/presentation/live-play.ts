@@ -1,11 +1,11 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
-import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
+import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
 
 const ENTERED = 'Entered this turn';
@@ -13,7 +13,8 @@ const ENTERED = 'Entered this turn';
 /** The live table plus the public piles behind each pile chip. */
 export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
-   * core gives an order (graveyards); exile comes in core's handle order.
+   * core gives an order (graveyards); exile comes in core's handle order,
+   * oldest first.
    * A moved card gets a newly issued handle (CR 400.7), so the exile pile
    * shows its last-issued card face up, as the playtester's does. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
@@ -21,6 +22,8 @@ export interface LiveTableModel extends PlayTableModel {
    * decision option naming a card in a pile or a library still has its name
    * and art. A spell's object finds its stack card through `stackAliases`. */
   readonly objects: ReadonlyMap<string, PlayCard>;
+  /** The name each commander's damage goes by on a seat, by designation. */
+  readonly commanders: ReadonlyMap<string, string>;
 }
 
 /** The permitted observation on the shared table, as this viewer sees it.
@@ -41,10 +44,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
   // Commander damage on a player, each commander on its own (CR 903.10a): the
   // viewer's always show on other players; any other once it has dealt some.
+  const damageBy = (c: View['commanders'][number], value: string) => commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value);
   const damage = (player: number): PlayBadge[] => view.commanders.flatMap((c) => {
     const value = c.history.combat_damage[String(player)] ?? '0';
     if (c.history.owner === player || (value === '0' && c.history.owner !== view.viewer)) return [];
-    return [commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value)];
+    return [damageBy(c, value)];
   });
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const graveyards = buildGraveyards(view, byHandle);
@@ -108,6 +112,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
+    commanders: new Map(view.commanders.map((c) => [c.designation, damageBy(c, '0').short])),
     stack,
     passed: (view.passed ?? []).map(seatHandle),
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
@@ -140,10 +145,19 @@ function orderOpponents(view: View): View['players'][number][] {
     .map(({ player }) => player);
 }
 
+const PLAYER_COUNTERS: { key: keyof NonNullable<View['players'][number]['counters']> & PlayIconName; short: string; tone?: 'bad' }[] = [
+  { key: 'poison', short: 'Poison', tone: 'bad' },
+  { key: 'rad', short: 'Rad', tone: 'bad' },
+  { key: 'energy', short: 'Energy' },
+  { key: 'experience', short: 'Experience' },
+];
+
 function playerBadges(player: View['players'][number]): PlayBadge[] {
   return [
-    ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
-    ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
+    ...PLAYER_COUNTERS.flatMap(({ key, short, tone }) => {
+      const value = player.counters?.[key];
+      return value ? [{ key, short, label: `${short} counters`, value, icon: key, ...(tone && { tone }) }] : [];
+    }),
     ...(player.temptations && player.temptations !== '0' ? [temptationsBadge(player.temptations)] : []),
     handBadge(player.hand_count),
   ];
@@ -190,10 +204,11 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   };
   // CR 607.2a, 406.3: follow only links in this view. Even if the viewer
   // can inspect a face-down card, its link shows the same back as the pile.
-  const exiles = new Map<string, string[]>();
+  // Those that return when it leaves (CR 610.3) are no part of that link.
+  const exiles = new Map<string, { readonly linked: string[]; readonly held: string[] }>();
   for (const object of view.objects) if (object.exiled_by && byHandle.has(object.exiled_by)) {
-    const names = exiles.get(object.exiled_by) ?? [];
-    names.push(faceOf(object, printed, images).name);
+    const names = exiles.get(object.exiled_by) ?? { linked: [], held: [] };
+    names[object.exiled_until_it_leaves ? 'held' : 'linked'].push(faceOf(object, printed, images).name);
     exiles.set(object.exiled_by, names);
   }
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
@@ -229,12 +244,18 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
-    const linked = exiles.get(object.handle);
+    const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
     const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
+    const exerters = object.designations?.exerted?.map(name) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
+    // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
+    const own = object.zone.zone === 'battlefield' && object.copied_oracle_id && object.copied_oracle_id !== object.oracle_id && !object.token && !object.face_down
+      ? printed.cards.get(object.oracle_id)?.faces[0]?.name : undefined, copy = own ? `${own}, as a copy` : null;
     const covered = object.merged?.slice(1).map((part) => under(object, part)) ?? [];
-    const rules = object.granted_abilities?.length ? grantLines(object) ?? [] : [];
+    // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
+    const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
+      ...(object.gained_abilities ?? []).flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
@@ -249,15 +270,18 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
+      copy,
       object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
+      exerted ? exerted.label : null,
       commander && !covered.some((part) => part.tag) ? 'Commander' : null,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
-      faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
+      faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
-      exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
-      linked ? `Exiled: ${linked.join(', ')}` : null,
+      exiler ? `Exiled ${object.exiled_until_it_leaves ? 'until' : 'by'} ${faceOf(exiler, printed, images).name}${object.exiled_until_it_leaves ? ' leaves the battlefield' : ''}` : null,
+      linked.length ? `Exiled: ${linked.join(', ')}` : null,
+      held.length ? `Exiled until this leaves the battlefield: ${held.join(', ')}` : null,
       // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
       ...(object.gained_abilities ?? []).map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
@@ -297,6 +321,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
+        ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
         ...(object.designations?.monstrous ? [MONSTROUS] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
@@ -304,6 +329,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(level !== null ? [classLevelMark(level)] : []),
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
+        ...(exerted ? [exerted] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
@@ -359,10 +385,8 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
     const top = yard.at(-1), known = knownAt(player.player, 1);
-    // Core lists handles in lexical decimal order (o10 before o9); a viewer's
-    // handles share one prefix, so the longest, then greatest, was issued last.
-    const newest = exiled.reduce<VisibleObject | undefined>((a, o) => !a || o.handle.length > a.handle.length
-      || (o.handle.length === a.handle.length && o.handle > a.handle) ? o : a, undefined);
+    // Core lists handles in the order it issued them, so the newest is last.
+    const newest = exiled.at(-1);
     // A library with any known card opens in library order, top first: the
     // known cards face up where they lie, the rest backs.
     if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
@@ -406,13 +430,13 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source?.current ? byHandle.get(origin.source.current) : undefined;
-      const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
+      const oracle = sourceOracle(origin), print = oracle ? printed.cards.get(oracle) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
-      const face = object && !namedApart(object, origin.oracle_id) ? faceOf(object, printed, images) : null;
+      const face = object && !namedApart(object, oracle) ? faceOf(object, printed, images) : null;
       // Public zones only: the table or a pile lights it.
       const shown = object && ['battlefield', 'stack', 'graveyard', 'exile', 'command'].includes(object.zone.zone);
       return {
-        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? 'Unidentified card',
+        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? origin.source_name ?? 'Unidentified card',
         image: face ? face.image ?? null : single?.image_url ? images(single.image_url, 'hand') : null,
         ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
       };

@@ -5,7 +5,7 @@ use crate::engine::*;
 pub(in crate::engine) fn spell_program<'a>(
     definition: &'a Definition,
     mode_mask: Option<u8>,
-    costs: Option<&[String]>,
+    costs: Option<&[CastOptionKey]>,
 ) -> Result<&'a SpellProgram, String> {
     if let Some(mask) = mode_mask {
         return definition
@@ -14,10 +14,12 @@ pub(in crate::engine) fn spell_program<'a>(
             .and_then(|modal| modal.selections.get(&mask))
             .ok_or_else(|| "missing selected spell program".into());
     }
-    if let Some(alternate) = &definition.alternative_spell
-        && let Some(cost) = &definition.alternative_cost
-        && costs.is_some_and(|selected| selected.contains(&cost.identity))
-    {
+    if let Some(alternate) = costs.into_iter().flatten().find_map(|key| {
+        definition
+            .cast_option(*key)
+            .filter(|option| option.alternative())
+            .and_then(CastOption::program)
+    }) {
         return Ok(alternate);
     }
     definition
@@ -196,6 +198,7 @@ fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
         return Err(RuleError::Resource {
             reason: txn.capacity_error(fault.clone()),
             fault: Some(fault),
+            entry: None,
         });
     }
     Ok(())
@@ -338,6 +341,9 @@ fn program_for<'a>(
     {
         return Ok(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?);
     }
+    if let StackKind::Replacement { program, .. } = &stack.kind {
+        return Ok(program);
+    }
     if stack.kind.is_spell() {
         return Ok(spell_program(
             txn.stack_definition(stack)?,
@@ -366,6 +372,7 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
             }
         },
         StackKind::Activated { .. } => stack.program_key().ok(),
+        StackKind::Replacement { .. } => stack.source_key,
     }
 }
 /// CR 113.7a: the labels of the face `program_for` reads, which an
@@ -431,6 +438,7 @@ pub(in crate::engine) fn ability_program<'a>(
                 selected(&ability.program, ability.modal.as_ref(), mask)
             }
         },
+        StackKind::Replacement { program, .. } => Ok(program),
         StackKind::Activated { .. } => {
             let ability = txn.kind_activated(kind, source)?;
             selected(&ability.program, ability.modal.as_ref(), mask)

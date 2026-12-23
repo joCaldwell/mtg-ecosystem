@@ -360,7 +360,7 @@ pub enum Duration {
 }
 
 /// CR 614.1a, 614.5: a quantity change a replacement makes to the
-/// number of cards drawn, tokens created, counters put or life gained.
+/// number of cards drawn, counters put, or damage, life or mana.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -371,8 +371,8 @@ pub enum QuantityModification {
     Subtract { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
-    /// CR 614.1a, 614.10, 119.10: the event is replaced by nothing.
-    Skip,
+    /// CR 107.1a: "half that many, rounded up/down"
+    Half { round_up: bool },
 }
 
 impl QuantityModification {
@@ -380,7 +380,7 @@ impl QuantityModification {
         let valid = match self {
             Self::Add { amount } | Self::Subtract { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
-            Self::Skip => true,
+            Self::Half { .. } => true,
         };
         if !valid {
             return Err("quantity modification parameter out of range".into());
@@ -397,20 +397,20 @@ impl QuantityModification {
                 return result.max(Quantity::zero());
             }
             Self::Multiply { factor } => result.multiply(factor),
-            Self::Skip => return Quantity::zero(),
+            Self::Half { round_up } => return result.divided(2, *round_up),
         }
         result
     }
 
-    /// Two changes commute exactly when they are of the same kind.
+    /// Two changes commute exactly when they are of the same kind, and
+    /// halves when they round alike.
     pub fn commutes_with(&self, other: &Self) -> bool {
         matches!(
             (self, other),
             (Self::Add { .. }, Self::Add { .. })
                 | (Self::Subtract { .. }, Self::Subtract { .. })
                 | (Self::Multiply { .. }, Self::Multiply { .. })
-                | (Self::Skip, Self::Skip)
-        )
+        ) || (matches!(self, Self::Half { .. }) && self == other)
     }
 }
 
@@ -442,6 +442,17 @@ pub enum BeginningStep {
 }
 
 impl BeginningStep {
+    pub const ALL: [Self; 8] = [
+        Self::PrecombatMain,
+        Self::Upkeep,
+        Self::Draw,
+        Self::End,
+        Self::BeginningOfCombat,
+        Self::EndOfCombat,
+        Self::PostcombatMain,
+        Self::SecondMain,
+    ];
+
     /// CR 506.1: the step is part of a combat phase.
     pub fn in_combat(self) -> bool {
         match self {

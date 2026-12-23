@@ -160,11 +160,12 @@ fn producer_past<'a>(
             true
         }
         between
-            if member.is_none()
-                && between.iter().all(|passed| {
-                    let Instruction::Kernel { node, .. } = passed;
-                    passed.source_block() == cx.source_block && passes(node)
-                }) =>
+            if between.iter().all(|passed| {
+                let Instruction::Kernel { node, .. } = passed;
+                passed.source_block() == cx.source_block
+                    && passes(node)
+                    && (member.is_none() || matches!(node, kir::Node::Delayed { .. }))
+            }) =>
         {
             false
         }
@@ -226,7 +227,7 @@ pub(super) fn step_result(
         }
         exile_producer(cx)?
     } else {
-        index
+        picked_exile(cx, object).unwrap_or(index)
     };
     let Some(produced) = instructions[index].verb().and_then(Produced::of) else {
         return Ok(None);
@@ -274,7 +275,30 @@ pub(super) fn step_result(
     Ok(Some((set, produced.slot)))
 }
 
-/// CR 608.2d: whether `verb` moves the cards of a choice of at most one.
+/// The instruction the account names by `object`, when only the rest of its
+/// pick stands between them: "Exile one of them face down and put the rest
+/// on the bottom. You may cast that card."
+fn picked_exile(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<usize> {
+    let index = crate::references::instruction_of(&account_step_result(object)?.step)?;
+    let (_, rest) = cx.program.instructions.get(index..)?.split_first()?;
+    rest.iter()
+        .all(|Instruction::Kernel { node, .. }| rest_of_pick(cx, index, node))
+        .then_some(index)
+}
+
+/// Whether `node` moves the cards left by the pick instruction `index` moved.
+fn rest_of_pick(cx: &StepCx<'_>, index: usize, node: &kir::Node) -> bool {
+    matches!(
+        (cx.program.instructions[index].verb(), node.verb()),
+        (
+            Some(Verb::Move { what: SetExpr::Revealed { var, .. }, .. }),
+            Some(Verb::Move { what: SetExpr::Revealed { except, .. }, .. }),
+        ) if *except == Some(*var)
+    )
+}
+
+/// CR 608.2d: whether `verb` moves the cards of a choice of at most one, or
+/// the one card looked at on one library.
 fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
     let Verb::Move {
         what: SetExpr::Revealed { var, .. },
@@ -284,11 +308,25 @@ fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
         return false;
     };
     instructions.iter().any(|Instruction::Kernel { node, .. }| {
-        matches!(node, kir::Node::Choose {
-            var: chosen,
-            domain: kir::ChoiceDomain::Objects { maximum, .. },
-            ..
-        } if chosen == var && maximum.as_fixed() == Some(&Quantity::from(1)))
+        let (bound, maximum) = match node {
+            kir::Node::Choose {
+                var,
+                domain: kir::ChoiceDomain::Objects { maximum, .. },
+                ..
+            } => (var, maximum),
+            kir::Node::Inspect {
+                var,
+                source:
+                    kir::InspectSource::LibraryTop {
+                        player,
+                        count,
+                        until: None,
+                    },
+                ..
+            } if *player != PlayerExpr::EachPlayer && !player.is_opponents_of_you() => (var, count),
+            _ => return false,
+        };
+        bound == var && maximum.as_fixed() == Some(&Quantity::from(1))
     })
 }
 
@@ -426,7 +464,7 @@ pub(super) fn battlefield_result(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
-    battlefield_result_if(cx, object, |_| true)
+    battlefield_result_if(cx, object, |_| true, false)
 }
 
 /// CR 611.2a: the recipient of an unstated-duration grant must be
@@ -435,25 +473,40 @@ pub(super) fn single_entry_result(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
-    battlefield_result_if(cx, object, |verb| match verb {
+    battlefield_result_if(cx, object, one_entry, false)
+}
+
+/// [`single_entry_result`], also past what earlier sentences made last for
+/// that permanent: its granted abilities and a delayed trigger (CR 608.2c).
+pub(super) fn lasting_entry_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    battlefield_result_if(cx, object, one_entry, true)
+}
+
+fn one_entry(verb: &Verb) -> bool {
+    match verb {
         Verb::Move { .. } => true,
         Verb::CreateTokens { parts, .. } => kir::single_token(parts),
         _ => false,
-    })
+    }
 }
 
 fn battlefield_result_if(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
     accepts: impl FnOnce(&Verb) -> bool,
+    past_lasting: bool,
 ) -> Result<Option<SetExpr>, Failure> {
     let Some(path) = crate::references::objects_step(object) else {
         return Ok(None);
     };
-    let Some(producer) = result_producer(
+    let Some(producer) = producer_past(
         cx,
         &path,
         crate::resolution::vocabulary::StepResultRole::Objects,
+        |node| past_lasting && matches!(node, kir::Node::Delayed { .. }),
     ) else {
         return Ok(None);
     };
@@ -462,7 +515,8 @@ fn battlefield_result_if(
     };
     // A search run consumes the printed move and emits its own shuffle;
     // a move or token creation is followed by nothing.
-    if !producer.later.is_empty()
+    let lasting = |node: &kir::Node| matches!(node.verb(), Some(Verb::Continuous { .. }));
+    if !(producer.later.iter()).all(|node| past_lasting && lasting(node))
         || !accepts(verb)
         || !kir::battlefield_producer(verb, producer.earlier)
         || matches!(verb, Verb::Search { .. }) != producer.shuffled
@@ -588,7 +642,8 @@ fn acted_result(
     };
     let field = match verb {
         Verb::PutCounters { .. } => "/on",
-        Verb::Tap { .. } | Verb::Untap { .. } => "/what",
+        Verb::Tap { .. } | Verb::Untap { .. } | Verb::DesignateObjects { .. } => "/what",
+        Verb::Damage { .. } => "/to/ref",
         _ => return Ok(None),
     };
     let named_step = result
@@ -1096,8 +1151,10 @@ fn names_result(cx: &StepCx<'_>, object: &ast::ObjectRef, index: usize, selected
     account_step_result(object).is_some_and(|result| {
         (result.role == StepResultRole::Objects
             || (selected && result.role == StepResultRole::Selection))
-            && result_producer(cx, &result.step, result.role)
-                .is_some_and(|producer| producer.index == index && producer.member.is_none())
+            && producer_past(cx, &result.step, result.role, |node| {
+                rest_of_pick(cx, index, node)
+            })
+            .is_some_and(|producer| producer.index == index && producer.member.is_none())
     })
 }
 
@@ -1126,8 +1183,12 @@ impl ResultFamily {
             (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
             (
                 Self::Exile,
+                // CR 406.3a: cards exiled face down have nothing to read.
                 Verb::Move {
-                    to: Destination::Exile { .. },
+                    to:
+                        Destination::Exile {
+                            face_down: false, ..
+                        },
                     ..
                 },
             ) => verb.is_evaluated(),

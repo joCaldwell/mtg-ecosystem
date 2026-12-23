@@ -1,5 +1,5 @@
 //! CR 400.7, 602.5, 606.2, 701.35a, 800.4m: detain combat + activation prohibitions, control change, controller departure, planeswalkers.
-use mtg_contracts::kir::{ActivationBan, CombatProhibitionScope, CombatRequirement, Until};
+use mtg_contracts::kir::{ActivationBan, CombatRule, CombatScope, Until};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -14,10 +14,12 @@ fn assert_detained(g: &Game, want: &[ObjectId]) {
     let (mut combat, mut banned) = (vec![], vec![]);
     for e in &g.state.rules.effects {
         match &e.kind {
-            ResolvedEffectKind::CombatProhibition {
-                affects: CombatProhibitionScope::Target { target },
-                restriction: CombatRequirement::CantAttackOrBlock,
+            ResolvedEffectKind::Combat {
+                affects: CombatScope::Target { target },
+                rules,
             } => {
+                let bans = CombatRule::restrictions(rules);
+                assert!(bans.eq([CreatureRestriction::CantAttackOrBlock]));
                 assert_eq!(e.duration.until, Until::ControllerNextTurn);
                 combat.push(*target);
             }
@@ -67,14 +69,8 @@ fn check_attackers(g: &mut Game, seat: u8, banned: ObjectId, free: ObjectId) {
     let d = g.req();
     assert_eq!(d.reason, Reason::Attackers);
     g.checked_recoverable();
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
-    };
-    let may = |o| {
-        d.index(&Candidate::Object { object: o })
-            .is_some_and(|i| slots.iter().any(|s| s.subject == Some(i)))
-    };
-    assert!(!may(banned) && may(free));
+    let may = d.subjects();
+    assert!(!may.contains(&banned) && may.contains(&free));
     g.reply(&d, d.attack(vec![]));
 }
 

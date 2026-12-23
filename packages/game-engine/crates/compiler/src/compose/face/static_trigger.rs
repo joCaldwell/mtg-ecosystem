@@ -31,12 +31,12 @@ pub(super) fn lower_static_block(
         }
         definition.characteristics.all_creature_types = true;
         return Ok(true);
-    } else if let Some(cost) = printed_alternative::lower(effect, label) {
+    } else if let Some(cost) = printed_alternative::lower(effect) {
         // CR 118.9a: one alternative cost per card.
-        if definition.alternative_cost.is_some() {
+        if cast_options::has_alternative(definition) {
             return Err(unsupported("static", "static:alternative-cost:second"));
         }
-        definition.alternative_cost = Some(cost?);
+        definition.cast_options.push(cost?);
     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
         definition.opening_hand_action = Some(opening_hand::begin(action, definition)?);
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {
@@ -69,7 +69,9 @@ pub(super) fn lower_static_block(
                 quoted: &quoted,
                 keyword: &keyword,
                 block: label,
+                vars: block.vars,
                 cause: &cause,
+                sentences: &|sentences, lower| replaced_draw(&site, sentences, lower),
             },
         )?;
         labels.statics.extend(abilities.iter().map(|_| label));
@@ -96,7 +98,7 @@ pub(super) fn lower_chapter_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: block.vars,
         trigger: None,
     };
@@ -137,7 +139,12 @@ pub(super) fn lower_triggered_block(
     } = ability;
     let idx = block.block;
     let label = block.label;
-    check_block_fields(&[("variableConstraints", variable_constraints.is_some())])?;
+    // CR 107.3f: the block's one constraint is the maximum of its one
+    // payment's X, which `control::peel_triggered` gives that payment.
+    check_block_fields(&[(
+        "variableConstraints",
+        variable_constraints.is_some() && control::capped_payment(ability).is_none(),
+    )])?;
     // CR 603.2h: the AST admits only "Do this only once each
     // turn" (maximum 1, period turn).
     let action_once = action_limit.is_some();
@@ -155,7 +162,7 @@ pub(super) fn lower_triggered_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: block.vars,
         trigger: None,
     };
@@ -196,7 +203,7 @@ pub(super) fn lower_triggered_block(
         } else {
             // Read the original payment and body before peeling
             // control.
-            let peeled = control::peel(effects)?;
+            let peeled = control::peel_triggered(ability)?;
             let mut ability = lower(&peeled.sentences)?;
             // CR 603.2, 608.2c: a resolving "if" may read the
             // source this lowered event proves.
@@ -276,6 +283,39 @@ pub(super) fn lower_anchor_words_block(
                         triggered: vec![],
                     })
                     .collect(),
+            },
+        },
+    });
+    labels.statics.push(block.label);
+    Ok(())
+}
+
+/// CR 508.1g, 701.43d: "You may exert this creature as it attacks", the
+/// source's own optional cost to attack.
+pub(super) fn lower_exert_block(
+    exert: &ast::AbilityExertOnAttack,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+    labels: &mut SourceLabels,
+    anchor_choices: &mut BTreeMap<usize, usize>,
+) -> Result<(), Failure> {
+    if exert.reflexive.is_some() || !crate::references::names_source(&exert.what) {
+        return Err(unsupported("compose.kind", "exert-on-attack"));
+    }
+    anchor_choices.insert(block.block, definition.static_abilities.len());
+    definition.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::Rule {
+            condition: None,
+            rule: kir::StaticRule::Combat {
+                affects: kir::Scope::Source,
+                rules: vec![kir::CombatRule::Declare {
+                    act: kir::CombatAct::Attack,
+                    other: kir::CombatOther::Any,
+                    says: kir::CombatSays::Optional {
+                        cost: kir::KeywordAction::Exert,
+                    },
+                }],
             },
         },
     });

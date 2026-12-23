@@ -133,8 +133,8 @@ impl<'a> CondCtx<'a> {
     pub(super) fn duration(effect: &'a ResolvedEffect) -> Self {
         let recipients = match &effect.kind {
             ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-            ResolvedEffectKind::CombatProhibition {
-                affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
+            ResolvedEffectKind::Combat {
+                affects: mtg_contracts::kir::CombatScope::Target { target },
                 ..
             } => std::slice::from_ref(target),
             _ => &[],
@@ -387,7 +387,8 @@ impl Walk<'_, '_, '_> {
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
             | Cond::Designated { .. }
-            | Cond::Decision { .. } => self
+            | Cond::Decision { .. }
+            | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
@@ -576,7 +577,10 @@ impl<'a> Bound<'a> {
             Amount::Count {
                 set:
                     SetExpr::Matching {
-                        zone: ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of },
+                        zone:
+                            ZoneExpr::Hand { of }
+                            | ZoneExpr::Library { of }
+                            | ZoneExpr::Graveyard { of },
                         ..
                     },
             } => Self::OwnedCards(of.clone()),
@@ -644,7 +648,9 @@ impl Walk<'_, '_, '_> {
             }
             Bound::CardTypes => at_most(Quantity::from(Kind::CARD_TYPES.len() as i64)),
             Bound::Upkeeps => at_most(Quantity::from_u64(
-                txn.state.rules.players[self.ctx.you(txn)?.0 as usize].upkeeps,
+                txn.state.rules.players[self.ctx.you(txn)?.0 as usize]
+                    .steps
+                    .upkeeps(),
             )),
             Bound::Count => !value.is_negative(),
             Bound::Any => true,
@@ -831,6 +837,7 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
+            (_, Cond::CurrentPhase { phase, ordinal }) => Some(txn.in_phase(*phase, *ordinal)),
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {
                 let denoted = self.read_players(player)?;
@@ -1056,6 +1063,18 @@ impl Walk<'_, '_, '_> {
         {
             return self.life_of(player).map(Some);
         }
+        if let Amount::PlayerCounters {
+            player:
+                player @ PlayerExpr::Is {
+                    who: Ref::BoundVar { .. },
+                },
+            counter,
+        } = amount
+            && matches!(self.ctx, CondCtx::Static { .. } | CondCtx::Entry { .. })
+        {
+            let player = self.one_player(player)?;
+            return Ok(Some(self.txn.player_counter_total(player, *counter)));
+        }
         match self.ctx {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
             CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),
@@ -1076,9 +1095,9 @@ impl Walk<'_, '_, '_> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
                 if !matches!(read.witness, TriggerEventWitness::SpellCast { .. })
-                    && let Some(identity) = query.paid_identity()
+                    && let Some(PaidOptions::Own(options)) = query.paid_options()
                 {
-                    return entry_paid_cost(self.txn, read, identity);
+                    return entry_paid_cost(self.txn, read, options);
                 }
                 witnessed_cast(self.txn, read.source, read.witness)
             }
@@ -1148,7 +1167,7 @@ fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quan
 fn entry_paid_cost(
     txn: &RulesTxn,
     read: &TriggerRead<'_>,
-    identity: &str,
+    options: &[CastOptionKey],
 ) -> Result<Quantity, String> {
     if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. } if change.successor == read.source)
     {
@@ -1156,12 +1175,12 @@ fn entry_paid_cost(
     }
     let count = if read.stage == TriggerStage::Resolution && txn.is_battlefield_object(read.source)
     {
-        history_query::payments(txn, txn.current(read.source)?, identity, None)?
+        history_query::payments(txn, txn.current(read.source)?, options, None)?
     } else {
         let at_match = (read.stage == TriggerStage::Match)
             .then_some(read.key)
             .flatten();
-        history_query::payments(txn, &read.last_known.restored_object(), identity, at_match)?
+        history_query::payments(txn, &read.last_known.restored_object(), options, at_match)?
     };
     Ok(Quantity::from(i64::from(count > Quantity::zero())))
 }
@@ -1358,6 +1377,16 @@ impl Walk<'_, '_, '_> {
                     })
                     .count()
             }
+            // CR 401.3: a library's size is public.
+            SetExpr::Matching {
+                zone: ZoneExpr::Library { of },
+                filter,
+            } if filter.0.is_empty() => txn
+                .state
+                .rules
+                .libraries
+                .get(&self.one_player(of)?)
+                .map_or(0, Vec::len),
             // CR 607.2a, 400.7: the cards linked to the activation's source.
             SetExpr::LinkedExile { .. } if matches!(self.ctx, CondCtx::Activation { .. }) => txn
                 .linked_cards(self.source().ok_or("linked exile read has no source")?)
@@ -1526,7 +1555,7 @@ impl Walk<'_, '_, '_> {
                     Ok(o) if o.zone == Zone::Battlefield => (o.controller, o.control_upkeeps),
                     _ => (read.last_known.controller, read.last_known.control_upkeeps),
                 };
-                let upkeeps = txn.state.rules.players[player.0 as usize].upkeeps;
+                let upkeeps = txn.state.rules.players[player.0 as usize].steps.upkeeps();
                 let Some(since) = since.filter(|_| holder == player) else {
                     return Ok(None);
                 };
@@ -1544,7 +1573,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The activation measures (CR 602.5), one of them also read by a
-    /// resolving "if" (CR 608.2c).
+    /// resolving "if" (CR 608.2c) and a static's "as long as" (CR 604.2).
     fn measured(&self, measure: &Measure) -> Result<Option<Quantity>, String> {
         let txn = self.txn;
         let (player, source) = match self.ctx {
@@ -1553,7 +1582,9 @@ impl Walk<'_, '_, '_> {
                 controller: player,
                 source,
             } => (*player, *source),
-            CondCtx::Resolution { .. } if matches!(measure, Measure::LifeAboveStarting {}) => {
+            CondCtx::Resolution { .. } | CondCtx::Static { .. }
+                if matches!(measure, Measure::LifeAboveStarting {}) =>
+            {
                 (self.ctx.you(txn)?, None)
             }
             _ => return Err("measure has no reader at this site".into()),

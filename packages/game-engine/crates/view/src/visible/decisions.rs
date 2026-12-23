@@ -151,6 +151,10 @@ pub struct CandidateLabel {
     pub hit: Option<Box<VisibleDamageEffectCandidate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
+    /// The mana this option costs now. A cast from hand or the command zone
+    /// carries it only when it differs from the face's printed cost (CR 601.2f,
+    /// 903.8). None can also mean the cost is not known yet: X, a hybrid
+    /// symbol, or a reduction that counts targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +248,13 @@ pub struct DecisionContext {
     /// Label of the checked answer with every selection empty, distinct from Decline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,
+    /// CR 608.2c-d: what this choice's own action does to the picks; absent
+    /// when not known. A later instruction may still read the picks, so a
+    /// client may highlight and order by it, never forbid a pick. It is what
+    /// the card instructs, before replacements and "can't" effects (stun
+    /// counters, indestructible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fate: Option<VisiblePickFate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<String>,
     /// Only for producing mana during an attack or block declaration.
@@ -255,12 +266,17 @@ pub struct DecisionContext {
     pub instruction: Option<DecisionInstruction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<CandidateLabel>,
-    /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
+    /// CR 608.2g: the cards an offer to cast or play during a resolution is
+    /// still over, in handle order, whether or not each can be cast now. A
+    /// card this seat may not identify is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub among: Vec<ObjectHandle>,
+    /// Progress through an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
 }
 
-/// Objects chosen or passes completed before this decision, out of the fixed total.
+/// Passes completed before this decision, out of the fixed total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {

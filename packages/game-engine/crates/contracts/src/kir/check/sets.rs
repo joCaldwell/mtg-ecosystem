@@ -81,6 +81,7 @@ impl Walk<'_, '_> {
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
                 self.reads_links = true;
+                self.linked_cards = true;
                 Ok(())
             }
             SetExpr::LinkedExile { .. } => {
@@ -90,6 +91,9 @@ impl Walk<'_, '_> {
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
             SetExpr::TappedFor { .. } if self.scan => self.reference(&Ref::Source).map(drop),
             SetExpr::TappedFor { .. } => unaudited("permanents tapped for a cost"),
+            // CR 609.7a: only a player's choice reads it.
+            SetExpr::DamageSources { filter } if self.scan => self.pred(filter),
+            SetExpr::DamageSources { .. } => unaudited("sources of damage"),
             SetExpr::One { object } => self
                 .expect(
                     object,
@@ -342,6 +346,15 @@ impl Walk<'_, '_> {
                     | TargetDomain::Stack { .. }
                     | TargetDomain::StackOrBattlefield
             ) =>
+            {
+                Ok(())
+            }
+            // CR 608.2b, 608.2d: the legal targets among cards in graveyards,
+            // which a choice may take from as the instruction resolves.
+            SetExpr::Targets { slots }
+                if slots.iter().all(|slot| {
+                    matches!(self.domain(*slot), Ok(TargetDomain::GraveyardCard { .. }))
+                }) =>
             {
                 Ok(())
             }

@@ -1,5 +1,6 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
+import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
+import { costText } from './payment.ts';
 
 export { seatHandle };
 
@@ -48,14 +49,14 @@ export interface TablePick {
 }
 
 type Candidate = Decision['candidates'][number];
-type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
 
-/** The pick the table drafts: a pick as given, or an `order` (trigger
- * placement, cost order) as one slot of its items in click order. Core's
- * min and max bound how many items the order holds. */
+/** The pick the table drafts: a pick as given, a declaration's creatures, or
+ * an `order` (trigger placement, cost order) as one slot of its items in click
+ * order. Core's min and max bound how many items the order holds. */
 function tableShape(request: Decision): PickShape | null {
   const { shape } = request;
   if (shape.shape === 'pick') return shape;
+  if (shape.shape === 'declare') return declareSlots(shape);
   if (shape.shape === 'order')
     return { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: shape.items, min: shape.min, max: shape.max, repeat: false }], rules: [] };
   return null;
@@ -86,21 +87,25 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
 /** An option's label without the number that tells it from its twins. */
 export const unnumbered = ({ label, ordinal }: Pick<TableOption, 'label' | 'ordinal'>) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
 
+/** `names`, each that repeats numbered to tell it from its twins. */
+export const numberTwins = (names: readonly string[]): string[] => names.map((name, i) => {
+  const twins = names.flatMap((other, j) => other === name ? [j] : []);
+  return twins.length > 1 ? `${name} · ${twins.indexOf(i) + 1}` : name;
+});
+
 /** Triggers to order by name, `alike` without the number that tells one from
  * its twins. Core words and numbers one whose source has left by its rules
  * text, which its row says already: `source` names that one's card. */
 export function triggerNames(options: readonly TableOption[], source: (option: TableOption, text: string) => string | undefined): ReadonlyMap<number, { readonly name: string; readonly alike: string }> {
   const alike = options.map((option) => { const said = unnumbered(option); return (option.detail.endsWith(said) && source(option, said)) || said; });
-  return new Map(options.map((option, i) => {
-    const same = alike[i]!, twins = alike.flatMap((name, j) => name === same ? [j] : []);
-    return [option.index, { alike: same, name: twins.length > 1 ? `${same} · ${twins.indexOf(i) + 1}` : same }];
-  }));
+  const names = numberTwins(alike);
+  return new Map(options.map((option, i) => [option.index, { alike: alike[i]!, name: names[i]! }]));
 }
 
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
-  if (!shape || shape.slots.length === 0) return null;
+  if (!shape || shape.slots.length === 0 || request.shape.shape === 'declare') return null;
   // A single choice about a card is direct. Other subjects require a pairing.
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
@@ -112,7 +117,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const label = context?.candidates?.[index];
     const slotLabel = context?.slots?.[i];
     // The tray names the prior target. Seat chips use the shorter action.
-    const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
+    const role = namedSlot(request, slot) && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
     const verb = role ?? label?.verb;
     return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
@@ -142,15 +147,27 @@ export function askedPrompt(request: Decision, { prompt, detail }: Pick<Decision
   return request.reason.reason === 'chosen_object_cost' && detail ? detail : prompt;
 }
 
+/** What a trigger asking for its targets does (CR 603.3d), its mode's line if it has
+ * modes: unlike a spell, the player didn't just pick it. */
+export function targetNote(request: Decision, { source, slots }: Pick<DecisionContext, 'source' | 'slots'>): string | null {
+  return request.reason.reason === 'targets' && source?.kind === 'triggered' ? slots?.[0]?.mode ?? source.text : null;
+}
+
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
- * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
-export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+ * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
+ * choice of player, what its line says after asking for one (Sylvan Offering asks twice); for a trigger's
+ * targets, its `targetNote`. */
+export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
-  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action' || c.candidate === 'object'));
-  if (offer) return detailNote(context);
+  const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
+  const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
+  const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote(context) : null;
+  if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
+  const aimed = targetNote(request, context);
+  if (aimed) return aimed;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
+  return !shown && request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
@@ -182,9 +199,12 @@ export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, str
 /** One action a card offers, as its hover list shows it. */
 export interface CardOffer {
   readonly label: string;
-  /** Activating a mana ability: listed last, quieter. */
-  readonly mana: boolean;
+  /** A mana ability, listed last, or one core says the player can't pay for now. */
+  readonly quiet: boolean;
 }
+
+/** The candidates core says the player lacks the mana for: legal, marked as such wherever they are offered. */
+export const shortCasts = (request: Decision): readonly number[] => request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
@@ -194,17 +214,40 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const c = request.candidates[option.index];
     return c?.candidate === 'action' ? c.action.action : null;
   };
-  const seen = new Set<number>();
+  const seen = new Set<number>(), short = shortCasts(request);
   const offers = options.flatMap((option) => {
     const kind = action(option);
     if (kind === null || seen.has(option.index)) return [];
     seen.add(option.index);
-    return [{ label: option.label, mana: kind === 'activate_mana' }];
+    const mana = kind === 'activate_mana', unpaid = short.includes(option.index);
+    return [{ mana, offer: { label: unpaid ? `${option.label}: not enough mana` : option.label, quiet: mana || unpaid } }];
   });
-  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
       options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
-    offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
+    offers: [false, true].flatMap((last) => offers.flatMap(({ mana, offer }) => mana === last ? [offer] : [])) };
+}
+
+/** The offered cards that picking would leave as they are, such as an untapped
+ * land when core says the picks untap (CR 701.26b). Still legal, but not worth
+ * advertising; empty when that is so of every one. */
+export function idlePicks(pick: TablePick, fate: DecisionContext['fate'], tapped: (handle: string) => boolean): ReadonlySet<string> {
+  if (fate !== 'untapped' && fate !== 'tapped') return new Set();
+  const handles = pick.options.flatMap((option) => option.handle ?? []);
+  const idle = handles.filter((handle) => tapped(handle) === (fate === 'tapped'));
+  return new Set(idle.length < handles.length ? idle : []);
+}
+
+/** What each card costs to cast now where core says so (CR 601.2f): from hand or
+ * the command zone only when that is not its printed cost. A card core names no
+ * cost for, or two, has none here: it may be unknown (X, hybrid symbols). */
+export function castCosts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {
+  const said = new Map<string, Set<string>>();
+  if (request.reason.reason === 'priority') for (const [i, c] of request.candidates.entries()) {
+    if (c.candidate !== 'action' || c.action.action !== 'cast') continue;
+    const mana = context?.candidates?.[i]?.mana;
+    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(mana ? costText(mana) : ''));
+  }
+  return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
 
 /** The options that play or cast a card from hand, one per candidate:
@@ -232,11 +275,15 @@ export function lockedSlot(slot: PickShape['slots'][number]): boolean {
   return !slot.repeat && slot.min > 0 && slot.min === slot.max && slot.allowed.length === slot.min;
 }
 
-/** The draft a decision opens with: empty, except that a cost announcement's
- * required terms (CR 601.2b) start taken, locked. */
+/** Whether a slot opens taken and stays so: a cost announcement's required
+ * terms (CR 601.2b), or a type only one permanent can be kept for. */
+export function takenSlot(request: Decision, slot: PickShape['slots'][number]): boolean {
+  return (request.reason.reason === 'additional_costs' || request.reason.reason === 'choose_for_each') && lockedSlot(slot);
+}
+
+/** The draft a decision opens with: empty but for the taken slots. */
 export function openingTableDraft(request: Decision): TableDraft {
-  const shape = tableShape(request);
-  return shape?.slots.map((slot) => request.reason.reason === 'additional_costs' && lockedSlot(slot) ? [...slot.allowed] : []) ?? [];
+  return tableShape(request)?.slots.map((slot) => takenSlot(request, slot) ? [...slot.allowed] : []) ?? [];
 }
 
 /** The draft with the option picked `count` times in its slot, a repeatable
@@ -257,9 +304,17 @@ function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
   return shape.slots.map((_, i) => draft[i] ?? []);
 }
 
+type WeightRule = Extract<PickShape['rules'][number], { rule: 'weight_at_least' }>;
+
+/** A weight rule no pick can help meet: it caps how many of some candidates
+ * are picked, where any other asks for a total such as power. */
+function onlyCosts(rule: WeightRule): boolean {
+  return rule.weights.every((weight) => BigInt(weight) <= 0n);
+}
+
 /** Whether adding the option keeps within its slot's room and repeat policy
- * and core's joint rules. A minimum (`picked_at_least`, slot, total or filled
- * min) never blocks adding; confirming checks it. */
+ * and core's joint rules or a declaration's maximums. A minimum never blocks
+ * adding; confirming checks it. */
 export function admitsTablePick(request: Decision, draft: TableDraft, option: Pick<TableOption, 'index' | 'slot'>): boolean {
   const shape = tableShape(request);
   if (!shape) return false;
@@ -269,17 +324,43 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
   if (!slot || !slot.allowed.includes(option.index) || at.length >= slot.max) return false;
   if (!slot.repeat && at.includes(option.index)) return false;
   const flat = all.flat();
+  if (request.shape.shape === 'declare') {
+    const { ends, limits } = request.shape;
+    // CR 508.1c, 509.1b: a limit counts the other creatures already declared there.
+    const room = (most: number | null | undefined, named: (index: number) => boolean) => most == null || !named(option.index)
+      || all.filter((picks, i) => i !== option.slot && picks.some(named)).length < most;
+    return ends.every((end) => room(end.most, (index) => index === end.candidate))
+      && limits.every((limit) => room(limit.most, (index) => limit.candidates?.includes(index) ?? true));
+  }
   return shape.rules.every((rule) => {
     if (rule.rule === 'distinct') return !rule.slots.includes(option.slot) || !rule.slots.some((i) => all[i]?.includes(option.index));
     if (rule.rule === 'picked_at_most') return !rule.candidates.includes(option.index) || flat.filter((i) => i === option.index).length < rule.count;
-    if (rule.rule === 'total') return flat.length < rule.max;
     if (rule.rule === 'filled') {
       // A slot listed n times counts n times once it holds a pick.
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
       return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
     }
-    return true;
+    // Where no pick adds weight, one that breaks the rule can't be made up for.
+    if (!onlyCosts(rule)) return true;
+    const sum = pickedWeight(rule.weights, [...all, [option.index]]);
+    return sum !== null && sum >= BigInt(rule.min);
   });
+}
+
+/** The draft with every candidate that is `own` added, for a choice of any
+ * number of them, such as what to proliferate; null with fewer than two. */
+export function ownTablePicks(request: Decision, pick: TablePick, draft: TableDraft, own: (handle: string) => boolean): TableDraft | null {
+  const slots = tableShape(request)?.slots ?? [], slot = slots[0];
+  if (pick.single || pick.ordered || slots.length !== 1 || slot!.min > 0) return null;
+  const mine = pick.options.flatMap((option) => option.handle && own(option.handle) ? [option.index] : []);
+  if (mine.length < 2) return null;
+  let next = emptyTableDraft(request);
+  for (const index of slot!.allowed) {
+    if (!admitsTablePick(request, next, { index, slot: 0 })) return null;
+    next = [[...next[0]!, index]];
+  }
+  const held = draft[0] ?? [];
+  return [[...held, ...mine.filter((index) => !held.includes(index))]];
 }
 
 /** The order slots fill in: those still short of their minimum first, then
@@ -298,11 +379,11 @@ export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
  * in the earliest slot of `tableSlotOrder` that can take another pick does,
  * so a candidate core lets repeat fills the next open slot. Otherwise a held
  * one gives up its latest pick, else a held pick moves aside to make room.
- * Null when none applies. */
-export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
+ * A taken slot never changes. Null when none applies. */
+export function chooseTablePick(request: Decision, draft: TableDraft, offered: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
   const shape = tableShape(request);
   if (!shape) return null;
-  const all = lists(shape, draft);
+  const all = lists(shape, draft), options = offered.filter((option) => !takenSlot(request, shape.slots[option.slot]!));
   // A slot the player made active takes the click first, or gives it back.
   const there = prefer == null ? undefined : options.find((option) => option.slot === prefer);
   if (there && all[prefer!]?.includes(there.index)) return removeTablePick(all, prefer!, all[prefer!]!.lastIndexOf(there.index));
@@ -318,6 +399,23 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
   const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
   if (!held) return moveTablePick(request, all, options);
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
+}
+
+/** Picking a pile's cards together: each copy a click could still add, the
+ * pile's last first, with the draft once it is in. Empty for an order and
+ * for several targets, where each card's place matters. */
+export function pileTablePicks(request: Decision, draft: TableDraft, ids: readonly string[], offered: (id: string) => readonly Pick<TableOption, 'index' | 'slot'>[]): { readonly id: string; readonly picks: TableDraft }[] {
+  if (request.shape.shape !== 'pick' || namedSlots(request, null)) return [];
+  const size = (picks: TableDraft) => picks.reduce((n, slot) => n + slot.length, 0);
+  let all = draft;
+  return [...ids].reverse().flatMap((id) => {
+    const options = offered(id);
+    if (new Set(options.map((option) => option.index)).size !== 1 || options.some((option) => all[option.slot]?.includes(option.index))) return [];
+    const next = chooseTablePick(request, all, options);
+    if (!next || size(next) <= size(all)) return [];
+    all = next;
+    return [{ id, picks: next }];
+  });
 }
 
 /** A click no open slot takes, placed by moving one held pick to another
@@ -365,13 +463,9 @@ export function tableDraftComplete(request: Decision, draft: TableDraft): boolea
   return !!shape && pickError(shape, draft) === null;
 }
 
-/** The most picks the shape takes in all: core's total rule, else the
- * slots' maxima summed. */
+/** The most picks the shape takes in all: the slots' maxima summed. */
 export function tableMost(request: Decision): number {
-  const shape = tableShape(request);
-  if (!shape) return 0;
-  const total = shape.rules.find((rule) => rule.rule === 'total');
-  return total?.rule === 'total' ? total.max : shape.slots.reduce((n, slot) => n + slot.max, 0);
+  return tableShape(request)?.slots.reduce((n, slot) => n + slot.max, 0) ?? 0;
 }
 
 /** The draft's progress beside the bar's name: filled slots of a
@@ -381,46 +475,49 @@ export function tableMost(request: Decision): number {
  * requirement. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
-  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least');
-  if (threshold) {
+  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+  if (threshold?.rule === 'weight_at_least') {
     const power = request.reason.reason === 'chosen_object_cost' && request.reason.action === 'tap';
     return `${power ? 'Power ' : ''}${pickedWeight(threshold.weights, draft) ?? '–'} of ${threshold.min}`;
   }
   const slots = shape?.slots ?? [];
   const filledSlots = (of: readonly number[]) => of.filter((i) => (draft[i]?.length ?? 0) > 0).length;
   const joint = shape?.rules.find((rule) => rule.rule === 'filled' && slots.every((_, i) => rule.slots.includes(i)));
-  const total = shape?.rules.find((rule) => rule.rule === 'total');
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
-    : [draft.reduce((n, picks) => n + picks.length, 0), total?.rule === 'total' ? total.min : slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
+    : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 
-/** Only mana abilities still pay object costs one at a time (CR 601.2h).
- * Their object step may ask for a sacrifice. Repeated instructions instead
- * show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */
-export function stepProgress(request: Decision, progress: DecisionContext['progress'], picked: string | null): string | null {
+/** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */
+export function stepProgress(progress: DecisionContext['progress'], picked: string | null): string | null {
   if (!progress) return picked;
-  const { reason } = request.reason, step = `${progress.chosen + 1} of ${progress.total}`;
-  if (reason === 'sacrifice_cost' || reason === 'chosen_object_cost') return step;
-  return [`Round ${step}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
+  return [`Round ${progress.chosen + 1} of ${progress.total}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
 }
 
 /** The context with each modal target slot named by the mode it belongs to
  * (CR 601.2c, 700.2c), `modes` being the announced modes' printed lines; a
- * mode with several slots keeps core's name after its own. */
+ * mode with several slots keeps core's name after its own. A trigger's
+ * text is then its mode's line, or empty beside several slots, whose names say it. */
 export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
   if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
   const { specs } = request.reason;
   const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs.find((spec) => spec.slot === role.spec)?.mode ?? null : null);
-  return { ...context, slots: context.slots.map((slot, i) => {
-    const mode = at[i], line = mode == null || slot.original ? null : modes[mode]?.replace(/\.$/, '');
-    return line ? { ...slot, name: at.filter((other) => other === mode).length > 1 ? `${line} · ${slot.name}` : line } : slot;
+  const lines = at.map((mode, i) => mode == null || context.slots![i]?.original ? null : modes[mode] ?? null), { source } = context;
+  return { ...context, ...(source?.kind === 'triggered' && lines[0] ? { source: { ...source, text: lines.length > 1 ? '' : lines[0] } } : {}), slots: context.slots.map((slot, i) => {
+    const line = lines[i]?.replace(/\.$/, '');
+    return line ? { ...slot, name: at.filter((other) => other === at[i]).length > 1 ? `${line} · ${slot.name}` : line } : slot;
   }) };
 }
 
-/** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */
-export function targetSlots(request: Decision, context: DecisionContext | null | undefined): { slot: number; name: string }[] | null {
-  const slots = tableShape(request)?.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot: i, name: context?.slots?.[i]?.name ?? '' }] : []) ?? [];
+/** Whether core's name for the slot tells it apart: a target (CR 601.2c), or
+ * a type one object is kept for. */
+function namedSlot(request: Decision, slot: PickShape['slots'][number]): boolean {
+  return slot.role.role === 'target' || request.reason.reason === 'choose_for_each';
+}
+
+/** Each named slot of a pick with several, for the bar's slot buttons; null for fewer than two. */
+export function namedSlots(request: Decision, context: DecisionContext | null | undefined): { slot: number; name: string }[] | null {
+  const slots = tableShape(request)?.slots.flatMap((slot, i) => namedSlot(request, slot) ? [{ slot: i, name: context?.slots?.[i]?.name ?? '' }] : []) ?? [];
   return slots.length > 1 ? slots : null;
 }

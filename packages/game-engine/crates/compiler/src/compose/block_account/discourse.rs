@@ -271,6 +271,15 @@ impl Walker<'_> {
                         let halves = self.originals(at).filter(|base| within(base, path));
                         replaced = replaced.max(halves.map(str::len).max());
                     }
+                    // CR 118.12a: "each player sacrifices a permanent unless
+                    // they discard a card" asks every member, not one player.
+                    let sentence = sentence_of(path);
+                    if within(&format!("{sentence}/condition"), path)
+                        && within(&sentence, at)
+                        && self.before(at, path) == Some(true)
+                    {
+                        return Err(no("ref:evaluated"));
+                    }
                     continue;
                 };
                 Some(step.len())
@@ -780,13 +789,15 @@ impl Walker<'_> {
                 return Ok(false);
             }
         }
-        // CR 701.3a: the two sides of "attach ... to it" cannot
-        // name each other. Resolve the host from the preceding discourse.
-        if anaphor.it
-            && let Some(step) = path.strip_suffix("/to")
-            && at.strip_prefix(step) == Some("/what")
-            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
-        {
+        // CR 509.1a, 701.3a: the two sides of "attach ... to it" and of
+        // "[a creature] blocks it" cannot name each other. Resolve the
+        // host or the attacker from the preceding discourse.
+        let one_side = |step: &str| match self.paths.effect(step) {
+            Some(ast::Effect::Attach(_)) => path.strip_prefix(step) == Some("/to"),
+            Some(ast::Effect::CombatRule(_)) => path.strip_prefix(step) == Some("/rule/attackers"),
+            _ => false,
+        };
+        if anaphor.it && at.strip_suffix("/what").is_some_and(one_side) {
             return Ok(false);
         }
         if matches!(named, Named::Target(_) | Named::Selection) && recipient_as_source(anaphor, at)
@@ -914,13 +925,7 @@ impl Walker<'_> {
 
     /// Whether the object at `at` is printed as one object.
     fn one_object(&self, at: &str) -> bool {
-        match self.paths.object(at) {
-            Some(ast::ObjectRef::FromPool(chosen)) => {
-                matches!(chosen.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-            }
-            Some(object) => printed_number(object) == Some(true),
-            None => false,
-        }
+        self.paths.object(at).and_then(printed_number) == Some(true)
     }
 
     /// "If it's a permanent card": a condition testing its object as a card.
@@ -1366,7 +1371,8 @@ impl Walker<'_> {
     }
 
     /// CR 608.2c, 608.2h: whether `path` reads the one card the instruction
-    /// at `step` exiled, with no other move between them: a present-tense
+    /// at `step` exiled, with no other move between them but that of the
+    /// cards a pick left: a present-tense
     /// "if it's a [filter]" condition, or the "remains exiled" bound of a play
     /// permission whose subject names that step. Such a read names
     /// the step's result, read as it is in exile while it stays there and by
@@ -1382,7 +1388,11 @@ impl Walker<'_> {
             _ => false,
         };
         let moved_since = self.moves.iter().any(|moved| {
-            moved != step && after(step, moved) && after(moved, path) && in_scope(moved, path)
+            moved != step
+                && after(step, moved)
+                && after(moved, path)
+                && in_scope(moved, path)
+                && !self.moves_the_rest(moved)
         });
         // One printed object: "the top card of your library" or a single
         // chosen or named object. The lowering also checks that one player's
@@ -1398,12 +1408,45 @@ impl Walker<'_> {
                 [ast::ObjectRef::Target(target)] if one(&target.count)
             ),
             (_, Some(ast::ObjectRef::LibraryCards(cards))) => one(&cards.count),
-            _ => self.produced_number(step) == Some(true),
+            _ => self.produced_number(step) == Some(true) || self.exiles_one_looked_at(step),
         };
+        // CR 400.7: "for as long as they remain exiled" bounds each card's
+        // permission on its own, so it names however many the step exiled.
         exiles
-            && single
             && !moved_since
-            && (self.resolving_filter_test(path) || self.remains_bound(step, path))
+            && (single && self.resolving_filter_test(path)
+                || (single || self.several(path)) && self.remains_bound(step, path))
+    }
+
+    /// Whether the object printed at `path` is a plural pronoun.
+    fn several(&self, path: &str) -> bool {
+        match self.paths.object(path) {
+            Some(ast::ObjectRef::Them(_)) => true,
+            Some(ast::ObjectRef::That(mention)) => mention.plural.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether the instruction at `step` exiles "it", the one card an
+    /// earlier look or reveal of one library showed.
+    fn exiles_one_looked_at(&self, step: &str) -> bool {
+        let Some(ResolvedRef::StepResult(shown)) = self.acted_on(step) else {
+            return false;
+        };
+        shown.role == StepResultRole::Objects
+            && !self.several(&format!("{step}/what"))
+            && self
+                .paths
+                .effect(&shown.step)
+                .and_then(library_cards)
+                .is_some_and(|(count, _)| matches!(count, ast::Amount::Fixed(n) if n.value == 1))
+    }
+
+    /// CR 608.2c: whether the instruction at `moved` moves "the rest", which
+    /// leaves out every card picked before it.
+    fn moves_the_rest(&self, moved: &str) -> bool {
+        matches!(self.acted_on(moved), Some(ResolvedRef::StepResult(result))
+            if result.role == StepResultRole::Remainder)
     }
 
     /// "If it's a [filter]", the resolving condition of an instruction.
@@ -1712,7 +1755,16 @@ impl Walker<'_> {
                 if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
                     && after(moved, &result.step)
                     && mode_step(&result.step) != Some(moved.as_str()));
-            !selected_after_move && self.may_have_moved(moved, entry)
+            // CR 608.2c: "the rest" leaves out what an earlier pick from the
+            // same cards took.
+            let picked = matches!(entry, ResolvedRef::StepResult(result)
+            if result.role == StepResultRole::Objects
+                && self.moves_the_rest(moved)
+                && matches!(
+                    self.paths.object(&format!("{}/what", result.step)),
+                    Some(ast::ObjectRef::FromPool(_))
+                ));
+            !selected_after_move && !picked && self.may_have_moved(moved, entry)
         });
         // CR 608.2h: a read of an object the move took ("draw cards equal
         // to that creature's power") uses its current information while it

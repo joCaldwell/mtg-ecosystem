@@ -142,6 +142,7 @@ test("a payload mixing cards the viewer may and may not act on is refused, and a
   assert.equal(guarded.canDrop(["bear", "ogre"], { zone: "graveyard" }), false);
   assert.equal(guarded.canDrop(["bear"], { zone: "graveyard" }), true);
   assert.deepEqual(guarded.menu({ id: "bear", ids: ["bear", "ogre"], group: ["bear"], zone: "battlefield" }), [], "a selection reaching across opens no menu");
+  assert.deepEqual(guardAdapter({ ...host, offerMenu: () => [{ id: "offer", label: "Target 2" }] }, view.actable).menu({ id: "ogre", ids: ["ogre"], group: ["ogre"], zone: "battlefield" }).map((item) => item.label), ["Target 2"], "their card opens only the host's offer");
   // Second guard: a forged payload loses the cards the viewer may not act on.
   guarded.move(["bear", "ogre"], { zone: "graveyard" });
   guarded.adjustCounter(["ogre", "bear"], "p1p1", 1);
@@ -153,7 +154,7 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
   const el = (inside, control = false, wraps = false, tabIndex = 0) => ({ closest: () => (control ? {} : null), contains: () => wraps, inside, tabIndex });
   const main = { contains: (t) => t.tabIndex !== undefined };
-  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside, closest: () => main };
+  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside, closest: () => main, querySelector: () => null };
   const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
   assert.equal(takesPrimaryKey(press(el(true)), scope), true);
   assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page");

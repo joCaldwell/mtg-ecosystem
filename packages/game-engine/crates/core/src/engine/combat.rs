@@ -1,8 +1,13 @@
 use super::*;
 use mtg_contracts::kir::PlayerAction;
-use mtg_contracts::kir::{
-    BlockRestriction, CombatProhibitionScope, CombatRequirement, Declaration, StaticRule,
-};
+use mtg_contracts::kir::{CombatRule, CombatScope, DamageAssignment, Declaration};
+
+mod declare;
+mod forecast;
+mod rules;
+pub(crate) use declare::Ruled;
+pub use rules::BoundPlayer;
+pub(crate) use rules::{Asked, LiveRule, LiveRules, RuleSource, attacked};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,60 +111,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn creatures(
-        &self,
-        player: PlayerId,
-        attacking: bool,
-    ) -> Result<Vec<ObjectId>, String> {
-        creatures(self, player, attacking)
-    }
-
-    #[inline]
-    pub(super) fn combat_requirements(
-        &self,
-        object: ObjectId,
-        sources: Option<&[CardId]>,
-    ) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String>
-    {
-        combat_requirements(self, object, sources)
-    }
-
-    // CR 509.1a: additional allowances stack, and unlimited capacity
-    // overrides the default and every additive allowance.
-    #[inline]
-    fn block_capacity(&self, blocker: ObjectId) -> Result<u32, String> {
-        block_capacity(self, blocker)
-    }
-
-    /// CR 509.1b: static per-pair block restrictions, read at the declaration.
-    #[inline]
-    pub(super) fn block_rules_permit(
-        &self,
-        blocker: ObjectId,
-        attacker: ObjectId,
-    ) -> Result<bool, String> {
-        block_rules_permit(self, blocker, attacker)
-    }
-
-    /// CR 509.1b, 702.111b: the least and greatest number of creatures a
-    /// nonempty block of `attacker` may use.
-    #[inline]
-    fn blocker_count_bounds(&self, attacker: ObjectId) -> Result<(u32, Option<u32>), String> {
-        blocker_count_bounds(self, attacker)
-    }
-
-    /// CR 508.1b-c: whether a static restriction forbids attacking `defender`.
-    #[inline]
-    fn attack_defender_permitted(
-        &self,
-        attacker: ObjectId,
-        defender: PlayerId,
-        planeswalker: bool,
-    ) -> Result<bool, String> {
-        attack_defender_permitted(self, attacker, defender, planeswalker)
-    }
-
-    #[inline]
     pub(super) fn is_battlefield_planeswalker(&self, object: ObjectId) -> bool {
         is_battlefield_planeswalker(self, object)
     }
@@ -244,24 +195,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn combat_request(&self) -> Result<Option<Decision<Rules>>, String> {
         combat_request(self)
-    }
-
-    #[inline]
-    pub(super) fn validate_attacks(
-        &self,
-        player: PlayerId,
-        attacks: &[(ObjectId, PlayerId, Option<ObjectId>)],
-    ) -> Result<(), String> {
-        validate_attacks(self, player, attacks)
-    }
-
-    #[inline]
-    pub(super) fn validate_blocks(
-        &self,
-        player: PlayerId,
-        blocks: &[(ObjectId, ObjectId)],
-    ) -> Result<(), String> {
-        validate_blocks(self, player, blocks)
     }
 
     #[inline]
@@ -436,241 +369,6 @@ fn combat_decision_player(txn: &RulesTxn) -> Option<PlayerId> {
         _ => None,
     }
 }
-fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<ObjectId>, String> {
-    let mut creatures = Vec::new();
-    for card in txn.state.rules.battlefield_cards() {
-        let Some(object) = txn.state.rules.objects.get(card) else {
-            continue;
-        };
-        // CR 508.1a, 509.1a: only untapped creatures can be declared as attackers or blockers.
-        if object.controller != player
-            || object.tapped
-            || !object.present_on_battlefield()
-            || !txn
-                .structural_characteristics(object.id)?
-                .has_type(CardKind::Creature)
-        {
-            continue;
-        }
-        let requirements: Vec<_> = txn
-            .combat_requirements(object.id, None)?
-            .map(|(_, rule)| rule)
-            .collect();
-        if requirements.iter().any(|rule| match rule {
-            CombatRequirement::CantAttackOrBlock => true,
-            CombatRequirement::CantAttack => attacking,
-            CombatRequirement::CantBlock => !attacking,
-            _ => false,
-        }) {
-            continue;
-        }
-        if attacking {
-            // CR 508.4: a creature put onto the battlefield attacking is
-            // already attacking.
-            if txn
-                .state
-                .rules
-                .combat
-                .iter()
-                .any(|a| a.attacker == object.id)
-            {
-                continue;
-            }
-            let keywords = txn.current_keywords(object.id)?;
-            if !(object.attack_ready || keywords.contains(&KeywordAbility::Haste))
-                || (keywords.contains(&KeywordAbility::Defender)
-                        // CR 609.4, 702.3b.
-                        && !requirements.contains(&CombatRequirement::AttackAsThoughNoDefender))
-            {
-                continue;
-            }
-        } else if txn
-            .current_keywords(object.id)?
-            .contains(&KeywordAbility::Decayed)
-        {
-            // CR 702.147a: decayed forbids declaring this creature as a blocker.
-            continue;
-        }
-        creatures.push(object.id);
-    }
-    Ok(creatures)
-}
-/// Who imposes a combat requirement: a static ability's source, or the
-/// resolved effect's source and the face whose program created it.
-#[derive(Clone, Copy)]
-pub(super) enum RequirementSource {
-    Static(ObjectId),
-    Effect(ObjectId, copiable_identity::ValuesKey),
-}
-fn combat_requirements(
-    txn: &RulesTxn,
-    object: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String> {
-    use CombatProhibitionScope as S;
-    let mut requirements: Vec<_> = txn
-        .combat_statics(object, sources)?
-        .into_iter()
-        .map(|(source, rule)| (RequirementSource::Static(source), rule))
-        .collect();
-    let mut creature = None;
-    let mut values = None;
-    for effect in &txn.state.rules.effects {
-        let ResolvedEffectKind::CombatProhibition {
-            affects,
-            restriction,
-        } = &effect.kind
-        else {
-            continue;
-        };
-        // CR 611.2c, 613.11: these change combat rules. Read characteristics
-        // after the layers, at declaration, including creatures that arrived later.
-        let is_creature = match creature {
-            Some(value) => value,
-            None => {
-                let value = txn
-                    .current(object)
-                    .is_ok_and(Object::present_on_battlefield)
-                    && txn
-                        .structural_characteristics(object)?
-                        .has_type(CardKind::Creature);
-                creature = Some(value);
-                value
-            }
-        };
-        if is_creature
-            && match affects {
-                S::Target { target } => *target == object,
-                // CR 611.2c, 109.5: the class is read now, "you" being the
-                // player who controlled the spell or ability.
-                S::Matching { filter } => {
-                    if values.is_none() {
-                        values = Some((
-                            txn.derived_characteristics_with_sources(object, sources)?,
-                            txn.current_keywords_with_sources(object, sources)?,
-                        ));
-                    }
-                    let Some((characteristics, keywords)) = values.as_ref() else {
-                        return Err("class values unread".into());
-                    };
-                    txn.declaration_predicate(
-                        filter,
-                        effects::Holder::resolved(effect.origin.controller),
-                        txn.current(object)?,
-                        characteristics,
-                        keywords,
-                    )?
-                }
-            }
-        {
-            requirements.push((
-                RequirementSource::Effect(effect.origin.source, effect.origin.source_key),
-                *restriction,
-            ));
-        }
-    }
-    Ok(requirements.into_iter())
-}
-fn block_capacity(txn: &RulesTxn, blocker: ObjectId) -> Result<u32, String> {
-    Ok(txn
-        .combat_statics(blocker, None)?
-        .into_iter()
-        .fold(1u32, |count, (_, rule)| match rule {
-            CombatRequirement::AdditionalBlocks(extra) => count.saturating_add(extra),
-            CombatRequirement::UnlimitedBlocks => u32::MAX,
-            _ => count,
-        }))
-}
-fn block_rules_permit(
-    txn: &RulesTxn,
-    blocker: ObjectId,
-    attacker: ObjectId,
-) -> Result<bool, String> {
-    for (holder, rule) in txn.block_rules()? {
-        // CR 509.1b: `Recipient` is the creature the rule affects.
-        let permitted = match rule {
-            StaticRule::Block {
-                affects,
-                restriction: BlockRestriction::Blockers { only, filter },
-            } => {
-                !txn.holder_scope(affects, holder.clone(), attacker)?
-                    || txn.holder_matches(filter, holder.affecting(attacker), blocker)? == *only
-            }
-            StaticRule::Block {
-                affects,
-                restriction: BlockRestriction::Attackers { only, filter },
-            } => {
-                !txn.holder_scope(affects, holder.clone(), blocker)?
-                    || txn.holder_matches(filter, holder.affecting(blocker), attacker)? == *only
-            }
-            _ => true,
-        };
-        if !permitted {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-fn blocker_count_bounds(txn: &RulesTxn, attacker: ObjectId) -> Result<(u32, Option<u32>), String> {
-    let mut least = if txn.has_keyword(attacker, KeywordAbility::Menace)? {
-        2
-    } else {
-        1
-    };
-    let mut most: Option<u32> = None;
-    for (holder, rule) in txn.block_rules()? {
-        if let StaticRule::Block {
-            affects,
-            restriction,
-        } = rule
-            && txn.holder_scope(affects, holder, attacker)?
-        {
-            match restriction {
-                BlockRestriction::AtLeast { count } => least = least.max(*count),
-                BlockRestriction::AtMost { count } => {
-                    most = Some(most.map_or(*count, |m| m.min(*count)));
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok((least, most))
-}
-fn attack_defender_permitted(
-    txn: &RulesTxn,
-    attacker: ObjectId,
-    defender: PlayerId,
-    planeswalker: bool,
-) -> Result<bool, String> {
-    for (source, rule) in
-        txn.static_declaration_rules(|r| matches!(r, StaticRule::AttackRestriction { .. }))?
-    {
-        if let StaticRule::AttackRestriction {
-            affects,
-            defender: who,
-            planeswalkers,
-        } = rule
-            && txn.declaration_scope(affects, source, attacker)?
-            && (!planeswalker || *planeswalkers)
-            && txn.static_player(who, source.controller, defender)
-        {
-            return Ok(false);
-        }
-    }
-    // CR 508.1c, 611.2b: a resolved effect's restriction on this attacker.
-    let forbids = |rule: &CombatRequirement<PlayerId>| {
-        matches!(rule, CombatRequirement::CantAttackPlayer { player, planeswalkers }
-            if *player == defender && (!planeswalker || *planeswalkers))
-    };
-    let stored = txn.state.rules.effects.iter().any(|effect| {
-        matches!(&effect.kind, ResolvedEffectKind::CombatProhibition { restriction, .. }
-            if forbids(restriction))
-    });
-    Ok(!stored
-        || !txn
-            .combat_requirements(attacker, None)?
-            .any(|(_, rule)| forbids(&rule)))
-}
 fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.current(object)
         .is_ok_and(Object::present_on_battlefield)
@@ -791,161 +489,6 @@ fn is_permanent_damage_recipient(txn: &RulesTxn, object: ObjectId) -> Result<boo
     let types = txn.structural_characteristics(object)?;
     Ok(damageable_permanent_type(&types))
 }
-/// CR 508.1d: static and resolved "attacks each combat/this turn if able";
-/// each is its own requirement.
-fn attack_requirements(
-    txn: &RulesTxn,
-    object: ObjectId,
-) -> Result<(u32, BTreeMap<PlayerId, u32>), String> {
-    let mut ordinary = 0;
-    let mut directed = BTreeMap::new();
-    for (_, requirement) in txn.combat_requirements(object, None)? {
-        match requirement {
-            CombatRequirement::AttackEachCombat => ordinary += 1,
-            // CR 508.1d, 800.4a: a departed seat has no candidate edge.
-            CombatRequirement::AttackPlayer { player } => *directed.entry(player).or_default() += 1,
-            _ => {}
-        }
-    }
-    Ok((ordinary, directed))
-}
-/// CR 508.1c, 509.1b, 802.3a, 802.4b: the limits on one player's
-/// declaration, folded to the smallest: a total, and for attacks a count
-/// of creatures attacking each other living player (not that player's
-/// planeswalkers). A limit naming the declaring player counts nothing.
-#[derive(Default)]
-struct DeclarationLimits {
-    total: Option<u32>,
-    attacking: BTreeMap<PlayerId, u32>,
-}
-impl DeclarationLimits {
-    fn apply(&self) -> bool {
-        self.total.is_some() || !self.attacking.is_empty()
-    }
-    fn admits_total(&self, count: usize) -> bool {
-        self.total.is_none_or(|max| count <= max as usize)
-    }
-}
-fn declaration_limits(
-    txn: &RulesTxn,
-    player: PlayerId,
-    declaration: Declaration,
-) -> Result<DeclarationLimits, String> {
-    let fold = |slot: &mut Option<u32>, maximum: u32| {
-        *slot = Some(slot.map_or(maximum, |m| m.min(maximum)));
-    };
-    let mut limits = DeclarationLimits::default();
-    for (source, rule) in
-        txn.static_declaration_rules(|r| matches!(r, StaticRule::DeclarationLimit { .. }))?
-    {
-        let StaticRule::DeclarationLimit {
-            declaration: counted,
-            maximum,
-            defender,
-        } = rule
-        else {
-            continue;
-        };
-        if *counted != declaration {
-            continue;
-        }
-        match defender {
-            None => fold(&mut limits.total, *maximum),
-            Some(who) => {
-                for defender in txn.live_players() {
-                    if defender != player && txn.static_player(who, source.controller, defender) {
-                        let mut cap = limits.attacking.get(&defender).copied();
-                        fold(&mut cap, *maximum);
-                        limits.attacking.extend(cap.map(|cap| (defender, cap)));
-                    }
-                }
-            }
-        }
-    }
-    Ok(limits)
-}
-/// CR 508.1d, 701.15b–d. Each distinct goader imposes an attack
-/// requirement and a separate requirement to attack a different player.
-/// A planeswalker satisfies only the former.
-fn attack_edges(
-    txn: &RulesTxn,
-    object: ObjectId,
-    slot: u32,
-    allowed: &[u32],
-    candidates: &[Candidate<Rules>],
-) -> Result<Vec<WeightedPick>, String> {
-    let (ordinary, directed) = attack_requirements(txn, object)?;
-    let goaders = txn.object_designations(txn.current(object)?)?.goaders;
-    let base = ordinary + goaders.len() as u32;
-    allowed
-        .iter()
-        .map(|&candidate| {
-            let (defender, walker) = match candidates[candidate as usize] {
-                Candidate::Player { player } => (player, false),
-                Candidate::Object { object: target } => (txn.current(target)?.controller, true),
-                _ => return Err("invalid attack candidate".into()),
-            };
-            let bonus = if walker {
-                0
-            } else {
-                goaders.iter().filter(|p| **p != defender).count() as u32
-                    + directed.get(&defender).copied().unwrap_or_default()
-            };
-            Ok(WeightedPick {
-                slot,
-                candidate,
-                weight: base + bonus,
-                free: txn.attack_is_free(object, defender, walker)?,
-            })
-        })
-        .collect()
-}
-
-/// Keep a simple count when every defender has the same weight for
-/// each creature and voluntary payments cannot raise the optimum.
-fn require_best_attacks(slots: &mut [Slot], rules: &mut Vec<JointRule>, edges: Vec<WeightedPick>) {
-    if edges.iter().all(|e| e.weight == 0) {
-        return;
-    }
-    let empty = vec![vec![]; slots.len()];
-    let uniform = edges
-        .windows(2)
-        .all(|pair| pair[0].slot != pair[1].slot || pair[0].weight == pair[1].weight);
-    let (least, default_picks) = mtg_view::free_assignment(&edges, rules, slots.len());
-    if !uniform
-        || edges.iter().any(|e| !e.free)
-            && mtg_view::maximum_weight(edges.iter(), rules, &empty) > least
-    {
-        rules.push(JointRule::Maximize {
-            edges,
-            default_picks,
-        });
-    } else if least > 0 {
-        let mut weights = vec![0; slots.len()];
-        for e in edges {
-            weights[e.slot as usize] = e.weight;
-        }
-        let every = weights.iter().copied().map(i64::from).sum::<i64>() == least;
-        // A weight above one also keeps the count of requirements beside
-        // `slot.min`, for the shortfall a rejected draft reports.
-        if !every || weights.iter().any(|w| *w > 1) {
-            rules.push(JointRule::Filled {
-                slots: weights
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(i, w)| std::iter::repeat_n(i as u32, *w as usize))
-                    .collect(),
-                min: least as u32,
-                max: u32::MAX,
-            });
-        }
-        if every {
-            for (slot, weight) in slots.iter_mut().zip(weights) {
-                slot.min = u32::from(weight > 0);
-            }
-        }
-    }
-}
 fn hand(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
     txn.state
         .rules
@@ -956,6 +499,9 @@ fn hand(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
         .collect()
 }
 fn combat_damage_amount(txn: &RulesTxn, source: ObjectId) -> Result<Quantity, String> {
+    if assigns(txn, source, DamageAssignment::Nothing)? {
+        return Ok(Quantity::zero());
+    }
     let facts = txn.characteristics(source)?;
     let assigned = if txn.assigns_with_toughness(source)? {
         facts.toughness
@@ -967,22 +513,39 @@ fn combat_damage_amount(txn: &RulesTxn, source: ObjectId) -> Result<Quantity, St
         .max(Quantity::zero()))
 }
 fn assigns_with_toughness(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
-    Ok(txn
-        .combat_statics(source, None)?
-        .iter()
-        .any(|(_, rule)| *rule == CombatRequirement::AssignCombatDamageWithToughness))
+    assigns(txn, source, DamageAssignment::WithToughness)
 }
-/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice.
+fn assigns(txn: &RulesTxn, source: ObjectId, wanted: DamageAssignment) -> Result<bool, String> {
+    let live = txn.combat_rules(None, Asked::Damage)?;
+    let on = txn.combat_rules_on(&live, source, None)?;
+    Ok(on
+        .iter()
+        .flat_map(|live| &live.rules)
+        .any(|rule| matches!(rule, CombatRule::Assign { damage } if *damage == wanted)))
+}
+/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice,
+/// and only while the answer can change what it is dealt to.
 fn offers_unblocked(txn: &RulesTxn, attack: &Attacker) -> Result<bool, String> {
     let source = attack.attacker;
     Ok(attack.blocked
         && unblocked_choice(txn, source).is_none()
         && txn.assigns_in_damage_step(source)?
-        && txn
-            .combat_statics(source, None)?
-            .iter()
-            .any(|(_, rule)| *rule == CombatRequirement::AssignAsThoughUnblocked)
+        && assigns(txn, source, DamageAssignment::AsThoughUnblocked)?
+        && !assigns_only_to_defender(txn, attack)
         && txn.combat_damage_amount(source)? > Quantity::zero())
+}
+/// CR 510.1c, 702.19d-e: whether a blocked attacker's damage all goes where it
+/// would unblocked: with no blocker left, or blocked by what it attacks alone.
+fn assigns_only_to_defender(txn: &RulesTxn, attack: &Attacker) -> bool {
+    let defender = txn.combat_defender(attack);
+    match (
+        attack.blockers.as_slice(),
+        txn.trample_defender(attack.attacker),
+    ) {
+        ([], assigned) => assigned == defender,
+        (&[object], None) => defender == Some(DamageRecipient::Permanent { object }),
+        _ => false,
+    }
 }
 /// A damage choice may instead be a distribution, including one for a blocker.
 fn is_unblocked_offer(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
@@ -1035,7 +598,12 @@ fn joint_damage_groups(
         || !variable.iter().any(|(a, _)| {
             txn.trample_defender(a.attacker).is_some()
                 && variable.iter().any(|(b, _)| {
-                    a.attacker != b.attacker && a.blockers.iter().any(|o| b.blockers.contains(o))
+                    let onto = txn.trample_defender(b.attacker);
+                    a.attacker != b.attacker
+                        && a.blockers.iter().any(|&object| {
+                            b.blockers.contains(&object)
+                                || onto == Some(DamageRecipient::Permanent { object })
+                        })
                 })
         })
     {
@@ -1074,6 +642,13 @@ fn joint_damage_groups(
                 DamageRecipient::Permanent { object } => Candidate::Object { object },
             };
             recipients.push(candidate_index(candidates, candidate));
+            if let DamageRecipient::Permanent { object } = defender {
+                let (damage, lethal) = blocker_buckets.entry(object).or_default();
+                damage.push(bucket);
+                if deathtouch {
+                    lethal.push(bucket);
+                }
+            }
             trample_buckets.push((bucket, attack));
             bucket += 1;
         }
@@ -1105,208 +680,8 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     };
     let mut candidates = vec![];
     Ok(Some(match txn.state.rules.frame {
-        Frame::Attackers | Frame::Blockers { .. } => {
-            let attacking = matches!(txn.state.rules.frame, Frame::Attackers);
-            let mut subjects = txn.creatures(player, attacking)?;
-            let walkers = if attacking {
-                let mut walkers = txn
-                    .state
-                    .rules
-                    .battlefield_cards()
-                    .iter()
-                    .filter_map(|card| txn.state.rules.objects.get(card))
-                    .filter(|o| o.controller != player && txn.is_battlefield_planeswalker(o.id))
-                    .map(|o| {
-                        Ok((
-                            txn.object_handle_id(player, o.id)?.clone(),
-                            o.id,
-                            o.controller,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                walkers.sort_by(|a, b| a.0.cmp(&b.0));
-                // The first attacker eligible to attack a player sets
-                // that player's candidate position. Visit attackers in
-                // handle order so those positions are public as well.
-                let mut keyed = subjects
-                    .iter()
-                    .map(|&object| Ok((txn.object_handle_id(player, object)?, object)))
-                    .collect::<Result<Vec<_>, String>>()?;
-                keyed.sort_by_key(|(handle, _)| *handle);
-                subjects = keyed.into_iter().map(|(_, object)| object).collect();
-                walkers
-            } else {
-                vec![]
-            };
-            let mut slots = vec![];
-            let mut rules = vec![];
-            let declaration = if attacking {
-                Declaration::Attack
-            } else {
-                Declaration::Block
-            };
-            let limits = declaration_limits(txn, player, declaration)?;
-            let mut edges = vec![];
-            for subject in subjects {
-                let subject_index =
-                    candidate_index(&mut candidates, Candidate::Object { object: subject });
-                let mut allowed = Vec::new();
-                let mut min = 0;
-                if attacking {
-                    for defender in txn.live_players() {
-                        if defender != player
-                            && txn.attack_defender_permitted(subject, defender, false)?
-                        {
-                            allowed.push(candidate_index(
-                                &mut candidates,
-                                Candidate::Player { player: defender },
-                            ));
-                        }
-                    }
-                    for &(_, object, defender) in &walkers {
-                        if txn.is_live(defender)
-                            && txn.attack_defender_permitted(subject, defender, true)?
-                        {
-                            allowed.push(candidate_index(
-                                &mut candidates,
-                                Candidate::Object { object },
-                            ));
-                        }
-                    }
-                } else {
-                    for attack in &txn.state.rules.combat {
-                        if attack.defender == player && txn.can_block(subject, attack.attacker)? {
-                            allowed.push(candidate_index(
-                                &mut candidates,
-                                Candidate::Object {
-                                    object: attack.attacker,
-                                },
-                            ));
-                        }
-                    }
-                }
-                if attacking {
-                    let row =
-                        attack_edges(txn, subject, slots.len() as u32, &allowed, &candidates)?;
-                    if limits.apply() {
-                        edges.extend(row);
-                    } else {
-                        // CR 508.1d: a paid option competes with the best
-                        // free attack only if this creature actually elects it.
-                        let best = row
-                            .iter()
-                            .filter(|e| e.free)
-                            .map(|e| e.weight)
-                            .max()
-                            .unwrap_or(0);
-                        min = u32::from(best > 0);
-                        // As in `require_best_attacks`: the slot's weight.
-                        if best > 1 {
-                            rules.push(JointRule::Filled {
-                                slots: vec![slots.len() as u32; best as usize],
-                                min: best,
-                                max: u32::MAX,
-                            });
-                        }
-                        allowed = row
-                            .into_iter()
-                            .filter(|e| e.weight >= best)
-                            .map(|e| e.candidate)
-                            .collect();
-                    }
-                }
-                slots.push(Slot {
-                    role: if attacking {
-                        SlotRole::AttackWith
-                    } else {
-                        SlotRole::BlockWith
-                    },
-                    subject: Some(subject_index),
-                    min,
-                    max: if attacking {
-                        1
-                    } else {
-                        txn.block_capacity(subject)?
-                            .min(allowed.len().max(1) as u32)
-                    },
-                    allowed,
-                    repeat: false,
-                });
-            }
-            if attacking && limits.apply() {
-                // CR 508.1c, 802.3a: each slot attacks at most once, so a
-                // limit counts picks, of the defending player's candidate.
-                if let Some(total) = limits.total {
-                    rules.push(JointRule::Total { min: 0, max: total });
-                }
-                for (&defender, &count) in &limits.attacking {
-                    if let Some(index) = candidates
-                        .iter()
-                        .position(|c| c == &Candidate::Player { player: defender })
-                    {
-                        rules.push(JointRule::PickedAtMost {
-                            candidates: vec![index as u32],
-                            count,
-                        });
-                    }
-                }
-                require_best_attacks(&mut slots, &mut rules, edges);
-            }
-            // CR 509.1b, 802.4b: a block limit counts this player's blockers.
-            if let (false, Some(max)) = (attacking, limits.total) {
-                rules.push(JointRule::Filled {
-                    slots: (0..slots.len() as u32).collect(),
-                    min: 0,
-                    max,
-                });
-            }
-            if !attacking {
-                // CR 509.1b, 702.111b: nonempty blocks of an attacker
-                // use between its least and greatest blocker counts.
-                let mut least = BTreeMap::<u32, Vec<u32>>::new();
-                let mut most = BTreeMap::<u32, Vec<u32>>::new();
-                for a in txn
-                    .state
-                    .rules
-                    .combat
-                    .iter()
-                    .filter(|a| a.defender == player)
-                {
-                    let Some(index) = candidates
-                        .iter()
-                        .position(|c| c == &Candidate::Object { object: a.attacker })
-                    else {
-                        continue;
-                    };
-                    let (min, max) = txn.blocker_count_bounds(a.attacker)?;
-                    if min > 1 {
-                        least.entry(min).or_default().push(index as u32);
-                    }
-                    if let Some(max) = max {
-                        most.entry(max).or_default().push(index as u32);
-                    }
-                }
-                rules.extend(
-                    least
-                        .into_iter()
-                        .map(|(count, candidates)| JointRule::PickedAtLeast { candidates, count }),
-                );
-                rules.extend(
-                    most.into_iter()
-                        .map(|(count, candidates)| JointRule::PickedAtMost { candidates, count }),
-                );
-            }
-            txn.decision(
-                player,
-                if attacking {
-                    Reason::Attackers
-                } else {
-                    Reason::Blockers
-                },
-                candidates,
-                Shape::Pick { slots, rules },
-            )
-        }
+        Frame::Attackers => declare::request(txn, player, Declaration::Attack)?,
+        Frame::Blockers { .. } => declare::request(txn, player, Declaration::Block)?,
         Frame::DamageChoice { source } => {
             if is_unblocked_offer(txn, source)? {
                 return Ok(Some(txn.optional_effect_decision(player, Some(source))));
@@ -1378,103 +753,6 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         _ => return Ok(None),
     }))
 }
-fn validate_attacks(
-    txn: &RulesTxn,
-    player: PlayerId,
-    attacks: &[(ObjectId, PlayerId, Option<ObjectId>)],
-) -> Result<(), String> {
-    if !matches!(txn.state.rules.frame, Frame::Attackers)
-        || txn.combat_decision_player() != Some(player)
-        || !txn.is_live(player)
-    {
-        return Err("invalid combat chooser".into());
-    }
-    let eligible = txn.creatures(player, true)?;
-    let mut seen = BTreeSet::new();
-    for &(object, defender, planeswalker) in attacks {
-        if !seen.insert(object)
-            || !eligible.contains(&object)
-            || defender == player
-            || !txn.is_live(defender)
-            || !txn.attack_defender_permitted(object, defender, planeswalker.is_some())?
-            || planeswalker.is_some_and(|target| {
-                !txn.is_battlefield_planeswalker(target)
-                    || txn
-                        .current(target)
-                        .is_ok_and(|target| target.controller != defender)
-            })
-        {
-            return Err("invalid complete attack declaration".into());
-        }
-    }
-    // CR 508.1c, 802.3a: each limit counts the whole declaration.
-    let limits = declaration_limits(txn, player, Declaration::Attack)?;
-    if !limits.admits_total(attacks.len())
-        || limits.attacking.iter().any(|(defender, max)| {
-            attacks
-                .iter()
-                .filter(|a| a.1 == *defender && a.2.is_none())
-                .count()
-                > *max as usize
-        })
-    {
-        return Err("attack declaration exceeds a declaration limit".into());
-    }
-    Ok(())
-}
-fn validate_blocks(
-    txn: &RulesTxn,
-    player: PlayerId,
-    blocks: &[(ObjectId, ObjectId)],
-) -> Result<(), String> {
-    if !matches!(txn.state.rules.frame, Frame::Blockers { .. })
-        || txn.combat_decision_player() != Some(player)
-        || !txn.is_live(player)
-    {
-        return Err("invalid combat chooser".into());
-    }
-    let eligible = txn.creatures(player, false)?;
-    let mut seen = BTreeSet::new();
-    let mut uses = BTreeMap::<ObjectId, u32>::new();
-    for &(blocker, attacker) in blocks {
-        if !seen.insert((blocker, attacker))
-            || !eligible.contains(&blocker)
-            || !txn.can_block(blocker, attacker)?
-            || !txn
-                .state
-                .rules
-                .combat
-                .iter()
-                .any(|a| a.attacker == attacker && a.defender == player)
-        {
-            return Err("invalid complete block declaration".into());
-        }
-        let count = uses.entry(blocker).or_default();
-        *count += 1;
-        if *count > txn.block_capacity(blocker)? {
-            return Err("blocker exceeds blocking capacity".into());
-        }
-    }
-    // CR 509.1b, 802.4b: a block limit counts this player's blockers, each once.
-    if !declaration_limits(txn, player, Declaration::Block)?.admits_total(uses.len()) {
-        return Err("block declaration exceeds a declaration limit".into());
-    }
-    // CR509.1b/702.111b: restrictions apply to the whole declaration.
-    for a in txn
-        .state
-        .rules
-        .combat
-        .iter()
-        .filter(|a| a.defender == player)
-    {
-        let (least, most) = txn.blocker_count_bounds(a.attacker)?;
-        let count = blocks.iter().filter(|(_, x)| *x == a.attacker).count();
-        if count > 0 && (count < least as usize || most.is_some_and(|m| count > m as usize)) {
-            return Err("blocker count outside the attacker's restriction".into());
-        }
-    }
-    Ok(())
-}
 fn validate_split(
     txn: &RulesTxn,
     source: ObjectId,
@@ -1511,6 +789,15 @@ fn validate_split(
         return Err("incomplete damage distribution".into());
     }
     Ok(())
+}
+/// CR 506.4: attacking, blocking, or a planeswalker being attacked.
+pub(super) fn in_combat(txn: &RulesTxn, object: ObjectId) -> bool {
+    let rules = &txn.state.rules;
+    rules.blocking_creatures.contains(&object)
+        || rules
+            .combat
+            .iter()
+            .any(|a| a.attacker == object || a.planeswalker == Some(object) && !a.defender_removed)
 }
 fn remove_from_combat(txn: &mut RulesTxn, object: ObjectId) {
     remove_creature_from_combat(txn, object);
@@ -1693,14 +980,38 @@ fn combat_defender(txn: &RulesTxn, attack: &Attacker) -> Option<DamageRecipient>
             })
     }
 }
+/// CR 510.1c, 702.19b: damage on an attacked planeswalker that also blocks is
+/// a blocker's, so trample adds no recipient there.
 fn trample_defender(txn: &RulesTxn, source: ObjectId) -> Option<DamageRecipient> {
     txn.state
         .rules
         .combat
         .iter()
         .find(|a| a.attacker == source)
+        .filter(|a| !a.planeswalker.is_some_and(|pw| a.blockers.contains(&pw)))
         .filter(|_| txn.has_keyword(source, KeywordAbility::Trample) == Ok(true))
         .and_then(|a| txn.combat_defender(a))
+}
+/// CR 510.1b, 702.19d: all its damage goes to what it attacks: it is unblocked,
+/// assigns as though it were, or tramples with no blocker left.
+fn damages_defender_only(txn: &RulesTxn, attack: &Attacker) -> bool {
+    !attack.blocked
+        || unblocked_choice(txn, attack.attacker) == Some(true)
+        || (attack.blockers.is_empty() && txn.trample_defender(attack.attacker).is_some())
+}
+/// CR 702.19b: its one blocker takes all its damage, whatever else is assigned.
+fn only_blocker_takes_all(
+    txn: &RulesTxn,
+    attack: &Attacker,
+    amount: &Quantity,
+) -> Result<bool, String> {
+    let &[blocker] = attack.blockers.as_slice() else {
+        return Ok(false);
+    };
+    Ok(*amount <= txn.lethal_requirement(attack.attacker, blocker)?
+        && txn
+            .joint_damage_groups(attack.attacker, &mut vec![])?
+            .is_none())
 }
 fn lethal_requirement(
     txn: &RulesTxn,
@@ -1727,19 +1038,29 @@ fn blocker_damage_remaining(
     remaining.subtract(&txn.current(blocker)?.marked_damage);
     // CR 702.19b: account for other assignments in this damage step.
     // Joint offers leave variable assignments for their combined gates.
-    for a in txn
-        .state
-        .rules
-        .combat
-        .iter()
-        .filter(|a| a.attacker != source && a.blockers.contains(&blocker))
-    {
-        if unblocked_choice(txn, a.attacker) == Some(true)
-            || !txn.assigns_in_damage_step(a.attacker)?
-        {
+    // An attacker may also attack the blocker, a planeswalker.
+    let recipient = DamageRecipient::Permanent { object: blocker };
+    let combat = &txn.state.rules.combat;
+    for a in combat.iter().filter(|a| a.attacker != source) {
+        let blocked = a.blockers.contains(&blocker);
+        let attacks = txn.combat_defender(a) == Some(recipient);
+        if !(blocked || attacks) || !txn.assigns_in_damage_step(a.attacker)? {
             continue;
         }
-        let amount = if include_choices
+        let amount = if damages_defender_only(txn, a) {
+            if attacks {
+                txn.combat_damage_amount(a.attacker)?
+            } else {
+                Quantity::zero()
+            }
+        } else if !blocked {
+            let choices = &txn.state.rules.defender_damage_choices;
+            choices
+                .get(&a.attacker)
+                .filter(|(to, _)| include_choices && *to == recipient)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_default()
+        } else if include_choices
             && let Some(choice) = txn.state.rules.damage_choices.get(&a.attacker)
         {
             choice
@@ -1807,10 +1128,7 @@ fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
         let amount = txn.combat_damage_amount(a.attacker)?;
         let controller = txn.current(a.attacker)?.controller;
         if txn.assigns_in_damage_step(a.attacker)? && amount > Quantity::zero() {
-            if !a.blocked
-                || unblocked_choice(txn, a.attacker) == Some(true)
-                || (a.blockers.is_empty() && txn.trample_defender(a.attacker).is_some())
-            {
+            if damages_defender_only(txn, &a) {
                 if let Some(recipient) = txn.combat_defender(&a) {
                     damage.push(DamageOccurrence {
                         source: a.attacker,
@@ -1819,7 +1137,9 @@ fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
                         amount,
                     });
                 }
-            } else if txn.needs_damage_split(a.attacker, a.blockers.len()) {
+            } else if txn.needs_damage_split(a.attacker, a.blockers.len())
+                && !only_blocker_takes_all(txn, &a, &amount)?
+            {
                 let choice = txn.state.rules.damage_choices.get(&a.attacker).filter(|v| {
                     txn.validate_split(
                         a.attacker,
@@ -2010,7 +1330,15 @@ fn stabilization_wave_with_legends(
         // CR 603.8: with the state-based actions settled, the game checks its
         // state triggers before any trigger is put on the stack.
         txn.collect_state_triggers()?;
-        if !txn.state.rules.pending_triggers.is_empty()
+        // CR 725.1c, 725.1f: while an effect ends the turn, triggers wait for
+        // the cleanup step and nobody gets priority.
+        let ending = txn.state.rules.turn.ending;
+        let resume = match resume {
+            Frame::Priority if ending => Frame::Transition,
+            resume => resume,
+        };
+        if !ending
+            && !txn.state.rules.pending_triggers.is_empty()
             && txn.begin_trigger_placement(resume.clone(), cleanup, changed)?
         {
             return Ok(());
@@ -2119,7 +1447,18 @@ fn state_based_sweep(
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
-        if current.is_saga()
+        // CR 704.5i: zero loyalty is a graveyard move, independent of
+        // destruction, and the one way this permanent leaves in the wave.
+        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
+            planeswalker_moves.push(ProposedEvent::Move {
+                object: o.id,
+                destination: Zone::Graveyard {
+                    owner: txn
+                        .card_owner(o.id.card)
+                        .ok_or("missing planeswalker owner")?,
+                },
+            });
+        } else if current.is_saga()
             && let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))?
         {
             occurrences.push(sacrifice);
@@ -2153,28 +1492,11 @@ fn state_based_sweep(
                 });
             }
         }
-        // CR 704.5i: zero loyalty is a graveyard move, independent of destruction.
-        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
-            planeswalker_moves.push(ProposedEvent::Move {
-                object: o.id,
-                destination: Zone::Graveyard {
-                    owner: txn
-                        .card_owner(o.id.card)
-                        .ok_or("missing planeswalker owner")?,
-                },
-            });
-        }
         if o.attached_to.is_some() || is_enchantment || is_artifact {
             attachment_candidates.push((o, current));
         }
     }
     occurrences.extend(planeswalker_moves);
-    for (o, current) in &attachment_candidates {
-        txn.attachment_sba_for(o, current, &mut occurrences)?;
-    }
-    // CR 613.7m: before anything reads a continuous result, reject one
-    // controller's simultaneous timestamps whose order would decide it.
-    txn.reject_simultaneous_timestamp_order()?;
     // CR 704.5j: put the unchosen legends into their owners' graveyards.
     // This is neither destruction nor sacrifice (CR 701.8/701.21).
     for group in legends.iter().filter(|_| kept.is_some()) {
@@ -2182,40 +1504,33 @@ fn state_based_sweep(
             .and_then(|kept| kept.iter().find(|id| group.contains(id)))
             .ok_or("missing legend keep choice")?;
         for object in group.iter().filter(|id| *id != keep) {
-            if !occurrences.iter().any(|e| {
-                matches!(e,
-                    ProposedEvent::StateBasedGraveyard { object: id, .. }
-                    | ProposedEvent::Move { object: id, .. }
-                    | ProposedEvent::Sacrifice { object: id, .. } if id == object)
-            }) {
-                occurrences.push(ProposedEvent::Move {
-                    object: *object,
-                    destination: Zone::Graveyard {
-                        owner: txn.card_owner(object.card).ok_or("missing legend owner")?,
-                    },
-                });
-            }
+            occurrences.push(ProposedEvent::Move {
+                object: *object,
+                destination: Zone::Graveyard {
+                    owner: txn.card_owner(object.card).ok_or("missing legend owner")?,
+                },
+            });
         }
     }
-    // CR 704.3, 704.5q: annihilation is part of the same wave; a
-    // permanent leaving in it loses its counters anyway (CR 122.2).
-    if !annihilation_candidates.is_empty() {
-        let leaving: BTreeSet<_> = occurrences
-            .iter()
-            .filter_map(|e| match e {
-                ProposedEvent::StateBasedGraveyard { object, .. }
-                | ProposedEvent::Move { object, .. }
-                | ProposedEvent::Sacrifice { object, .. } => Some(*object),
-                _ => None,
-            })
-            .collect();
-        occurrences.extend(
-            annihilation_candidates
-                .into_iter()
-                .filter(|o| !leaving.contains(&o.id))
-                .filter_map(RulesTxn::annihilation),
-        );
+    for (o, current) in &attachment_candidates {
+        txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
+    occurrences.extend(
+        annihilation_candidates
+            .into_iter()
+            .filter_map(RulesTxn::annihilation),
+    );
+    // CR 704.3: one event per permanent and check; the repeated check finds
+    // what still applies. Leaving comes first, so it wins.
+    let mut settled = BTreeSet::new();
+    occurrences.retain(|event| match event {
+        ProposedEvent::StateBasedGraveyard { object, .. }
+        | ProposedEvent::Move { object, .. }
+        | ProposedEvent::Sacrifice { object, .. }
+        | ProposedEvent::Attach { object, .. }
+        | ProposedEvent::RemoveCounters { object, .. } => settled.insert(*object),
+        _ => true,
+    });
     // CR 111.7/704.5d-e: the previous movement already collected dies
     // triggers using lookback. Ceasing is its own next SBA wave.
     if !txn.state.rules.tokens.is_empty() {
@@ -2244,19 +1559,9 @@ fn state_based_sweep(
             }
             continue;
         }
-        let x = &txn.state.rules.players[p.0 as usize];
-        let reason = if !x.life.is_positive() {
-            PlayerLossReason::Life
-        } else if x.poison_counters >= Quantity::from(10) {
-            PlayerLossReason::Poison
-        } else if x.failed_draw {
-            PlayerLossReason::FailedDraw
-        } else if txn.state.rules.commanders.has_lethal_commander_damage(p) {
-            PlayerLossReason::CommanderDamage
-        } else {
-            continue;
-        };
-        occurrences.push(ProposedEvent::Lose { player: p, reason });
+        if let Some(reason) = loss_reason(txn, p) {
+            occurrences.push(ProposedEvent::Lose { player: p, reason });
+        }
     }
     Ok(StateBasedFindings {
         legends,
@@ -2264,6 +1569,21 @@ fn state_based_sweep(
         checked_deathtouch,
         spent_draws,
     })
+}
+/// CR 704.5a-c, 903.10a: why `player` loses unless a rule says it can't.
+fn loss_reason(txn: &RulesTxn, player: PlayerId) -> Option<PlayerLossReason> {
+    let x = &txn.state.rules.players[player.0 as usize];
+    let poison = x.counter_count(mtg_contracts::kir::PlayerCounterKind::Poison);
+    if !x.life.is_positive() {
+        Some(PlayerLossReason::Life)
+    } else if poison >= Quantity::from(10) {
+        Some(PlayerLossReason::Poison)
+    } else if x.failed_draw {
+        Some(PlayerLossReason::FailedDraw)
+    } else {
+        let lethal = (txn.state.rules.commanders).has_lethal_commander_damage(player);
+        lethal.then_some(PlayerLossReason::CommanderDamage)
+    }
 }
 fn creature_sba_reason(
     txn: &RulesTxn,

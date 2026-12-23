@@ -193,8 +193,9 @@ impl RulesTxn {
         &mut self,
         object: ObjectId,
         change: &Quantity,
+        placer: Option<PlayerId>,
     ) -> Result<(), String> {
-        pay_loyalty_counters(self, object, change)
+        pay_loyalty_counters(self, object, change, placer)
     }
 
     /// CR 606.3: the activation-use half of a loyalty cost, paid even when
@@ -562,6 +563,7 @@ fn pay_loyalty_counters(
     txn: &mut RulesTxn,
     object: ObjectId,
     change: &Quantity,
+    placer: Option<PlayerId>,
 ) -> Result<(), String> {
     let zero = Quantity::zero();
     if *change == zero {
@@ -576,6 +578,7 @@ fn pay_loyalty_counters(
                 amount: change.clone(),
             }],
             false,
+            placer,
             None,
         )
     } else {
@@ -725,6 +728,7 @@ fn announce_ability(
         stack_id: id,
         original_object: object,
         pile_slot: None,
+        before: None,
         prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
@@ -1205,7 +1209,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         let transformed_back = entry.source_id()?.face == CardFace::Back
             && txn
                 .physical_definition(entry.source_id()?.card)?
-                .transformed_cast_cost()
+                .transformed_cast()
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.

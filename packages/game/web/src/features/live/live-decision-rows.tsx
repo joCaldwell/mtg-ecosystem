@@ -2,9 +2,10 @@ import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type 
 import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
+import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -62,6 +63,8 @@ export interface RowAction {
   readonly owner?: number;
   /** The card it names that the table no longer shows, for its preview. */
   readonly card?: PlayCard;
+  /** The permanent it names, lit while the button is pointed at or focused. */
+  readonly lights?: string;
   /** Said before it, over the options from it on. */
   readonly heading?: string;
   /** A cast short on mana: quieter, still clickable, as its card is. */
@@ -107,16 +110,17 @@ export interface Row {
   readonly trayed?: boolean;
   /** The tray's toggle, such as the slot's name: "Modes". */
   readonly trayLabel?: string;
-  /** A find field before the options, filtering a long list of them. */
-  readonly find?: { readonly text: string; readonly count: number; readonly onChange: (text: string) => void };
+  /** A find field before the options, filtering a long list of them; `start` puts the cursor in it. */
+  readonly find?: { readonly text: string; readonly count: number; readonly start?: boolean; readonly onChange: (text: string) => void };
   /** The viewer's mulligans, as the pile mark in the progress slot (TableSetAsideMark). */
   readonly aside?: number;
   /** Changes when options arrive mid-decision, so the bar measures again. */
   readonly layout?: string;
 }
 
-function payLine({ cost, tap_cost, life, pool }: PayShape): string {
-  return `${costText(tap_cost ?? cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
+function payLine(shape: PayShape): string {
+  const { cost, any_mana, life, pool } = shape;
+  return `${[costText(any_mana?.owed ?? cost), anyManaText(shape), life && life !== '0' && `${life} life`].filter(Boolean).join(' · ')}; pool ${poolText(pool)}`;
 }
 
 export interface DecisionRowInput {
@@ -151,7 +155,7 @@ export interface DecisionRowInput {
   readonly state: DraftState;
   readonly draftStep: (next: Partial<DraftStep>) => void;
   readonly stepBack: () => boolean;
-  readonly take: (options: readonly TableOption[]) => void;
+  readonly take: (options: readonly TableOption[], worded?: boolean) => void;
   readonly takes: (options: readonly TableOption[]) => boolean;
   readonly offered: (handle: string) => readonly TableOption[];
   readonly openingAction: boolean;
@@ -242,18 +246,20 @@ export function useDecisionRow({
       : noneOk?.identity === identity && !noneOk.ok));
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
-    const options: RowAction[] = pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
+    const gallery = stage.galleryShown;
+    const options: RowAction[] = gallery ? [galleryToggle(gallery.noun, stage.galleryOpen, stage.toggleGallery)] : [];
+    if (!stage.galleryOpen) options.push(...pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
       id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
       onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
-    }));
-    if (armed) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
+    })));
+    if (armed && !stage.galleryOpen) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
       id: `pair:${armed.slot}:${end.index}`, label: `${gesture.partner}: ${end.label}`, disabled: !current,
       pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
     })));
     const most = tableMost(asked);
     const commits: RowAction[] = [
-      ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
+      ...(most >= (pairing.role === 'pair' ? 3 : 1) ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => send(emptyTableDraft(asked)) }] : []),
       ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
@@ -261,7 +267,9 @@ export function useDecisionRow({
     ];
     return { ...words, ...(short ? { prompt: short, about: short } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
-      ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
+      // A creature picked up waits for its partner, and a cast without its targets is only ever a click.
+      ...(most && explanation.empty ? { ...(pairing.role !== 'pair' && { keyed: ['none'] }),
+        space: empty && !none && !armed && pairing.role !== 'pair' ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool by hand: a stepper per colour, then Spend. */
@@ -279,24 +287,37 @@ export function useDecisionRow({
     const shape = asked.shape;
     if (payment.production) {
       const staged = payment.manual[0];
+      // A plan that taps creatures the player hasn't seen, or one that only
+      // starts by hand, is laid out first; the next press pays it.
+      const lay = payment.unseen || !payment.payable ? payment.auto : null;
+      const picks = payment.edited?.picks ?? [], paid = !lay && picks.length > 0 && payment.symbols.status === 'paid';
+      const says = !lay && (payment.laid || paid || payment.creatures.length > 0);
+      // One source alone can be activated by itself; anything more, or one that settles the cost, is paid as the plan the table shows.
+      const several = payment.laid || paid || picks.length > 1 || (picks.length > 0 && !staged);
+      // An attack or block cost is paid from the bar like a spell's: activating one source leads only where core has no plan around it.
+      const main = several || (pilot && payment.production.exit && (!staged || payment.readNow === null || !!lay || payment.payable)) ? 'auto' : 'activate';
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
-        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && !!staged,
+        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
           onSelect: () => respond(finishAnswer(true)) },
-        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || !!payment.chooser,
+        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || several || !!payment.chooser,
           onSelect: () => { if (staged) payment.activate(staged.plan); } },
         // Core's plan for the whole cost, with any land staged by hand.
-        ...(pilot ? [{ id: 'auto', label: 'Auto-pay', disabled: !payment.payable, onSelect: payment.pay }] : []),
+        ...(pilot ? [{ id: 'auto', label: says ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
       ];
-      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: 'activate',
+      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: main,
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
+        ...(main === 'auto' && { keyed: ['auto'], space: 'auto' }),
+        // The longer label is measured anew.
+        layout: says ? 'pay' : '',
         name: staged?.effect || words.name, about: payLine(shape),
-        content: <PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} /> };
+        content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
+          {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'
       ? [{ id: 'spend', label: explanation.submit!, onSelect: () => respond({ answer: 'pay', pay: only }) }]
-      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false); } }] : [];
+      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false, true); } }] : [];
     return { ...words, about: payLine(shape), alert: payment.attention, options: [], commits,
       primary: commits[0]?.id ?? null, busy: !payment.ready, ...(only ? {} : spendForm(commits)) };
   }
@@ -315,7 +336,7 @@ export function useDecisionRow({
       ...(combat && form.damageCheck.pending && built.answer ? { title: 'Checking damage…' } : {}),
       onSelect: () => { if (combat && form.damageCheck.retry) form.damageCheck.retry(); else if (done && built.answer) respond(built.answer); } }];
     if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
-    return { ...words, progress: stepProgress(asked, explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
+    return { ...words, progress: stepProgress(explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
       primary: commits.at(-1)?.id ?? null, busy: !current };
   }
 
@@ -333,8 +354,10 @@ export function useDecisionRow({
     if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
     if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
+    // The open stage asks the question itself; set aside, the bar does.
+    const question = (staged: boolean) => staged ? { prompt: null } : { note: offerNote(asked, explanation) };
     if (stage.onStage && stage.stageAs && stage.shelved && stage.shelfDraft) {
-      const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, libraryDone, setShelf } = stage;
+      const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, allMove, arrange, unarrange, libraryDone, setShelf } = stage;
       const viewAction = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
       const rows = onStage.mode === 'arrange' ? onStage.rows : [];
       const moves = lone.length === 1 ? rows.map((r) => ({ id: `put:${r.id}`, label: r.put ?? r.short, disabled: !current || !!carried,
@@ -342,29 +365,32 @@ export function useDecisionRow({
       const counted = stageAs.title !== null;
       if (onStage.mode === 'arrange' && onStage.piles) {
         const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
-        return { ...words, prompt: null, progress: stepProgress(asked, explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
+        return { ...words, ...question(!shelved.hidden), progress: stepProgress(explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
           { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
           ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
           { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
       }
-      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
-        progress: stepProgress(asked, explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
+      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : question(!shelved.hidden),
+        progress: stepProgress(explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [viewAction],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [...(allMove ? [{ id: 'undo', label: 'Undo', disabled: !unarrange, onSelect: () => unarrange?.() },
+          { id: 'all', label: allMove.label, disabled: !current || !!carried || !allMove.next, onSelect: () => { if (allMove.next) arrange(allMove.next); } }] : []), { id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (payment.halvesPick) return { ...words, options: [], commits: [], busy: true };
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
-    if (stackDecision.shown) return { ...words, prompt: null, options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
+    if (stackDecision.shown) return { ...words, ...question(!!stackDecision.stage?.open), options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: explanation.submit!, disabled: !current, onSelect: () => send([[...stackDecision.shown!].reverse()]) }] };
     if (!pick) return formRow();
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
-    const quiet = asked.mana_hint?.kind === 'short_casts' ? asked.mana_hint.candidates : [];
+    const quiet = shortCasts(asked);
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
+    // A chosen X can leave a target nothing to point at: only Cancel cast is left.
+    const untargetable = asked.shape.shape === 'pick' && asked.shape.slots.some((slot) => slot.role.role === 'target' && slot.min > 0 && !slot.allowed.length);
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
@@ -374,16 +400,17 @@ export function useDecisionRow({
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
         ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
-        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
+        ...(option.object && view.objects.some((o) => o.handle === option.object && o.zone.zone === 'battlefield') ? { lights: option.object } : {}),
+        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
     };
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
     const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
       .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit));
-    const slots = pick.single || pick.ordered ? null : targetSlots(asked, explanation);
+    const slots = pick.single || pick.ordered ? null : namedSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
-    const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current,
+    const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current || (asked.shape.shape === 'pick' && takenSlot(asked, asked.shape.slots[slot]!)),
       current: slot === active, ...(state.picks[slot]?.length ? { badge: i + 1 } : {}), onSelect: () => draftStep({ armed: slot }) }));
     const group = (option: TableOption) => explanation.candidates?.[option.index]?.group;
     const groups = new Map<number, TableOption[]>();
@@ -400,6 +427,11 @@ export function useDecisionRow({
       return c?.candidate === 'flag' && c.flag === 'decline';
     });
     if (pick.single && decline > 0) visible.unshift(...visible.splice(decline, 1));
+    // The viewer's creatures' types lead the list, most common first.
+    const kindOf = ({ index }: TableOption) => { const c = asked.candidates[index]; return c?.candidate === 'creature_type' ? c.kind : null; };
+    const typed = visible.some((option) => kindOf(option) !== null);
+    const ownTypes = typed ? ownCreatureTypes(view) : null, rank = (option: TableOption) => ownTypes?.get(kindOf(option) ?? '') ?? 0;
+    if (ownTypes) visible.sort((a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label));
     const findable = !focused?.length && visible.length >= FIND_FROM;
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
@@ -413,7 +445,12 @@ export function useDecisionRow({
       const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
       return { ...option, label: label + option.label.slice(said.length) };
     };
-    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
+    // Core numbers a choice's twins, but not two permanents' alike actions at priority.
+    const apart = (list: readonly TableOption[]) => {
+      const labels = pick.single ? numberTwins(list.map((option) => option.label)) : null;
+      return labels ? list.map((option, i) => ({ ...option, label: labels[i]! })) : list;
+    };
+    const asButtons = (list: readonly TableOption[]): RowOption[] => apart(list.map(named)).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };
@@ -455,15 +492,21 @@ export function useDecisionRow({
         return <TableChoiceRow key={option.index} label={text} cost={cost} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
-            : asked.reason.reason === 'additional_costs' && slot && lockedSlot(slot) ? { locked: true }
+            : slot && takenSlot(asked, slot) ? { locked: true }
             : { pressed: held > 0, onToggle: () => take([option]),
               ...(!held && !pick.single && !admitsTablePick(asked, state.picks, option) ? { disabled: true } : {}) })}>
           <PlayManaText text={text} />
         </TableChoiceRow>;
       })}
     </> : null;
+    // Where the viewer's own types end and the rest begin.
+    const parted = (row: RowOption, i: number): RowOption => {
+      const mine = !!ownTypes?.size && rank(matching[i]!) > 0;
+      return !ownTypes?.size || (i > 0 && mine === rank(matching[i - 1]!) > 0) ? row : { ...row, heading: mine ? 'Among your creatures' : 'Other types' };
+    };
     const options: RowOption[] = focused?.length ? focused.map(button)
       : choices ? []
+      : typed ? asButtons(matching).map(parted)
       : [
         ...slotButtons,
         ...(stage.galleryShown ? [galleryToggle(stage.galleryShown.noun, stage.galleryOpen, stage.toggleGallery)] : []),
@@ -473,24 +516,30 @@ export function useDecisionRow({
     const empty = state.picks.every((slot) => !slot.length);
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
-    const back = focused?.length;
-    const confirmLabel = (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
+    const back = focused?.length, yours = explanation.fate === 'proliferated'
+      ? ownTablePicks(asked, pick, state.picks, (handle) => view.objects.find((o) => o.handle === handle)?.controller === view.viewer) : null;
+    // Looked-at cards offered to cast: the confirm says what it does, and is
+    // absent once none may be.
+    const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
+    const confirmLabel = plays ? !plays.length ? null : plays.some((action) => action.startsWith('play_land')) ? 'Play' : 'Cast'
+      : (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
+      ...(yours ? [{ id: 'all', label: 'Choose all yours', disabled: !current || state.picks[0]?.length === yours[0]!.length, onSelect: () => draftStep({ picks: yours, focus: null, armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ?? (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
-      note: stage.galleryShown ? null : offerNote(asked, explanation), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
+      note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
-      ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
-      ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
+      ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
+      ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
   })();
 
   // While a "you may" goes round, what the players before answered reads
@@ -502,7 +551,9 @@ export function useDecisionRow({
   const manyModes = (explanation?.slots?.filter((slot) => slot.mode).length ?? 0) > 1;
   const shownRow = ownRow && mode && !stage.browsed
     ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
-  const row: Row | null = shownRow ? answers && !shownRow.progress && !stage.browsed ? { ...shownRow, progress: answers } : shownRow
+  // A "draw up to N" chooser reads the earlier answers beside its maximum.
+  const row: Row | null = shownRow ? answers && (!shownRow.progress || asked?.shape.shape === 'number') && !stage.browsed
+    ? { ...shownRow, progress: shownRow.progress ? <>{answers} · {shownRow.progress}</> : answers } : shownRow
     : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };

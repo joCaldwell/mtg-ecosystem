@@ -5,7 +5,7 @@ use super::*;
 /// CR 609.7a: the source of damage a static damage rule names: the static's
 /// own permanent, the permanent it is attached to, or every matching source,
 /// read from its damage-time facts. "Source" is no characteristic.
-fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
+pub(super) fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
     use ast::ObjectRef as R;
     match what {
         R::This(x) if x.noun != "spell" && crate::references::names_source(what) => {
@@ -28,6 +28,11 @@ fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
 }
 
 fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
+    source_filter(filter).map(Scope::matching)
+}
+
+/// The damage-time facts a printed description of a source reads.
+pub(in crate::rules) fn source_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut filter = filter.clone();
     if filter.cls == Some(ast::ObjectFilterCls::Source) {
         filter.cls = None;
@@ -37,15 +42,15 @@ fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
     if !kir::damage_source_pred_valid(&filter) {
         return Err(gap("damage:source:filter"));
     }
-    Ok(Scope::matching(filter))
+    Ok(filter)
 }
 
-/// CR 120.1: the players and permanents a static damage rule names.
-fn damage_recipients(
+/// CR 120.1, 122.1: the players and permanents a static rule about damage or
+/// counters names.
+pub(super) fn event_recipients(
     to: &[ast::AmountCounterCountOn],
-    prove_types: bool,
-) -> Result<kir::DamageRecipients, Failure> {
-    let mut out = kir::DamageRecipients {
+) -> Result<kir::EventRecipients, Failure> {
+    let mut out = kir::EventRecipients {
         players: None,
         permanents: None,
     };
@@ -71,10 +76,10 @@ fn damage_recipients(
                             && x.group_constraints.is_none()
                             && x.random.is_none() =>
                     {
-                        recipient_filter(&x.filter, prove_types)?
+                        recipient_filter(&x.filter)?
                     }
-                    ast::ObjectRef::Each(x) => recipient_filter(&x.filter, prove_types)?,
-                    ast::ObjectRef::All(x) => recipient_filter(&x.filter, prove_types)?,
+                    ast::ObjectRef::Each(x) => recipient_filter(&x.filter)?,
+                    ast::ObjectRef::All(x) => recipient_filter(&x.filter)?,
                     other => scope(other, false)?,
                 });
             }
@@ -84,37 +89,10 @@ fn damage_recipients(
     Ok(out)
 }
 
-fn damage_recipient_battle() -> Failure {
-    unsupported("static.replacement", "replacement:damage_recipient:battle")
-}
-
-fn recipient_filter(filter: &ast::ObjectFilter, prove_types: bool) -> Result<Scope, Failure> {
-    let lowered = lower_declaration_filter(filter);
-    if prove_types {
-        if let Ok(pred) = &lowered {
-            if !kir::damage_recipient_types_proved(pred) {
-                return Err(damage_recipient_battle());
-            }
-        } else if let Err(err) = &lowered {
-            if err.reason.ends_with("type:battle") {
-                return Err(damage_recipient_battle());
-            }
-            // Test the range without the unsupported exclusion. Only the
-            // original filter can be used to match a damage recipient.
-            if filter.other.is_some() && filter.cls == Some(ast::ObjectFilterCls::Permanent) {
-                let mut range = filter.clone();
-                range.other = None;
-                if lower_declaration_filter(&range)
-                    .is_ok_and(|pred| !kir::damage_recipient_types_proved(&pred))
-                {
-                    return Err(damage_recipient_battle());
-                }
-            }
-        }
-    }
-    Ok(Scope::matching(lowered.map_err(|e| {
-        gap(&format!("damage:recipient:{}", e.reason))
-    })?))
+fn recipient_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
+    let filter = lower_declaration_filter(filter)
+        .map_err(|e| gap(&format!("damage:recipient:{}", e.reason)))?;
+    Ok(Scope::matching(filter))
 }
 
 pub(super) fn damage_event(
@@ -122,16 +100,39 @@ pub(super) fn damage_event(
     by: Option<&ast::ObjectRef>,
     to: Option<&[ast::AmountCounterCountOn]>,
     involving: Option<&ast::ObjectRef>,
-    prove_types: bool,
 ) -> Result<kir::DamageEvent, Failure> {
     Ok(kir::DamageEvent {
-        kind: super::verbs::damage_kind(kind),
         by: by.map(damage_source_scope).transpose()?,
-        to: to
-            .map(|to| damage_recipients(to, prove_types))
-            .transpose()?,
+        to: to.map(event_recipients).transpose()?,
         involving: involving.map(damage_source_scope).transpose()?,
+        ..kir::DamageEvent::new(super::verbs::damage_kind(kind))
     })
+}
+
+/// CR 615.5, 615.13: `event` as what else the effect does reads it: the
+/// damage of each source, or to each recipient, apart where the text says
+/// so and there can be more than one.
+pub(in crate::rules) fn read_apart(
+    mut event: kir::DamageEvent,
+    scope: &ast::DamagePreventionEventScope,
+) -> kir::DamageEvent {
+    use ast::DamagePreventionEventScopeSources::Each;
+    let one = |scope: &Scope| matches!(scope, Scope::Source) || scope.named().is_some();
+    let one_recipient = match &event.to {
+        Some(to) if to.announced().is_some() => true,
+        Some(kir::EventRecipients {
+            players: Some(player),
+            permanents: None,
+        }) => matches!(player, PlayerExpr::Is { .. }),
+        Some(kir::EventRecipients {
+            players: None,
+            permanents: Some(to),
+        }) => one(to),
+        _ => false,
+    };
+    event.each_source = scope.sources == Each && !event.by.as_ref().is_some_and(one);
+    event.each_recipient = scope.recipients == Each && !one_recipient;
+    event
 }
 
 /// CR 614.9, 616.1: a mandatory whole-event redirect to the named
@@ -166,21 +167,21 @@ pub(super) fn static_redirect(r: &ast::DamageRedirection) -> Result<StaticAbilit
     } else {
         return Err(gap("redirect-damage:destination"));
     };
-    let recipients = r.to.as_deref().ok_or_else(damage_recipient_battle)?;
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::RedirectDamage {
-            event: damage_event(r.kind, by, Some(recipients), None, true)?,
-            to,
-        },
-        None,
+    let recipients = (r.to.as_deref()).ok_or_else(|| gap("redirect-damage:any-recipient"))?;
+    Ok(replacement_rule(
+        kir::ReplacedEvent::Damage(damage_event(r.kind, by, Some(recipients), None)?),
+        kir::EventChange::Redirect { to },
     ))
 }
 
 /// CR 615.1, 615.10: "Prevent all [combat] damage that would be dealt
 /// [to/by/to and by X]", "prevent N of that damage" and "prevent half that
-/// damage". Conditions, incoming amounts, riders and source choices reject.
-pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbility, Failure> {
+/// damage", with what else the effect does (CR 615.5). Conditions, incoming
+/// amounts and source choices reject.
+pub(super) fn static_prevention(
+    p: &ast::DamagePrevention,
+    site: &StaticSite<'_>,
+) -> Result<StaticAbility, Failure> {
     if p.incoming_amount.is_some()
         || p.condition.is_some()
         || p.optional.is_some()
@@ -216,28 +217,20 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
         Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(&**what),
         Some(_) => return Err(gap("prevent-damage:source-choice")),
     };
-    let event = damage_event(
-        p.kind,
-        by,
-        p.to.as_deref(),
-        p.involving.as_deref(),
-        prevent == kir::PreventionAmount::All,
-    )?;
-    let after = match p.after.as_deref() {
-        None => None,
-        Some(after) => Some(crate::rules::verbs::prevention::follow_up(
-            after,
-            PlayerExpr::static_controller(),
-            crate::rules::verbs::prevention::FollowUpObject::Source,
-        )?),
-    };
+    let event = damage_event(p.kind, by, p.to.as_deref(), p.involving.as_deref())?;
+    let mut replacement = kir::Replacement::each(
+        kir::ReplacedEvent::Damage(match &p.after {
+            Some(_) => read_apart(event, &p.event_scope),
+            None => event,
+        }),
+        kir::EventChange::Prevent { amount: prevent },
+    );
+    if let Some(after) = &p.after {
+        replacement = with_body(replacement, after, site.block, site.vars, false)?;
+    }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PreventDamage {
-            event,
-            prevent,
-            after,
-        },
+        StaticRule::Replacement { replacement },
         None,
     ))
 }

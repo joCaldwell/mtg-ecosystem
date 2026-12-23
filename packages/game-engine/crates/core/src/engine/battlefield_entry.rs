@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
-use mtg_contracts::kir::{Amount, CopyException, CounterKind, Scope};
+use mtg_contracts::kir::{Amount, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,21 +63,12 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
-    pub(super) effects: EntryEffects,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
     /// CR 708.3: apply face-down values before entry.
     pub(super) face_down: Option<FaceDown>,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct EntryEffects {
-    /// Source block of a checked CR 611.2e Move on the current task.
-    pub(super) characteristic_block: Option<u32>,
-    pub(super) haste: bool,
-    pub(super) exile_on_leave: bool,
 }
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
@@ -373,7 +364,11 @@ fn new_zone_object(
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
         battlefield_entry_turn: timestamp.map(|_| txn.state.rules.turn.number),
         battlefield_entry_timestamp: timestamp,
-        control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
+        control_upkeeps: timestamp.map(|_| {
+            txn.state.rules.players[controller.0 as usize]
+                .steps
+                .upkeeps()
+        }),
         keyword_timestamp: timestamp,
         keyword_rank: txn.apnap_rank(controller),
         exiled_face_down: None,
@@ -388,8 +383,7 @@ fn new_zone_object(
         marked_damage: Quantity::zero(),
         attack_ready: false,
         deathtouch_damage: false,
-        exile_on_leave: modifiers.effects.exile_on_leave,
-        entry_haste: modifiers.effects.haste,
+        entry_haste: false,
     }
 }
 fn prospective_entry(
@@ -425,7 +419,6 @@ pub(super) fn entry_preview(
         .rules_mut()
         .objects
         .insert(entrant.id.card, entrant.clone());
-    preview.reject_simultaneous_timestamp_order()?;
     Ok(preview)
 }
 
@@ -521,29 +514,9 @@ fn enter_as_copy(
         else {
             break;
         };
-        // CR 707.9a-b: the exceptions are part of the copied values.
         let mut values = CopiedValues::of(txn, original)?;
-        for (index, exception) in exceptions.iter().enumerate() {
-            match exception {
-                CopyException::Ability { .. } => {
-                    // CR 614.12: bind the static before replacing this iteration's face.
-                    let (key, static_index) = entry_rule_key(txn, entrant, static_index)?;
-                    values.gain(AbilityKey {
-                        key,
-                        location: GainedAbilityLocation::Exception {
-                            static_index,
-                            exception_index: index
-                                .try_into()
-                                .map_err(|_| "copy exception index limit")?,
-                        },
-                    });
-                }
-                CopyException::ThisAbility {} => {
-                    return Err("entry copy cannot retain an activation".into());
-                }
-                change => values.change(std::slice::from_ref(change)),
-            }
-        }
+        // CR 614.12: bind the static before replacing this iteration's face.
+        values.except(entry_rule_key(txn, entrant, static_index)?, exceptions)?;
         entrant.copy_ends = match duration {
             None => {
                 untimed = Some(values.clone());
@@ -642,8 +615,7 @@ fn apply_entry_replacements(
     // CR 400.7d, 707.10: only the cast spell that became this permanent
     // supplies its choices and riders. A spell copy has neither.
     if let Some(spell) = resolving_cast(txn, previous, modifiers)? {
-        if txn.stack_entry_complete(spell) && !history_query::paid_identities(txn, spell).is_empty()
-        {
+        if txn.stack_entry_complete(spell) && !history_query::paid_options(txn, spell).is_empty() {
             entrant.completion_costs = Some(Box::new(
                 history_query::CompletedSpell::from_entry(txn, spell)?.costs,
             ));
@@ -873,13 +845,13 @@ fn entry_counters(
     amount: &Quantity,
     addition: Option<&Quantity>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
-    // `creature` answers the printed recipient noun (replacement::applies).
-    let creature = entrant.zone == Zone::Battlefield
-        && txn.has_quantity_rules()?
-        && txn
-            .prospective_entry(entrant, token)?
-            .characteristics
-            .has_type(CardKind::Creature);
+    // CR 122.6a: the entering permanent's controller puts its counters on.
+    let controller = (entrant.zone == Zone::Battlefield).then_some(entrant.controller);
+    let seen = if controller.is_some() && txn.has_counter_rules()? {
+        Some(entry_preview(txn, entrant, token)?)
+    } else {
+        None
+    };
     let shown = txn.current(previous).ok().filter(|o| {
         o.face_down.is_none()
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
@@ -888,12 +860,13 @@ fn entry_counters(
     replacement::replace_quantity(
         txn,
         replacement::QuantityMember::Counters {
-            holder: entrant.id,
-            controller: (entrant.zone == Zone::Battlefield).then_some(entrant.controller),
-            creature,
+            holder: TargetEntity::Object { object: entrant.id },
+            controller,
+            placer: controller,
             counter,
             shown: shown.map(|o| o.id),
             damage_source: None,
+            seen: seen.as_ref(),
         },
         amount,
         true,

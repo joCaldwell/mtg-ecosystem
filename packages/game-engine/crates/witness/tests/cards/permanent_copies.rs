@@ -12,8 +12,10 @@ const SCULPTING_STEEL: &str = record!("6c85271c-c711-49b0-a72e-9e576c33714d");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const FILIGREE_FAMILIAR: &str = record!("b544f690-e4bf-4a5b-984d-9256518fd574");
 const SPARK_DOUBLE: &str = record!("8dcb35e5-ae44-455f-86e3-4a77d496ff34");
-const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
-const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148b467882");
+pub(super) const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
+pub(super) const PHANTASMAL_IMAGE: &str =
+    record!(witness_only "bde94af8-faea-41ff-8eed-ba642eac9968");
+pub(super) const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148b467882");
 const EMBLEM_OF_THE_WARMIND: &str = record!("86e88219-0f8e-405d-8439-c3b4acf11330");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
@@ -115,8 +117,8 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
     // and adds its own sacrifice trigger. Both trigger on Image.
     mtg_witness::run(
         &[
+            PHANTASMAL_IMAGE,
             record!(witness_only "ce184565-71fb-4e23-b45b-8786727d21f7"),
-            record!(witness_only "bde94af8-faea-41ff-8eed-ba642eac9968"),
         ],
         "any; 0B Grizzly Bears; 0H Copycrook; 0H Phantasmal Image; 0H Giant Growth; 0H Island; 0B Island*6; 0B Forest; libs Forest*20",
         "play 1 pay=5..=8 prio; choice; pickc 0; settle; play 2 pay=9,10 prio; choice; pickc 1; settle; \
@@ -162,6 +164,48 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
         let c = g.characteristics(g.obj(card)).unwrap();
         assert!(!c.legendary && c.has_type(CardKind::Artifact) == art);
     }
+
+    // CR 113.7a, 603.10a: a copy's death trigger names the card whose values
+    // had it, once the copier is gone.
+    let mut g = setup(
+        &[
+            PHYREXIAN_METAMORPH,
+            record!("d1a60f44-7696-49ee-91fb-cab5b3102962"), // Wurmcoil Engine
+        ],
+        "any; 0B Wurmcoil Engine; 0H Phyrexian Metamorph; 0H Murder; 0B Island*3; 0B Swamp*3; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "cast 1; hyb life; pay 3..=5; choice; pickc 0; settle; play 2 t=1 pay=6..=8 prio; pass 4; req; \
+         chk zone 1=G0; chk stack=1; recover",
+    );
+    let row = g.observe_seat(1).view.stack.pop().unwrap();
+    let wurmcoil = &g.state.rules.cards[&CardId(0)].oracle_id;
+    assert_eq!(row.triggered.unwrap().oracle_id.as_ref(), Some(wurmcoil));
+
+    // CR 704.5j, 707.2: a permanent that entered as a copy is as legendary as what it copied.
+    let mut g = setup(
+        &[CLONE],
+        "0B Isamaru, Hound of Konda; 0H Clone; 0B Island*4; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "play 1 pay=2..=5 prio; choice; pickc 0; choice; restore",
+    );
+    assert!(matches!(g.req().reason, Reason::LegendRule { .. }));
+    exec(&mut g, "pickc 1; settle; chk zone 0=G0; chk zone 1=B");
+    // CR 613.1d, 701.54c: a nonlegendary copy becomes legendary as the Ring-bearer.
+    let mut g = setup(
+        &[SPARK_DOUBLE, super::ring::ESCAPE],
+        "0B Isamaru, Hound of Konda; 0H Spark Double; 0H Birthday Escape; 0B Island*5; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "play 1 pay=3..=6 prio; choice; pickc 0; settle; chk zone 0=B; chk zone 1=B; \
+         cast 2; pay 7; choice; pickc 1; choice",
+    );
+    assert!(matches!(g.req().reason, Reason::LegendRule { .. }));
+    exec(&mut g, "pickc 1; settle; chk zone 0=G0; chk zone 1=B");
 
     // Copied Aura chooses host as it enters; with no legal host, goes to graveyard (or exile under RIP).
     let mut g = setup(

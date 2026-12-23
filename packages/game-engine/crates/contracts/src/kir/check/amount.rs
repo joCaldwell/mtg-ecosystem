@@ -23,7 +23,7 @@ pub(super) fn counts_hidden_characteristics(amount: &Amount) -> bool {
         | Amount::Total { set, .. }
         | Amount::Distinct { set, .. } => hidden(set, false),
         Amount::Greatest { of, .. } | Amount::Least { of, .. } => counts_hidden_characteristics(of),
-        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => counts_hidden_characteristics(of),
         Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
         Amount::Difference {
             minuend,
@@ -37,7 +37,7 @@ pub(super) fn counts_hidden_characteristics(amount: &Amount) -> bool {
 pub(super) fn counts_distinct(amount: &Amount) -> bool {
     match amount {
         Amount::Distinct { .. } => true,
-        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_distinct(of),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => counts_distinct(of),
         Amount::Sum { terms } => terms.iter().any(counts_distinct),
         Amount::Difference {
             minuend,
@@ -57,7 +57,7 @@ pub(super) fn public_event_object(role: EventObjectRole) -> bool {
     match role {
         Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
         | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
-        | ZoneChangeSuccessor | TurnedFaceUp => true,
+        | ZoneChangeSuccessor | TurnedFaceUp | Spared => true,
     }
 }
 
@@ -80,7 +80,7 @@ impl Walk<'_, '_> {
             Amount::Sum { .. }
                 | Amount::Difference { .. }
                 | Amount::Times { .. }
-                | Amount::Half { .. }
+                | Amount::Fraction { .. }
                 | Amount::Greatest { .. }
                 | Amount::Least { .. }
                 | Amount::Total { .. }
@@ -89,18 +89,14 @@ impl Walk<'_, '_> {
         }
         match amount {
             Amount::Fixed { .. } => Ok(()),
-            Amount::CostPayments { identity } => {
+            Amount::CostPayments { options } => {
                 self.reads_links = true;
                 if self.scan
                     || (!self.env.granted
                         && self.env.context != Context::Spell
                         && (self.env.source_zone == FunctioningZone::Battlefield
                             || self.env.event.is_some_and(EventPattern::casts_source))
-                        && self
-                            .env
-                            .linked_costs
-                            .iter()
-                            .any(|cost| cost.repeatable && cost.identity == *identity))
+                        && counts_repeatable(self.env.cast_options, options))
                 {
                     Ok(())
                 } else {
@@ -211,7 +207,13 @@ impl Walk<'_, '_> {
                 self.history_reads(query);
                 self.history_query(query, false)
             }
-            Amount::Times { of, .. } | Amount::Half { of, .. } => self.amount(of),
+            Amount::Fraction { of, divisor, .. } => {
+                if !matches!(divisor, 2 | 3) {
+                    return kind("a fraction is a half or a third");
+                }
+                self.amount(of)
+            }
+            Amount::Times { of, .. } => self.amount(of),
             Amount::Sum { terms } => terms.iter().try_for_each(|term| self.amount(term)),
             Amount::Difference {
                 minuend,
@@ -277,6 +279,13 @@ impl Walk<'_, '_> {
                         ..
                     },
                 stat: Stat::Power | Stat::Toughness,
+            } => self.set(set),
+            // CR 607.2a, 607.3, 202.3: the total over the cards this object's
+            // linked ability exiled. No printed card reads one it exiled face
+            // down, which has no characteristics (CR 406.3a).
+            Amount::Total {
+                set: set @ SetExpr::LinkedExile { .. },
+                ..
             } => self.set(set),
             Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),

@@ -3,21 +3,7 @@ use mtg_contracts::{Color, ManaCost};
 
 #[test]
 fn picks_payments_and_viewer_schema_enforce_constraints() {
-    let mut pick: Shape = serde_json::from_str(r#"{"shape":"pick","slots":[{"role":{"role":"block_with"},"subject":0,"allowed":[2,3],"min":0,"max":1,"repeat":false},{"role":{"role":"block_with"},"subject":1,"allowed":[2,3],"min":0,"max":1,"repeat":false}],"rules":[{"rule":"picked_at_least","candidates":[2],"count":2}]}"#).unwrap();
-    for a in [None, Some(2), Some(3), Some(4)] {
-        for b in [None, Some(2), Some(3), Some(4)] {
-            let picks = vec![a.into_iter().collect(), b.into_iter().collect()];
-            let ok = a != Some(4) && b != Some(4) && (a == Some(2)) == (b == Some(2));
-            assert_eq!(pick.check(&Answer::Pick { picks }).is_ok(), ok);
-        }
-    }
-    let Shape::Pick { rules, .. } = &mut pick else {
-        unreachable!()
-    };
-    *rules = vec![
-        JointRule::Distinct { slots: vec![0, 1] },
-        JointRule::Total { min: 2, max: 2 },
-    ];
+    let pick: Shape = serde_json::from_str(r#"{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":0,"allowed":[2,3],"min":0,"max":1,"repeat":false},{"role":{"role":"choice"},"subject":1,"allowed":[2,3],"min":0,"max":1,"repeat":false}],"rules":[{"rule":"distinct","slots":[0,1]},{"rule":"filled","slots":[0,1],"min":2,"max":2}]}"#).unwrap();
     for (picks, ok) in [
         (vec![vec![2], vec![3]], true),
         (vec![vec![3], vec![3]], false),
@@ -29,8 +15,9 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
     }
     let mut pay = Shape::Pay {
         anchor: None,
-        tap_cost: None,
+        any_mana: None,
         life: None,
+        damage_due: None,
         cost: ManaCost {
             generic: 1.into(),
             colored: vec![Color::G],
@@ -42,6 +29,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         step: PayStep::Produce {
             sources: vec![ManaSource {
                 candidate: 3,
+                creature: None,
                 options: vec![],
             }],
             tap_payers: vec![],

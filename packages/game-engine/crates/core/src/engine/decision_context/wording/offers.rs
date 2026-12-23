@@ -2,10 +2,10 @@
 use super::nouns::{Noun, article, object_noun};
 use super::*;
 use mtg_contracts::{
-    CostCardZone, CostTerm, OptionalCostDeclaration,
+    CastKeyword, CastOption, CostCardZone, CostTerm,
     kir::{
-        Amount, ChoiceBy, EntryChoiceSpec, KeywordAction, PlayAction, PlayCost, PlayerExpr, Ref,
-        SelectionZone, ZoneExpr,
+        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, FaceDownEntry, KeywordAction,
+        PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
 use replacement::ReplacementChoice;
@@ -104,6 +104,146 @@ fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     }
 }
 
+/// The body's one action; none when it has several steps, a condition or an option.
+fn sole_action(mut node: &Node) -> Option<&Verb> {
+    while let Node::Seq(steps) = node {
+        let [only] = steps.as_slice() else {
+            return None;
+        };
+        node = only;
+    }
+    node.verb()
+}
+
+/// CR 608.2c-d: what a choice's own action does to exactly the chosen
+/// objects or players. Anything less certain gives none.
+pub(super) fn fate(node: &Node) -> Option<VisiblePickFate> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { .. },
+        body,
+        ..
+    } = node
+    else {
+        return None;
+    };
+    if node.proliferate_choice() {
+        return Some(VisiblePickFate::Proliferated);
+    }
+    if node.keeps_chosen() {
+        return Some(VisiblePickFate::Kept);
+    }
+    let (what, fate) = match sole_action(body)? {
+        // CR 701.34a: the players question nested in a proliferate.
+        Verb::AddExistingCounters {
+            players: Some(PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            }),
+            ..
+        } if id == var => return Some(VisiblePickFate::Proliferated),
+        Verb::Untap { what } => (what, VisiblePickFate::Untapped),
+        Verb::Tap { what } => (what, VisiblePickFate::Tapped),
+        Verb::Destroy { what, .. } => (what, VisiblePickFate::Destroyed),
+        _ => return None,
+    };
+    moves_chosen(what, *var).then_some(fate)
+}
+
+/// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
+pub(super) fn rest(node: &Node) -> Option<String> {
+    Some(match node.rest_verb()? {
+        Verb::Sacrifice { .. } => "The rest are sacrificed".into(),
+        Verb::Destroy { .. } => "The rest are destroyed".into(),
+        Verb::Move { to, .. } => format!("The rest: {}", destination(to)),
+        _ => return None,
+    })
+}
+
+/// CR 608.2c-d: "Untap up to 3 lands": how many of what your choice's own
+/// action takes, when the filter has words and the whole question fits. The
+/// words say "you" for the controller, so another player's choice has none.
+pub(super) fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { player },
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                ..
+            },
+        body,
+    } = node
+    else {
+        return None;
+    };
+    let (action, what) = match first_step(body).verb()? {
+        Verb::Untap { what } => ("Untap", what),
+        Verb::Tap { what } => ("Tap", what),
+        Verb::Destroy { what, .. } => ("Destroy", what),
+        Verb::Sacrifice { what, .. } => ("Sacrifice", what),
+        _ => return None,
+    };
+    if !player.is_you() || !moves_chosen(what, *var) {
+        return None;
+    }
+    let noun = object_noun(filter, "permanent")?;
+    Some(format!("{action} {}", noun.between(min, max)))
+        .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 601.2d, 608.2d: "Divide 4 damage", "Divide 4 +1/+1 counters": the total
+/// and the one thing every share in `nodes` is.
+pub(super) fn divided<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    shape: &Shape<Viewer>,
+) -> Option<String> {
+    let Shape::Distribute { total, .. } = shape else {
+        return None;
+    };
+    let shared = |amount: &Amount| {
+        matches!(
+            amount,
+            Amount::Share { .. }
+                | Amount::Var {
+                    of: Ref::DividedShare { .. }
+                }
+        )
+    };
+    let mut kinds = vec![];
+    for node in nodes {
+        mtg_contracts::kir::visit_verbs(node, &mut |verb| match verb {
+            Verb::Damage { hits, .. } if hits.iter().any(|hit| shared(&hit.amount)) => {
+                kinds.push(Some("damage".to_owned()));
+            }
+            Verb::PutCounters { parts } => kinds.extend(
+                (parts.iter().filter(|part| shared(&part.amount)))
+                    .map(|part| Some(counter_name(&part.counter))),
+            ),
+            Verb::TransferCounters {
+                counter, amount, ..
+            } if shared(amount) => kinds.push(match counter {
+                CounterSelection::Named(counter) => Some(counter_name(counter)),
+                CounterSelection::Chosen { .. } => None,
+            }),
+            _ => {}
+        });
+    }
+    kinds.dedup();
+    let [Some(kind)] = kinds.as_slice() else {
+        return None;
+    };
+    let plural = if *total == Quantity::from(1) { "" } else { "s" };
+    Some(match kind.as_str() {
+        "damage" => format!("Divide {total} damage"),
+        kind => format!("Divide {total} {kind} counter{plural}"),
+    })
+    .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
 /// The choice's domain holds only permanents on the battlefield.
 fn from_battlefield(node: Option<&Node>) -> bool {
     matches!(
@@ -139,6 +279,61 @@ fn from_graveyard(node: Option<&Node>) -> bool {
         None => false,
     }
 }
+
+/// CR 601.2g-h: how many of a mana ability's picks may be objects the outer
+/// payment still needs, where that limits them.
+pub(super) fn outer_payment_limit(txn: &RulesTxn, frame: &Frame, shape: &Shape) -> Option<String> {
+    let Shape::Pick { rules, .. } = shape else {
+        return None;
+    };
+    let (Frame::ManaAbility { .. }, [JointRule::WeightAtLeast { min, .. }]) =
+        (frame, rules.as_slice())
+    else {
+        return None;
+    };
+    let mut most = Quantity::zero();
+    most.subtract(min);
+    let cast = txn.underlying_mana_frame(frame).ok()?.announcement()?;
+    let outer = if cast.origin.is_spell() {
+        "spell"
+    } else {
+        "ability"
+    };
+    let one = if most == 1.into() { "one" } else { "ones" };
+    Some(format!(
+        "At most {most} may be {one} the {outer} still needs"
+    ))
+}
+
+/// The one graveyard, hand or exile every offered card is in, as the player
+/// who chooses reads it.
+pub(super) fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
+    let mut zones = d.candidates.iter().map(|row| {
+        let Candidate::Object { object } = row else {
+            return None;
+        };
+        let id = txn.resolve_handle(d.player, object).ok()?;
+        Some(txn.current(id).ok()?.zone)
+    });
+    let first = zones.next()??;
+    if !zones.all(|zone| zone == Some(first)) {
+        return None;
+    }
+    let (owner, zone) = match first {
+        Zone::Graveyard { owner } => (owner, "graveyard"),
+        Zone::Hand { owner } => (owner, "hand"),
+        Zone::Exile => return Some("exile".into()),
+        _ => return None,
+    };
+    Some(if owner == d.player {
+        format!("your {zone}")
+    } else {
+        format!("{}'s {zone}", player_name(owner))
+    })
+}
+
+/// Asked until the zone of the offered cards says more (`one_place`).
+pub(super) const PUT_INTO_PLAY: &str = "Choose what to put into play";
 
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
@@ -180,6 +375,14 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             };
             return (prompt, "Choose", "No players");
         }
+        Some(Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::DamageSources { .. },
+                    ..
+                },
+            ..
+        }) => return ("Choose a source of damage", "Choose", "Choose none"),
         // CR 608.2c: what is chosen stays; the rest are acted on.
         Some(Node::Choose {
             chooser: ChoiceBy::Decision { .. },
@@ -249,6 +452,21 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Put",
             "Put none",
         ),
+        // CR 701.40a, 701.58a: a listing instead says what the card becomes
+        // (CR 708.2), which is neither action.
+        Some(Battlefield {
+            face_down:
+                Some(FaceDownEntry {
+                    ward,
+                    listing: None,
+                }),
+            ..
+        }) => match (ward, max == 1) {
+            (false, true) => ("Choose a card to manifest", "Manifest", "Manifest none"),
+            (false, false) => ("Choose cards to manifest", "Manifest", "Manifest none"),
+            (true, true) => ("Choose a card to cloak", "Cloak", "Cloak none"),
+            (true, false) => ("Choose cards to cloak", "Cloak", "Cloak none"),
+        },
         Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
             let land = max == 1
                 && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));
@@ -256,7 +474,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 if land {
                     "Put a land into play"
                 } else {
-                    "Choose what to put into play"
+                    PUT_INTO_PLAY
                 },
                 "Put into play",
                 "Put none into play",
@@ -369,7 +587,10 @@ pub(super) fn chosen<C: PartialEq>(
             }
             return (object_cost_name(&cost), "Tap", None);
         }
-        let count = if matches!(frame, Frame::ChosenObjectCost { .. }) {
+        let count = if matches!(
+            frame,
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. }
+        ) {
             cost.locked_count().unwrap_or(1)
         } else {
             1
@@ -514,6 +735,40 @@ pub(super) fn arranging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Opti
     Some(mover().unwrap_or_else(|| zone(*to).into()))
 }
 
+/// CR 614.12, 707.5: what an entry question is headed by: the entering card
+/// where it still is, only when it is face up and `viewer` may identify it.
+pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
+    let Frame::ReplacementOrder { order } = frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let (ReplacementChoice::EntryCopy { .. }
+    | ReplacementChoice::Entry { .. }
+    | ReplacementChoice::EntryQuestion {
+        question: kir::EntryQuestion::Give { .. },
+    }) = &request.choice
+    else {
+        return None;
+    };
+    let id = request.object()?;
+    let entrant = identified_candidate_object(txn, viewer, id)?;
+    if entrant.face_down.is_some() || entrant.exiled_face_down.is_some() {
+        return None;
+    }
+    let handle = txn.handle_for(viewer, id).ok()?;
+    Some(object_candidate_text(txn, viewer, &handle, false))
+}
+
+/// CR 614.12a: what is given for the entry the question is about.
+pub(super) fn entry_gift(frame: &Frame) -> Option<&ChosenObjectCost> {
+    match request(frame)? {
+        ReplacementChoice::EntryQuestion {
+            question: kir::EntryQuestion::Give { cost, .. },
+        } => Some(cost),
+        _ => None,
+    }
+}
+
 /// CR 702.140c: the question where the resolving spell merges, naming the
 /// creature as `viewer` sees it.
 pub(super) fn merging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
@@ -526,6 +781,7 @@ pub(super) fn merging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option
     };
     let host = merge::merging(txn, frame).ok().flatten();
     let name = host
+        .filter(|(_, host)| identified_candidate_object(txn, viewer, *host).is_some())
         .and_then(|(_, host)| txn.handle_for(viewer, host).ok())
         .map(|host| object_candidate_text(txn, viewer, &host, false));
     let asked = name.and_then(|name| {
@@ -552,10 +808,19 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
-        Some(Arrange { .. }) => ("Order them, top card first", "Set order"),
+        // CR 731.3b: elsewhere the order is one of timestamps, with no top.
+        Some(Arrange { zone, .. }) => (
+            match zone {
+                Zone::Library { .. } | Zone::Graveyard { .. } => "Order them, top card first",
+                _ => "Order them",
+            },
+            "Set order",
+        ),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
+        // CR 614.1a: each of them is a "you may".
+        Some(Order { optional: true, .. }) => ("Replace this event?", "Apply"),
         _ => ("Which effect applies first?", "Apply"),
     }
 }
@@ -568,58 +833,46 @@ pub(in crate::engine::decision_context) fn cast_route(
     Some(match route {
         // CR 702.143a: foretelling is the hand action; the later cast is an
         // ordinary cast for the foretell cost.
-        Resolution | FaceDown | Permission | Ordinary | Foretell => return None,
+        Resolution
+        | FaceDown
+        | Permission
+        | Ordinary
+        | Opened(None | Some(CastKeyword::Foretell)) => {
+            return None;
+        }
         Aftermath => "Aftermath",
-        Retrace => "Retrace",
-        JumpStart => "Jump-start",
-        Escape => "Escape",
-        Disturb => "Disturb",
-        Flashback => "Flashback",
+        Opened(Some(keyword)) => keyword.label(false),
     })
 }
 
-pub(in crate::engine::decision_context) fn cost_name(
-    cost: &OptionalCostDeclaration,
-) -> Option<String> {
-    use mtg_contracts::*;
-    let name = match cost.identity.as_str() {
-        BUYBACK_COST => "Buyback",
-        KICKER_COST if cost.repeatable => "Multikicker",
-        KICKER_COST => "Kicker",
-        SQUAD_COST => "Squad",
-        OFFSPRING_COST => "Offspring",
-        REPLICATE_COST => "Replicate",
-        CASUALTY_COST => "Casualty",
-        EVOKE_COST => "Evoke",
-        DASH_COST => "Dash",
-        OVERLOAD_COST => "Overload",
-        MUTATE_COST => "Mutate",
-        SPECTACLE_COST => "Spectacle",
-        DISTURB_COST => "Disturb",
-        _ if cost.terms.is_empty() => "Cast for free",
-        _ if cost.mana_only().is_some() => {
-            if cost.identity == PRINTED_ALTERNATIVE_COST {
-                "Alternative cost"
-            } else {
-                "Additional cost"
-            }
-        }
-        _ => {
-            let mut words = term_words(&cost.terms)?;
-            let (_, rest) = words.split_first_mut()?;
-            for word in rest {
-                word.get_mut(..1)?.make_ascii_lowercase();
-            }
-            return Some(words.join(", "));
-        }
-    };
-    // CR 601.2b: the mana shows beside the label, so name what else it takes.
-    let words = term_words(&cost.terms)?;
-    Some(if words.is_empty() {
-        name.into()
-    } else {
-        format!("{name} — {}", words.join(", "))
-    })
+/// What a cast offer says it takes beside mana. Retrace and escape name it by
+/// their own word.
+pub(in crate::engine::decision_context) fn offered_terms(
+    route: costs::CastRoute,
+    terms: &[CostTerm],
+) -> Vec<String> {
+    use CastKeyword::{Escape, Retrace};
+    match route {
+        costs::CastRoute::Opened(Some(Retrace | Escape)) => vec![],
+        _ => term_words(terms).unwrap_or_default(),
+    }
+}
+
+/// CR 601.2b: the mana shows beside the label, so name what else it takes.
+pub(in crate::engine::decision_context) fn cost_name(option: &CastOption) -> Option<String> {
+    let mut words = term_words(&option.fixed_terms())?;
+    if !option.label.is_empty() {
+        return Some(if words.is_empty() {
+            option.label.clone()
+        } else {
+            format!("{} — {}", option.label, words.join(", "))
+        });
+    }
+    let (_, rest) = words.split_first_mut()?;
+    for word in rest {
+        word.get_mut(..1)?.make_ascii_lowercase();
+    }
+    Some(words.join(", "))
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
@@ -672,14 +925,29 @@ pub(in crate::engine::decision_context) fn payment_order(
     for &index in order {
         let bound = terms.get(usize::from(index))?;
         let source = || name(bound.source);
+        // Equal names share a count, in first-seen order. Only a token's name
+        // takes a plural.
         let chosen = || {
-            bound
-                .selected
-                .iter()
-                .copied()
-                .map(name)
-                .collect::<Vec<_>>()
-                .join(" and ")
+            let mut groups: Vec<(String, ObjectId, usize)> = vec![];
+            for &id in &bound.selected {
+                let name = name(id);
+                match groups.iter_mut().find(|group| group.0 == name) {
+                    Some(group) => group.2 += 1,
+                    None => groups.push((name, id, 1)),
+                }
+            }
+            let words = groups.into_iter().map(|(name, id, count)| {
+                if count == 1 {
+                    name
+                } else if identified_candidate_object(txn, viewer, id).is_none() {
+                    format!("{count} cards")
+                } else if name.ends_with(" Token") {
+                    format!("{count} {name}s")
+                } else {
+                    format!("{count} {name}")
+                }
+            });
+            super::menu::and_list(&words.collect::<Vec<_>>())
         };
         let mut label = match &bound.term {
             CostTerm::Mana { .. } => return None,
@@ -765,14 +1033,46 @@ fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
 /// ("Exile a blue card"), or its plain noun when a condition has no words.
 /// A count is `None` until X is announced (CR 107.3a).
 fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+    let words = Detail::ALL.map(|detail| object_cost_detail(cost, count, detail));
+    let fits = |words: &&String| words.chars().count() <= PROMPT_LIMIT;
+    words.iter().find(fits).unwrap_or(&words[0]).clone()
+}
+
+/// How much a tap cost says of what may pay it, longest first; every other
+/// cost says the same in each.
+#[derive(Clone, Copy, PartialEq)]
+enum Detail {
+    Controlled,
+    Untapped,
+    Bare,
+}
+
+impl Detail {
+    const ALL: [Self; 3] = [Self::Controlled, Self::Untapped, Self::Bare];
+}
+
+fn object_cost_detail(cost: &ChosenObjectCost, count: Option<u32>, detail: Detail) -> String {
     let (verb, _, item) = object_terms(cost, count == Some(1));
     let base = if cost.action.takes_permanents() {
         "permanent"
     } else {
         "card"
     };
-    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(&item));
-    format!("{verb} {}", noun.counted(count, cost.another))
+    let words = |filter: &Pred, item: &str| {
+        let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
+        format!("{verb} {}", noun.counted(count, cost.another))
+    };
+    if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
+        return words(&cost.filter, &item);
+    }
+    // CR 107.5, 701.26a: only an untapped permanent its payer controls.
+    let mut filter = cost.filter.clone();
+    filter.0.insert(0, Atom::Untapped);
+    let untapped = words(&filter, &format!("untapped {item}"));
+    match detail {
+        Detail::Controlled => format!("{untapped} you control"),
+        _ => untapped,
+    }
 }
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
@@ -960,6 +1260,7 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Tap { .. }) => ("Tap?", "Tap", "Skip tapping"),
         Some(GainLife { .. }) => ("Gain life?", "Gain life", "Skip life gain"),
         Some(LoseLife { .. }) => ("Have them lose life?", "Lose life", "Skip life loss"),
+        Some(SetLife { .. }) => ("Change life total?", "Change life total", "Keep life total"),
         Some(CreateTokens { parts, .. }) if matches!(parts.as_slice(), [part] if part.count.as_fixed() == Some(&Quantity::from(1))) => {
             ("Create a token?", "Create token", "Skip token")
         }
@@ -1042,6 +1343,8 @@ fn play_offer(
         [(_, text)] => format!("{text}?"),
         [] if let Some(handle) = task
             .sole_play_card()
+            // With nothing to offer, only a face-down card is worth naming.
+            .filter(|id| txn.current(*id).is_ok_and(|o| o.exiled_face_down.is_some()))
             .and_then(|id| txn.handle_for(d.player, id).ok()) =>
         {
             format!(
@@ -1156,6 +1459,7 @@ fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
         | Discard { player, .. }
         | GainLife { player, .. }
         | LoseLife { player, .. }
+        | SetLife { player, .. }
         | Mill { player, .. }
         | Sacrifice { player, .. }
         | Search { player, .. }
@@ -1229,10 +1533,19 @@ fn steps(node: &Node) -> Vec<&Node> {
     }
 }
 
+/// The steps to name: the shuffle that ends a search is part of it.
+fn printed_steps<'a>(steps: impl IntoIterator<Item = &'a Node>) -> Vec<&'a Node> {
+    let mut steps: Vec<_> = steps.into_iter().collect();
+    steps.dedup_by(|next, prior| {
+        matches!(prior.verb(), Some(Verb::Search { .. }))
+            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
+    });
+    steps
+}
+
 /// CR 608.2c-d: the words of an optional effect. Two steps that both have
 /// words are named together; more than two only say that declining skips them
 /// all. A step another player performs is never named as the chooser's.
-/// The shuffle that ends a search is part of it and is not named.
 fn step_words(node: &Node) -> Option<StepWords> {
     let (prompt, yes, no) = optional_step(node).and_then(action_words)?;
     let alone = |no, several| {
@@ -1251,11 +1564,7 @@ fn step_words(node: &Node) -> Option<StepWords> {
     else {
         return alone(no, false);
     };
-    let mut steps = steps(body);
-    steps.dedup_by(|next, prior| {
-        matches!(prior.verb(), Some(Verb::Search { .. }))
-            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
-    });
+    let steps = printed_steps(steps(body));
     let words: Vec<_> = steps.iter().filter_map(|step| action_words(step)).collect();
     match words.as_slice() {
         [_, _, _, ..] => alone("Skip all", true),
@@ -1283,8 +1592,12 @@ fn joined(first: &str, then: &str) -> String {
     if first == then {
         return first.into();
     }
-    let (initial, rest) = then.split_at(1);
-    format!("{first} and {}{rest}", initial.to_lowercase())
+    format!("{first} and {}", uncapitalized(then))
+}
+
+fn uncapitalized(words: &str) -> String {
+    let (initial, rest) = words.split_at(1);
+    initial.to_lowercase() + rest
 }
 
 fn optional_words(
@@ -1336,15 +1649,44 @@ fn optional_step(node: &Node) -> Option<&Node> {
     }
 }
 
-// CR 115.1, 400.7: the pronoun names the verb's own announced
-// operand, never a host or another target of the same instruction.
-fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> Option<String> {
-    let stem = prompt.strip_suffix(" it?")?;
+/// The question with its one object named, or `None` to keep it as it is.
+fn named_prompt(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    task: &kir::Task,
+    node: &Node,
+    prompt: &str,
+) -> Option<String> {
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
     let verb = step
         .verb()
         .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
+    if let Verb::Move { what, .. } = verb {
+        // Two joined moves can share these words.
+        if matches!(node, Node::Optional { node, .. } if !moves_one(node)) {
+            return None;
+        }
+        let id = match what {
+            SetExpr::Revealed {
+                var,
+                filter,
+                except: None,
+            } if filter.is_empty() => task.sole_inspected(*var)?,
+            SetExpr::One {
+                object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
+            } => task.named_object(txn, object)?,
+            _ => return None,
+        };
+        // CR 400.2, 701.20a, 701.20e: only a player who may see the card reads
+        // its name.
+        identified_candidate_object(txn, viewer, id)?;
+        let handle = txn.handle_for(viewer, id).ok()?;
+        return prompt_with_name("Move", object_candidate_text(txn, viewer, &handle, false));
+    }
+    // CR 115.1, 400.7: the pronoun names the verb's own announced
+    // operand, never a host or another target of the same instruction.
+    let stem = prompt.strip_suffix(" it?")?;
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
             object: Ref::Target { slot },
@@ -1383,6 +1725,24 @@ fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> 
     prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
 }
 
+/// Whether every move in `node` is of one card: a later move may only take
+/// what the first one moved ("exile it, then return it").
+fn moves_one(node: &Node) -> bool {
+    let steps = steps(node);
+    let is_move =
+        |step: &&&Node| matches!(step.verb(), Some(Verb::Move { .. } | Verb::Search { .. }));
+    let again = |step: &&Node| {
+        matches!(
+            step.verb(),
+            Some(Verb::Move {
+                what: SetExpr::LiveResult { step: 0, .. },
+                ..
+            })
+        )
+    };
+    steps.iter().filter(is_move).skip(1).all(again)
+}
+
 fn prompt_with_name(stem: &str, name: String) -> Option<String> {
     let named = format!("{stem} {name}?");
     (named.chars().count() <= 36).then_some(named)
@@ -1409,7 +1769,9 @@ fn question_subject(
 
 fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
     let payment = match node {
-        Node::IfPays { x: Some(_), .. } => return Some(offer("Pay X?", "Choose X", "Don't pay")),
+        node if node.payer_chooses_x() => {
+            return Some(offer("Pay X?", "Choose X", "Don't pay"));
+        }
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
         _ => return None,
     };
@@ -1489,7 +1851,7 @@ pub(super) fn optional(
                     && let Ok((node, _)) = txn.node_at(task)
                     && let Some(offer) = payment_offer(task, node)
                 {
-                    if matches!(node, Node::IfPays { x: Some(_), .. }) {
+                    if node.payer_chooses_x() {
                         mana = None;
                     }
                     ctx.about = question_subject(txn, d.player, task, node);
@@ -1518,7 +1880,7 @@ pub(super) fn optional(
                         let prompt = if prompt.chars().count() > 36 {
                             use_source(txn, d.player, ctx).0
                         } else {
-                            named_prompt(txn, d.player, node, &prompt).unwrap_or(prompt)
+                            named_prompt(txn, d.player, task, node, &prompt).unwrap_or(prompt)
                         };
                         (prompt, yes, no.clone())
                     } else {
@@ -1532,6 +1894,12 @@ pub(super) fn optional(
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Pay { .. },
                 }) => offer("Pay life as the token enters?", "Pay life", "Don't pay"),
+                Some(ReplacementChoice::EntryQuestion {
+                    question: kir::EntryQuestion::Give { cost, .. },
+                }) => {
+                    let (verb, skip) = object_action(cost.action);
+                    offer(&format!("{}?", object_cost_name(cost)), verb, skip)
+                }
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },
         }
@@ -1647,7 +2015,10 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
+            if matches!(
+                effect,
+                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other
+            ) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -1660,7 +2031,9 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other => {
+                    unreachable!("said above")
+                }
             });
         }
         if option.restricted {
@@ -1679,7 +2052,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
 }
 
 /// CR 602.1a: the full printed cost, before choices, modifiers or payment subjects.
-fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
+fn activation_cost(ability: &mtg_contracts::ActivatedAbility, tap: Detail) -> String {
     let mut mana = "{X}".repeat(usize::from(ability.x_mana));
     let mut words = Vec::new();
     for term in &ability.cost.0 {
@@ -1692,7 +2065,7 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
             }
             CostTerm::PayLife { amount } => words.push(match amount {
                 Amount::Fixed { value } => format!("Pay {value} life"),
-                Amount::Half { round_up, .. } => format!(
+                Amount::Fraction { round_up, .. } => format!(
                     "Pay half your life, rounded {}",
                     if *round_up { "up" } else { "down" }
                 ),
@@ -1703,6 +2076,11 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
                 // Not an admitted activation life cost.
                 _ => "Pay life".into(),
             }),
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() => {
+                words.push(object_cost_detail(cost, cost.fixed_count(), tap));
+            }
             term => words.extend(cost_term_words(term)),
         }
     }
@@ -1772,7 +2150,7 @@ fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) -> Option<Str
         }
         CostTerm::RemovePlayerCounters { counter, amount } => match counter {
             PlayerCounterKind::Energy => format!("Pay {amount} energy"),
-            PlayerCounterKind::Poison => format!("Remove {amount} poison"),
+            _ => format!("Remove {amount} {}", counter.name()),
         },
         CostTerm::RemoveSourceCounters { cost } => match &cost.amount {
             CounterCostAmount::Fixed(n) => format!("Remove {}", counters(n, Some(&cost.kind))),
@@ -1866,27 +2244,88 @@ pub(in crate::engine::decision_context) fn activation(
     {
         return text.into();
     }
-    let cost = activation_cost(ability);
-    let limit = if cost.is_empty() {
-        ACTIVATION_LABEL_LIMIT
-    } else {
-        ACTIVATION_LABEL_LIMIT.saturating_sub(cost.chars().count() + 2)
-    };
-    let effect = if ability.modal.is_some() {
-        "Choose modes".into()
-    } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
-        let step = first_step(node);
-        match step.verb() {
-            Some(verb) => super::menu::verb_words(verb, &ability.program.targets, limit),
-            None => action_words(step).map(|words| words.1.into()),
-        }
-        .unwrap_or_else(|| "Use effect".into())
-    } else {
-        "Activate ability".into()
-    };
+    // The cost never takes the room for what the ability does.
+    let [bare, longer @ ..] = [Detail::Bare, Detail::Controlled, Detail::Untapped].map(|tap| {
+        activation_words(
+            ability,
+            activation_cost(ability, tap),
+            ACTIVATION_LABEL_LIMIT,
+        )
+    });
+    let (cost, effect) = longer
+        .into_iter()
+        .find(|(cost, effect)| {
+            *effect == bare.1
+                && cost.chars().count() + effect.chars().count() + 2 <= ACTIVATION_LABEL_LIMIT
+        })
+        .unwrap_or(bare);
     if cost.is_empty() {
         effect
     } else {
         format!("{cost}: {effect}")
     }
+}
+
+/// An activation's cost, and its effect in the words the cost leaves room for.
+fn activation_words(
+    ability: &mtg_contracts::ActivatedAbility,
+    cost: String,
+    most: usize,
+) -> (String, String) {
+    let limit = if cost.is_empty() {
+        most
+    } else {
+        most.saturating_sub(cost.chars().count() + 2)
+    };
+    let effect = if ability.modal.is_some() {
+        "Choose modes".into()
+    } else {
+        effect_words(&ability.program, limit)
+    };
+    (cost, effect)
+}
+
+/// CR 608.2c: both steps of an effect that has two, when both have words and
+/// fit within `limit`; otherwise the first step alone.
+fn effect_words(program: &SpellProgram, limit: usize) -> String {
+    let words = |step: &Node, limit| match step.verb() {
+        Some(verb) => super::menu::verb_words(verb, &program.targets, limit),
+        None => action_words(step).map(|words| words.1.into()),
+    };
+    let steps = printed_steps(program.instructions.iter().flat_map(|instruction| {
+        let Instruction::Kernel { node, .. } = instruction;
+        steps(node)
+    }));
+    let Some(first) = steps.first() else {
+        return "Activate ability".into();
+    };
+    let Some(says) = words(first, limit) else {
+        return "Use effect".into();
+    };
+    // A combat rule's words leave out whom it binds, so nothing follows them.
+    let bare = |step: &Node| matches!(step.verb(), Some(Verb::SetCombatRules { .. }));
+    let [_, then] = steps[..] else {
+        return says;
+    };
+    if bare(first) || bare(then) {
+        return says;
+    }
+    let you = PlayerExpr::Is {
+        who: Ref::Controller {
+            role: mtg_contracts::kir::ControllerRole::AbilityController,
+        },
+    };
+    // CR 109.5: after another subject, "you" says who does the second step.
+    let other = !performed_by(&you, first) || says.contains(" becomes ");
+    let link = if other && performed_by(&you, then) {
+        " and you "
+    } else {
+        " and "
+    };
+    let room = limit.saturating_sub(says.chars().count() + link.len());
+    words(then, room)
+        .filter(|then| *then != says)
+        .map(|then| format!("{says}{link}{}", uncapitalized(&then)))
+        .filter(|both| both.chars().count() <= limit)
+        .unwrap_or(says)
 }

@@ -168,6 +168,13 @@ impl SpellProgram {
                 ..
             })
         );
+        // CR 608.2d, 608.2g: cards in any graveyard are cast one at a time,
+        // or enter together once chosen among the targets.
+        let graveyard = matches!(node, kir::Node::Choose { .. })
+            || matches!(node.verb(), Some(kir::Verb::Play { .. }));
+        // CR 115.4, 120.3: only damage acts on players and permanents alike.
+        let damage = self.variable_target_count.is_some()
+            && matches!(node.verb(), Some(kir::Verb::Damage { .. }));
         self.targets.iter().all(|target| {
             target.domain.is_battlefield_permanent()
                 || shuffle
@@ -176,6 +183,8 @@ impl SpellProgram {
                         TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
                     )
                 || reanimate && target.domain == TargetDomain::OwnGraveyardCreatureCard
+                || graveyard && matches!(target.domain, TargetDomain::GraveyardCard { .. })
+                || damage && target.domain == TargetDomain::AnyDamageTarget
         }) && node.batches_targets(self.targets.len())
     }
 
@@ -218,8 +227,13 @@ impl SpellProgram {
             // Each pick is optional; one per player is checked per pick.
             Some(kir::VariableTargetCount::PerPlayer { .. }) => (0, eligible),
             // CR 601.2c: announcement caps the pick at the computed count
-            // (core `target_decision`); afterwards any announced tuple holds.
-            Some(kir::VariableTargetCount::Computed { .. }) => (0, eligible),
+            // (core `target_decision`); afterwards any announced tuple of an
+            // optional occurrence holds. An exact count is at least what no
+            // payment announces; core reads the payments.
+            Some(kir::VariableTargetCount::Computed { count }) => {
+                let least = count.per_payment().map_or(0, |count| count.base);
+                (if required == 0 { 0 } else { least }, eligible)
+            }
             None => (required, self.targets.len() as u32),
         })
     }
@@ -255,8 +269,6 @@ impl SpellProgram {
     /// from and functioning on the stack, with no costs or targets yet.
     pub fn instructions(timing: SpellTiming) -> Self {
         Self {
-            optional_additional_costs: vec![],
-            additional_costs: vec![],
             timing,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
@@ -278,7 +290,7 @@ impl SpellProgram {
             .with_targets([TargetSpec {
                 slot: 0,
                 mode: None,
-                selection_id: MUTATE_COST.into(),
+                selection_id: CastKeyword::Mutate.wire_name().into(),
                 chooser: Chooser::Controller,
                 stage: EvaluationStage::Announcement,
                 domain: TargetDomain::BattlefieldPermanent,
@@ -364,7 +376,7 @@ impl kir::Node {
             event: kir::DelayedEvent::step(
                 crate::BeginningStep::Upkeep,
                 kir::PlayerExpr::you(kir::Context::Triggered),
-                false,
+                None,
             ),
             capture_from: None,
             capture_event_object: None,
@@ -406,7 +418,7 @@ impl TriggeredAbility {
 
     /// CR 702.74a: "When this permanent enters, if its evoke cost was paid,
     /// its controller sacrifices it." The keyword line `block` prints it.
-    pub fn evoke_sacrifice(block: u32) -> Self {
+    pub fn evoke_sacrifice(block: u32, evoke: CastOptionKey) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
@@ -425,7 +437,8 @@ impl TriggeredAbility {
             condition: TriggerCondition::Event {
                 pattern: kir::EventPattern::self_enters(),
                 intervening_if: Some(
-                    kir::HistoryQuery::paid_cost(EVOKE_COST).compare(kir::Cmp::AtLeast, 1.into()),
+                    kir::HistoryQuery::paid_cost(PaidOptions::Own(vec![evoke]))
+                        .compare(kir::Cmp::AtLeast, 1.into()),
                 ),
                 match_if: None,
                 once_each_turn: false,
@@ -484,26 +497,70 @@ impl TriggeredAbility {
     /// suspended, remove a time counter from it." It functions in exile;
     /// "your" is its owner's. The keyword line `block` prints it.
     pub fn suspend_upkeep(block: u32) -> Self {
+        Self::upkeep_time_counter(
+            FunctioningZone::Exile,
+            kir::Cond::Satisfies {
+                object: kir::Ref::Source,
+                filter: kir::Pred::suspended(),
+            },
+            block,
+        )
+    }
+
+    /// "At the beginning of your upkeep, if [condition], remove a time
+    /// counter from it" (CR 702.62a, 702.63a).
+    fn upkeep_time_counter(zone: FunctioningZone, condition: kir::Cond, block: u32) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
-                from: kir::SetExpr::One {
-                    object: kir::Ref::Source,
-                },
+                from: kir::SetExpr::source(),
                 counter: Some(kir::CounterKind::Time),
                 amount: Some(Quantity::from(1)),
             },
             block,
         ));
         Self::zone_trigger(
-            FunctioningZone::Exile,
+            zone,
             kir::EventPattern::your_upkeep(),
-            Some(kir::Cond::Satisfies {
-                object: kir::Ref::Source,
-                filter: kir::Pred::suspended(),
-            }),
+            Some(condition),
             program,
         )
+    }
+
+    /// CR 702.63a: vanishing's two triggers, "At the beginning of your
+    /// upkeep, if this permanent has a time counter on it, remove a time
+    /// counter from it" and "When the last time counter is removed from this
+    /// permanent, sacrifice it."
+    pub fn vanishing(block: u32) -> [Self; 2] {
+        let program =
+            SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
+                kir::Verb::Sacrifice {
+                    player: kir::PlayerExpr::you(Context::Triggered),
+                    count: Some(kir::Amount::fixed(1)),
+                    what: kir::SetExpr::source(),
+                },
+                block,
+            )]);
+        [
+            Self::upkeep_time_counter(
+                FunctioningZone::Battlefield,
+                kir::Cond::Compare {
+                    left: kir::Amount::CountersOn {
+                        object: kir::Ref::Source,
+                        counter: Some(kir::CounterKind::Time),
+                    },
+                    cmp: kir::Cmp::AtLeast,
+                    right: kir::Amount::fixed(1),
+                },
+                block,
+            ),
+            Self::zone_trigger(
+                FunctioningZone::Battlefield,
+                kir::EventPattern::last_time_counter(),
+                None,
+                program,
+            ),
+        ]
     }
 
     /// CR 702.62a: "When the last time counter is removed from this card,
@@ -548,12 +605,7 @@ impl TriggeredAbility {
         });
         Self::zone_trigger(
             FunctioningZone::Exile,
-            kir::EventPattern::CounterThreshold {
-                object: kir::Pred::source(),
-                counter: kir::CounterKind::Time,
-                threshold: 1,
-                increasing: false,
-            },
+            kir::EventPattern::last_time_counter(),
             // CR 400.7, 603.4: the source incarnation exists only while
             // still in the zone in which the ability triggered.
             Some(kir::Cond::Exists {
@@ -644,6 +696,18 @@ impl TriggeredAbility {
     }
 }
 
+impl kir::EventPattern {
+    /// "When the last time counter is removed from this" (CR 702.62a, 702.63a).
+    fn last_time_counter() -> Self {
+        Self::CounterThreshold {
+            object: kir::Pred::source(),
+            counter: kir::CounterKind::Time,
+            threshold: 1,
+            increasing: false,
+        }
+    }
+}
+
 impl StaticAbility {
     /// CR 702.35a: "If you would discard this card, discard it, but exile it
     /// instead of putting it into your graveyard." It functions in hand.
@@ -652,13 +716,18 @@ impl StaticAbility {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
                 rule: kir::StaticRule::Replacement {
-                    effect: kir::ReplacementRule::Move {
-                        affects: kir::Scope::Source,
-                        from: None,
-                        to: kir::ZoneExpr::Graveyards,
-                        instead: kir::Destination::Exile { counters: vec![] },
-                        cause: Some(kir::MoveCause::Discard),
-                    },
+                    replacement: kir::Replacement::each(
+                        kir::ReplacedEvent::Move {
+                            object: kir::Scope::Source,
+                            from: None,
+                            to: Some(kir::ZoneExpr::Graveyards),
+                            cause: Some(kir::MoveCause::Discard { by: None }),
+                        },
+                        kir::EventChange::Destination {
+                            to: kir::Destination::exile(),
+                            reveal: false,
+                        },
+                    ),
                 },
                 condition: None,
             },
@@ -668,24 +737,19 @@ impl StaticAbility {
     /// CR 702.89a: "If enchanted permanent would be destroyed, instead
     /// remove all damage marked on it and destroy this Aura."
     pub fn umbra_armor() -> Self {
-        Self::destruction_replacement(
-            kir::Scope::attached(kir::Pred(vec![])),
-            kir::DestroyedInstead::DestroySource,
-        )
+        Self::battlefield_replacement(kir::Replacement::umbra_armor())
     }
 
     /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
     pub fn static_regeneration() -> Self {
-        Self::destruction_replacement(kir::Scope::Source, kir::DestroyedInstead::Regenerate)
+        Self::battlefield_replacement(kir::Replacement::regeneration(kir::Scope::Source))
     }
 
-    fn destruction_replacement(affects: kir::Scope, instead: kir::DestroyedInstead) -> Self {
+    fn battlefield_replacement(replacement: kir::Replacement) -> Self {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement {
-                    effect: kir::ReplacementRule::Destroyed { affects, instead },
-                },
+                rule: kir::StaticRule::Replacement { replacement },
                 condition: None,
             },
         }
@@ -713,31 +777,59 @@ impl ActivatedAbility {
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
-            kir::DelayedEvent::step(
-                crate::BeginningStep::End,
-                kir::PlayerExpr::EachPlayer,
-                false,
-            ),
-            kir::Destination::Exile { counters: vec![] },
+            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None),
+            kir::Destination::exile(),
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
             unreachable!();
         };
         *capture_from = Some(0);
+        let returned = kir::Scope::one(kir::Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Objects,
+        });
         let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
-            Instruction::act(
-                kir::Verb::Move {
-                    what: kir::SetExpr::One {
-                        object: kir::Ref::Source,
-                    },
-                    to: kir::Destination::BattlefieldWithEffects {
-                        changes: vec![],
-                        haste: true,
-                        exile_on_leave: true,
-                    },
-                },
-                block,
-            ),
+            Instruction::Kernel {
+                source_block: block,
+                node: kir::Node::Seq(vec![
+                    kir::Node::Do(kir::Verb::Move {
+                        what: kir::SetExpr::source(),
+                        to: kir::Destination::Battlefield {
+                            controller: kir::PlayerExpr::you(Context::Activated),
+                            tapped: false,
+                            counters: vec![],
+                            attacking: None,
+                            face_down: None,
+                        },
+                    }),
+                    kir::Node::Do(kir::Verb::Continuous {
+                        what: kir::SetExpr::LiveResult {
+                            step: 0,
+                            zone: kir::ResultZone::Battlefield,
+                            filter: kir::Pred::default(),
+                        },
+                        changes: vec![kir::Change::AddKeywords {
+                            keywords: vec![KeywordAbility::Haste],
+                        }],
+                        until: kir::Until::Indefinite,
+                    }),
+                    kir::Node::Do(kir::Verb::InstallReplacement {
+                        replacement: kir::Replacement::each(
+                            kir::ReplacedEvent::Move {
+                                object: returned,
+                                from: Some(kir::ZoneExpr::Battlefield),
+                                to: None,
+                                cause: None,
+                            },
+                            kir::EventChange::Destination {
+                                to: kir::Destination::exile(),
+                                reveal: false,
+                            },
+                        ),
+                        until: kir::Until::Indefinite,
+                    }),
+                ]),
+            },
             Instruction::Kernel {
                 source_block: block,
                 node: delayed,
@@ -759,8 +851,8 @@ impl ActivatedAbility {
 
     /// CR 113.6m, 400.7: a graveyard or hand ability whose
     /// effect moves this card out of that zone, optionally ("you may"), and
-    /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). From a graveyard, its cost may also be
+    /// reads nothing of it afterward but the object it became, in lasting
+    /// effects and a delayed exile (CR 702.84a's unearth). From a graveyard, its cost may also be
     /// energy, or permanents its owner chooses beside any mana (CR 601.2h).
     /// The card stays in its zone until the ability resolves.
     pub fn moves_own_zone_card(&self) -> bool {
@@ -776,7 +868,7 @@ impl ActivatedAbility {
             && match self.program.instructions.as_slice() {
                 [Instruction::Kernel { node, .. }] => moves_own_card(node),
                 [
-                    Instruction::Kernel { node: first, .. },
+                    first @ Instruction::Kernel { node, source_block },
                     Instruction::Kernel {
                         node:
                             kir::Node::Delayed {
@@ -785,7 +877,17 @@ impl ActivatedAbility {
                             },
                         ..
                     },
-                ] => moves_source(first),
+                ] => {
+                    let start = match node {
+                        kir::Node::Seq(steps) => steps.first(),
+                        _ => Some(node),
+                    };
+                    start.is_some_and(moves_source)
+                        && Instruction::captures_battlefield_move(
+                            std::slice::from_ref(first),
+                            *source_block,
+                        )
+                }
                 _ => false,
             }
     }
@@ -918,7 +1020,7 @@ impl TriggeredAbility {
             event: kir::DelayedEvent::step(
                 BeginningStep::EndOfCombat,
                 kir::PlayerExpr::EachPlayer,
-                false,
+                None,
             ),
             capture_event_object: Some(kir::EventObjectRole::Attacked),
             capture_from: None,

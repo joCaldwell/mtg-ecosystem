@@ -5,6 +5,9 @@ export type { GameOpening };
 export interface StashedLaunch {
   readonly game?: GameRecord | undefined;
   readonly opening?: GameOpening | undefined;
+  /** The viewer's hand by card name, as they arranged it in the playtest the
+   * game starts from; core's view gives a hand no order of its own. */
+  readonly hand?: readonly string[] | undefined;
 }
 /** An in-flight game launch shown inside the immediate table shell before the
  * server has minted a game id. Memory only; never stored in URL or storage. */
@@ -46,7 +49,7 @@ export interface GameBrowserHost {
    * when the host took over the launch and navigation, false to stay inline. */
   beginLaunch?(seats: SeatChoice[], requestId: string, server?: string): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
-  navigateGame(id: string, opening?: GameOpening, game?: GameRecord): void;
+  navigateGame(id: string, opening?: GameOpening, game?: GameRecord, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   backHref: string;
@@ -55,11 +58,13 @@ export interface GameBrowserHost {
   /** Open a deck's playtest, where a board game began. */
   navigatePlaytest(deckId: number): void;
   /** Ending a game begun from a playtest with its board as the playtest's.
-   * `notNow` says why it can't be done at the moment. `Dialog` shows what the
+   * `notNow` says why it can't be done at the moment (`fault`: a rules error
+   * stopped the game), `kept` when the board of a game at a limit is from. `Dialog` shows what the
    * playtest can't hold, and calls `end` once the playtest has the board. */
   keepBoard: {
-    notNow(gameId: string): Promise<string | null>;
-    Dialog: ComponentType<{ gameId: string; deckId: number; round: number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
+    notNow(gameId: string, fault: boolean): Promise<string | null>;
+    kept(gameId: string, deckId: number): Promise<{ readonly turn: string; readonly phase: string } | null>;
+    Dialog: ComponentType<{ gameId: string; deckId: number; fault: boolean; round(): number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
   };
   useSavedGames(): SavedGamesQuery;
   ui: {
