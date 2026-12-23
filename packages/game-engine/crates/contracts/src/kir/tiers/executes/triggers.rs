@@ -205,7 +205,10 @@ fn event_trigger(
         {
             return cell("trigger", "undeclared_x_condition");
         }
-        if *pattern == kir::EventPattern::self_enters() || pattern.casts_source() {
+        if *pattern == kir::EventPattern::self_enters()
+            || pattern.casts_source()
+            || matches!(pattern, kir::EventPattern::StepBegins { .. })
+        {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
             if paid.iter().any(|paid| !d.declares_paid(paid)) {

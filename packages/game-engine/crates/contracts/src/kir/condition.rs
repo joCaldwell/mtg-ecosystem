@@ -904,19 +904,24 @@ impl Checker<'_> {
         value: &Quantity,
         negated: bool,
     ) -> Result<(), KirError> {
-        let CondSite::Trigger { pattern } = self.site else {
-            return Err(unread("committed_cast"));
-        };
         let paid = !negated
             && query
                 .paid_options()
                 .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()));
+        let pattern = match self.site {
+            CondSite::Trigger { pattern } => pattern,
+            // CR 400.7d, 607.2i: a permanent's own static reads what the
+            // spell that became it paid.
+            CondSite::Static if paid && *value == Quantity::from(1) => return Ok(()),
+            _ => return Err(unread("committed_cast")),
+        };
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
                 || query.entry_mana_test(Cmp::AtLeast, value));
-        let own_paid = pattern.reads_own_payment() && paid;
+        let own_paid = paid
+            && (pattern.reads_own_payment() || matches!(pattern, EventPattern::StepBegins { .. }));
         let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
         require(
             *value == Quantity::from(1) && (own_entry || own_paid || event_paid),

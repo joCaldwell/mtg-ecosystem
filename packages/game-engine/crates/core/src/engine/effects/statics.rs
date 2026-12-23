@@ -1335,6 +1335,10 @@ fn static_amount(
         Amount::CostPayments { options } => {
             Some(history_query::payments(txn, source, options, None)?)
         }
+        // CR 607.2i: what the spell that became the source paid.
+        Amount::History { query } if let Some(PaidOptions::Own(options)) = query.paid_options() => {
+            Some(history_query::payments(txn, source, options, None)?)
+        }
         Amount::History { query } if query.static_read() => Some(txn.read_history(
             query,
             history_query::HistoryContext::for_controller(source.controller),

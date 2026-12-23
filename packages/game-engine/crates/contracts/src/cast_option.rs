@@ -47,6 +47,9 @@ pub enum CastKeyword {
     Harmonize,
     Warp,
     Bestow,
+    Impending,
+    Awaken,
+    Cleave,
 }
 
 impl CastKeyword {
@@ -83,6 +86,9 @@ impl CastKeyword {
             Self::Harmonize => ("harmonize", "Harmonize"),
             Self::Warp => ("warp", "Warp"),
             Self::Bestow => ("bestow", "Bestow"),
+            Self::Impending => ("impending", "Impending"),
+            Self::Awaken => ("awaken", "Awaken"),
+            Self::Cleave => ("cleave", "Cleave"),
         }
     }
 

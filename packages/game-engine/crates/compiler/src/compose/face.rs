@@ -238,18 +238,12 @@ pub(super) fn compose_face(
             "keyword:mode-cost:missing-modal-spell",
         ));
     }
-    let changed = if cast_options::has_keyword(&definition, CastKeyword::Overload) {
-        Some(alternate_spell::replace_target_with_each(&definition)?)
-    } else if cast_options::has_keyword(&definition, CastKeyword::Mutate) {
-        definition.spell.as_ref().map(SpellProgram::mutating)
-    } else {
-        None
-    };
+    let mutating = definition.spell.as_ref().map(SpellProgram::mutating);
     let bestowed = definition.spell.as_ref().map(SpellProgram::bestowed);
     for option in &mut definition.cast_options {
         match option.keyword {
-            Some(CastKeyword::Overload | CastKeyword::Mutate) => {
-                option.becomes = changed.clone().map(Box::new).map(CastForm::Program);
+            Some(CastKeyword::Mutate) => {
+                option.becomes = mutating.clone().map(Box::new).map(CastForm::Program);
             }
             Some(CastKeyword::Bestow) => {
                 option.becomes = bestowed.clone().map(Box::new).map(CastForm::Aura);

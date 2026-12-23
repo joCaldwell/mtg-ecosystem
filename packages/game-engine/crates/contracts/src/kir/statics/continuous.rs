@@ -98,9 +98,14 @@ fn filter_requires(scope: &Scope, kind: CardKind) -> bool {
 /// CR 613.8: conditions on a layer-4 change read nothing any layer changes.
 fn layer_free_condition(condition: &Cond) -> bool {
     match condition {
-        Cond::Compare { left, right, .. } => [left, right]
-            .iter()
-            .all(|a| matches!(a, Amount::Fixed { .. } | Amount::Devotion { .. })),
+        Cond::Compare { left, right, .. } => [left, right].iter().all(|a| match a {
+            Amount::Fixed { .. } | Amount::Devotion { .. } => true,
+            // CR 122.1, 607.2i: the source's own counters and what was
+            // paid for it are no characteristics.
+            Amount::CountersOn { object, .. } => *object == Ref::Source,
+            Amount::History { query } => query.paid_options().is_some(),
+            _ => false,
+        }),
         Cond::Among { player, players } => {
             *player == PlayerExpr::active() && player_is_bound(players)
         }
@@ -330,6 +335,14 @@ pub(super) fn validate_continuous(
     // CR 613.8: a layer-4 condition may read only what no layer
     // changes (devotion reads mana costs and control), or count
     // permanents by what layer 4 itself settles (`layer4_gate`).
+    if condition.is_some_and(|c| {
+        c.any_cond(&mut |c| {
+            matches!(c, Cond::Compare { left: Amount::History { query }, .. }
+                if query.paid_options().is_some_and(|paid| !definition.declares_paid(paid)))
+        })
+    }) {
+        return invalid("undeclared_cost_condition");
+    }
     let gate = match condition {
         Some(c) if first_layer == Layer::Type && !removes => layer4_gate(c)?,
         _ => false,

@@ -1173,9 +1173,10 @@ fn entry_paid_cost(
     read: &TriggerRead<'_>,
     options: &[CastOptionKey],
 ) -> Result<Quantity, String> {
-    // CR 603.10a: a dying permanent's ability looks back at it.
-    if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. }
-        if [change.successor, change.previous].contains(&read.source))
+    // CR 603.10a: a dying permanent's ability looks back at it. Another
+    // object's move says nothing of the source; a step's beginning does.
+    if matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. }
+        if ![change.successor, change.previous].contains(&read.source))
     {
         return Ok(Quantity::zero());
     }

@@ -84,6 +84,7 @@ pub(super) fn lower_keywords_block(
             if matches!(
                 one.keyword.as_str(),
                 "overload"
+                    | "cleave"
                     | "mutate"
                     | "bestow"
                     | "spectacle"
@@ -98,7 +99,7 @@ pub(super) fn lower_keywords_block(
             ) =>
         {
             let source = match one.keyword.as_str() {
-                "overload" => face.spell_kind,
+                "overload" | "cleave" => face.spell_kind,
                 "mutate" | "bestow" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
                 // CR 702.187c: a land's mayhem has no cost and plays it.
@@ -324,6 +325,50 @@ fn lower_casting_keyword(
                 definition.triggered.push(trigger);
                 labels.triggered.push(label);
             }
+        }
+        // CR 702.113a-b: the face's last line, so its program is complete.
+        "awaken" => {
+            let last = source_block(face.label_base + face.result.lines.len())? == label + 1;
+            let base = definition
+                .spell
+                .as_ref()
+                .filter(|_| {
+                    spell_kind
+                        && last
+                        && paid.is_none()
+                        && definition.modal_spell.is_none()
+                        && !cast_options::has_alternative(definition)
+                })
+                .filter(|base| base.variable_target_count().is_none() && base.division.is_none())
+                .ok_or_else(|| unsupported("keyword", "keyword:awaken:source"))?;
+            let (mut option, count) =
+                keywords::numbered_alternative(one, CastKeyword::Awaken, text)?;
+            option.becomes = Some(CastForm::Program(Box::new(base.awakened(count, label))));
+            definition.cast_options.push(option);
+        }
+        // CR 702.176a.
+        "impending" => {
+            let refuse = || unsupported("keyword", "keyword:impending:source");
+            if definition.characteristics.kind != CardKind::Creature
+                || definition.spell.is_none()
+                || cast_options::has_alternative(definition)
+            {
+                return Err(refuse());
+            }
+            let [key] = cast_options::own(CastKeyword::Impending)[..] else {
+                return Err(refuse());
+            };
+            let (option, count) =
+                keywords::numbered_alternative(one, CastKeyword::Impending, text)?;
+            definition.cast_options.push(option);
+            definition
+                .static_abilities
+                .extend(StaticAbility::impending(count, key));
+            labels.statics.extend([label, label]);
+            definition
+                .triggered
+                .push(TriggeredAbility::impending(label, key));
+            labels.triggered.push(label);
         }
         // CR 702.138a: escape casts the card from its owner's
         // graveyard for an alternative cost.

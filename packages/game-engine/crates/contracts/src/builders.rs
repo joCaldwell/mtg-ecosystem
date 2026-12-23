@@ -319,6 +319,66 @@ impl SpellProgram {
     pub fn bestowed(&self) -> Self {
         self.clone().with_targets([TargetSpec::enchant_creature()])
     }
+    /// CR 702.113a-b: this spell cast for its awaken cost: one more target,
+    /// a land you control, that gets `count` +1/+1 counters and becomes a
+    /// 0/0 Elemental creature with haste that's still a land. The keyword
+    /// line `block` prints it.
+    pub fn awakened(&self, count: u32, block: u32) -> Self {
+        let slot = self.targets.len() as u32;
+        let land = kir::SetExpr::target(slot);
+        let counters = kir::Verb::put_counters(
+            land.clone(),
+            kir::CounterKind::PlusOnePlusOne,
+            kir::Amount::fixed(i64::from(count)),
+        );
+        let becomes = kir::Verb::Continuous {
+            what: land,
+            changes: vec![
+                kir::Change::AddTypes {
+                    kinds: vec![CardKind::Creature],
+                },
+                kir::Change::Subtypes {
+                    op: kir::ChangeOp::Add,
+                    family: kir::SubtypeFamily::Creature,
+                    subtypes: vec!["Elemental".into()],
+                },
+                kir::Change::AddKeywords {
+                    keywords: vec![KeywordAbility::Haste],
+                },
+                kir::Change::SetPowerToughness {
+                    power: Some(kir::Amount::fixed(0)),
+                    toughness: Some(kir::Amount::fixed(0)),
+                },
+            ],
+            until: kir::Until::Indefinite,
+        };
+        self.clone()
+            .with_targets([TargetSpec::new(
+                slot,
+                CastKeyword::Awaken.wire_name(),
+                TargetDomain::ControlledBattlefieldPermanent,
+            )
+            .with_filter(PermanentFilter::any().with_types([CardKind::Land]))])
+            .with_instructions([
+                Instruction::act(counters, block),
+                Instruction::act(becomes, block),
+            ])
+    }
+    /// Whether `changed` is this program [`Self::awakened`].
+    pub fn awakens(&self, changed: &Self) -> bool {
+        changed
+            .instructions
+            .get(self.instructions.len())
+            .is_some_and(|Instruction::Kernel { node, source_block }| {
+                let count = match node {
+                    kir::Node::Do(verb) => verb.sole_counter_part(),
+                    _ => None,
+                };
+                (count.and_then(|part| part.amount.as_fixed()?.to_u32())).is_some_and(|count| {
+                    count > 0 && *changed == self.awakened(count, *source_block)
+                })
+            })
+    }
     pub fn with_resolution(mut self, resolution: SpellResolution) -> Self {
         self.resolution = resolution;
         self
@@ -530,10 +590,7 @@ impl TriggeredAbility {
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::Event {
                 pattern,
-                intervening_if: Some(
-                    kir::HistoryQuery::paid_cost(PaidOptions::Own(vec![paid]))
-                        .compare(kir::Cmp::AtLeast, 1.into()),
-                ),
+                intervening_if: Some(was_paid(paid)),
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
@@ -541,6 +598,59 @@ impl TriggeredAbility {
             },
             program,
         }
+    }
+}
+
+/// The permanent "has a time counter on it".
+fn has_time_counter() -> kir::Cond {
+    kir::Cond::Compare {
+        left: kir::Amount::CountersOn {
+            object: kir::Ref::Source,
+            counter: Some(kir::CounterKind::Time),
+        },
+        cmp: kir::Cmp::AtLeast,
+        right: kir::Amount::fixed(1),
+    }
+}
+
+/// CR 607.2i: this permanent's option `paid` was paid.
+fn was_paid(paid: CastOptionKey) -> kir::Cond {
+    kir::HistoryQuery::paid_cost(PaidOptions::Own(vec![paid])).compare(kir::Cmp::AtLeast, 1.into())
+}
+
+/// CR 702.176a: "this permanent's impending cost was paid and it has a time
+/// counter on it".
+fn impending_counters(paid: CastOptionKey) -> kir::Cond {
+    kir::Cond::All {
+        conditions: vec![was_paid(paid), has_time_counter()],
+    }
+}
+
+impl StaticAbility {
+    /// CR 702.176a: "If you chose to pay this permanent's impending cost, it
+    /// enters with N time counters on it," and "As long as this permanent's
+    /// impending cost was paid and it has a time counter on it, it's not a
+    /// creature."
+    pub fn impending(count: u32, paid: CastOptionKey) -> [Self; 2] {
+        [
+            kir::StaticEffect::EntersWithCounters {
+                affects: kir::Scope::Source,
+                kind: kir::CounterKind::Time,
+                amount: kir::Amount::fixed(i64::from(count)),
+                condition: Some(was_paid(paid)),
+            },
+            kir::StaticEffect::Continuous {
+                affects: kir::Scope::Source,
+                changes: vec![kir::Change::RemoveCardTypes {
+                    kinds: vec![CardKind::Creature],
+                }],
+                condition: Some(impending_counters(paid)),
+            },
+        ]
+        .map(|effect| Self {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect,
+        })
     }
 }
 
@@ -601,9 +711,30 @@ impl TriggeredAbility {
         )
     }
 
+    /// CR 702.176a: "At the beginning of your end step, if this permanent's
+    /// impending cost was paid and it has a time counter on it, remove a time
+    /// counter from it."
+    pub fn impending(block: u32, paid: CastOptionKey) -> Self {
+        Self::step_time_counter(
+            FunctioningZone::Battlefield,
+            crate::BeginningStep::End,
+            impending_counters(paid),
+            block,
+        )
+    }
+
     /// "At the beginning of your upkeep, if [condition], remove a time
     /// counter from it" (CR 702.62a, 702.63a).
     fn upkeep_time_counter(zone: FunctioningZone, condition: kir::Cond, block: u32) -> Self {
+        Self::step_time_counter(zone, crate::BeginningStep::Upkeep, condition, block)
+    }
+
+    fn step_time_counter(
+        zone: FunctioningZone,
+        step: crate::BeginningStep,
+        condition: kir::Cond,
+        block: u32,
+    ) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
@@ -613,12 +744,11 @@ impl TriggeredAbility {
             },
             block,
         ));
-        Self::zone_trigger(
-            zone,
-            kir::EventPattern::your_upkeep(),
-            Some(condition),
-            program,
-        )
+        let pattern = kir::EventPattern::StepBegins {
+            step,
+            active: kir::PlayerExpr::you(Context::Triggered),
+        };
+        Self::zone_trigger(zone, pattern, Some(condition), program)
     }
 
     /// CR 702.63a: vanishing's two triggers, "At the beginning of your
@@ -636,18 +766,7 @@ impl TriggeredAbility {
                 block,
             )]);
         [
-            Self::upkeep_time_counter(
-                FunctioningZone::Battlefield,
-                kir::Cond::Compare {
-                    left: kir::Amount::CountersOn {
-                        object: kir::Ref::Source,
-                        counter: Some(kir::CounterKind::Time),
-                    },
-                    cmp: kir::Cmp::AtLeast,
-                    right: kir::Amount::fixed(1),
-                },
-                block,
-            ),
+            Self::upkeep_time_counter(FunctioningZone::Battlefield, has_time_counter(), block),
             Self::zone_trigger(
                 FunctioningZone::Battlefield,
                 kir::EventPattern::last_time_counter(),

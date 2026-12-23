@@ -114,7 +114,9 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "bestow"
         | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
         | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem"
-        | "emerge" | "harmonize" => KeywordCost::Payer(ControllerRole::ProspectiveCaster),
+        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" => {
+            KeywordCost::Payer(ControllerRole::ProspectiveCaster)
+        }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
         // CR 702.62a: suspend's exile cost too.

@@ -74,6 +74,18 @@ pub(crate) struct SourceLine {
     pub(crate) ability: serde_json::Value,
 }
 
+impl ParseResult {
+    /// This parse with other lines and their aggregate.
+    pub(crate) fn with(&self, lines: Vec<SourceLine>, abilities: Box<RawValue>) -> Self {
+        Self {
+            _name: self._name.clone(),
+            ok: self.ok,
+            lines,
+            abilities,
+        }
+    }
+}
+
 impl SourceLine {
     /// CR 201.5, 201.5c: `range` of `text` as printed, its self-name and
     /// pronoun edits undone; `None` when an edit straddles the range.

@@ -54,6 +54,12 @@ pub(in crate::compose) fn proves_complex_keyword(
         "casualty" => casualty(keyword, text).is_ok(),
         "gift" if parameters(keyword) == ["gift"] => super::gift(keyword, text).is_ok(),
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
+        "awaken" if parameters(keyword) == ["amount", "cost"] => {
+            numbered_alternative(keyword, CastKeyword::Awaken, text).is_ok()
+        }
+        "impending" if parameters(keyword) == ["amount", "cost"] => {
+            numbered_alternative(keyword, CastKeyword::Impending, text).is_ok()
+        }
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
         _ => false,
@@ -138,6 +144,9 @@ const NAMED: &[&str] = &[
     "overload",
     "mutate",
     "bestow",
+    "impending",
+    "awaken",
+    "cleave",
     "spectacle",
     "disturb",
     "prowl",
@@ -347,7 +356,7 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         | "morph" | "megamorph" | "disguise" | "outlast" | "level up" | "spectacle" | "disturb"
         | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" | "prowl" | "surge"
         | "freerunning" | "blitz" | "plot" | "warp" | "web-slinging" | "sneak" | "mayhem"
-        | "emerge" | "harmonize" | "bestow" => &["cost"],
+        | "emerge" | "harmonize" | "bestow" | "cleave" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -355,7 +364,7 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         "protection" => &["from"],
         "gift" => &["gift"],
         "partner with" => &["pairedWith"],
-        "suspend" | "reinforce" => &["amount", "cost"],
+        "suspend" | "reinforce" | "impending" | "awaken" => &["amount", "cost"],
         "crew" | "casualty" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"
         | "annihilator" | "hideaway" | "graft" | "fabricate" | "modular" | "vanishing" => {
             &["amount"]

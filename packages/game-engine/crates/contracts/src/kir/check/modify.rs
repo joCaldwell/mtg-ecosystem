@@ -999,6 +999,15 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Target { slot },
             } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => (
+                filter.0.contains(&Atom::Type {
+                    kind: CardKind::Creature,
+                }),
+                false,
+            ),
             _ => (false, false),
         };
         self.characteristic_values(

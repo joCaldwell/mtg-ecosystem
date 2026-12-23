@@ -18,12 +18,12 @@ use vars::VarIds;
 
 mod abilities;
 mod activation_restrictions;
-mod alternate_spell;
 mod anchor_words;
 pub(crate) mod attached_player;
 mod block_account;
 mod branched;
 pub(crate) mod cast_options;
+mod changed_text;
 mod class;
 mod clauses;
 pub(crate) mod condition;
@@ -385,9 +385,31 @@ fn compose_card(
             printed_lines(source, face, card.verified_faces)?;
         }
     }
+    let definition = match changed_text::texts(&card.faces)? {
+        None => compose_text(archive, &mut card, deferred)?,
+        Some(texts) => {
+            card.faces = texts.printed;
+            let printed = compose_text(archive, &mut card, deferred.as_deref_mut())?;
+            card.faces = texts.changed;
+            let changed = compose_text(archive, &mut card, deferred)?;
+            changed_text::join(texts.keyword, texts.recorded, printed, changed)?
+        }
+    };
+    definition
+        .validate_for_archive(archive)
+        .map_err(|e| unsupported("composition", e))?;
+    Ok(definition)
+}
+
+/// The definition of the text in `card.faces`, taken from there.
+fn compose_text(
+    archive: &AcceptedArchive,
+    card: &mut ingest::CardSource,
+    mut deferred: Option<&mut Blockers>,
+) -> Result<Definition, Failure> {
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let (mut resolution, typed_faces) = block_account::account(&mut card)?;
+    let (mut resolution, typed_faces) = block_account::account(card)?;
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
@@ -407,14 +429,14 @@ fn compose_card(
     // CR 702.102: the halves a fused lowering reads again.
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
     let fused_input =
-        (fuse::printed(&card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
+        (fuse::printed(card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
         resolution.select_face(index)?;
         let result = compose_face(
             archive,
-            &card,
+            card,
             index,
             face,
             typed_blocks,
@@ -494,7 +516,7 @@ fn compose_card(
         front.back_face = Some(Box::new(back));
         if let Some((faces, typed)) = fused_input {
             let room = card.is_room();
-            let both = continued_face(archive, &card, &mut resolution, &front, faces, typed, room)?;
+            let both = continued_face(archive, card, &mut resolution, &front, faces, typed, room)?;
             if room {
                 front.room = Some(Box::new(room::states(&front, both)));
             } else {
@@ -505,9 +527,6 @@ fn compose_card(
     } else {
         keywords::printed_with_grants(&card.source, &front)?;
     }
-    front
-        .validate_for_archive(archive)
-        .map_err(|e| unsupported("composition", e))?;
     Ok(front)
 }
 

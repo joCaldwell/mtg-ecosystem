@@ -460,8 +460,8 @@ fn alternative(
     evoke_triggers: &[&TriggeredAbility],
 ) -> bool {
     use CastKeyword::{
-        Bestow, Blitz, Dash, Disturb, Emerge, Evoke, Freerunning, Mutate, Overload, Prowl, Sneak,
-        Spectacle, Surge, Warp, WebSlinging,
+        Awaken, Bestow, Blitz, Cleave, Dash, Disturb, Emerge, Evoke, Freerunning, Impending,
+        Mutate, Overload, Prowl, Sneak, Spectacle, Surge, Warp, WebSlinging,
     };
     let c = &d.characteristics;
     let mana = || option.mana_only().is_some() && alternative_mana(option);
@@ -488,7 +488,10 @@ fn alternative(
         && option.usable_from == from
         && (option.opens.is_empty() || option.keyword == Some(Disturb))
         && (option.becomes.is_none()
-            || matches!(option.keyword, Some(Bestow | Disturb | Mutate | Overload)))
+            || matches!(
+                option.keyword,
+                Some(Awaken | Bestow | Cleave | Disturb | Mutate | Overload)
+            ))
         && (option.completion.is_none()
             || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
         && read
@@ -549,21 +552,61 @@ fn alternative(
             Some(WebSlinging) => {
                 d.spell.is_some() && printed_alternative_terms(d, option) && returns_one(option)
             }
-            Some(Overload) => {
+            // CR 702.96b, 702.148a: the program of the spell's changed text,
+            // which overload leaves no target.
+            Some(Overload | Cleave) => {
                 matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
                     && d.modal_spell.is_none()
                     && mana()
                     && d.spell
                         .as_ref()
                         .zip(option.program())
-                        .is_some_and(|(base, alternate)| {
-                            base.targets.len() == 1
-                                && alternate.targets.is_empty()
-                                && !alternate.has_optional_targets()
-                                && alternate.variable_target_count().is_none()
-                                && alternate.timing == base.timing
-                                && alternate.resolution == base.resolution
+                        .is_some_and(|(base, changed)| {
+                            (option.keyword == Some(Cleave)
+                                || !base.targets.is_empty()
+                                    && changed.targets.is_empty()
+                                    && changed.variable_target_count().is_none())
+                                && changed.timing == base.timing
+                                && changed.resolution == base.resolution
                         })
+            }
+            Some(Awaken) => {
+                matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                    && d.modal_spell.is_none()
+                    && mana()
+                    && d.spell
+                        .as_ref()
+                        .zip(option.program())
+                        .is_some_and(|(base, changed)| base.awakens(changed))
+            }
+            // CR 702.176a: its three abilities on the battlefield read this
+            // option.
+            Some(Impending) => {
+                let count = d
+                    .static_abilities
+                    .iter()
+                    .find_map(|ability| match &ability.effect {
+                        kir::StaticEffect::EntersWithCounters {
+                            kind: kir::CounterKind::Time,
+                            amount,
+                            condition: Some(_),
+                            ..
+                        } => amount.as_fixed()?.to_u32(),
+                        _ => None,
+                    });
+                c.kind == CardKind::Creature
+                    && mana()
+                    && count.is_some_and(|count| {
+                        count > 0
+                            && StaticAbility::impending(count, key)
+                                .iter()
+                                .all(|ability| d.static_abilities.contains(ability))
+                    })
+                    && d.triggered.iter().any(|t| {
+                        t.program.instructions.first().is_some_and(|i| {
+                            *t == TriggeredAbility::impending(i.source_block(), key)
+                        })
+                    })
             }
             // CR 702.140a: only a creature spell mutates, and its target rides
             // on the alternative program alone.

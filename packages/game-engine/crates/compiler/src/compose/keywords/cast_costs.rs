@@ -44,6 +44,19 @@ fn alternative(
     Ok(alternative_paying(as_option, mana, &[]))
 }
 
+/// CR 702.113a, 702.176a: "[Keyword] N—[cost]": the alternative cost and N.
+pub(in crate::compose) fn numbered_alternative(
+    keyword: &ast::KeywordInstance,
+    as_option: CastKeyword,
+    text: &str,
+) -> Result<(CastOption, u32), Failure> {
+    let count = amount(keyword)
+        .ok_or_else(|| unsupported("keyword", format!("keyword:{}:amount", keyword.keyword)))?;
+    let prefix = format!("{} {count}—", as_option.label(false));
+    let mana = printed_keyword_mana(keyword, &prefix, text)?;
+    Ok((alternative_paying(as_option, mana, &[]), count))
+}
+
 /// CR 601.3b: the option also lets its card be cast from this zone, and is
 /// used only there.
 fn opening(mut option: CastOption, zone: CastZone) -> CastOption {
@@ -442,6 +455,7 @@ pub(in crate::compose) fn alternative_cost(
         "overload" => alternative(keyword, CastKeyword::Overload, &line.text)?,
         "mutate" => alternative(keyword, CastKeyword::Mutate, &line.text)?,
         "bestow" => alternative(keyword, CastKeyword::Bestow, &line.text)?,
+        "cleave" => alternative(keyword, CastKeyword::Cleave, &line.text)?,
         "disturb" => {
             let mut option = alternative(keyword, CastKeyword::Disturb, &line.text)?;
             option.becomes = Some(CastForm::Face(CardFace::Back));
