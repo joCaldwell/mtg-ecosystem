@@ -19,7 +19,7 @@ use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
     GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
     PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
-    VisibleEffectKind, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
+    VisibleEffectKind, VisibleStackEntry, VisibleStackTarget, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -1028,30 +1028,21 @@ fn targets(entry: &VisibleStackEntry, view: &PermittedView) -> (bool, Vec<String
             })
             == Some(viewer)
     };
-    let mut player = entry.player_targets.contains(&viewer);
+    let mut player = false;
     let mut objects: Vec<String> = vec![];
     let mut object = |handle: &str| {
         if controls(handle) && !objects.iter().any(|o| o == handle) {
             objects.push(handle.into());
         }
     };
-    for h in entry.targets.iter().filter_map(|t| t.current.as_ref()) {
-        object(&h.0);
-    }
-    for h in entry
-        .stack_targets
-        .iter()
-        .filter_map(|t| t.current.as_ref())
-    {
-        object(&h.0);
-    }
-    for t in &entry.entity_targets {
+    for t in &entry.targets {
         match t {
-            VisibleEntityTarget::Player { player: p } => player |= *p == viewer,
-            VisibleEntityTarget::Object { object: o } => {
-                if let Some(h) = o.current.as_ref() {
-                    object(&h.0);
-                }
+            VisibleStackTarget::Player { player: p } => player |= *p == viewer,
+            VisibleStackTarget::Object { object: t } => {
+                t.current.iter().for_each(|h| object(&h.0));
+            }
+            VisibleStackTarget::Stack { current, .. } => {
+                current.iter().for_each(|h| object(&h.0));
             }
         }
     }

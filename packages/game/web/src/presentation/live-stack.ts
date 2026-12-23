@@ -48,8 +48,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
   // A present illegal target keeps its handle, seat and name.
-  type Target = View['stack'][number]['targets'][number];
-  const targetInfo = (t: Target, label: string): PlayStackTarget => ({
+  type StackTarget = View['stack'][number]['targets'][number];
+  type Target = Extract<StackTarget, { entity: 'object' }>['object'];
+  const targetInfo = (t: { readonly current?: string | null; readonly legal?: boolean | null }, label: string): PlayStackTarget => ({
     label: t.current && t.legal === false ? `${label} (illegal)` : label,
     ...(t.legal == null ? {} : { legal: t.legal }),
     ...(!t.current ? { gone: true } : {}),
@@ -64,18 +65,16 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
   const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
   // CR 601.2d: a divided amount's shares follow the targets in order.
-  const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => [
-    ...entry.targets.map(objectTarget),
-    ...(entry.player_targets ?? []).map(playerTarget),
-    ...(entry.stack_targets ?? []).map((t) => t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone')),
-    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
-  ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
+  const targetOf = (t: StackTarget): PlayStackTarget => t.entity === 'player' ? playerTarget(t.player) : t.entity === 'object' ? objectTarget(t.object)
+    : t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone');
+  const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => entry.targets.map((t, i) => {
+    const target = targetOf(t), share = entry.divided?.[i];
+    return share ? { ...target, share } : target;
+  });
   // CR 700.2c: core's pairing of each chosen mode with its targets, as positions in `targetsOf`.
   const modesOf = (entry: View['stack'][number]): PlayStackInfo['modes'] => {
-    const players = entry.targets.length, stack = players + (entry.player_targets?.length ?? 0), entities = stack + (entry.stack_targets?.length ?? 0);
-    const start = { targets: 0, player_targets: players, stack_targets: stack, entity_targets: entities };
-    const modes = (entry.mode_targets ?? []).flatMap((refs, mode) => refs.length
-      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets: refs.map((ref) => start[ref.list] + ref.index) }] : []);
+    const modes = (entry.mode_targets ?? []).flatMap((targets, mode) => targets.length
+      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets }] : []);
     return modes.length ? modes : undefined;
   };
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => {

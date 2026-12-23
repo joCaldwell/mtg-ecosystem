@@ -545,7 +545,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   type View = Observation['view'];
   const cost = { generic: '3', colored: ['G'] } satisfies Extract<Decision['shape'], { shape: 'pay' }>['cost'];
   const pool = (unrestricted: Record<string, string>) => ({ unrestricted, restricted: [] });
-  const view = (complete = false): View => ({ viewer: 0, stack: [{ handle: 'stack-1', spell: 'spell-1', controller: 0, cast_complete: complete, targets: [], player_targets: [] }] }) as unknown as View;
+  const view = (complete = false): View => ({ viewer: 0, stack: [{ handle: 'stack-1', spell: 'spell-1', controller: 0, cast_complete: complete, targets: [] }] }) as unknown as View;
   const stack = { anchor: 'stack', stack: 'stack-1' } as const, door = { anchor: 'object', object: 'door-1' } as const;
   const produce = (token: string, unrestricted: Record<string, string>, objects = ['land-a', 'lotus'], anchor: PaymentAnchor = stack): Decision => ({
     player: 0, token, reason: { reason: 'mana', source: null },

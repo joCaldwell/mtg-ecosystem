@@ -391,19 +391,13 @@ pub fn encode(
             source.map_or(-1, |o| relative(o.owner)),
             relative(s.controller),
         ]);
-        let targets = s
-            .targets
-            .iter()
-            .map(|t| t.current.as_ref().map_or(-1, object))
-            .chain(s.entity_targets.iter().map(|t| match t {
-                VisibleEntityTarget::Object { object: t } => t.current.as_ref().map_or(-1, object),
-                _ => -1,
-            }))
-            .chain(
-                s.stack_targets
-                    .iter()
-                    .map(|t| t.current.as_ref().map_or(-1, |h| stack_index(h.0.as_str()))),
-            );
+        let targets = s.targets.iter().map(|t| match t {
+            VisibleStackTarget::Player { .. } => -1,
+            VisibleStackTarget::Object { object: t } => t.current.as_ref().map_or(-1, object),
+            VisibleStackTarget::Stack { current, .. } => {
+                (current.as_ref()).map_or(-1, |h| stack_index(h.0.as_str()))
+            }
+        });
         for (field, value) in row[8..].iter_mut().zip(targets) {
             *field = value
         }

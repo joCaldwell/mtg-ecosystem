@@ -527,46 +527,6 @@ pub(in crate::engine::publish) fn stack_identity<
     Ok((spell, ability, triggered, copy))
 }
 
-/// CR 601.2c, 700.2c-d: the targets of each of `modes` announced modes, as
-/// references to the rows every seat's entry already lists.
-fn mode_targets(
-    txn: &RulesTxn,
-    instance: &StackInstance,
-    modes: usize,
-) -> Result<Vec<Vec<StackTargetRef>>, String> {
-    let mut rows = vec![vec![]; modes];
-    if modes == 0 {
-        return Ok(rows);
-    }
-    let program = txn.program_for(instance)?;
-    let mut filled = [0; 4];
-    for (slot, pick) in instance.targets.placed() {
-        let spec = (program.targets.get(slot as usize)).ok_or("missing target group")?;
-        let list = target_list(spec, pick);
-        let index = &mut filled[list as usize];
-        rows.get_mut(usize::from(
-            spec.mode.ok_or("modal target without its mode")?,
-        ))
-        .ok_or("modal target without its announced mode")?
-        .push(StackTargetRef {
-            list,
-            index: *index,
-        });
-        *index += 1;
-    }
-    Ok(rows)
-}
-
-/// The row of the stack entry that lists this pick.
-fn target_list(spec: &TargetSpec, pick: &Pick) -> StackTargetList {
-    match pick.target {
-        AnnouncedTarget::Stack { .. } => StackTargetList::StackTargets,
-        _ if spec.domain.is_player() => StackTargetList::PlayerTargets,
-        _ if spec.route() == Some(TargetRoute::Entity) => StackTargetList::EntityTargets,
-        _ => StackTargetList::Targets,
-    }
-}
-
 fn project_stack_entry<
     H: for<'a> From<&'a HandleId<b's'>>,
     O: for<'a> From<&'a HandleId<b'o'>>,
@@ -583,50 +543,45 @@ fn project_stack_entry<
         .get(index)
         .ok_or("missing stack projection row")?;
     // CR 608.2b: the test the resolution makes, kept apart from presence.
-    let (mut targets, mut stack_targets) = (vec![], vec![]);
-    let (mut entity_targets, mut player_targets) = (vec![], vec![]);
     let program = txn.program_for(instance)?;
     let legality = txn.target_legality(instance)?;
+    let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
+    let mut mode_targets = vec![vec![]; chosen_modes.as_ref().map_or(0, Vec::len)];
+    let mut targets = vec![];
     for ((slot, pick), legal) in instance
         .targets
         .placed()
         .zip(legality.into_iter().flatten())
     {
         let spec = (program.targets.get(slot as usize)).ok_or("missing target group")?;
-        let list = target_list(spec, pick);
-        match &pick.target {
-            AnnouncedTarget::Player { player } if list == StackTargetList::PlayerTargets => {
-                player_targets.push(*player);
-            }
-            AnnouncedTarget::Player { player } => {
-                entity_targets.push(VisibleEntityTarget::Player { player: *player });
-            }
-            AnnouncedTarget::Object { object, handles } => {
-                let object = VisibleTarget {
+        if !mode_targets.is_empty() {
+            (spec
+                .mode
+                .and_then(|mode| mode_targets.get_mut(mode as usize)))
+            .ok_or("modal target without its announced mode")?
+            .push(targets.len() as u32);
+        }
+        targets.push(match &pick.target {
+            AnnouncedTarget::Player { player } => VisibleStackTarget::Player { player: *player },
+            AnnouncedTarget::Object { object, handles } => VisibleStackTarget::Object {
+                object: VisibleTarget {
                     legal: Some(legal),
                     announced: (handles.get(viewer.0 as usize))
                         .ok_or("missing announced target handle")?
                         .into(),
                     current: txn.object_handle_id(viewer, *object).map(O::from).ok(),
-                };
-                if list == StackTargetList::EntityTargets {
-                    entity_targets.push(VisibleEntityTarget::Object { object });
-                } else {
-                    targets.push(object);
-                }
-            }
-            AnnouncedTarget::Stack { stack, handles } => stack_targets.push(VisibleStackTarget {
+                },
+            },
+            AnnouncedTarget::Stack { stack, handles } => VisibleStackTarget::Stack {
                 legal,
                 announced: H::from(
                     (handles.get(viewer.0 as usize)).ok_or("missing announced stack target")?,
                 ),
                 current: txn.stack_handle_id(viewer, *stack).ok().map(H::from),
-            }),
-        }
+            },
+        });
     }
     let (spell, ability, triggered, copy) = stack_identity(txn, viewer, instance)?;
-    let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
-    let mode_targets = mode_targets(txn, instance, chosen_modes.as_ref().map_or(0, Vec::len))?;
     let paid_costs = paid_costs::project(txn, viewer, instance)?;
     let (tax, cost_changes) = instance
         .payment
@@ -687,12 +642,9 @@ fn project_stack_entry<
         .then(|| txn.stack_mana_value(instance))
         .transpose()?,
         triggered,
-        entity_targets,
         handle: { Some(H::from(txn.stack_handle_id(viewer, instance.id)?)) },
-        stack_targets,
         spell,
         ability,
-        player_targets,
         controller: instance.controller,
         cast_complete: txn.stack_entry_complete(instance),
         copy,

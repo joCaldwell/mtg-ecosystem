@@ -362,8 +362,7 @@ impl Strategy<'_> {
                 let handle = threat
                     .targets
                     .get(*target_slot as usize)?
-                    .current
-                    .as_ref()?;
+                    .current_object()?;
                 let spec = incoming.targets.get(*target_slot as usize)?;
                 let filter = spec.filter.as_ref()?;
                 v.objects.iter().find(|o| {
@@ -439,13 +438,7 @@ impl Strategy<'_> {
                     }
                     _ => return false,
                 };
-                if target_count.is_some_and(|count| {
-                    s.targets.len()
-                        + s.player_targets.len()
-                        + s.entity_targets.len()
-                        + s.stack_targets.len()
-                        != count as usize
-                }) {
+                if target_count.is_some_and(|count| s.targets.len() != count as usize) {
                     return false;
                 }
                 if s.controller == v.viewer && !predicate.is_some_and(|p| p.names_you()) {

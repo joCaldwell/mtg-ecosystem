@@ -149,7 +149,7 @@ impl Strategy<'_> {
             .iter()
             .enumerate()
             .filter(|(slot, _)| optional_slots.contains(&(*slot as u32)))
-            .filter_map(|(slot, t)| Some((slot, t.current.as_ref()?)))
+            .filter_map(|(slot, t)| Some((slot, t.current_object()?)))
             .any(|(slot, h)| {
                 v.objects.iter().any(|o| {
                     &o.handle == h

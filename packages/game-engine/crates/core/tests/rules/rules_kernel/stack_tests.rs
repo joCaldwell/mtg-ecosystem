@@ -37,16 +37,20 @@ fn each_opponent_can_respond_and_each_top_requires_its_own_pass_round() {
         );
         assert!(
             st.iter()
-                .all(|s| s.cast_complete && s.targets[0].current.is_some())
+                .all(|s| s.cast_complete && s.targets[0].current_object().is_some())
         );
         pass_round(&mut g);
         let r = &g.state.rules;
         assert!(r.stack.len() == 1 && r.priority == p(0) && r.passes.is_empty());
         assert_eq!(g.card_zone(2), Some(hand(1)));
         let after = g.observe_seat(0);
+        let announced = |target: &VisibleStackTarget| match target {
+            VisibleStackTarget::Object { object } => object.announced.clone(),
+            _ => panic!("a target that is not an object"),
+        };
         let t = &after.view.stack[0].targets[0];
-        assert!(t.announced == st[0].targets[0].announced && t.current.is_none());
-        assert!(g.resolve_handle(p(0), &t.announced).is_err());
+        assert!(announced(t) == announced(&st[0].targets[0]) && t.current_object().is_none());
+        assert!(g.resolve_handle(p(0), &announced(t)).is_err());
         assert!(!after.view.objects.iter().any(|o| o.oracle_id == BEARS));
         let p1_objs = &g.observe_seat(1).view.objects;
         assert!(p1_objs.iter().any(|o| o.oracle_id == BEARS));
@@ -131,7 +135,10 @@ fn opponent_announcement_and_resolution_sacrifice_have_distinct_choosers() {
         .targets(vec![TargetEntity::Player { player: p(1) }])
         .pay(&[2, 3])
         .to_priority();
-    assert_eq!(g.observe_seat(0).view.stack[0].player_targets, [p(1)]);
+    assert_eq!(
+        g.observe_seat(0).view.stack[0].targets,
+        [VisibleStackTarget::Player { player: p(1) }]
+    );
     pass_round(&mut g);
     let d = g.req();
     assert!(d.player == p(1) && d.reason == Reason::Sacrifice);

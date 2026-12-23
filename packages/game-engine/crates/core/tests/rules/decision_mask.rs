@@ -1,7 +1,7 @@
 //! Generate answers from the permitted shape and feed them through the real viewer receipt.
 use mtg_contracts::{Color, Quantity};
 use mtg_core::{Answer as A, PayAnswer as PA, Shape as S, *};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 fn next(seed: &mut u64, count: usize) -> usize {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);

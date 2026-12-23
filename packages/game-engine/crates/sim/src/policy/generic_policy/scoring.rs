@@ -11,7 +11,7 @@ use mtg_contracts::{
     target_object,
 };
 use mtg_core::query;
-use mtg_core::{PermittedView, VisibleEntityTarget, VisibleObject, VisibleStackEntry};
+use mtg_core::{PermittedView, VisibleObject, VisibleStackEntry, VisibleStackTarget};
 
 /// CR 613.4c: the kernel set and negative toughness of an end-of-turn set
 /// shrink.
@@ -176,13 +176,13 @@ fn visible_event_player(
     }
 }
 
-fn entity_matches(visible: &VisibleEntityTarget, target: &PlayerTargetEntity) -> bool {
+fn entity_matches(visible: &VisibleStackTarget, target: &PlayerTargetEntity) -> bool {
     match (visible, target) {
-        (VisibleEntityTarget::Player { player: a }, PlayerTargetEntity::Player { player: b }) => {
+        (VisibleStackTarget::Player { player: a }, PlayerTargetEntity::Player { player: b }) => {
             a == b
         }
-        (VisibleEntityTarget::Object { object: a }, PlayerTargetEntity::Object { object: b }) => {
-            a.current.as_ref() == Some(b)
+        (visible, PlayerTargetEntity::Object { object }) => {
+            visible.current_object() == Some(object)
         }
         _ => false,
     }
@@ -280,7 +280,7 @@ impl Strategy<'_> {
                         ],
                         fixed!(amount),
                     ) => {
-                        if s.entity_targets
+                        if s.targets
                             .get(*target_slot as usize)
                             .is_some_and(|t| entity_matches(t, target))
                         {
@@ -295,7 +295,7 @@ impl Strategy<'_> {
                         ],
                         fixed!(amount),
                     ) => {
-                        if s.entity_targets.iter().any(|t| entity_matches(t, target)) {
+                        if s.targets.iter().any(|t| entity_matches(t, target)) {
                             damage.add(amount);
                         }
                     }
@@ -409,7 +409,7 @@ impl Strategy<'_> {
                     i if let Some(target_slot) = removal_target(i) => s
                         .targets
                         .get(target_slot as usize)
-                        .is_some_and(|t| t.current.as_ref() == Some(&o.handle)),
+                        .is_some_and(|t| t.current_object() == Some(&o.handle)),
                     i if scored_wipe(i).is_some() => {
                         scored_wipe(i).is_some_and(|what| self.in_kernel_set(v, o, what))
                     }

@@ -180,9 +180,10 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   }
   // A mutating spell merges with its target, whose handle stays (CR 702.140c), or enters by itself once that is illegal
   // (CR 702.140b); any other permanent spell is new, or fizzles.
-  if (row?.spell && row.targets.length && departed.destination?.zone === 'battlefield') {
+  const onto = (row?.targets ?? []).flatMap((t) => (t.entity === 'object' ? [t.object] : []));
+  if (row?.spell && onto.length && departed.destination?.zone === 'battlefield') {
     const merged = before.objects.some((o) => o.handle === departed.successor);
-    const alone = row.targets.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
+    const alone = onto.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
     if (merged) {
       // The merged creature lists its cards topmost first; two alike on top and bottom don't say which way it went.
       const pile = view.objects.find((o) => o.handle === departed.successor)?.merged ?? [], own = before.objects.find((o) => o.handle === row.spell)?.oracle_id;
@@ -226,21 +227,20 @@ const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.o
  * (live-stack `targetsOf`, `modesOf`). */
 function targeted(row: StackRow, { name }: LogStepViews, before: View): { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly modes: readonly number[] }[] {
   const owner = (player: number): LogPart[] => (player === before.viewer ? ['your '] : [{ word: seatOwns(before, player), player }, ' ']);
-  const note = (t: StackRow['targets'][number]) => (t.legal === false ? [' (illegal)'] : []);
-  const object = (t: StackRow['targets'][number]) => {
+  const note = (t: { readonly legal?: boolean | null }) => (t.legal === false ? [' (illegal)'] : []);
+  const one = (t: StackRow['targets'][number]): { parts: LogPart[]; object?: VisibleObject } => (t.entity === 'player' ? { parts: [seatWords(before, t.player)] } : t.entity === 'object' ? object(t.object) : onStack(t));
+  const object = (t: Extract<StackRow['targets'][number], { entity: 'object' }>['object']) => {
     const o = t.current ? before.objects.find((x) => x.handle === t.current) : undefined;
     return o ? { parts: [...owner(o.zone.zone === 'battlefield' ? o.controller : o.owner), { object: o }, ...note(t)], object: o } : { parts: ['a target that is gone'] };
   };
-  const player = (p: number) => ({ parts: [seatWords(before, p)] });
-  const onStack = (t: StackRow['targets'][number]) => {
+  const onStack = (t: Extract<StackRow['targets'][number], { entity: 'stack' }>) => {
     const target = t.current ? before.stack.find((r) => r.handle === t.current) : undefined;
     return { parts: target ? [...owner(target.controller), name(target, before) ?? 'ability', ...note(t)] : ['a stack target that is gone'] };
   };
-  const lists = { targets: row.targets.map(object), player_targets: (row.player_targets ?? []).map(player), stack_targets: (row.stack_targets ?? []).map(onStack),
-    entity_targets: (row.entity_targets ?? []).map((t) => (t.entity === 'player' ? player(t.player) : object(t.object))) };
-  return (['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const).flatMap((list) => lists[list].map((t, index) => ({ ...t,
-    modes: (row.mode_targets ?? []).flatMap((refs, mode) => (refs.some((ref) => ref.list === list && ref.index === index) ? [mode] : [])) })))
-    .map((t, i) => (row.divided?.[i] ? { ...t, parts: [...t.parts, ` (${row.divided[i]})`] } : t));
+  return row.targets.map((target, i) => {
+    const t = one(target), share = row.divided?.[i];
+    return { ...t, ...(share ? { parts: [...t.parts, ` (${share})`] } : {}), modes: (row.mode_targets ?? []).flatMap((at, mode) => (at.includes(i) ? [mode] : [])) };
+  });
 }
 
 /** True when two views differ in nothing but the stack object that left. */

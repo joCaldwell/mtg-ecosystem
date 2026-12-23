@@ -213,22 +213,54 @@ impl<O> VisibleTarget<O> {
     }
 }
 
+/// CR 601.2c: one target of an object on the stack.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(rename = "VisibleStackTarget")]
-#[serde(bound(deserialize = "H: Deserialize<'de>"))]
-pub struct VisibleStackTarget<H = StackHandle> {
-    pub legal: bool,
-    pub announced: H,
-    pub current: Option<H>,
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
+pub enum VisibleStackTarget<H = StackHandle, O = ObjectHandle> {
+    Player {
+        player: PlayerId,
+    },
+    Object {
+        object: VisibleTarget<O>,
+    },
+    Stack {
+        /// CR 608.2b.
+        legal: bool,
+        announced: H,
+        current: Option<H>,
+    },
 }
 
-impl<H> VisibleStackTarget<H> {
-    pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleStackTarget<T> {
-        VisibleStackTarget {
-            legal: self.legal,
-            announced: convert(self.announced),
-            current: self.current.map(&mut convert),
+impl<H, O> VisibleStackTarget<H, O> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+        self,
+        mut convert: impl FnMut(H) -> T,
+    ) -> VisibleStackTarget<T, P> {
+        match self {
+            Self::Player { player } => VisibleStackTarget::Player { player },
+            Self::Object { object } => VisibleStackTarget::Object {
+                object: object.convert(),
+            },
+            Self::Stack {
+                legal,
+                announced,
+                current,
+            } => VisibleStackTarget::Stack {
+                legal,
+                announced: convert(announced),
+                current: current.map(convert),
+            },
+        }
+    }
+
+    /// The permanent or card this targets, while it is still there.
+    pub fn current_object(&self) -> Option<&O> {
+        match self {
+            Self::Object { object } => object.current.as_ref(),
+            _ => None,
         }
     }
 }
@@ -239,27 +271,6 @@ impl<H> VisibleStackTarget<H> {
 pub enum PlayerTargetEntity {
     Player { player: PlayerId },
     Object { object: ObjectHandle },
-}
-
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "VisibleEntityTarget")]
-#[serde(bound(deserialize = "O: Deserialize<'de>"))]
-pub enum VisibleEntityTarget<O = ObjectHandle> {
-    Player { player: PlayerId },
-    Object { object: VisibleTarget<O> },
-}
-
-impl<O> VisibleEntityTarget<O> {
-    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleEntityTarget<T> {
-        match self {
-            Self::Player { player } => VisibleEntityTarget::Player { player },
-            Self::Object { object } => VisibleEntityTarget::Object {
-                object: object.convert(),
-            },
-        }
-    }
 }
 
 /// CR 601.2h, 701.67a, 702.51a, 702.126a: how one object paid a cost.
@@ -467,24 +478,6 @@ pub struct VisibleBound<O = ObjectHandle> {
     pub action: Option<CostChoiceAction>,
 }
 
-/// The target list of a [`VisibleStackEntry`] a reference points into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum StackTargetList {
-    Targets,
-    PlayerTargets,
-    StackTargets,
-    EntityTargets,
-}
-
-/// One row of a stack entry's target lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StackTargetRef {
-    pub list: StackTargetList,
-    pub index: u32,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
@@ -521,9 +514,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_mode_labels: Vec<String>,
     /// CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`
-    /// order, as references into the target lists of this entry.
+    /// order, as positions in `targets`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mode_targets: Vec<Vec<StackTargetRef>>,
+    pub mode_targets: Vec<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Vec<DeclaredOption>>,
     /// CR 601.2f-h: what a spell being paid for owes beside its mana.
@@ -541,17 +534,11 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     pub mana_value: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triggered: Option<VisibleTriggered<H, O, E>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entity_targets: Vec<VisibleEntityTarget<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<H>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stack_targets: Vec<VisibleStackTarget<H>>,
     pub spell: Option<O>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ability: Option<VisibleAbility<H, O, E>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub player_targets: Vec<PlayerId>,
     pub controller: PlayerId,
     pub cast_complete: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -566,7 +553,8 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// CR 101.2: a counter effect would leave this spell on the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cant_be_countered: bool,
-    pub targets: Vec<VisibleTarget<O>>,
+    /// CR 601.2c: every target, in printed order.
+    pub targets: Vec<VisibleStackTarget<H, O>>,
 }
 
 impl<H, O, E> VisibleStackEntry<H, O, E> {
@@ -608,27 +596,20 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             hybrid_colors: self.hybrid_colors,
             mana_value: self.mana_value,
             triggered: self.triggered.map(|row| row.map_handles(&mut convert)),
-            entity_targets: self
-                .entity_targets
-                .into_iter()
-                .map(|t| t.convert())
-                .collect(),
             handle: self.handle.map(&mut convert),
-            stack_targets: self
-                .stack_targets
-                .into_iter()
-                .map(|row| row.map_handles(&mut convert))
-                .collect(),
             spell: self.spell.as_ref().map(P::from),
             ability: self.ability.map(|row| row.map_handles(&mut convert)),
-            player_targets: self.player_targets,
             controller: self.controller,
             cast_complete: self.cast_complete,
             copy: self.copy,
             flashback: self.flashback,
             permission_oracle_id: self.permission_oracle_id,
             cant_be_countered: self.cant_be_countered,
-            targets: self.targets.into_iter().map(|t| t.convert()).collect(),
+            targets: self
+                .targets
+                .into_iter()
+                .map(|row| row.map_handles(&mut convert))
+                .collect(),
         }
     }
 }
