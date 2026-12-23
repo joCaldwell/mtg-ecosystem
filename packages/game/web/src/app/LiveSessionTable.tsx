@@ -259,7 +259,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
   const waiting: ReturnType<typeof waitingMessage> = stopped ? { title: stopped, busy: false } : waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
-  // ready, the rules outcome and the choice status. The rest sits in ⋯.
+  // ready, the rules outcome and the choice status. The rest sits under Connection.
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
@@ -292,12 +292,17 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
-        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
+        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={over} ended={ended} winner={winner}
         beats={beats} departed={departed}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
-        menu={session.getSnapshot().connection === 'idle' ? [] : [
-          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
-          { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
+        menu={[
+          { kind: 'disclosure', id: 'connection', label: 'Connection', items: [
+            { kind: 'text', id: 'status', label: menuNote },
+            ...(session.getSnapshot().connection === 'idle' ? [] : [
+              { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop } as const,
+            ]),
+          ] },
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const] : []),
         ]} />
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
           onConcede={() => { const at = session.concedeAt();

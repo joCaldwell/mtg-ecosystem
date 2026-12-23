@@ -98,11 +98,16 @@ fn collect_state_triggers_impl(txn: &mut RulesTxn) -> Result<(), String> {
         for ability in triggered {
             // CR 603.3a: the source's controller controls it.
             let facts = txn.object_before(source)?;
+            let granted_by = ability
+                .0
+                .granted()
+                .map(|grant| ability_layers::GrantedBy::read(txn, grant))
+                .transpose()?;
             txn.enqueue_trigger(
                 ability,
                 facts.controller.into(),
                 Some(facts),
-                None,
+                granted_by,
                 None,
                 None,
                 (

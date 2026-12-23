@@ -150,7 +150,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   hover?: boolean;
   className?: string | undefined;
 }) {
-  const adjust = badge.adjustable && onAdjust;
+  const adjust = badge.adjustable && onAdjust, plain = badge.short.replace(/\{[^{}]+\}/g, ''), symbols = badge.short.match(/\{[^{}]+\}/g)?.length ?? 0;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat} data-choice={badge.choice ? '' : undefined}
     style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
@@ -158,7 +158,9 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={spokenMana(badge.label)}>
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
-      {badge.short && <span className={styles.badgeShort}><PlayManaText text={badge.short} />{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
+      {badge.short && <span className={styles.badgeShort} style={symbols ? { '--game-mark-symbols': symbols } as CSSProperties : undefined}><PlayManaText text={badge.short} />
+        {/* A symbol is as wide as 3.4 letters. */}
+        {badge.named && <Named name={badge.named} letters={`${plain}${badge.named}${badge.value ?? ''}`.length + symbols * 3.4} />}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
       {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>

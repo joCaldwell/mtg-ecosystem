@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
-  TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableBarStack, TableMenu, TableSteps,
+  TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableBarStack, TableMenu, TableSettingsMenu, TableSteps,
   useTableMenu, type TableMenuItem,
 } from "@multiverse/game-ui";
 import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
@@ -120,9 +120,19 @@ export function PlaytestBar(p: TableBarProps) {
       <TableBarButton icon="sparkle" label={`Effects: ${p.effects}`} title="Effects" badge={p.effects || undefined}
         aria-pressed={p.drawer === "effects"} onClick={() => p.onDrawer(p.drawer === "effects" ? null : "effects")} />
       <TableBarRule />
-      <Settings {...p} />
-      <GameMenu {...p} disabled={p.busy} mine={mine} library={library} />
+      <Settings {...p} disabled={p.busy} mine={mine} library={library} />
     </>} />;
+}
+
+/** Shared by the step shortcut and the gear. */
+function automationItems(p: TableBarProps, kind: "check" | "switch"): TableMenuItem[] {
+  const t = p.toggles;
+  return [
+    { kind, id: "untap", label: "Untap all on Untap", checked: t.untap, onToggle: () => p.onToggles({ ...t, untap: !t.untap }) },
+    { kind, id: "draw", label: "Draw on Draw", checked: t.draw, onToggle: () => p.onToggles({ ...t, draw: !t.draw }) },
+    { kind, id: "tap-attackers", label: "Tap attackers", checked: t.tapAttackers, onToggle: () => p.onToggles({ ...t, tapAttackers: !t.tapAttackers }) },
+    { kind, id: "skip", label: "Skip Upkeep and End", checked: t.skip, onToggle: () => p.onToggles({ ...t, skip: !t.skip }) },
+  ];
 }
 
 /** The turn: its number before its steps, Next turn after. Right-click
@@ -149,10 +159,7 @@ function useTrack(p: TableBarProps & { seat: number }) {
     { kind: "action", id: "previous", label: "Previous step", keys: ["⇧", "Space"], disabled: p.busy || !stepBack(phase, t),
       onSelect: () => { const back = stepBack(phase, t); if (back) p.act(back); } },
     { kind: "separator", id: "rule" },
-    { kind: "check", id: "untap", label: "Untap all on Untap", checked: t.untap, onToggle: () => p.onToggles({ ...t, untap: !t.untap }) },
-    { kind: "check", id: "draw", label: "Draw on Draw", checked: t.draw, onToggle: () => p.onToggles({ ...t, draw: !t.draw }) },
-    { kind: "check", id: "tap-attackers", label: "Tap attackers", checked: t.tapAttackers, onToggle: () => p.onToggles({ ...t, tapAttackers: !t.tapAttackers }) },
-    { kind: "check", id: "skip", label: "Skip Upkeep and End", checked: t.skip, onToggle: () => p.onToggles({ ...t, skip: !t.skip }) },
+    ...automationItems(p, "check"),
   ];
   return {
     lead: <div className={styles.turnRow} onContextMenu={openMenu}>
@@ -264,71 +271,61 @@ export function RuleMenu({ view, busy, act, className }: {
   </>;
 }
 
-function Settings(p: TableBarProps) {
-  const m = useTableMenu();
+function Settings(p: TableBarProps & { disabled: boolean; mine: { seat?: number }; library: number }) {
+  const control = useTableMenu();
+  const count = String(p.view.session.frame.opponents?.length ?? 0);
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
   const kept = p.view.session.frame.opening.stage === "playing";
   const mode = p.view.session.frame.opening.mode;
-  return <>
-    <TableBarButton icon="gear" label="Settings" {...m.trigger} />
-    <TableMenu label="Settings" {...m.menu} variant="settings" items={[
-      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: kept, options: RULES,
-        onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
-      { kind: "separator", id: "rule-mulligans" },
+  const actions: TableMenuItem[] = [
+    { kind: "action", id: "token", label: "Create token…", disabled: p.disabled, onSelect: p.onCreateToken },
+    { kind: "action", id: "proliferate", label: "Proliferate…", disabled: p.disabled, onSelect: () => p.onDialog("proliferate") },
+    { kind: "action", id: "effect", label: "Add effect…", disabled: p.disabled, onSelect: () => p.onDialog("effect") },
+    { kind: "action", id: "clear-effects", label: "Clear this turn's effects", disabled: p.disabled || !p.view.session.frame.effects?.some((e) => e.ends === "turn"),
+      onSelect: () => p.act({ type: "effect-clear" }) },
+    { kind: "action", id: "clear-damage", label: "Clear damage", disabled: p.disabled || !p.view.session.frame.zones.battlefield.some((id) => p.view.session.frame.objects[id]!.damage),
+      onSelect: () => p.act({ type: "clear-damage" }) },
+    { kind: "action", id: "draw", label: "Draw several…", keys: ["⇧", "D"], disabled: p.disabled || !p.library, onSelect: p.onDrawSeveral },
+    { kind: "action", id: "shuffle", label: "Shuffle library", keys: ["Ctrl", "S"], disabled: p.disabled,
+      onSelect: () => p.act({ type: "shuffle", ...p.mine }) },
+  ];
+  const opponents: TableMenuItem = {
+    kind: "radio", id: "opponents", label: "Opponents", value: count, disabled: p.busy,
+    options: SEAT_COUNTS.map((n) => ({ value: n, label: n })), onChange: (n) => p.onOpponents(Number(n)),
+  };
+  const session: TableMenuItem[] = [
+    ...(p.view.session.deck_id < 0 ? [] : [{ kind: "action" as const, id: "rules", label: "Play on with rules…", onSelect: () => p.onDrawer("rules") }]),
+    { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
+  ];
+  return <TableSettingsMenu control={control} menuAt={p.gameMenuAt}
+    table={[
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
         onChange: (value) => p.onSettings({ ...p.settings, textCards: value === "text" }) },
       { kind: "radio", id: "tap", label: "Tap with", value: p.settings.activation,
         options: [{ value: "click", label: "Click" }, { value: "double", label: "Double-click" }],
         onChange: (value) => p.onSettings({ ...p.settings, activation: value === "double" ? "double" : "click" }) },
-      { kind: "radio", id: "rows", label: "Rows", value: String(p.settings.rows),
+      { kind: "radio", id: "rows", label: "Battlefield rows", value: String(p.settings.rows),
         options: [{ value: "auto", label: "Auto" }, { value: "2", label: "2" }, { value: "3", label: "3" }],
         onChange: (value) => p.onSettings({ ...p.settings, rows: value === "2" ? 2 : value === "3" ? 3 : "auto" }) },
       { kind: "switch", id: "card-marks", label: "Card marks", checked: p.settings.cardMarks,
         onToggle: () => p.onSettings({ ...p.settings, cardMarks: !p.settings.cardMarks }) },
       { kind: "switch", id: "marks", label: "Effect marks on cards and life", checked: p.settings.effectMarks,
         onToggle: () => p.onSettings({ ...p.settings, effectMarks: !p.settings.effectMarks }) },
-      // Day and night are the game's, not a player's (CR 732.1). Like the
-      // rule above, a pending save ignores presses rather than dropping focus.
+    ]}
+    gameplay={[
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: kept, options: RULES,
+        onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
+      opponents,
+      ...automationItems(p, "switch"),
+    ]}
+    shortcuts={[{ kind: "action", id: "hotkeys", label: "Keyboard shortcuts", keys: ["?"], onSelect: () => p.onDialog("hotkeys") }]}
+    game={[
       { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT,
         onChange: (value) => { if (!p.busy) p.onDayNight(value as DayNight); } },
-      { kind: "separator", id: "rule" },
-      { kind: "action", id: "hotkeys", label: "Keyboard shortcuts", keys: ["?"], onSelect: () => p.onDialog("hotkeys") },
-    ]} />
-  </>;
-}
-
-function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number }; library: number }) {
-  const m = useTableMenu();
-  const count = String(p.view.session.frame.opponents?.length ?? 0);
-  const { gameMenuAt } = p, { openAt } = m;
-  useEffect(() => {
-    if (!gameMenuAt) return;
-    gameMenuAt.current = (x, y) => openAt(x, y, document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    return () => { gameMenuAt.current = null; };
-  }, [gameMenuAt, openAt]);
-  return <>
-    <TableBarButton icon="more" label="Game" {...m.trigger} />
-    {m.point}
-    <TableMenu label="Game" {...m.menu} items={[
-      { kind: "radio", id: "opponents", label: "Opponents", value: count, disabled: p.busy,
-        options: SEAT_COUNTS.map((n) => ({ value: n, label: n })), onChange: (n) => p.onOpponents(Number(n)) },
-      { kind: "separator", id: "rule" },
-      { kind: "action", id: "token", label: "Create token…", disabled: p.disabled, onSelect: p.onCreateToken },
-      { kind: "action", id: "proliferate", label: "Proliferate…", disabled: p.disabled, onSelect: () => p.onDialog("proliferate") },
-      { kind: "action", id: "effect", label: "Add effect…", disabled: p.disabled, onSelect: () => p.onDialog("effect") },
-      { kind: "action", id: "clear-effects", label: "Clear this turn's effects", disabled: p.disabled || !p.view.session.frame.effects?.some((e) => e.ends === "turn"),
-        onSelect: () => p.act({ type: "effect-clear" }) },
-      { kind: "action", id: "clear-damage", label: "Clear damage", disabled: p.disabled || !p.view.session.frame.zones.battlefield.some((id) => p.view.session.frame.objects[id]!.damage),
-        onSelect: () => p.act({ type: "clear-damage" }) },
-      { kind: "action", id: "draw", label: "Draw several…", keys: ["⇧", "D"], disabled: p.disabled || !p.library, onSelect: p.onDrawSeveral },
-      { kind: "action", id: "shuffle", label: "Shuffle library", keys: ["Ctrl", "S"], disabled: p.disabled,
-        onSelect: () => p.act({ type: "shuffle", ...p.mine }) },
-      // Last, apart: a focused menu button's Space never lands on it (Z undoes it).
-      // A live game needs an account.
-      ...(p.view.session.deck_id < 0 ? [] : [{ kind: "action" as const, id: "rules", label: "Play on with rules…", onSelect: () => p.onDrawer("rules") }]),
-      { kind: "separator", id: "rule-restart" },
-      { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
-    ]} />
-  </>;
+      { kind: "disclosure", id: "actions", label: "Table actions", items: actions },
+      ...session,
+    ]}
+    context={[opponents, { kind: "separator", id: "rule" }, ...actions, { kind: "separator", id: "rule-restart" }, ...session]}
+  />;
 }

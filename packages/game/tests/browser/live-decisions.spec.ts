@@ -395,7 +395,7 @@ test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
 test('the concede dialog closes once the seat is out, though the host has not yet reported the concession', async ({ page }) => {
   const proof = await host(page, 'priority', { leaves: true });
   proof.release();
-  await page.getByRole('button', { name: 'Game', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await menuItem(page, 'Concede…').click();
   await page.getByRole('dialog', { name: 'Concede this game?' }).getByRole('button', { name: 'Concede', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Concede this game?' })).toHaveCount(0);
