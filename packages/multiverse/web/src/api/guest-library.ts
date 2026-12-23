@@ -1,10 +1,10 @@
-import type { DeckState } from "./client.ts";
+import type { GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
+import type { DeckLayout, DeckState, DeckSummary } from "./client.ts";
 
-// Only the editable snapshot belongs in guest storage. Treat it as untrusted
-// input on the server, where membership, checks and prices are resolved.
-export interface GuestDeckContents {
-  name: string;
-  cards: Pick<DeckState["cards"][number], "oracle_id" | "role" | "quantity" | "maybe" | "maybe_note">[];
+type Decision = Pick<DeckState["log"][number], "kind" | "summary" | "ts" | "revision" | "cards">;
+export interface GuestDeckContents extends GuestSnapshot {
+  info: Pick<DeckSummary, "created_at" | "edited_at" | "commanders" | "commander_art" | "card_count" | "color_identity">;
+  decisions: Decision[];
 }
 
 export interface GuestDeck extends GuestDeckContents {
@@ -14,16 +14,19 @@ export interface GuestDeck extends GuestDeckContents {
 
 const STORE = "decks";
 
-function snapshot({ name, cards }: GuestDeckContents): GuestDeckContents {
+// Keep the projection explicit even when handed a full composite or library row.
+export function snapshot({ name, cards, category, brief, tags, slots }: GuestSnapshot): GuestSnapshot {
   if (typeof name !== "string" || !name.trim() || !Array.isArray(cards)) throw new TypeError("Invalid guest deck");
   return {
-    name,
-    cards: cards.map(({ oracle_id, role, quantity, maybe, maybe_note }) => {
+    name, category, brief: { thesis: brief.thesis, constraints_md: brief.constraints_md },
+    tags: tags.map(({ id, name }) => ({ id, name })),
+    slots: slots.map(({ id, name, target_min, target_max }) => ({ id, name, target_min, target_max })),
+    cards: cards.map(({ oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids }) => {
       if (typeof oracle_id !== "string" || !oracle_id || !["card", "commander", "companion"].includes(role)
         || !Number.isSafeInteger(quantity) || quantity < 1 || (maybe !== 0 && maybe !== 1) || typeof maybe_note !== "string") {
         throw new TypeError("Invalid guest deck entry");
       }
-      return { oracle_id, role, quantity, maybe, maybe_note };
+      return { oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids };
     }),
   };
 }
@@ -31,28 +34,39 @@ function snapshot({ name, cards }: GuestDeckContents): GuestDeckContents {
 function stored(value: GuestDeck): GuestDeck {
   const { id, revision } = value;
   if (typeof id !== "string" || !id || !Number.isSafeInteger(revision) || revision < 1) throw new TypeError("Invalid guest revision");
-  return { id, revision, ...snapshot(value) };
+  const { created_at, edited_at, commanders, commander_art, card_count, color_identity } = value.info;
+  return { id, revision, ...snapshot(value),
+    info: { created_at, edited_at, commanders, card_count, color_identity,
+      commander_art: commander_art.map(({ oracle_id, name, artist, image_art_crop }) => ({ oracle_id, name, artist, image_art_crop })) },
+    decisions: value.decisions.map(({ kind, summary, ts, revision, cards }) => ({
+      kind, summary, ts, revision, cards: cards.map(({ oracle_id, card_name, action, quantity, to_maybe }) =>
+        ({ oracle_id, card_name, action, quantity, to_maybe, reason: "", item_id: null, group_id: null })),
+    })),
+  };
 }
 
 // One connection per operation. Only a completed transaction confirms a save.
 // https://w3c.github.io/IndexedDB/#transaction-scheduling
-function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T): Promise<T> {
+function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T, table = STORE): Promise<T> {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open("multiverse-guest-library");
+    const open = indexedDB.open("multiverse-guest-library", 2);
     let blocked = false;
     open.onblocked = () => {
       blocked = true;
       reject(new DOMException("Guest storage blocked", "InvalidStateError"));
     };
     open.onerror = () => reject(open.error);
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE, { keyPath: "id" });
+    open.onupgradeneeded = () => {
+      if (!open.result.objectStoreNames.contains(STORE)) open.result.createObjectStore(STORE, { keyPath: "id" });
+      open.result.createObjectStore("layout");
+    };
     open.onsuccess = () => {
       const db = open.result;
       try {
         if (blocked) return;
-        const tx = db.transaction(STORE, mode, { durability: "strict" });
+        const tx = db.transaction(table, mode, { durability: "strict" });
         tx.onabort = () => reject(tx.error);
-        const result = run(tx.objectStore(STORE));
+        const result = run(tx.objectStore(table));
         tx.oncomplete = () => {
           try { resolve(result()); } catch (error) { reject(error); }
         };
@@ -81,7 +95,7 @@ export function listGuestDecks(): Promise<GuestDeck[]> {
 }
 
 export async function createGuestDeck(contents: GuestDeckContents): Promise<GuestDeck> {
-  const deck = { id: crypto.randomUUID(), revision: 1, ...snapshot(contents) };
+  const deck = stored({ ...contents, id: crypto.randomUUID(), revision: 1 });
   return transact("readwrite", store => {
     store.add(deck);
     return () => deck;
@@ -104,4 +118,32 @@ export async function saveGuestDeck(edit: GuestDeck): Promise<GuestDeck | "confl
     };
     return () => result;
   });
+}
+
+export function deleteGuestDeck(deck: GuestDeck) {
+  return transact("readwrite", store => {
+    const read = store.get(deck.id);
+    let deleted = false;
+    read.onsuccess = () => {
+      if (read.result?.revision !== deck.revision) return;
+      store.delete(deck.id);
+      deleted = true;
+    };
+    return () => deleted;
+  });
+}
+
+export function guestLayout(next?: DeckLayout) {
+  return transact(next ? "readwrite" : "readonly", store => {
+    const read = store.get("folders");
+    let result: DeckLayout | undefined;
+    read.onsuccess = () => {
+      if (!next) result = read.result;
+      else if ((read.result?.revision ?? 0) === next.revision) {
+        result = { ...next, revision: next.revision + 1 };
+        store.put(result, "folders");
+      }
+    };
+    return () => result;
+  }, "layout");
 }

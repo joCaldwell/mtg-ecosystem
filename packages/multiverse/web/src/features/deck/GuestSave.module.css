@@ -1,0 +1,22 @@
+.saved, .warn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding-inline: var(--s-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.saved:hover, .saved:focus-visible { color: var(--text); }
+.warn, .banner strong { color: var(--warn); }
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding: var(--s-5);
+  margin: var(--s-4) var(--s-6);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}

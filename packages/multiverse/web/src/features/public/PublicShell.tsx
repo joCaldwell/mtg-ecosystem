@@ -21,9 +21,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <span><BrandMark className={styles.mark} />Multiverse</span>
         </a>
         <nav className={styles.nav} aria-label="Account">
-          {signedIn
-            ? <a href={href({ page: "decks" })}>My decks</a>
-            : <button type="button" onClick={() => requestSignIn()} aria-haspopup="dialog">Sign in</button>}
+          <a href={href({ page: "decks" })}>My decks</a>
+          {!signedIn && <button type="button" onClick={() => requestSignIn()} aria-haspopup="dialog">Sign in</button>}
         </nav>
       </header>
       <main id="main-content" tabIndex={-1} aria-label="Shared content" className={styles.main}>{children}</main>

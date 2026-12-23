@@ -1,3 +1,4 @@
+import { guestMode } from "../api/guest-mode.ts";
 import { useIsPhone } from "./breakpoints.ts";
 import { useId, useState, type FormEvent } from "react";
 import { moveDecks, type Folder } from "../domain/folders.ts";
@@ -85,7 +86,7 @@ export function FolderDialog({ action }: { action: FolderAction }) {
           </Field>}
           <Button icon={<Icon name="plus" />} variant="ghost" onClick={() => edit({ kind: "create", deck: deckId })}>New folder</Button>
         </> : <>
-          <Field label="Folder name" hint="Only you can see your folders.">
+          <Field label="Folder name" hint={guestMode ? "Folders are saved in this browser." : "Only you can see your folders."}>
             <TextField data-autofocus required maxLength={60} value={name} onChange={e => setName(e.target.value)} />
           </Field>
           {duplicate && <ErrorLine>That name is already in use.</ErrorLine>}

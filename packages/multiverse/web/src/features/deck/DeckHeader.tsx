@@ -1,3 +1,4 @@
+import { GuestStatus } from "./GuestSave.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 // The deck's identity and its vital signs (contract §5.1): the commander's art
 // art, the name, who may edit it, one line of facts and the counts that open
@@ -24,6 +25,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
   const { deck, computed, checks, cards } = state;
   const { folderOf, layout, edit } = useFolders();
   const moveDeck = () => edit({ kind: "move", deck: deck.id });
+  const guest = deck.id < 0;
   const readOnly = deck.category === "archived";
   const [draft, setDraft] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -98,13 +100,13 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
     ? `power ${bracketLabel(assessment.mapping)}${assessment.stale ? ", needs review" : ""}${target ? `, target ${bracketLabel(target.mapping)}` : ""}`
     : target ? `power not assessed, target ${bracketLabel(target.mapping)}` : "power not assessed";
 
-  const showPower = filled || !!assessment || !!target;
+  const showPower = !guest && (filled || !!assessment || !!target);
   const hasLead = commanders.length > 0 || (candidates.length > 0 && !readOnly) || count > 0;
 
   const content = (
     <header className={`${styles.header} ${compact ? styles.compact : ""}`}>
       <div className={styles.main} data-deck-fold>
-        {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted, or fork it.</p>}
+        {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted{guest ? "." : ", or fork it."}</p>}
         <div className={styles.top}>
           {draft == null ? (
             <h1 className={styles.title}>
@@ -129,7 +131,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
               pill
               label={DECK_CATEGORY_LABELS[deck.category]}
               ariaLabel={`Lifecycle: ${DECK_CATEGORY_LABELS[deck.category]}`}
-              items={lifecycleItems}
+              items={guest ? lifecycleItems.filter(item => item.id !== "who-can-edit") : lifecycleItems}
               triggerRef={setLifecyclePill}
             />
             <Explainer title="Deck lifecycle" control={{ anchor: lifecyclePill, open: explaining, onClose: () => setExplaining(false) }}>
@@ -184,16 +186,18 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
       </div>
       {/* Links, so Play and Playtest open in a new tab too. */}
       <div className={styles.actions} data-deck-actions><Toolbar label="Deck actions">
-        <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
-        <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
-        {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
-        <ToolbarSeparator />
-        {/* The icon shows the sharing state and the name says it. */}
-        <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
-          label={deck.visibility === "private" ? "Share" : `Share, ${VISIBILITY_LABEL[deck.visibility].toLowerCase()}`}>
-          <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
-        </IconButton>
-        <Menu icon="more" label="More" align="end" items={moreItems} />
+        {guest ? <GuestStatus /> : <>
+          <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
+          <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
+          {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
+          <ToolbarSeparator />
+          {/* The icon shows the sharing state and the name says it. */}
+          <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
+            label={deck.visibility === "private" ? "Share" : `Share, ${VISIBILITY_LABEL[deck.visibility].toLowerCase()}`}>
+            <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
+          </IconButton>
+        </>}
+        <Menu icon="more" label="More" align="end" items={guest ? moreItems.filter(item => !["fork", "compare", "agent"].includes(item.id)) : moreItems} />
       </Toolbar></div>
       {confirmArchive && (
         <ConfirmDialog
