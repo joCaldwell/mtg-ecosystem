@@ -59,7 +59,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   piles of the shown board (live totals are engine-owned, read-only; a click opens
   a public pile in the Gallery). Live play starts focused. V or the layout button
   toggles Panorama, with your board and rail below up to three opponents. Changing
-  views keeps the decision and assigned seats. Blockers drop on attackers where
+  views keeps the decision and assigned seats. A choice confined to a hidden
+  battlefield borrows a mat until answered, undone or manually replaced.
+  Blockers drop on attackers where
   shown, with off-screen attackers against you on your front row. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row

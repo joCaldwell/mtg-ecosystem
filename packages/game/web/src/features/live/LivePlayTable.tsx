@@ -18,7 +18,7 @@ import type { CheckDraft } from '../../session/controller.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
-import { usePanorama } from './use-panorama.ts';
+import { useDecisionMats, usePanorama } from './use-panorama.ts';
 import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
 import { LiveBar, type LiveBack } from './LiveBar.tsx';
@@ -167,9 +167,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     : [...liveOrder].sort((a, b) => after(a) - after(b))[0];
   const boardFocus = useBoardFocus({ turn: view.turn.number, active: view.turn_owner, viewer: view.viewer, out: !!model.player.out, next, ended, winner });
   const layout = usePanorama(model, mats, boardFocus.setFocus);
-  const { show: setFocus, panorama } = layout;
-  const focus = panorama ? null : boardFocus.focus;
-  const since = panorama ? undefined : boardFocus.since;
+  const { show: setFocus } = layout;
+  const focus = layout.active ? null : boardFocus.focus;
+  const since = layout.active ? undefined : boardFocus.since;
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
@@ -285,15 +285,6 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // until core's next decision; a refused answer drops it.
   const move = moved && request?.token === moved.token && !refused ? moved : null;
   const tones = useMemo(() => seatTones(view), [view]);
-
-  // The stack replays each view's events (design E); the rest follows the
-  // latest view. An ended game shows its final board at once: automated
-  // seats can queue turns of beats after the viewer is out.
-  const beat = useStackBeats({ scope, board: panorama ? `panorama:${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null,
-    combat: !!beats?.liveDuringCombat, onStackIdle: beats?.onStackIdle,
-    yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
-    played: moved?.to === 'lands' ? moved.id : '' });
 
   // Sends the stops still waiting, set below by the autopilot.
   const flushStops = useRef<() => Promise<unknown> | null>(() => null);
@@ -417,7 +408,22 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const handles = pickBoards ? pick!.options.flatMap((o) => o.handle ? [o.handle] : []) : [];
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
   const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && handles.every((handle) => ownField.has(handle)));
-  useDecisionBoard(identity, form.splitBoard, pickBoard, partnerBoard(pairing, state.armed, opponentCards), state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
+  const partner = partnerBoard(pairing, state.armed, opponentCards);
+  useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
+
+  // While the same request waits for its answer, keep its mat in view.
+  const needed = current ? partner ?? form.splitBoard ?? pickBoard ?? null
+    : request && request.token === asked?.token && request.player === asked.player ? undefined : null;
+  const panorama = useDecisionMats(layout, identity, needed);
+
+  // The stack replays each view's events (design E); the rest follows the
+  // latest view. An ended game shows its final board at once: automated
+  // seats can queue turns of beats after the viewer is out.
+  const beat = useStackBeats({ scope, manualRevision: layout.manualRevision, board: panorama ? `panorama:${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
+    speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null,
+    combat: !!beats?.liveDuringCombat, onStackIdle: beats?.onStackIdle,
+    yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
+    played: moved?.to === 'lands' ? moved.id : '' });
 
   // A Space pressed while catching up, for that decision's key; `unseen`
   // when its bar had not shown yet.
@@ -474,7 +480,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   return <div ref={scope} className={styles.live}>
     <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
-      layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange } : undefined}
+      layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
       firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
