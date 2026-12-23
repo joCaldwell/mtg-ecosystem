@@ -31,6 +31,8 @@ enum Told {
     /// Who got it, who controls its source, that card, the mana and the batch
     /// that carries it.
     Mana(u8, u8, Option<String>, Vec<(Color, Quantity)>, char),
+    /// A created token's name.
+    Token(Option<String>),
 }
 
 /// Cards, board, script, state check and what every seat is told.
@@ -66,6 +68,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         } => Some(Told::Placed(end, count, cards)),
         E::Shuffled { player } => Some(Told::Shuffled(player.0, under)),
         E::TapChanged { objects, tapped } => Some(Told::Tap(objects.len(), tapped)),
+        E::TokenCreated { name, .. } => Some(Told::Token(name)),
         E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
         E::KeywordAction {
             action: TableKeywordAction::Scry { looked },
@@ -113,7 +116,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 17] = [
+    let rows: [Row; 18] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -173,6 +176,9 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
             "lib_order 1=9,10,11,1,12,13", vec![Told::Nth(4)]),
         (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*2".into(), "play 0 t=1 pay=2,3 check",
             "lib_order 1=6,7,1", vec![Told::End(Some(LibraryEnd::Bottom))]),
+        // Fractal Summoning for no X: the 0/0 is gone before any view shows it.
+        (&[record!("ce690421-db1d-4177-a2db-338f29aab623")], "0H Fractal Summoning; 0B Forest*2; libs Forest*4".into(),
+            "cast 0; x 0; hyb G,G; pay 1,2; settle", "tok 0=0", vec![Told::Token(Some("Fractal Token".into()))]),
         // Gauntlet of Power's extra {G} goes to the opponent who tapped the Forest; no land's own mana is told.
         (&[record!("1182591d-8660-4a2e-8d77-2fc544b02b66"), record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b")],
             "any; profile=mana-production; 0H Gauntlet of Power; 0H Dark Ritual; 0B Plains*5; 0B Swamp; 1B Forest; libs Forest*4".into(),

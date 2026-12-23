@@ -3391,6 +3391,13 @@
     "CandidateLabel": {
       "additionalProperties": false,
       "properties": {
+        "about": {
+          "description": "A created trigger's `about`, as its stack row will show it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "departed_creator_oracle_id": {
           "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
           "type": [
@@ -15727,6 +15734,13 @@
             "kind": {
               "const": "token_created",
               "type": "string"
+            },
+            "name": {
+              "description": "Its name as it was created, for a token gone before any view\nshows it; absent when it had none.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "object": {
               "type": "string"

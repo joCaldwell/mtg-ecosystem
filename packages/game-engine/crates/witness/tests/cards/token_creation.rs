@@ -36,7 +36,7 @@ fn simultaneous_token_recipes() {
 
 /// The card whose printings show seat 0's first token called `name`.
 #[track_caller]
-fn check_creator(g: &Game, name: &str, creator: u32) {
+pub(super) fn check_creator(g: &Game, name: &str, creator: u32) {
     let want = Some(&g.state.rules.cards[&CardId(creator)].oracle_id);
     let tok = g.tokens(0, Some(name))[0];
     let h = g.handle_for(PlayerId(1), tok).unwrap();

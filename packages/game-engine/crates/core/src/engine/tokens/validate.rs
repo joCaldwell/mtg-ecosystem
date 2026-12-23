@@ -338,7 +338,6 @@ fn expected_token_definition(
         // CR 111.1: the source may be a spell, an activation, or a
         // triggered ability (including a quoted or resolving trigger).
         if !creator_program_holds(txn, origin, &mut |program| creates(program))?
-            && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
             && !granted_creates(txn, &creates)?
         {
             return Err("snapshot token differs from creating instruction".into());
