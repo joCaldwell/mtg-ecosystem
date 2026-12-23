@@ -471,14 +471,7 @@ fn collect_pass(
                     // CR 102.1, 500.1: "during your turn" or an opponent's.
                     && super::in_turn_window(live_txn, definition.condition.turn(), you)
                     && match object {
-                        Some(object) => matches!(
-                            (definition.functioning_zone, object.zone),
-                            (FunctioningZone::Battlefield, Zone::Battlefield)
-                                | (FunctioningZone::Stack, Zone::Stack)
-                                | (FunctioningZone::Exile, Zone::Exile)
-                                | (FunctioningZone::Hand, Zone::Hand { .. })
-                                | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
-                        ),
+                        Some(object) => super::functions_in(definition, &object.zone),
                         None => definition.functioning_zone == FunctioningZone::Command,
                     }
                     && observers.is_live(you)
