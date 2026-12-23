@@ -415,6 +415,7 @@ fn assemble_resume_with_json(
         next: publications.next,
         state: publications.state,
         lifecycle: publications.lifecycle,
+        stop: publications.stop,
         outcome: publications.outcome,
     };
     let json = checked_resume(&resume)?;

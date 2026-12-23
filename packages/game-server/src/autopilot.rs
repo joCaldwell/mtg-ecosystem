@@ -294,7 +294,7 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
     }
 }
 /// What names this entry, only as the seat's own view shows it.
-fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
+pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
     let row = |handle: &ObjectHandle| view.objects.iter().find(|o| o.handle == *handle);
     let mut named = PilotNamed::default();
     let object = if let Some(spell) = &entry.spell {

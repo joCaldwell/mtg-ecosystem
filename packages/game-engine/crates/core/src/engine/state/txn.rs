@@ -143,18 +143,21 @@ impl Game {
             committed_valid: self.committed_valid,
         }
     }
-    /// The stack entry that was resolving at this game's capacity fault.
-    /// Authority only: a host shows it as far as a seat's own view does.
-    pub fn fault_entry(&self) -> Option<StackId> {
-        self.fault_entry
+    /// The place on the stack, bottom first, of the entry that was resolving
+    /// at this game's capacity fault: an index into every seat's view of it.
+    pub fn fault_entry(&self) -> Option<usize> {
+        let id = self.fault_entry?;
+        (self.state.rules.stack.iter()).position(|entry| entry.id == id)
+    }
+    /// The next larger room (`capacities::ROOMS`), if there is one.
+    pub fn next_room(&self) -> Option<u32> {
+        let room = self.state.rules.room;
+        capacities::ROOMS.into_iter().find(|next| *next > room)
     }
     /// Gives a stopped game the next room (`capacities::ROOMS`). No rule and
     /// no answer: every player keeps the same view.
     pub fn raise_room(&mut self, to: u32) -> Result<(), String> {
-        let next = capacities::ROOMS
-            .iter()
-            .find(|room| **room > self.state.rules.room);
-        if next != Some(&to) {
+        if self.next_room() != Some(to) {
             return Err("not the next room".into());
         }
         self.set_room(to)

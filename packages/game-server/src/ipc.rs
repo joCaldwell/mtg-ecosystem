@@ -21,7 +21,7 @@ mod halt;
 use halt::{failure, note_halt, note_panics};
 
 pub const IPC_VERSION: u32 = 1;
-pub const MAX_FRAME_BYTES: usize = 3 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 pub const MEMORY_MAX: u64 = 4 * 1024 * 1024 * 1024;
 pub const TASKS_MAX: u64 = 32;
 

@@ -4119,6 +4119,26 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Raises the game's room to `to` and goes on (`GoOnOffer`).",
+          "properties": {
+            "kind": {
+              "const": "go_on",
+              "type": "string"
+            },
+            "to": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -5592,6 +5612,36 @@
       ],
       "type": "object"
     },
+    "GoOnOffer": {
+      "additionalProperties": false,
+      "description": "`player` may send `CommandBody::GoOn { to }`; this limit is then `next`.",
+      "properties": {
+        "next": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "to",
+        "next",
+        "player"
+      ],
+      "type": "object"
+    },
     "GrantedAbilityId": {
       "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c), the grant step\n  of the face whose instruction created it, and that step's change.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).\n- `Borrowed`: a static that gives the abilities of other cards\n  (CR 607.2a): its granting change, the incarnation of the card the\n  ability is printed on, and the ability's position on that card.",
       "oneOf": [
@@ -5888,6 +5938,65 @@
         "graveyard"
       ],
       "type": "string"
+    },
+    "LimitKind": {
+      "enum": [
+        "tokens",
+        "things_at_once",
+        "damage",
+        "view",
+        "tokens_made",
+        "effects",
+        "stack",
+        "history",
+        "repeats",
+        "other"
+      ],
+      "type": "string"
+    },
+    "LimitStop": {
+      "additionalProperties": false,
+      "description": "The limit play stopped at, as one seat may know it. With a `running` status\nthe game is going on past it.",
+      "properties": {
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What would have passed the limit, only as the seat's own view shows it."
+        },
+        "go_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GoOnOffer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent at a last stop."
+        },
+        "limit": {
+          "$ref": "#/$defs/LimitKind"
+        },
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
     },
     "ManaAbilityIdentity": {
       "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
@@ -8491,6 +8600,16 @@
             },
             "status": {
               "$ref": "#/$defs/ExecutionStatus"
+            },
+            "stop": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LimitStop"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -9873,6 +9992,17 @@
         },
         "state": {
           "$ref": "#/$defs/ResumeState"
+        },
+        "stop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitStop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That lifecycle's `stop`."
         },
         "viewer": {
           "format": "uint8",

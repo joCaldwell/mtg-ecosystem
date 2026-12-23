@@ -177,7 +177,6 @@ fn a_larger_room_lets_the_refused_step_go_on() {
         "any; 0H Secure the Wastes; 0B Plains*3; 0B Parallel Lives*9; libs Island*6",
     );
     exec(&mut g, "cast 0; x 2; pay 1,2,3; pass 4");
-    let spell = g.state.rules.stack.last().unwrap().id;
     let mut before = g.fork();
     while !matches!(g.advance(Budget::new(1)), Advance::Fault(_)) {
         before = g.fork();
@@ -186,7 +185,7 @@ fn a_larger_room_lets_the_refused_step_go_on() {
         g.state.rules.typed_fault,
         Some(RuleFault::TokenCapacityExceeded { capacity: 512, .. })
     ));
-    assert_eq!(g.fault_entry(), Some(spell));
+    assert_eq!(g.fault_entry(), Some(0));
     assert!(before.raise_room(2_048).is_err());
     before.raise_room(1_024).unwrap();
     exec(&mut before, "settle");

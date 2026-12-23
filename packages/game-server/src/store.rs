@@ -3,7 +3,7 @@
 use crate::codec::exact as strict_read;
 use crate::file_lock::FileLock;
 use crate::protocol::{
-    CommandEnvelope, CommandExecution, CommandExecutionStatus, Counter, ExecutionStatus,
+    CommandEnvelope, CommandExecution, CommandExecutionStatus, Counter, ExecutionStatus, LimitStop,
     Publication, RejectionReason, ResumeState, RulesResult, StreamEntry, SubmissionResult,
 };
 use mtg_contracts::{canonical, sha256};
@@ -21,7 +21,7 @@ pub const MAX_RECORD_BYTES: usize = 131_072;
 pub const MAX_BOOTSTRAP_BYTES: usize = crate::start::MAX_START_BYTES + MAX_RECORD_BYTES;
 /// One seat's full view. A four-player board near turn 140 is ~64 KiB
 /// (~420 bytes per object), so this leaves room for thousands of objects.
-pub const MAX_VIEW_BYTES: usize = 1024 * 1024;
+pub const MAX_VIEW_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_PUBLICATIONS_PER_SEAT: usize = 2;
 /// A late four-player game's snapshot is well under 1 MiB; a larger one is
 /// not stored and recovery replays from the previous one.
@@ -83,6 +83,7 @@ pub struct CommittedPublications {
     pub next: Counter,
     pub state: ResumeState,
     pub lifecycle: Option<ExecutionStatus>,
+    pub stop: Option<LimitStop>,
     pub outcome: Option<RulesResult>,
 }
 
@@ -176,14 +177,16 @@ pub(crate) fn resume_publications(
 ) -> Result<CommittedPublications, String> {
     let (head, entries) = latest_entries(connection, seat)?;
     let mut state = ResumeState::Pending;
-    let mut lifecycle = None;
+    let (mut lifecycle, mut stop) = (None, None);
     let mut outcome = None;
     for entry in entries {
         match entry.publication {
             Publication::ViewReplaced { observation, .. } => {
                 state = ResumeState::Available { observation }
             }
-            Publication::Lifecycle { status } => lifecycle = Some(status),
+            Publication::Lifecycle { status, stop: told } => {
+                (lifecycle, stop) = (Some(status), told);
+            }
             Publication::Outcome { result } => outcome = Some(result),
             Publication::ViewChanged { .. } => return Err("resume row holds changes".into()),
         }
@@ -192,6 +195,8 @@ pub(crate) fn resume_publications(
         next: Counter::new(head),
         state,
         lifecycle,
+        // The advance that ends a game also gets past its limit.
+        stop: stop.filter(|_| outcome.is_none()),
         outcome,
     })
 }
