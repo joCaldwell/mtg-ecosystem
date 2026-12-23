@@ -321,10 +321,10 @@ def predecessor_set(root, predecessor):
 
 def fixture_cards(root):
     """Every card file of a fixture set by Oracle ID, in order."""
-    cards = {path.stem: path for path in sorted((root / 'cards').iterdir())}
-    for oid, path in cards.items():
-        require(ORACLE_ID.fullmatch(oid) and path.suffix == '.json', f'{path} is not named by Oracle ID')
-    return cards
+    cards = sorted((root / 'cards').iterdir())
+    for path in cards:
+        require(ORACLE_ID.fullmatch(path.stem) and path.suffix == '.json', f'{path} is not named by Oracle ID')
+    return {path.stem: path for path in cards}
 
 
 def install_registration(staged, updates):

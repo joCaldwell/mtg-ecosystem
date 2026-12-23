@@ -210,6 +210,7 @@ async function agreement() {
     }
     // Extraction also preserves unparsed records for rejection witnesses.
     if (record.status !== 'parsed') continue;
+    assert.ok(record.astSha256, name);
     migrated.delete(record.oracleIdentity);
     const faces = record.source.card_faces ?? [record.source];
     assert.equal(record.faces.length, faces.length, record.source.name);
