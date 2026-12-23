@@ -70,10 +70,10 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
 - **Bots' turns (Josh, 2026-12-23).** What a bot casts on its turn lines up as readable
-  cards, then flies to a list left of the hand that stays until your first answer or a
-  click on it. A crowded round shortens every card alike to about 3 s in all and drops
-  none; an attack on you keeps its own time. Your own turn, and answers to your spells,
-  play on the stack.
+  cards, then flies to a list left of the hand that stays until your first
+  action on your own turn or a click on it. A crowded round shortens every card alike to
+  about 3 s in all and drops none; an attack on you keeps its own time. Your own turn, and
+  answers to your spells, play on the stack.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
   stacked attachments or a reveal can take that growth back. Through another player's whole

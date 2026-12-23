@@ -347,6 +347,10 @@ test('the bots\' turns show once and in order: their casts in a row, then the at
   // Put away while a round plays, the list still gets what is yet to show; once you are out, the next turn puts it away.
   assert.deepEqual(listed(trail.slice(0, 8), clearCasts(observeCasts(null, 'match', trail.slice(0, 8)), trail[2]!.cursor, undefined)), [['Seat 2', 'two 1 countered']]);
   assert.deepEqual(listed(trail), []);
+  // An own turn without an action ends the list too, in a replay as well; an answer on another's turn does not.
+  const rounds = story([view(theirs)], [on('old')], [view(theirs), ended('old')], [view({ turn_owner: 0 })], [view({ ...theirs, turn: 6 })], [on('new', { turn: 6 })], [view({ ...theirs, turn: 6 }), ended('new')]);
+  const names = (upTo: number) => [listed(rounds.slice(0, upTo + 1)), replayCasts(rounds, upTo, [2, 5], -1, castCards).groups.map((g) => [g.name, ...g.casts.map((c) => `${c.name} ${c.count} resolved`)])];
+  assert.deepEqual([names(3), names(6)], [[[['Seat 2', 'old 1 resolved']], [['Seat 2', 'old 1 resolved']]], [[['Seat 2', 'new 1 resolved']], [['Seat 2', 'new 1 resolved']]]]);
   const late = { ...theirs, round: 2, turn: 6, players: out };
   const replay = story([view({ players: out })], [view({ ...late, stack: on('last').stack })], [view(late), ended('last', failed('countered'))]);
   assert.equal(replayCasts(replay, 2, [], -1, castCards).groups[0]?.casts[0]?.failed, 'countered');
