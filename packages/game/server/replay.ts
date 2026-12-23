@@ -125,7 +125,7 @@ export interface ValidatedReplay {
   readonly payload: Buffer;
 }
 
-function parseJsonBody(raw: Buffer, compressed: boolean): unknown {
+function decodeReplay(raw: Buffer, compressed: boolean): string {
   if (!raw.length) invalid();
   let expanded: Buffer;
   if (compressed) {
@@ -139,17 +139,16 @@ function parseJsonBody(raw: Buffer, compressed: boolean): unknown {
     if (raw.length > MAX_REPLAY_EXPANDED_BYTES) tooLarge();
     expanded = raw;
   }
-  let text: string;
-  try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(expanded); }
-  catch { invalid(); }
-  try { return JSON.parse(text); }
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(expanded); }
   catch { invalid(); }
 }
 
-/** Validate untrusted uploaded replay bytes against the authoritative completed
- * GameRecord, rebuild an allowlisted canonical payload, and gzip it. */
-export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: GameRecord): ValidatedReplay {
-  const input = parseJsonBody(raw, compressed);
+/** Check uploads and archives against the current SDK. Compatible changes
+ * keep old replays readable even when the host's schema hash changes. */
+function validateReplay(json: string, game: GameRecord) {
+  let input: unknown;
+  try { input = JSON.parse(json); }
+  catch { invalid(); }
   if (!isRecord(input)) invalid();
   checkKeys(input, TOP_KEYS);
   if (input.schema_version !== REPLAY_SCHEMA_VERSION || typeof input.partial !== "boolean" || !isRecord(input.read)) invalid();
@@ -226,17 +225,23 @@ export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: G
     return [token, summary];
   });
   const clean: StoredReplay = { schema_version: REPLAY_SCHEMA_VERSION, read, partial, metadata, pool, steps, choices };
+  return { clean, rounds: [...roundsSet], lastCursor };
+}
+
+/** Store only the validated viewer recording, compressed once on upload. */
+export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: GameRecord): ValidatedReplay {
+  const { clean, rounds, lastCursor } = validateReplay(decodeReplay(raw, compressed), game);
   const expanded = Buffer.from(JSON.stringify(clean), "utf8");
   if (expanded.length > MAX_REPLAY_EXPANDED_BYTES) tooLarge();
   const payload = gzipSync(expanded, { level: 6 });
   if (payload.length > MAX_REPLAY_COMPRESSED_BYTES) tooLarge();
   return {
     schemaVersion: REPLAY_SCHEMA_VERSION,
-    rounds: [...roundsSet],
-    partial,
-    stepCount: steps.length,
+    rounds,
+    partial: clean.partial,
+    stepCount: clean.steps.length,
     lastCursor,
-    choicesCount: choices.length,
+    choicesCount: clean.choices.length,
     payload,
   };
 }
@@ -269,12 +274,10 @@ export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined,
 export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: GameRecord): { gzipped: Buffer; json: string } | null {
   if (row.schema_version !== REPLAY_SCHEMA_VERSION || !(row.payload instanceof Uint8Array) || row.payload.length > MAX_REPLAY_COMPRESSED_BYTES) return null;
   try {
-    const expanded = gunzipSync(row.payload, { maxOutputLength: MAX_REPLAY_EXPANDED_BYTES });
-    const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(expanded);
-    const parsed = JSON.parse(json) as unknown;
-    if (!isRecord(parsed) || parsed.schema_version !== REPLAY_SCHEMA_VERSION || !isRecord(parsed.read)) return null;
-    checkIdentity(parsed.read, game);
-    return { gzipped: Buffer.from(row.payload), json };
+    const gzipped = Buffer.from(row.payload);
+    const json = decodeReplay(gzipped, true);
+    validateReplay(json, game);
+    return { gzipped, json };
   } catch {
     return null;
   }

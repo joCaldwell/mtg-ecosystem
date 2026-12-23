@@ -511,6 +511,11 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       actor = OWNER;
       const put = await fetch(`${base}/api/games/${id}/replay`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: gz(withChoice) });
       assert.equal(put.status, 200); assert.equal(put.headers.get("cache-control"), "no-store");
+      // A recording from before a required view field existed must stay out of the table.
+      const older = structuredClone(withChoice);
+      Reflect.deleteProperty(older.steps[1]!.observation.view, "players");
+      f.db.prepare("UPDATE game_replays SET payload=? WHERE game_id=?").run(gz(older), id);
+      assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 404);
     } finally { await app.close(); }
     // Deleting the game cascades game_replays cleanly.
     f.advance(40_000); await f.coordinator.tick();

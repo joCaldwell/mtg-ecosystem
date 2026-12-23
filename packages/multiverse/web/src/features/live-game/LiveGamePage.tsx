@@ -73,8 +73,8 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: "sta
         const pack = latest;
         latest = null;
         let res = await api.saveReplay(gameId, pack, REPLAY_LIMITS);
-        // If supervision hasn't marked the game completed yet, retry once.
-        if (res.status === 409) {
+        // Retry once if the host still needs to confirm the result or the upload was interrupted.
+        if (res.status === 409 || res.status === 0 || res.status >= 500) {
           await new Promise(resolve => setTimeout(resolve, 2500));
           const retry = latest ?? pack;
           latest = null;
