@@ -11,7 +11,7 @@ import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource } from '../web/src/presentation/live-printings.ts';
-import { stackAliases } from '../web/src/presentation/live-stack.ts';
+import { askedBy, stackAliases } from '../web/src/presentation/live-stack.ts';
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
@@ -260,7 +260,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     // A sacrificed Blood token's ability keeps the token's name (CR 111.4) and creator.
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'b1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: 'discard' }, ability: { handle: 'b1', oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator, ability: { ability: 'printed', index: 0 }, source: { announced: 'gone-2', current: null } } },
     { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', event_reads: [{ kind: 'stack', stack: 'b1' }, { kind: 'object', label: 'Died', object: 'gone-3', role: 'died' }, { kind: 'object', label: 'Died', object: cmd.handle, role: 'zone_change_successor' },
-      { kind: 'object', label: 'Attacked', object: 'gone-4', role: 'attacked', gone: true, was: { name: 'Bear', power: '3', toughness: '3' } }], triggered: { handle: 'curse', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
+      { kind: 'object', label: 'Attacked', object: 'gone-4', role: 'attacked', gone: true, was: { name: 'Bear', power: '3', toughness: '3' } }], triggered: { handle: 'curse', text: 'Rule.', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
   ];
   const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;
@@ -269,6 +269,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const stackSpell = stTable.stack!.cards[0]!;
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
   assert.deepEqual(stTable.passed, ['seat:3', 'seat:0']);
+  // A trigger's question names what it saw, as its stack row does.
+  assert.equal(askedBy('Curse', { kind: 'triggered', oracle_id: cmd.oracle_id, text: 'Rule.' }, v, stTable.stack!.cards), 'Curse · Ability: Blood Token · Attacked: Bear (3/3)');
   assert.equal(stackSpell.onStack!.targets![0]!.legal, false);
   assert.ok(stackSpell.facts!.includes('Targets: Back Name (illegal) (1), a target that is gone (1), Seat 3 (2)'));
   // The drawer draws an arrow to each live target, at its card or its seat; a gone one has neither.

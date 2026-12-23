@@ -191,8 +191,8 @@ export function oncePerMove(reads: EventReads | undefined, named: (handle: strin
   });
 }
 
-/** CR 608.2h: an object that has left, by its last name and, if a creature, its last size: "Grizzly Bears (3/3)". */
-const wasNamed = ({ name, power, toughness }: Departed): string => power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
+/** CR 608.2h: a creature's last size, after its name: " (3/3)". */
+export const lastSize = ({ power, toughness }: Pick<Departed, 'power' | 'toughness'>): string => power != null && toughness != null ? ` (${power}/${toughness})` : '';
 
 /** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat;
  * `own` of the trigger's own source. */
@@ -201,7 +201,7 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
   const source = entry.triggered?.source;
   const words = (read: EventReads[number]) => {
     switch (read.kind) {
-      case 'object': return `${read.label}: ${read.was ? wasNamed(read.was) : read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
+      case 'object': return `${read.label}: ${read.was ? `${read.was.name}${lastSize(read.was)}` : read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
       case 'player': return `${read.label}: ${name(read.player)}`;
       case 'amount': return `Amount: ${read.amount}`;
       case 'stack': return (read.gone ? null : stackRead(read.stack)) ?? 'Spell or ability that left the stack';

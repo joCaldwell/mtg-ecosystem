@@ -539,7 +539,7 @@ test('triggers about different players or creatures read apart, each naming what
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', yard())], stack: [both] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Died: [Bear]']);
   // CR 608.2h, 708.9: one that left between views, or that was face down in the last one, goes by what it was.
   const was = (object: string, more: object) => ({ ...attacked(object, object), event_reads: [{ kind: 'object' as const, label: 'Attacked', object, role: 'attacked', gone: true as const, was: { name: 'Bear', ...more } }] });
-  assert.deepEqual(lines(read(view({ objects: [card('down', '', field, 0, { face_down: true })] }), view({ stack: [was('down', { oracle_id: 'bear' }), was('never', {})] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered\u00a0· Attacked: Bear']);
+  assert.deepEqual(lines(read(view({ objects: [card('down', '', field, 0, { face_down: true })] }), view({ stack: [was('down', { oracle_id: 'bear' }), was('never', { power: '6', toughness: '6' })] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered\u00a0· Attacked: Bear (6/6)']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {
