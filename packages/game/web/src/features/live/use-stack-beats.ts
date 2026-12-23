@@ -120,7 +120,16 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   };
   const first = now.queue[0];
   const behind = !!yours && !!topId && !!first && ![first.stack, first.after, first.settled].some((cards) => cards.some((card) => card.id === topId));
-  const immediate = finished || behind;
+  // A forecast the player actually saw leaves with the live view. Show
+  // that seat's damage in the same paint, even with older spells queued.
+  // Forecasts entirely within a bot burst were never on screen.
+  const forecast = trail.at(-1)?.observation.combat_forecast;
+  const displayed = useRef(forecast);
+  const combatLanded = displayed.current?.some(row => row.result &&
+    !forecast?.some(next => next.player === row.player && next.result) &&
+    now.fresh.some(beat => beat.lands.some(hit => hit.kind === 'life' && hit.player === row.player)));
+  useLayoutEffect(() => { displayed.current = forecast; }, [forecast]);
+  const immediate = finished || behind || !!combatLanded;
   useLayoutEffect(() => {
     if (!playing || !immediate || speed === 'instant') return;
     const root = scope.current?.querySelector<HTMLElement>('[data-play-table]');

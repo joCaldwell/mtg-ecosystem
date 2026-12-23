@@ -277,6 +277,7 @@ test('stack beats play events in order: a counter after its counterspell, tagged
     [['k3', 'resolved', ['k2', 'k3'], [0, 1], [{ kind: 'appear', id: 't1', creator: 0 }]], ['k2', 'countered', ['countered'], [], []]]);
   const passes = stepBeats('8', { ...before, view: view({ passed: [0] }) }, { ...before, view: view({ passed: [0, 1] }) }, []);
   assert.deepEqual(passes.map((b) => [b.passes, b.fills]), [[true, [1]]]);
+  assert.deepEqual(stepBeats('9', after, { ...after, view: view({ passed: [0] }) }, []), []);
 });
 test('a seat chip reads its hand size and life from before each beat until that beat lands', () => {
   const on = (id: string) => ({ id, seat: seatHandle(1), onStack: {} }) as unknown as PlayCard;
