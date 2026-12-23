@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -285,6 +285,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
+    const blocked = attack?.blocked ? blockedBadge(attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name)) : null;
     const facts = [
       copy,
       object.designations?.monstrous ? MONSTROUS.label : null,
@@ -308,7 +309,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
-      attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
+      blocked ? blocked.label : null,
       object.phased_out ? 'Phased out' : null,
       ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
@@ -337,6 +338,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
+        ...(blocked ? [blocked] : []),
         ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
         ...(object.designations?.monstrous ? [MONSTROUS] : []),

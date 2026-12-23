@@ -150,10 +150,13 @@ export function xCost(source: DecisionSource | null | undefined, manaCost: strin
  * chooser (CR 603.3b): "saw Forest enter". An object the table cannot name is
  * "a card"; players are `toldApart`'s, and amounts are not said. */
 export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
-  const said = (label?.event_reads ?? []).flatMap((read) => {
+  const said = (label?.event_reads ?? []).flatMap((read, _, all) => {
     if (read.kind === 'object') {
-      const name = nameOf(read.object) ?? 'a card';
-      return [read.saw ? read.saw.replace('{}', name) : `saw ${name}`];
+      const name = nameOf(read.object);
+      // CR 400.7: a creature and the card it became died once; the named one says so.
+      const became = read.role === 'zone_change_successor';
+      if (!name && all.some((other) => other.kind === 'object' && other.saw === read.saw && became !== (other.role === 'zone_change_successor') && nameOf(other.object))) return [];
+      return [read.saw ? read.saw.replace('{}', name ?? 'a card') : `saw ${name ?? 'a card'}`];
     }
     if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
     return [];

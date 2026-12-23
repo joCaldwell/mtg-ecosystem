@@ -5,6 +5,8 @@
   align-items: start;
   gap: .5rem .75rem;
   max-inline-size: min(30rem, 100% - 16px);
+  /* Unlike a roll's, its cards can be pointed at. */
+  pointer-events: auto;
 }
 .cards { display: flex; flex-wrap: wrap; gap: .375rem; }
 .card {
