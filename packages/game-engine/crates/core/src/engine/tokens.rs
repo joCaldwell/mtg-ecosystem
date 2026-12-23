@@ -9,7 +9,6 @@ use mtg_contracts::{
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
-pub const TOKEN_CAPACITY: u32 = capacities::TOKEN_CAPACITY;
 pub(super) const TOKEN_ID_START: u32 = 1 << 31;
 pub(super) fn quantity_is_zero(n: &Quantity) -> bool {
     *n == Quantity::zero()
@@ -646,8 +645,8 @@ fn check_stack_capacity(txn: &mut RulesTxn, additional: usize) -> Result<(), Str
     }
     Ok(())
 }
-fn token_capacity(_txn: &RulesTxn) -> u32 {
-    capacities::TOKEN_CAPACITY
+fn token_capacity(txn: &RulesTxn) -> u32 {
+    txn.state.rules.room
 }
 fn allocated_capacity_count(txn: &RulesTxn) -> usize {
     {
@@ -660,8 +659,8 @@ fn allocated_capacity_count(txn: &RulesTxn) -> usize {
             .count()
     }
 }
-fn event_group_limit(_txn: &RulesTxn) -> usize {
-    capacities::EVENT_GROUP_LIMIT
+fn event_group_limit(txn: &RulesTxn) -> usize {
+    capacities::PER_ROOM * txn.state.rules.room as usize
 }
 fn check_token_capacity(txn: &mut RulesTxn, requested: u32) -> Result<(), String> {
     let created =
@@ -1387,6 +1386,9 @@ pub(super) fn validate_row_counters(txn: &RulesTxn, o: &Object) -> Result<(), St
     Ok(())
 }
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
+    if !capacities::ROOMS.contains(&txn.state.rules.room) {
+        return Err("snapshot room invariant".into());
+    }
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
         || txn.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
     {

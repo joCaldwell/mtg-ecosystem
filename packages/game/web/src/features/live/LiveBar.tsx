@@ -4,8 +4,8 @@ import {
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
-  COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
-  type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
+  COMBAT_STEPS, CONDITION_LABELS, NEXT_STOP, STOP_STEPS, cycleStop, presetName, stepName, stopConditionOf, stopState, yieldLabel,
+  type PriorityStops, type PriorityYield, type StopState, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import { passParts } from '../../presentation/your-move.ts';
@@ -13,11 +13,15 @@ import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 
+/** The board a stopped game kept for its playtest, as "your turn 11" and "first main phase". */
+export interface KeptMoment { readonly turn: string; readonly phase: string }
+
 /** The way out of the game: a link where the host has one, and the same
  * place as a command for the ⋯ menu. `end` asks to end the game for good. A
  * game begun from a playtest also has the way back there: `rulesOff` asks
  * first, as it ends the game; `keepBoard` asks too, and takes this board
- * along, unless `notNow` has a reason against it; `playtest` goes once the
+ * along, unless `notNow` has a reason against it; `kept` reads what a game
+ * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. */
 export interface LiveBack {
   readonly label: string;
@@ -25,7 +29,7 @@ export interface LiveBack {
   readonly go: () => void;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
-  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: () => number | null) => void } | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
 }
 
@@ -85,8 +89,7 @@ const LABELS: Record<StopStep, string> = {
   postcombat_main: 'Main 2', end: 'End',
 };
 
-const NOOP_COMBAT_MENU: TableStepMenu = {
-  label: 'Combat stops: your turn',
+const NOOP_COMBAT_MENU: Omit<TableStepMenu, 'label'> = {
   ref: undefined,
   'aria-haspopup': 'menu',
   'aria-expanded': false,
@@ -94,32 +97,50 @@ const NOOP_COMBAT_MENU: TableStepMenu = {
   onKeyDown: () => {},
 };
 
-function buildTurnSteps(stops: PriorityStops, own: boolean, options: {
-  at: number; combat: boolean; combatLabel: string; combatMenu: TableStepMenu;
+const STATE_LABELS: Readonly<Record<StopState, string>> = { none: 'Off', own: 'Your turn', others: "Others' turns", both: 'Both' };
+const PRESS_LABELS: Readonly<Record<StopState, string>> = { none: 'no stop', own: 'your turn', others: "others' turns", both: 'both' };
+
+/** White for a stop on your turn, orange for one on others' turns. */
+const stopDots = (state: StopState) => state === 'none' ? null : <span className={styles.dots} aria-hidden="true">
+  {state !== 'others' && <span className={styles.dot} />}{state !== 'own' && <span className={styles.dot} data-side="others" />}
+</span>;
+/** The conditions on a step's stops, your turn's first. */
+const stopConditions = (stops: PriorityStops, step: StopStep) => (['own', 'others'] as const).map((side) => {
+  const condition = stops[side].includes(step) ? stopConditionOf(side, step, stops) : null;
+  return condition && CONDITION_LABELS[condition];
+});
+/** Where these steps stop, such as "stops on your turn and others' turns (if anyone attacks)". */
+function stopsOn(state: StopState, conditions: readonly (string | null)[] = []): string {
+  const side = (name: string, condition: string | null | undefined) => condition ? `${name} (${condition[0]!.toLowerCase()}${condition.slice(1)})` : name;
+  return state === 'none' ? 'no stop' : `stops on ${[
+    ...(state !== 'others' ? [side('your turn', conditions[0])] : []), ...(state !== 'own' ? [side("others' turns", conditions[1])] : []),
+  ].join(' and ')}`;
+}
+
+function buildTurnSteps(stops: PriorityStops, options: {
+  at: number; combat: boolean; combatLabel: string; combatMenu: Omit<TableStepMenu, 'label'>;
   firstStrike: boolean; toCome: PhasesToCome; disabled?: boolean;
 }): TableStep[] {
-  const side = own ? 'own' as const : 'others' as const;
-  const dot = (on: boolean) => on ? <span className={styles.dot} /> : null;
   const now = options.at < 0 ? null : TURN[options.at]!;
   const phase = now === null || now === 'untap' ? 'beginning' : now === 'cleanup' ? 'ending' : phaseOf(now);
   const passed = (s: StopStep) => now !== null && (phaseOf(s) === phase ? TURN.indexOf(s) < options.at : !options.toCome.has(phaseOf(s)));
   const item = (s: StopStep): TableStep => {
-    const on = stops[side].includes(s);
-    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === options.at, passed: passed(s),
-      disabled: options.disabled, marker: dot(on), pressed: on,
-      title: `${stepName(s)}: ${on ? 'stop here' : 'pass with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to change.` };
+    const state = stopState(stops, s), words = `${stepName(s)}: ${stopsOn(state, stopConditions(stops, s))}. Press for ${PRESS_LABELS[NEXT_STOP[state]]}.`;
+    return { id: s, label: LABELS[s], name: words, title: words, current: TURN.indexOf(s) === options.at, passed: passed(s),
+      disabled: options.disabled, marker: stopDots(state) };
   };
-  const combatSome = COMBAT_STEPS.some((s) => stops[side].includes(s));
+  const combatState = stopState(stops, ...COMBAT_STEPS);
+  const combatMenu = { label: `${options.combatLabel}: ${stopsOn(combatState)}. Press to set each step.`, ...options.combatMenu };
   return [
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
     // Combat keeps the room of its widest label and of all its steps, so
     // opening it moves no step. First strike always shows, struck through
     // once this combat passes it without one (CR 510.4).
-    { id: 'combat', label: options.combatLabel, room: 'Combat 2', disabled: options.disabled, menu: options.combatMenu, partsRoom: COMBAT_STEPS.map(item),
+    { id: 'combat', label: options.combatLabel, room: 'Combat 2', disabled: options.disabled, menu: combatMenu, partsRoom: COMBAT_STEPS.map(item),
       ...options.combat
         ? { partsLabel: options.combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !options.firstStrike && options.at > TURN.indexOf(s)
           ? { ...item(s), skipped: true } : item(s)) }
-        : { passed: passed('end_combat'), marker: dot(combatSome) } },
+        : { passed: passed('end_combat'), marker: stopDots(combatState) } },
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
   ];
 }
@@ -136,7 +157,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
   readonly starting?: boolean | undefined;
   readonly back?: LiveBack | undefined;
 }) {
-  const steps = buildTurnSteps(stops, true, {
+  const steps = buildTurnSteps(stops, {
     at: -1, combat: false, combatLabel: 'Combat', combatMenu: NOOP_COMBAT_MENU, firstStrike: false, toCome: new Set(), disabled: true,
   });
   return <TableBar
@@ -162,8 +183,8 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
 }
 
 /** The live table's one top bar, built like the playtester's: the way back;
- * the turn with its steps, where a dot marks a stop for this side of the
- * turn and a click toggles it, and Combat ▾ holds combat's stops; the
+ * the turn with its steps, whose dots mark the stops on your turn and on
+ * others', a press going to the next state, and Combat ▾ with combat's; the
  * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
@@ -179,7 +200,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
    * `title` lists every coming turn. */
   readonly next?: { readonly name: string; readonly title: string } | null | undefined;
   readonly step: TurnStep;
-  /** The viewer takes this turn: the track shows its own-turn stops. */
+  /** The viewer takes this turn. */
   readonly own: boolean;
   /** Opening hands: no step is current yet. */
   readonly setup: boolean;
@@ -248,10 +269,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const combat = !setup && (COMBAT_STEPS as readonly string[]).includes(step);
   const [editing, setEditing] = useState(false);
   const combatStops = useTableMenu();
-  const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
   const combatLabel = combatNumber > 1 ? `Combat ${combatNumber}` : 'Combat';
-  const steps = buildTurnSteps(stops, own, { at, combat, combatLabel, combatMenu, firstStrike, toCome });
-  const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
+  const steps = buildTurnSteps(stops, { at, combat, combatLabel, combatMenu: combatStops.trigger, firstStrike, toCome });
+  const onStep = (id: string) => { if (id !== 'combat') onStopsChange(cycleStop(stops, id as StopStep)); };
   const settings = useTableMenu();
   const more = useTableMenu();
   // The dialog stays open while the game goes on: it reads the round when it reads the board.
@@ -377,7 +397,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
         </span></TableBarLabel>
       </>}
-      center={<TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />}
+      center={<TableSteps label={`Steps of ${own ? 'your' : 'this'} turn: dots are your stops`} steps={steps} onStep={onStep} />}
       trail={<>
         <TableBarRule />
         {/* The primary command from the track's edge; its notes sit on the lead's side. */}
@@ -395,17 +415,17 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         <TableBarButton icon="more" label="Game" {...more.trigger} />
         {more.point}
       </>} />
-    <TableMenu label={combatMenu.label} {...combatStops.menu} align="start" items={[
-      { kind: 'heading', id: 'combat', label: `Combat on ${own ? 'your turn' : "others' turns"}` },
+    <TableMenu label="Combat stops" {...combatStops.menu} align="start" items={[
+      { kind: 'heading', id: 'combat', label: 'Combat stops' },
       ...COMBAT_STEPS.map((s): TableMenuItem => {
-        const on = stops[side].includes(s);
-        const condition = on ? stopConditionOf(side, s, stops) : null;
-        return { kind: 'switch', id: s, label: stepName(s), checked: on, onToggle: () => onStopsChange(toggleStop(stops, side, s)),
-          sub: condition === 'me' || condition === 'attacked' ? CONDITION_LABELS[condition] : undefined };
+        const state = stopState(stops, s);
+        return { kind: 'action', id: s, label: stepName(s), stays: true, onSelect: () => onStopsChange(cycleStop(stops, s)),
+          sub: stopConditions(stops, s).filter(Boolean).join(' · ') || undefined,
+          detail: <span className={styles.state}>{stopDots(state)}{STATE_LABELS[state]}</span> };
       }),
       // Attackers are asked for only while the viewer keeps a combat stop on their turn.
-      ...(side === 'own' && !COMBAT_STEPS.some((s) => stops.own.includes(s))
-        ? [{ kind: 'text', id: 'no-attacks', label: 'No attacks', sub: 'Turn on a stop to declare attackers' } as const] : []),
+      ...(!COMBAT_STEPS.some((s) => stops.own.includes(s))
+        ? [{ kind: 'text', id: 'no-attacks', label: 'No attacks on your turn', sub: 'Set a stop to declare attackers' } as const] : []),
       { kind: 'separator', id: 'rule' },
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
     ]} />

@@ -3,6 +3,7 @@ import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { BoardAdmission, GameAdmission, GameBoard, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 import { openGame } from "../shared/open-game.ts";
+import { limitStop } from "./native-status.ts";
 import { precon, precons } from "./precons.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
@@ -413,6 +414,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     // was lost. A supervision fault has no invented rules outcome.
     // An ended game only stops its seats: its state and cause stay as they are.
     if (reason !== "completed" && record.state !== "completed" && record.state !== "interrupted") {
+      delete record.limit_stop;
       record.state = reason === "human_timeout" || reason === "lifetime_exceeded" || reason === "owner_ended" ? "interrupted" : "paused"; record.pause = reason;
     }
     await save(record);
@@ -424,7 +426,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   function statusValid(status: NativeGameStatus, remote: boolean): boolean {
     // A server's clock is its own, so only the site's host is held to `now()`.
     return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === 3 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
-      typeof status.human_clock_expired === "boolean" && typeof status.rule_fault === "boolean" &&
+      typeof status.human_clock_expired === "boolean" && typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
       (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
       (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && [0, 1, 2, 3].includes(status.outcome.winner));
   }
@@ -485,7 +487,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       }
       if (status.outcome) {
         record.outcome = status.outcome.kind === "draw" ? { kind: "draw" } : { kind: "win", winner: status.outcome.winner };
-        record.state = "completed"; record.pause = null; record.completed_at = now();
+        record.state = "completed"; record.pause = null; delete record.limit_stop; record.completed_at = now();
         await save(record); return record;
       }
       // The native clock is the human's decision limit; its seats stop on it,
@@ -494,6 +496,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // A rules error stops the game for good; resuming would only replay it.
       if (status.rule_fault) { await pause(native, record, "rule_fault"); return record; }
       if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
+      // At a limit the host stands still and waits: never the site's own pause, which would stop it.
+      if (status.limit_stop) record.limit_stop = status.limit_stop; else delete record.limit_stop;
       if (!record.server) {
         if (record.host_waiting_since === undefined) record.human_waiting_since = status.human_waiting_since;
         else if (status.human_waiting_since !== record.host_waiting_since) { delete record.host_waiting_since; record.human_waiting_since = status.human_waiting_since; }
@@ -878,6 +882,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const record = await sql(() => transaction(() => {
         const current = read(actor, id);
         if (ended(current)) throw new ServiceError("This game has already ended.", 409);
+        delete current.limit_stop;
         current.state = "interrupted"; current.pause = "owner_ended"; current.outcome = null; current.absent_since = null;
         writeRecord(current);
         return current;
@@ -1027,7 +1032,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       return { bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
     },
     /** The owner's board game as a board, or why not now: stopped by a rules
-     * error, the last one before it. Changes nothing. */
+     * error or at a limit, the last one before it. Changes nothing. */
     async board(actor: Actor, id: string): Promise<GameBoard> {
       const game = await sql(() => read(actor, id));
       if (game.bots) throw new ServiceError("This game did not start from a playtest.", 409);
@@ -1038,9 +1043,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const fault = game.state === "paused" && game.pause === "rule_fault";
       if (closed || game.state !== "active" && !fault || !native?.lifecycle_qualified) throw away();
       if (!sameIdentity(game.identity, native.identity)) throw fault ? new ServiceError("The game server has updated since this game stopped, so its board can't be kept.", 409) : away();
-      const { started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
+      const { before, started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
       await sql(() => read(actor, id));
-      return answer.state === "ready" ? { state: "ready", before_error: fault, started, export: answer.export } : { state: "not_now", reason: answer.reason };
+      return answer.state === "ready" ? { state: "ready", before, started, export: answer.export } : { state: "not_now", reason: answer.reason };
     },
     get: (actor: Actor, id: string) => sql(() => read(actor, id)),
     list: (actor: Actor) => sql(() => { authorize(actor); return (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC LIMIT 100").all(actor.user_id) as { record_json: string }[]).map(row => JSON.parse(row.record_json) as GameRecord); }),

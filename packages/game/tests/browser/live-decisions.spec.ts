@@ -190,6 +190,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   let stops: { full: boolean; own: string[]; yields?: { until: { kind: string } }[]; rules?: { key: unknown; whose: string }[] } | null = null;
   let answered = false;
   const passed: unknown[] = [];
+  // Every set of stops the client sent, with the commands that came before it.
+  const sentStops: { own: string[]; others: string[]; after: number }[] = [];
   // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   // The first answer commits the next view: Main 2's priority, or with
@@ -226,6 +228,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       // A paid plan the host runs to its end answers the payment.
       if (pay && options.late) await commit();
       stops = sent ?? stops;
+      if (sent) sentStops.push({ own: sent.own, others: sent.others, after: commands.length });
       if (read.state.status !== 'available') throw Error('fixture');
       // This host's verdicts: a turn yield, an Always pass rule for the top trigger, or
       // an empty stack at a step without a stop pass; floating mana passes only when asked.
@@ -297,7 +300,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
   };
   await join();
-  return { commands, payments, advised, release, passed, join, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
+  return { commands, payments, advised, release, passed, sentStops, join, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
 test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot', async ({ page }) => {
@@ -655,8 +658,7 @@ const ownSteps = (page: Page) => page.getByRole('group', { name: 'Steps of your 
 
 test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {
   const proof = await host(page, 'priority');
-  const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
-  await expect(main).toHaveAttribute('aria-pressed', 'true');
+  const main = ownSteps(page).getByRole('button', { name: /^Main 1: stops on your turn\./ });
   await expect(main).toHaveAttribute('aria-current', 'step');
   // Standard stops in Main 1: nothing is sent until the player acts.
   await page.waitForTimeout(200);
@@ -746,23 +748,37 @@ test('Space on the next priority while the last pass is unanswered is sent when 
   const proof = await host(page, 'priority', { late: true });
   await page.getByRole('region', { name: 'Live table', exact: true }).focus();
   await page.keyboard.press('Space');
-  await expect(ownSteps(page).getByRole('button', { name: 'Main 2', exact: true })).toHaveAttribute('aria-current', 'step');
+  await expect(ownSteps(page).getByRole('button', { name: /^Main 2:/ })).toHaveAttribute('aria-current', 'step');
   await page.keyboard.press('Space');
   proof.release();
   // The host checks the second command answers the new token.
   await expect.poll(() => proof.commands.length).toBe(2);
 });
 
-test('turning off the current stop leaves this decision open, and without an account nothing is stored', async ({ page }) => {
+test('presses through "no stop" never take a held stop from the host, and the last state goes out after them or before a pass', async ({ page }) => {
   const proof = await host(page, 'priority');
-  const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
-  await main.click();
-  await expect(main).toHaveAttribute('aria-pressed', 'false');
+  const main = ownSteps(page).getByRole('button', { name: /^Main 1:/ });
+  await expect.poll(() => proof.sentStops.length).toBe(1);
+  // Others' turns, both, no stop, your turn, others' turns: quicker than the pause.
+  await main.evaluate(async (step: HTMLElement) => { for (let i = 0; i < 5; i++) { step.click(); await new Promise(requestAnimationFrame); } });
+  await expect(main).toHaveAccessibleName(/stops on others' turns/);
+  await expect.poll(() => proof.sentStops.at(-1)!.own).not.toContain('precombat_main');
+  expect(proof.sentStops.at(-1)!.others).toContain('precombat_main');
+  // Until then the host kept the stop held, and had the added one from the first press.
+  for (const sent of proof.sentStops.slice(0, -1)) expect(sent.own).toContain('precombat_main');
+  expect(proof.sentStops[1]).toMatchObject({ own: expect.arrayContaining(['precombat_main']), others: expect.arrayContaining(['precombat_main']) });
   // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
   await page.waitForTimeout(300);
   expect(proof.passed.length + proof.commands.length, 'stops govern later steps only').toBe(0);
-  await expect(page.getByRole('button', { name: /^Pass/ }).first()).toBeEnabled();
+  // Pass sends the stop still to be taken away first: both, then no stop.
+  await main.click();
+  await main.click();
+  await expect(main).not.toBeFocused();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.sentStops.at(-1)!.others).not.toContain('precombat_main');
+  expect(proof.sentStops.at(-1)!.after).toBe(0);
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');

@@ -235,6 +235,7 @@ impl RulesTxn {
                 retained_auxiliary_charge: 0,
                 revision: 0,
                 rule_steps: 0,
+                room: capacities::ROOMS[0],
                 players: (0..4)
                     .map(|p| Player {
                         temptations: Quantity::zero(),

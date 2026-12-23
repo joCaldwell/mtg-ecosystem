@@ -26,11 +26,12 @@
 .table tbody tr { border-block-start: 1px solid transparent; }
 /* A positioned cell's tint stops short of the row's border: tint that edge too, so no line shows. */
 .table tbody td[data-combat] { border-block-start: 1px solid rgb(255 255 255 / .025); }
-.side { padding: 0 .75rem !important; color: var(--game-text); font-weight: 500; text-align: start; white-space: nowrap; }
-.table .cell { position: relative; block-size: 3.5rem; padding-block-end: .75rem; text-align: center; vertical-align: middle; }
+.side { padding: 0 .75rem 1.25rem !important; color: var(--game-text); font-weight: 500; text-align: start; white-space: nowrap; }
+.table .cell { position: relative; min-inline-size: 3.25rem; block-size: 3.75rem; padding-block-end: 1.25rem; text-align: center; vertical-align: middle; }
 .box {
   display: inline-grid;
   place-items: center;
+  vertical-align: middle;
   inline-size: 22px;
   block-size: 22px;
   min-block-size: 0;
@@ -45,7 +46,8 @@
 .box[aria-pressed='true'] { background: var(--game-accent); }
 .box[aria-pressed='true']::after { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--game-ink); }
 .box[aria-current] { inline-size: 26px; block-size: 26px; border: 2px solid var(--game-text); }
-.condition { position: absolute; inset-inline: 0; inset-block-end: .375rem; color: var(--game-accent); font-size: 10px; white-space: nowrap; }
+/* Two lines under the box, so a condition stays inside its step's column. */
+.condition { position: absolute; inset-inline: 0; inset-block-start: 2.1875rem; color: var(--game-accent); font-size: 10px; line-height: 1.05; }
 
 .section { margin: 1.125rem 0 .5rem; color: var(--game-text); font: 600 var(--game-text-lg)/1 var(--game-sans); }
 .rules { margin: 0; padding: 0; list-style: none; background: var(--game-surface); border-radius: 8px; }
