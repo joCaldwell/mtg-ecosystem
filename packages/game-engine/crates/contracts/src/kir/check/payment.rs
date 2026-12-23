@@ -131,11 +131,6 @@ impl Walk<'_, '_> {
                 if in_control {
                     return unaudited("reflexive trigger control scope");
                 }
-                // CR 603.7d: a spell's reflexive trigger has the
-                // spell as its source; core does not yet prove one.
-                if !matches!(self.env.context, Context::Triggered | Context::Activated) {
-                    return unaudited("reflexive:spell_source");
-                }
                 if *required || !payer.is_you() {
                     return unaudited("reflexive trigger payer");
                 }
@@ -281,7 +276,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("unsupported resolution payment"),
         }
         match reflexive {
-            Some(Node::Reflexive { program, .. }) => {
+            Some(Node::Reflexive { take, program, .. }) => {
                 let children = resolution_trigger_instructions(program)?;
                 // CR 603.12, 608.2h: a sacrifice payment is the
                 // body's event; its sacrificed permanent is that
@@ -300,12 +295,8 @@ impl Walk<'_, '_> {
                     }),
                     _ => None,
                 };
-                self.resolution_trigger_children(
-                    program,
-                    &children,
-                    Captured::Nothing,
-                    event.as_ref(),
-                )?;
+                let taken = self.taken_entries(take, None)?;
+                self.resolution_trigger_children(program, &children, taken, event.as_ref())?;
                 self.resolution_trigger();
                 Ok(())
             }

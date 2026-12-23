@@ -34,8 +34,14 @@ pub(super) fn offered(
         ("for_each_beyond", for_each_beyond.is_some()),
         ("for_each_vote", for_each_vote.is_some()),
         ("duration", duration.is_some()),
-        // CR 608.2g: a mandatory cast still needs "if able" handling.
-        ("mandatory", optional.is_none()),
+        // CR 608.2g: a mandatory cast still needs "if able" handling; "cast
+        // any number" may cast none.
+        (
+            "mandatory",
+            optional.is_none()
+                && !matches!(&*instruction.what, ast::ObjectRef::Filter(chosen)
+                    if matches!(chosen_count(chosen), Ok(true))),
+        ),
     ] {
         if present {
             return Err(operand("play_card", field));
@@ -155,6 +161,13 @@ pub(super) fn lower(
             let spell = quality(cx, &each.filter)?;
             (among_cards(cx, among)?, spell, true)
         }
+        // CR 607.2a: "[any number of] [filter] cards exiled with this".
+        (ast::ObjectRef::Filter(chosen), None, None)
+            if let Some(cards) = crate::compose::linked_exile::matching(&chosen.filter) =>
+        {
+            let any_number = chosen_count(chosen)?;
+            (named::linked(cx, cards)?, any(), any_number)
+        }
         // CR 608.2c: "it", the one card the step just before exiled.
         (it @ ast::ObjectRef::It(_), None, None) => (exiled_cards(cx, it)?, any(), false),
         // "target [card] from [a player's] graveyard"
@@ -205,7 +218,7 @@ pub(super) fn lower(
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {
-            let Some(set) = card_result::copy_result(cx, copies) else {
+            let Some(set) = named::live(cx, copies)? else {
                 return Err(operand("play_card_subject", "copy_result"));
             };
             (
@@ -236,14 +249,14 @@ fn among_cards(cx: &mut StepCx<'_>, among: &ast::ObjectRef) -> Result<SetExpr, F
 }
 
 fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    match card_result::step_result(cx, exiled)? {
-        Some((
-            set @ SetExpr::LiveResult {
-                zone: kir::ResultZone::Exile,
+    match named::live(cx, exiled)? {
+        Some(
+            set @ (SetExpr::Past {
+                reached: Some(kir::ZoneExpr::Exile),
                 ..
-            },
-            _,
-        )) => Ok(set),
+            }
+            | SetExpr::LinkedExile { .. }),
+        ) => Ok(set),
         Some(_) => Err(operand("play_card_subject", "result_zone")),
         None => Err(operand("play_card_subject", variant(exiled))),
     }
@@ -303,11 +316,19 @@ fn own_zone(
 /// CR 601.1a, 601.3e: the quality of the spell a card would be cast as;
 /// lands are never offered because they have no spell.
 fn quality(cx: &StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+    selection::picked_filter(cx, &as_card(filter))
+}
+
+/// `filter` asking a card, in every alternative, what it asks a spell.
+fn as_card(filter: &ast::ObjectFilter) -> ast::ObjectFilter {
     let mut card = filter.clone();
     if card.cls == Some(ast::ObjectFilterCls::Spell) {
         card.cls = Some(ast::ObjectFilterCls::Card);
     }
-    selection::picked_filter(cx, &card)
+    for parts in [&mut card.any_of, &mut card.all_of].into_iter().flatten() {
+        *parts = parts.iter().map(as_card).collect();
+    }
+    card
 }
 
 /// "That spell", or "a spell cast this way": what the casts just before made.

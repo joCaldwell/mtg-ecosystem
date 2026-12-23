@@ -309,7 +309,7 @@
 @keyframes tray-fade-start { to { --game-tray-fade-start: var(--game-tray-fade); } }
 @keyframes tray-fade-end { from { --game-tray-fade-end: var(--game-tray-fade); } }
 /* Over the void's rim, the tray is a sliver of the same dark. */
-/* Over a void, the content waits for the rim to open, then fades in once
+/* Over a void, the content fades in once as the rim opens
    (TableVoid sets data-void-shown). Hidden content takes no pointer; the
    bar itself still does, so nothing under it catches a click meant for it. */
 .bar[data-void]:not([data-void-shown]) > *, .row[data-void]:not([data-void-shown]) > * { opacity: 0; pointer-events: none; }
@@ -404,7 +404,7 @@ button.choice[data-locked] { cursor: default; }
 .choice[data-short] { color: var(--game-muted); }
 .choiceText { flex: 1; min-inline-size: 0; }
 .choiceCost { flex: none; display: inline-flex; gap: .375rem; }
-.choiceCost s { opacity: .6; }
+.choiceCost s { margin-inline-start: 0; }
 .choiceBox {
   flex: none;
   display: inline-grid;

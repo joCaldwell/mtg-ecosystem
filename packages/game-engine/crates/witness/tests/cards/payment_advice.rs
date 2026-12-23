@@ -1255,6 +1255,12 @@ fn payment_advice_pays_what_it_names() {
             "mana 1; req; cast 0; req",
         ),
         (
+            // The enchanted Forest hurts whoever controls it.
+            &[record!(witness_only "a60422e8-f2f4-4c37-a0f4-eedad27eb08c")][..],
+            "any; life 0=2; 0H Psychic Venom; 0H Grizzly Bears; 0B Island*2; 0B Forest*2",
+            "play 0 t=4 pay=2,3; chk attach 0=4; cast 1; req",
+        ),
+        (
             // CR 707.2: a Clone of the merged Vorinclex shows only the Heron
             // on top, but taps lands for more all the same.
             &[
@@ -1274,7 +1280,9 @@ fn payment_advice_pays_what_it_names() {
     }
 }
 
-/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
+/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own
+/// payment. An offer to pay is marked only when no way to accept it can be paid,
+/// and a spell's own price beside another one only when it can't be paid.
 #[test]
 fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
@@ -1283,13 +1291,33 @@ fn mana_hints_for_filter_lands_ward_and_x() {
         record!(witness_only "20faefbd-059c-4aae-81e3-31683bf9f7bf"),
     ][..];
     let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
+    let offers = &[
+        ward[0],
+        record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
+        record!("8f5c52d2-0583-4c94-a043-15b2118877fa"),
+        crate::where_x::ESPER_SENTINEL,
+    ][..];
+    let guard = "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard";
+    let ziggurat = format!("{guard}; 0B Island; 0B Ancient Ziggurat");
+    let ring = format!("{guard}; 0B Sol Ring");
+    let extort = "any; 0H Unsummon; 0B Syndic of Tithes; 0B Island*2";
+    let either = format!("{extort}; 0B Plains");
     let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
     let funded = format!("{alone}; 0B Forest");
     let short = || Some(ManaHint::Insufficient);
     let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
     let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
     let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
+    let island = "any; 0H Daze; 0H Grizzly Bears; 0B Forest*2; 0B Island";
+    let second = format!("{island}; 0B Island");
+    let own_price = ManaHint::ShortCasts {
+        candidates: vec![],
+        none_short: true,
+    };
     for (cards, board, steps, hint) in [
+        (daze, island, "cast 1; pay 2,3; cast 0", Some(own_price)),
+        (daze, &second, "cast 1; pay 2,3; cast 0", None),
         (filter, alone, "cast 0", short()),
         (filter, &funded, "cast 0", None),
         (
@@ -1304,12 +1332,18 @@ fn mana_hints_for_filter_lands_ward_and_x() {
             "cast 0",
             highest(3),
         ),
+        (ward, guard, "cast 0; t 2; pay 1; choice; opt y", short()),
+        // CR 118.12: the offer says so already, whoever's turn it is.
+        (offers, &ziggurat, "cast 0; t 2; pay 1; choice", short()),
+        (offers, &ring, "cast 0; t 2; pay 1; choice", None),
         (
-            ward,
-            "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
-            "cast 0; t 2; pay 1; choice; opt y",
+            offers,
+            "any; 0H Unsummon; 0B Island; 1B Esper Sentinel; 1B Island; libs Island*9",
+            "to_main 1; pass 3; cast 0; t 2; pay 1; choice",
             short(),
         ),
+        (offers, extort, "cast 0; t 1; pay 2; choice", short()),
+        (offers, &either, "cast 0; t 1; pay 2; choice", None),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -1345,6 +1379,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
+        record!("91179937-6f55-4d1b-8f06-2efe1c8fea7a"),
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
         record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
         record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
@@ -1414,6 +1449,13 @@ fn mana_hints_match_the_payment_that_follows() {
             "0H Safehold Elite; 0B Mountain*2",
             "",
             "cast 0; hyb W",
+            true,
+        ),
+        // CR 702.180a: what the tapped creature takes off is generic.
+        (
+            "0G Channeled Dragonfire; 0B Grizzly Bears; 0B Mountain; 0B Forest*4",
+            "",
+            "cast 0; pick -; t p1",
             true,
         ),
         // CR 609.4b: any color pays for an opponent's exiled card.
@@ -1507,7 +1549,7 @@ fn mana_hints_match_the_payment_that_follows() {
             _ => false,
         });
         let marked = offers.all(|(i, _)| {
-            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                 if candidates.contains(&i))
         });
         assert_eq!(marked, short, "{board}");
@@ -1582,7 +1624,7 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
                     matches!(c, Candidate::Action { action: Action::Cast { card } } if *card == hand)
                 });
                 let offer = offer.expect("a cast offer") as u32;
-                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                     if candidates.contains(&offer))
             });
             assert_eq!(marked, *short, "{board}: {steps}");

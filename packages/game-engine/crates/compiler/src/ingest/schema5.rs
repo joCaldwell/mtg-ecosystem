@@ -201,24 +201,14 @@ pub(crate) fn verify_pinned_fixture(
 ) -> Result<VerifiedRow, Failure> {
     checked_pins(archive).map_err(|e| invalid("manifest", e))?;
     let raw = raw.strip_suffix('\n').unwrap_or(raw);
-    let pin = pins
-        .get(&sha256(raw.as_bytes()))
-        .filter(|pin| pin.archive == archive.manifest_file)
-        .ok_or_else(|| {
-            invalid(
-                "record",
-                "schema-5 fixture is not pinned to its archive origin",
-            )
-        })?;
-    // A reviewed raw-row pin carries the corpus-wide name catalog check.
-    let row = verify_schema5_row(raw, &mut printed::NameClaims::default())?;
-    if row.origin.oracle_identity != pin.oracle_id
-        || row.origin.source_sha256 != pin.source_sha256
-        || row.ast_sha256 != pin.ast_sha256
-    {
-        return Err(invalid("record", "fixture provenance identity mismatch"));
+    if !pins.contains(archive, &sha256(raw.as_bytes())) {
+        return Err(invalid(
+            "record",
+            "schema-5 fixture is not a reviewed row of its archive",
+        ));
     }
-    Ok(row)
+    // A reviewed row carries the corpus-wide name catalog check.
+    verify_schema5_row(raw, &mut printed::NameClaims::default())
 }
 
 /// The exact source payload and checked results of a schema-5 row. Only the

@@ -2,10 +2,9 @@
 use super::*;
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
-/// instruction of the preceding sentence: a sentence of instructions, bare or
-/// (for "if you do") under its own "if" condition, exactly one of them
-/// optional and none decided by another player. "If
-/// you do" after a mandatory payment reads its start (CR 118.12).
+/// instruction of the sentence it reads ([`decision_sentence`]), or to its
+/// only instruction, a required one (CR 118.12). That sentence is bare or
+/// (for "if you do") under its own "if" condition.
 pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
@@ -24,7 +23,10 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         if !(list == "/effects" || list.ends_with("/effects")) {
             return true;
         }
-        let Some(prior) = prior_sentence(path).and_then(|prior| paths.sentence(&prior)) else {
+        let Some(at) = read_sentence(paths, path) else {
+            return false;
+        };
+        let Some(prior) = paths.sentence(&at) else {
             return false;
         };
         // CR 118.12: imperative exile prints no payer. Only "If you do"
@@ -32,14 +34,17 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         if super::super::control::exile_payment(prior, sentence) {
             return true;
         }
-        // CR 107.3c: "where X is ..." defines the X of a payment this
-        // sentence reads; no other decision prints one.
-        if prior.bindings.is_some() && !super::super::control::pays_defined_x(prior, sentence) {
+        // CR 107.3c: "where X is ..." defines the X of a payment only for
+        // the sentence that reads it.
+        if prior.bindings.is_some()
+            && matches!(prior.steps.as_slice(), [ast::Effect::PayCost(_)])
+            && !super::super::control::pays_defined_x(prior, sentence)
+        {
             return false;
         }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
-        decider_field(prior, outcome).is_some()
+        decider_field(paths, &at, outcome).is_some()
             && prior
                 .steps
                 .iter()
@@ -54,14 +59,24 @@ pub(super) fn prior_sentence(path: &str) -> Option<String> {
     Some(format!("{list}/{prior}"))
 }
 
-/// CR 118.12, 608.2c: the one decision of `prior` that a following "if
+/// The sentence whose decision the sentence at `path` reads.
+fn read_sentence(paths: &AbilityPaths<'_>, path: &str) -> Option<String> {
+    let (list, index) = path.rsplit_once('/')?;
+    let at = |index| format!("{list}/{index}");
+    let read = super::super::control::decision_sentence(index.parse().ok()?, |index| {
+        paths.sentence(&at(index))
+    })?;
+    Some(at(read))
+}
+
+/// CR 118.12, 608.2c: the one decision of the sentence at `prior` that a "if
 /// [player] does / doesn't / can't" sentence reads, as the sentence-relative
 /// path of its printed decider: an "unless [player] pays" condition's payer
 /// (CR 118.12a), the chooser of its one optional step (CR 608.2d), or the
-/// player of a lone mandatory sacrifice whose performance "if [they] do"
-/// reads (CR 701.21a).
+/// player who takes its one required action.
 pub(super) fn decider_field(
-    prior: &ast::Sentence,
+    paths: &AbilityPaths<'_>,
+    prior: &str,
     outcome: ast::PlayerFilterPrecedingAction,
 ) -> Option<String> {
     let ast::Sentence {
@@ -72,7 +87,7 @@ pub(super) fn decider_field(
         bindings: _,
         after_conditional: None,
         steps,
-    } = prior
+    } = paths.sentence(prior)?
     else {
         return None;
     };
@@ -95,15 +110,9 @@ pub(super) fn decider_field(
     }
     let (index, step) = match (optional.next(), optional.next(), steps.as_slice()) {
         (Some(one), None, _) => one,
-        (None, _, [step @ ast::Effect::Sacrifice(sacrifice)])
-            if condition.is_none()
-                && sacrifice.optional.is_none()
-                && one_decider(&sacrifice.who)
-                && matches!(
-                    outcome,
-                    ast::PlayerFilterPrecedingAction::Performed
-                        | ast::PlayerFilterPrecedingAction::Unable
-                ) =>
+        (None, _, [step])
+            if super::super::control::required_action(paths.sentence(prior)?).is_some()
+                && (paths.player(&format!("{prior}/steps/0/who"))).is_none_or(one_decider) =>
         {
             (0, step)
         }
@@ -238,12 +247,54 @@ pub(super) fn trigger_object_mentions(
             &[("what", Role::DealtDamage), ("to", Role::Damaged)]
         }
         T::DealsDamage(_) => &[("what", Role::DealtDamage)],
+        // CR 603.2: the permanent the event happened to. A group has no one
+        // such object, and the source named as the subject stays the source.
+        T::Blocks(_) | T::BecomesTarget(_) | T::Variant25(_) | T::Variant34(_) | T::Exerts(_)
+            if !trigger.grouped() && event_what(trigger).is_some_and(|what| !is_source(what)) =>
+        {
+            &[("what", Role::Subject)]
+        }
+        T::CounterChange(_)
+            if !trigger.grouped() && event_what(trigger).is_some_and(|what| !is_source(what)) =>
+        {
+            &[("on/what", Role::Subject)]
+        }
+        // CR 400.7e: the card the event put into a public zone.
+        T::PutIntoGraveyard(put) if put.grouping.is_none() && !is_source(&put.what) => {
+            &[("what", Role::ZoneChangeSuccessor)]
+        }
+        T::Discards(discard)
+            if discard.grouping.is_none()
+                && discard.what.as_deref().is_some_and(|what| !is_source(what)) =>
+        {
+            &[("what", Role::ZoneChangeSuccessor)]
+        }
         _ => &[],
     };
     fields
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
         .collect()
+}
+
+/// The object an event that names only one happened to.
+fn event_what(trigger: &ast::Trigger) -> Option<&ast::ObjectRef> {
+    use ast::Trigger as T;
+    match trigger {
+        T::Blocks(event) => Some(&event.what),
+        T::BecomesTarget(event) => Some(&event.what),
+        T::Variant25(event) => Some(&event.what),
+        T::Variant34(event) => Some(&event.what),
+        T::Exerts(event) => Some(&event.what),
+        T::CounterChange(event) => match event.on.as_ref() {
+            ast::CounterChangeRecipient::CounterChangeSingleRecipient(one) => match one.as_ref() {
+                ast::CounterChangeSingleRecipient::Object(object) => Some(&object.what),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 201.5: the printed words name the ability's own source.
@@ -400,11 +451,8 @@ impl Walker<'_> {
         let (Some(_), outcome) = super::super::control::decision_read(condition)? else {
             return None;
         };
-        let prior = prior_sentence(sentence)?;
-        let decider = format!(
-            "{prior}/{}",
-            decider_field(self.paths.sentence(&prior)?, outcome)?
-        );
+        let prior = read_sentence(self.paths, sentence)?;
+        let decider = format!("{prior}/{}", decider_field(self.paths, &prior, outcome)?);
         let of = format!("{decider}/of");
         self.out.iter().find_map(|entry| match entry {
             RefEntry::Ref(r) if r.path == decider && r.scope.is_none() => {
@@ -512,10 +560,14 @@ impl Walker<'_> {
     /// the counters placed).
     pub(super) fn quantity_antecedent(&self, path: &str) -> Proof<String> {
         // This proves the lexical producer. The lowered event pattern must
-        // supply its amount before the body can read it.
-        let event = self.kind == "triggered" && self.trigger.is_some() && !self.grouped;
-        if event && step_of(path).is_some_and(first_instruction) {
-            return Ok("/trigger".to_owned());
+        // supply its amount before the body can read it. CR 603.7: a delayed
+        // trigger's text reads its own event.
+        let (body, triggered) = match self.delayed_body(path) {
+            Some((at, _)) => (at, true),
+            None => ("", self.kind == "triggered" && self.trigger.is_some()),
+        };
+        if triggered && step_of(&path[body.len()..]).is_some_and(first_instruction) {
+            return Ok(format!("{body}/trigger"));
         }
         let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
             // CR 601.2h, 602.2b: a chosen removal in the activation's
@@ -528,11 +580,13 @@ impl Walker<'_> {
                     let ast::AbilityNode::Cost(ast::Cost::RemoveCounters(remove)) = node else {
                         return None;
                     };
-                    let ast::CostRemoveCountersCount::Amount(count) = remove.count.as_ref() else {
-                        return None;
+                    let open = match remove.count.as_ref() {
+                        ast::CostRemoveCountersCount::Amount(count) => {
+                            matches!(count.as_ref(), ast::Amount::Chosen(_))
+                        }
+                        ast::CostRemoveCountersCount::All => true,
                     };
-                    (rest.is_empty() && matches!(count.as_ref(), ast::Amount::Chosen(_)))
-                        .then_some(at)
+                    (rest.is_empty() && open).then_some(at)
                 });
                 if let Some(cost) = removals.next() {
                     return if removals.next().is_none() {
@@ -581,15 +635,17 @@ impl Walker<'_> {
             return Ok(producer.to_owned());
         }
 
-        // CR 608.2c: the quantity is the number of objects the discard or
-        // sacrifice actually acted on. An optional one is read only under
-        // its own "if you do".
+        // CR 608.2c: the quantity is what the step actually did: the objects
+        // it acted on, the cards drawn, the life lost or the counters
+        // removed. An optional one is read only under its own "if you do".
+        // A printed number could be the one the word repeats, so its step is
+        // refused.
         macro_rules! head {
-            ($e:ident) => {
+            ($e:ident, $who:expr, $stated:expr) => {
                 (
-                    $e.who.as_ref(),
-                    $e.starting_with.is_some()
-                        || $e.for_each.is_some()
+                    $who,
+                    $stated
+                        || $e.starting_with.is_some()
                         || $e.for_each_beyond.is_some()
                         || $e.for_each_vote.is_some(),
                     $e.decided_by.is_some()
@@ -598,24 +654,39 @@ impl Walker<'_> {
                 )
             };
         }
+        use ast::{Effect as E, PlayerRef as P};
+        let stated = |amount: &ast::Amount, each: &Option<Box<ast::ObjectFilter>>| {
+            each.is_none() && matches!(amount, ast::Amount::Fixed(_))
+        };
         let (who, iterated, conditional) = match effect {
-            ast::Effect::Discard(discard) => head!(discard),
-            ast::Effect::Sacrifice(sacrifice) => head!(sacrifice),
+            E::Discard(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
+            E::Sacrifice(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
+            E::Draw(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::Mill(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::Variant99(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::ShuffleIntoLibrary(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
+            E::MoveZone(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
+            E::ReturnToHand(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
+            E::Exile(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
+            E::Destroy(e) => head!(e, None, e.for_each.is_some()),
+            E::RemoveCounters(e) => head!(e, None, e.for_each.is_some()),
             _ => return Err(no("amount:quantity:unsupported-producer")),
         };
-        use ast::PlayerRef as P;
         if iterated {
             return Err(no("amount:quantity:unsupported-producer"));
         }
         self.quantity_member_scope(&prior, path)?;
         if !(matches!(
             who,
-            P::You(_)
-                | P::TargetPlayer(_)
-                | P::TargetOpponent(_)
-                | P::ThatPlayer(_)
-                | P::EachPlayer(_)
-                | P::EachOpponent(_)
+            None | Some(
+                P::You(_)
+                    | P::TargetPlayer(_)
+                    | P::TargetOpponent(_)
+                    | P::ThatPlayer(_)
+                    | P::DefendingPlayer(_)
+                    | P::EachPlayer(_)
+                    | P::EachOpponent(_)
+            )
         )) || conditional
         {
             return Err(no("amount:quantity:unproved"));
@@ -661,7 +732,11 @@ impl Walker<'_> {
         ) {
             return Ok(());
         }
-        let to = step_of(reader).and_then(|step| self.paths.player(&format!("{step}/who")));
+        // The innermost step, inside a mode too.
+        let to = reader.rsplit_once("/steps/").and_then(|(list, rest)| {
+            let at = rest.split('/').next()?;
+            self.paths.player(&format!("{list}/steps/{at}/who"))
+        });
         if matches!(
             (from, to),
             (Some(P::EachPlayer(_)), Some(P::EachPlayer(_)))
@@ -722,16 +797,20 @@ impl Walker<'_> {
         })
     }
 
-    /// The one copy-card step of `path`'s mode before `path`.
     /// The one top-level step of `path`'s mode before it whose effect
-    /// `matches`.
+    /// `matches`. CR 608.2c, 608.2h: a sentence's "where X is ..." is read by
+    /// its first instruction that prints X.
     pub(super) fn earlier_step(
         &self,
         path: &str,
         reason: &str,
         matches: impl Fn(&ast::Effect) -> bool,
     ) -> Proof<String> {
-        let (mode, _) = mode_split(path);
+        let (mode, local) = mode_split(path);
+        let reader = (local.split('/').nth(3) == Some("bindings"))
+            .then(|| self.x_reader(path))
+            .flatten();
+        let path = reader.as_deref().unwrap_or(path);
         let mut copies = vec![];
         for sentence in (0..)
             .map(|s| format!("{mode}/effects/{s}"))
@@ -751,6 +830,16 @@ impl Walker<'_> {
         }
         let [step] = <[String; 1]>::try_from(copies).map_err(|_| no(reason))?;
         Ok(step)
+    }
+
+    /// The amount of the first step in `path`'s sentence that prints X.
+    fn x_reader(&self, path: &str) -> Option<String> {
+        let sentence = super::discourse::sentence_of(path);
+        (0..)
+            .map(|k| format!("{sentence}/steps/{k}"))
+            .map_while(|step| Some((self.paths.effect(&step)?, step)))
+            .find(|(effect, _)| crate::step_shape::reads_x(effect))
+            .map(|(_, step)| format!("{step}/x"))
     }
 
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,

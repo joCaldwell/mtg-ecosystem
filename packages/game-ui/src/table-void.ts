@@ -248,16 +248,19 @@ function drawCore(c: CanvasRenderingContext2D, g: Geo, pts: Float32Array, edge: 
 }
 
 /** The open/close scale, sampled so the width leads the height (void.html). */
-const MOTION: Keyframe[] = Array.from({ length: 9 }, (_, i) => {
+const OPENING = Array.from({ length: 9 }, (_, i) => {
   const u = i / 8, t = u * u * (3 - 2 * u);
-  return { transform: `scale(${Math.max(.002, t ** .77)}, ${Math.max(.002, t ** 1.25)})`, opacity: Math.min(1, t * 4) };
+  return { x: Math.max(.002, t ** .77), y: Math.max(.002, t ** 1.25), opacity: Math.min(1, t * 4) };
 });
+const MOTION: Keyframe[] = OPENING.map(({ x, y, opacity }) => ({ transform: `scale(${x}, ${y})`, opacity }));
+/** The bar's words, cut to the rim meanwhile. */
+const WORDS: Keyframe[] = OPENING.map(({ x, y }) => ({ clipPath: `inset(${50 - 50 * y}% ${50 - 50 * x}%)` }));
 
 /** The backdrop's lifecycle: bars attach while they show. */
 export class TableVoidEngine {
   private readonly root: HTMLElement;
   private readonly canvases: HTMLCanvasElement[];
-  private readonly targets: HTMLElement[] = [];
+  private readonly targets: { readonly element: HTMLElement; readonly steady: boolean }[] = [];
   private readonly resize: ResizeObserver;
   private readonly seen: IntersectionObserver;
   private readonly reduce: MediaQueryList | undefined;
@@ -293,34 +296,49 @@ export class TableVoidEngine {
   }
 
   /** A bar shows: open (or stay open) behind it. Returns its detach. */
-  attach(target: HTMLElement): () => void {
+  attach(target: HTMLElement, steady = false): () => void {
     clearTimeout(this.closing);
     this.drop();
-    this.targets.push(target);
-    // Content shows once the rim is full; a bar replacing another in an open
-    // void swaps in at once (set before anything reads its style).
-    if (this.open && !this.motion) target.dataset.voidShown = '';
+    const entry = { element: target, steady };
+    this.targets.push(entry);
+    // A bar replacing another in an open void swaps in at once (set before
+    // anything reads its style); otherwise its words come with the rim.
+    if ((this.open && !this.motion) || this.still) target.dataset.voidShown = '';
     this.resize.observe(target);
     const host = this.root.offsetParent;
     // Its border box: a tray opening or closing changes only its padding.
     if (host) this.resize.observe(host, { box: 'border-box' });
     this.measure();
-    if (!this.open) this.show(true);
+    // A live bar can replace a steady one during the close delay. Restart
+    // its pulse even if the rim is already open and the size hasn't changed.
+    if (!this.open || this.still) this.show(true);
+    else this.sync();
+    this.reveal(target);
     return () => {
       // A parent's cleanup can dispose the engine before its bar detaches.
       if (this.dead) return;
       this.resize.unobserve(target);
-      this.targets.splice(this.targets.indexOf(target), 1);
-      if (this.targets.length) { this.measure(); return; }
+      const index = this.targets.indexOf(entry);
+      if (index >= 0) this.targets.splice(index, 1);
+      if (this.targets.length) { this.measure(); this.paint(); this.sync(); return; }
       // The content fades out first; another bar replacing this one keeps the void open.
-      if (this.open && !this.motion && target.dataset.voidShown !== undefined) this.fadeOut(target);
+      if (!steady && this.open && !this.motion && target.dataset.voidShown !== undefined) this.fadeOut(target);
       this.closing = setTimeout(() => {
         if (this.targets.length) return;
         const fade = this.ghost?.fade;
-        if (!fade || fade.playState === 'finished') { this.drop(); this.show(false); return; }
-        fade.onfinish = () => { if (this.targets.length) return; this.drop(); this.show(false); };
+        if (!fade || fade.playState === 'finished') { this.drop(); this.show(false, steady); return; }
+        fade.onfinish = () => { if (this.targets.length) return; this.drop(); this.show(false, steady); };
       }, GRACE_MS);
     };
+  }
+
+  /** The bar's words show inside the rim as it opens, never a ring without them. */
+  private reveal(target: HTMLElement) {
+    const motion = this.motion;
+    if (!motion || !this.open || target.dataset.voidShown !== undefined) return;
+    target.dataset.voidShown = 'fade';
+    const words = target.querySelector(':scope > [data-flow]')?.animate(WORDS, { duration: OPEN_MS });
+    if (words) words.currentTime = motion.currentTime;
   }
 
   /** A still copy of the leaving bar, over its place, fading out. */
@@ -355,10 +373,11 @@ export class TableVoidEngine {
     this.reduce?.removeEventListener('change', this.restyle);
   }
 
-  private get still() { return this.reduced || typeof this.root.animate !== 'function'; }
+  private get steady() { return !!this.targets.at(-1)?.steady; }
+  private get still() { return this.reduced || this.steady || typeof this.root.animate !== 'function'; }
 
   private measure() {
-    const target = this.targets.at(-1), host = this.root.offsetParent;
+    const target = this.targets.at(-1)?.element, host = this.root.offsetParent;
     if (!target || !host) return;
     const box = target.getBoundingClientRect(), at = host.getBoundingClientRect(), css = getComputedStyle(target);
     const px = (k: 'paddingLeft' | 'paddingRight' | 'paddingTop' | 'paddingBottom') => parseFloat(css[k]) || 0;
@@ -406,7 +425,7 @@ export class TableVoidEngine {
    * embers, and the pulse; under reduced motion, one still frame. */
   private paint() {
     const g = this.geo, core = this.core, canvas = this.canvases[VOID_LAYERS.indexOf('core')], c = canvas?.getContext('2d');
-    const still = this.still, pulse = still ? .5 : pulseAt(clock);
+    const still = this.still, pulse = this.steady ? 0 : still ? .5 : pulseAt(clock);
     if (core && c && g) drawCore(c, g, core.pts, core.edge, still ? -1 : clock, core.k);
     const t = this.threads;
     if (t && g) {
@@ -423,13 +442,13 @@ export class TableVoidEngine {
     if (glow) glow.style.opacity = String(pulse);
   }
 
-  private show(open: boolean) {
+  private show(open: boolean, instant = false) {
     this.open = open;
     const m = this.motion, root = this.root;
-    if (this.still) {
+    if (this.still || instant) {
       m?.cancel(); this.motion = null;
       if (open) root.dataset.open = ''; else delete root.dataset.open;
-      if (open) for (const target of this.targets) target.dataset.voidShown = '';
+      if (open) for (const { element } of this.targets) element.dataset.voidShown = '';
       this.paint();
       this.sync();
       return;
@@ -441,10 +460,8 @@ export class TableVoidEngine {
     const motion = root.animate(MOTION, { duration: OPEN_MS, fill: 'both' });
     motion.playbackRate = rate;
     if (!open) motion.currentTime = OPEN_MS;
-    // Driven by the rim's real end: the content fades in once it is full.
     motion.onfinish = () => {
       if (motion.playbackRate < 0) delete root.dataset.open;
-      else for (const target of this.targets) target.dataset.voidShown = 'fade';
       motion.cancel();
       if (this.motion === motion) this.motion = null;
       this.sync();

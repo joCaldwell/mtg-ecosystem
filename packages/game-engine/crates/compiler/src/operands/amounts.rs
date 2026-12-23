@@ -367,12 +367,18 @@ pub(crate) fn lower_greatest(
     else {
         return Err(operand(operand_kind, "attribute_extremum:zone"));
     };
-    let stat = match extremum.attribute {
-        ast::ObjectFilterImplicitComparisonAttribute::Power => kir::Stat::Power,
-        ast::ObjectFilterImplicitComparisonAttribute::Toughness => kir::Stat::Toughness,
-        ast::ObjectFilterImplicitComparisonAttribute::ManaValue => kir::Stat::ManaValue,
-    };
+    let stat = attribute_stat(extremum.attribute);
     Ok(Amount::greatest_stat_of(var, set, stat))
+}
+
+/// CR 202.3, 208.1: the number a printed attribute names.
+pub(crate) fn attribute_stat(attribute: ast::ObjectFilterImplicitComparisonAttribute) -> kir::Stat {
+    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    match attribute {
+        Attribute::Power => kir::Stat::Power,
+        Attribute::Toughness => kir::Stat::Toughness,
+        Attribute::ManaValue => kir::Stat::ManaValue,
+    }
 }
 
 pub(crate) fn lower_devotion(

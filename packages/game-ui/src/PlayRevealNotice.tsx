@@ -21,9 +21,11 @@ export interface PlayReveal {
   /** The source's name, when one was sent. */
   readonly source?: string | null | undefined;
   readonly cards: readonly PlayLogCard[];
+  /** `brief`: another waits, or its turn is over. `stay`: an open question needs it. */
+  readonly pace?: 'brief' | 'stay' | undefined;
 }
 
-const SHOW_MS = 5000;
+const SHOW_MS = 5000, BRIEF_MS = 700;
 const FADE_MS = 180;
 
 /** A reveal's beat beside its revealer: held while pointed at or focused,
@@ -42,8 +44,8 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
   const [pointer, setPointer] = useState(false);
   const [focused, setFocused] = useState(false);
   const [expired, setExpired] = useState(false);
+  const { id, seat, player, looked, zone, source, cards, pace } = reveal;
   const fading = expired && !pointer && !focused;
-  const { id, seat, player, looked, zone, source, cards } = reveal;
   const position = useNoticePlacement(frame, panel, null, seat, true, onRoom);
   const who = looked ? 'You' : player;
   const what = looked ? `looked at ${player === 'You' ? 'your' : `${player}'s`} ${zone.toLowerCase()}` : `revealed from ${zone.toLowerCase()}`;
@@ -52,10 +54,12 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
   const message = `${who} ${what}: ${cards.map((card) => card.name).join(', ')}${source ? ` · ${source}` : ''}`;
 
   useEffect(() => announce(`reveal:${id}`, message), [announce, id, message]);
+  const [since] = useState(() => performance.now());
   useEffect(() => {
-    const timer = setTimeout(() => setExpired(true), SHOW_MS);
+    if (pace === 'stay') return;
+    const timer = setTimeout(() => setExpired(true), since + (pace ? BRIEF_MS : SHOW_MS) - performance.now());
     return () => clearTimeout(timer);
-  }, []);
+  }, [pace, since]);
   const done = useRef(onDone);
   useLayoutEffect(() => {
     done.current = onDone;

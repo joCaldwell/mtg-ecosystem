@@ -1189,6 +1189,10 @@ fn settle_mana_ability(
     let payment = rules_txn
         .bound_mana_payment(&a, &selection)?
         .bound_in(rules_txn, order)?;
+    if payment.answered_unpayable(rules_txn, order) {
+        let below = rules_txn.saved_frame(a.resume)?.clone();
+        return rules_txn.resume_mana(below, a.receipts);
+    }
     // No costs are paid until the nested payment succeeds (601.2g-h).
     let written_taps = recorded_choice(&a.ability)
         .filter(|cost| cost.action == ChosenCostAction::Tap)

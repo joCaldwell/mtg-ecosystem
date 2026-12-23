@@ -185,8 +185,7 @@ fn in_library(what: &SetExpr) -> Option<bool> {
         }
         | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::DamageSources { .. }
-        | SetExpr::LiveResult { .. } => Some(false),
+        | SetExpr::DamageSources { .. } => Some(false),
         SetExpr::Union { parts } => {
             (parts.iter().map(in_library)).try_fold(false, |any, part| part.map(|part| any || part))
         }
@@ -194,9 +193,8 @@ fn in_library(what: &SetExpr) -> Option<bool> {
         | SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
         | SetExpr::EventMembers { .. }
-        | SetExpr::Captured {}
         | SetExpr::Revealed { .. }
-        | SetExpr::Result { .. } => None,
+        | SetExpr::Past { .. } => None,
     }
 }
 
@@ -610,9 +608,12 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
             terms.iter().try_for_each(|term| activation_amount(a, term))
         }
         Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
+            of:
+                Ref::Past {
+                    of: Past::Cost,
+                    role: StepRole::Amount,
+                    ..
+                },
         } if a.costs.chosen_counter_removal().is_some() => Ok(()),
         // CR 122.1, 208.1: "its power", "each counter on it".
         Amount::CountersOn {

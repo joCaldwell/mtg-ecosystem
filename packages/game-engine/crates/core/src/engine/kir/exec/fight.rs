@@ -3,7 +3,7 @@
 //! occurrence for twice its power.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
-use mtg_contracts::kir::Ref;
+use mtg_contracts::kir::{Past, Ref, StepRole};
 
 fn strikes(
     fighters: &[ObjectBefore; 2],
@@ -71,6 +71,15 @@ fn fight_participant(
             txn.bound_object_target(entry, *slot as usize).copied()
         }
         Ref::Target { .. } => None,
+        Ref::AttachedTo => txn.source_host(entry)?,
+        Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role)?,
+        // CR 400.7j, 603.7c: the permanent an earlier step left, or a created
+        // trigger took.
+        Ref::Past {
+            of: Past::Kept { id },
+            role: StepRole::Objects,
+            ..
+        } => txn.earlier_permanent(frame, *id)?,
         _ => return Err("unsupported fight participant".into()),
     })
 }

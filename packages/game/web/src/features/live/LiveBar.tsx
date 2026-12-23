@@ -23,8 +23,9 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
  * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
-  readonly recap?: (winner: number | undefined) => void;
+  readonly recap?: (winner: number | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
+  readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
@@ -32,6 +33,15 @@ export interface LiveBack {
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
+  /** Subtle practice mode label and return callback to the original game's replay. */
+  readonly practice?: boolean | undefined;
+  readonly replayBack?: (() => void) | undefined;
+  /** Start an isolated practice game from a recorded seat-0 decision in replay. */
+  readonly playFromHere?: ((cursor: string, decisionToken: string) => void) | undefined;
+  readonly playFromHereBusy?: boolean | undefined;
+  /** Initial branched decision token: never auto-passed by saved stops on mount. */
+  readonly holdDecisionToken?: string | undefined;
+  readonly rename?: () => void;
   readonly report?: LiveReport | undefined;
 }
 
@@ -107,25 +117,27 @@ function stopsOn(state: StopState, conditions: readonly (string | null)[] = []):
 
 function buildTurnSteps(stops: PriorityStops, options: {
   at: number; combat: boolean; combatLabel: string; trigger?: (key: StopStep | 'combat') => Omit<TableStepMenu, 'label'>;
-  firstStrike: boolean; toCome: PhasesToCome; without?: readonly string[] | undefined; disabled?: boolean;
+  firstStrike: boolean; toCome: PhasesToCome; without?: readonly string[] | undefined; disabled?: boolean; readOnly?: boolean;
 }): TableStep[] {
   const gone = (part: string) => options.without?.includes(part), skipped = (part: string) => gone(part) ? ' (skipped this turn)' : '';
   const now = options.at < 0 ? null : TURN[options.at]!;
   const phase = now === null || now === 'untap' ? 'beginning' : now === 'cleanup' ? 'ending' : phaseOf(now);
   const passed = (s: StopStep) => now !== null && (phaseOf(s) === phase ? TURN.indexOf(s) < options.at : !options.toCome.has(phaseOf(s)));
   const item = (s: StopStep): TableStep => {
-    const state = stopState(stops, s), words = `${stepName(s)}${skipped(s)}: ${stopsOn(state, stopConditions(stops, s))}.`;
+    const state = options.readOnly ? 'none' : stopState(stops, s);
+    const words = options.readOnly ? `${stepName(s)}${skipped(s)}` : `${stepName(s)}${skipped(s)}: ${stopsOn(state, stopConditions(stops, s))}.`;
     return { id: s, label: LABELS[s], name: words, title: words, current: TURN.indexOf(s) === options.at, passed: passed(s), skipped: gone(s),
-      menu: options.trigger && { label: words, ...options.trigger(s) }, disabled: options.disabled, marker: stopDots(state) };
+      menu: options.readOnly ? undefined : options.trigger && { label: words, ...options.trigger(s) }, disabled: options.disabled || options.readOnly, marker: stopDots(state) };
   };
-  const combatState = stopState(stops, ...COMBAT_STEPS);
-  const combatMenu = { label: `${options.combatLabel}${skipped('combat')}: ${stopsOn(combatState)}. Press to set each step.`, ...(options.trigger?.('combat') ?? NOOP_COMBAT_MENU) };
+  const combatState = options.readOnly ? 'none' : stopState(stops, ...COMBAT_STEPS);
+  const combatWords = options.readOnly ? `${options.combatLabel}${skipped('combat')}` : `${options.combatLabel}${skipped('combat')}: ${stopsOn(combatState)}. Press to set each step.`;
+  const combatMenu = options.readOnly ? undefined : { label: combatWords, ...(options.trigger?.('combat') ?? NOOP_COMBAT_MENU) };
   return [
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
     // Combat keeps the room of its widest label and of all its steps, so
     // opening it moves no step. First strike always shows, struck through
     // once this combat passes it without one (CR 510.4).
-    { id: 'combat', label: options.combatLabel, room: 'Combat 2', disabled: options.disabled, menu: combatMenu, partsRoom: COMBAT_STEPS.map(item),
+    { id: 'combat', label: options.combatLabel, ...(options.readOnly ? { name: combatWords, title: combatWords } : {}), room: 'Combat 2', disabled: options.disabled || options.readOnly, menu: combatMenu, partsRoom: COMBAT_STEPS.map(item),
       ...options.combat
         ? { partsLabel: options.combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !options.firstStrike && options.at > TURN.indexOf(s)
           ? { ...item(s), skipped: true } : item(s)) }
@@ -176,7 +188,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * primary command with its stack context; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, warning, stack, full, onCancelFull,
-  back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt }: {
+  back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt, readOnly = false }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -250,6 +262,8 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   readonly onSpeedChange?: ((speed: BeatSpeed) => void) | undefined;
   /** The host's session details and actions. */
   readonly menu: readonly TableMenuItem[];
+  /** Replay mode: phase track is read-only without stop dots, and live-only gameplay settings are omitted. */
+  readonly readOnly?: boolean | undefined;
 }) {
   const side = own ? 'own' as const : 'others' as const;
   const at = setup ? -1 : TURN.indexOf(step);
@@ -330,6 +344,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
         {layout && <TableBarButton icon="panorama" label={layout.active ? 'Switch to focused view (V)' : 'Switch to panoramic view (V)'}
           aria-keyshortcuts="V" onClick={layout.toggle} />}</>}
       lead={<>
+        {back?.practice && <TableBarChip title="Practice line from a recorded decision; original game unchanged">Practice</TableBarChip>}
         {full && (onCancelFull
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>
@@ -347,12 +362,15 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
           <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
         </span></TableBarLabel>
       </>}
-      center={<StopTrack own={own} stops={stops} onChange={onStopsChange}
-        options={{ at, combat, combatLabel, firstStrike, toCome, without }} />}
+      center={readOnly
+        ? <div className={styles.readOnlyTrack}><TableSteps label={`Steps of ${own ? 'your' : 'this'} turn`}
+          steps={buildTurnSteps(stops, { at, combat, combatLabel, firstStrike, toCome, without, readOnly: true })} /></div>
+        : <StopTrack own={own} stops={stops} onChange={onStopsChange}
+          options={{ at, combat, combatLabel, firstStrike, toCome, without }} />}
       trail={<>
         <TableBarRule />
         <div className={styles.act}>
-          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} description={description} /></span>
+          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} replayBack={back?.replayBack} description={description} /></span>
           {(warning || stack) && <span className={styles.context} title={description}>
             {warning && <span className={styles.warning} role="status">
               <strong>{warning.text}</strong>
@@ -386,7 +404,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
             ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
               onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
           ]}
-          gameplay={[
+          gameplay={readOnly ? [] : [
             { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, onToggle: () => onManaWarningChange(!manaWarning) },
             { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
             ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
@@ -401,6 +419,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
             ...(report ? [{ kind: 'action', id: 'report', label: 'Report a problem…', onSelect: report.open } as const] : []),
           ]}
           game={[
+            ...(back?.rename ? [{ kind: 'action', id: 'rename', label: 'Rename game…', onSelect: back.rename } as const] : []),
             ...menu,
             ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End without result…', onSelect: back.end } as const] : []),
             ...(back?.rulesOff ? [{ kind: 'disclosure', id: 'rules-off', label: 'Return to playtest', items: [
@@ -412,7 +431,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
         />
       </>} />
     {report && <div className={styles.corner}><ReportForm report={report} /></div>}
-    {editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
+    {!readOnly && editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
       onClose={() => setEditing(false)} />}
   </>;
 }
@@ -513,8 +532,8 @@ export function LiveBackControl({ back }: { readonly back: LiveBack }) {
   return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
 }
 
-function Primary({ primary, full, playtest, description }: { description: string; primary: LivePrimary; full: boolean; playtest: LiveBack['playtest'] }) {
-  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} />;
+function Primary({ primary, full, playtest, replayBack, description }: { description: string; primary: LivePrimary; full: boolean; playtest: LiveBack['playtest']; replayBack?: LiveBack['replayBack'] }) {
+  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} replayBack={replayBack} />;
   if (primary.kind === 'yield') return <TableBarStatus tone="good"
     action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
     {yieldLabel(primary.held)}
@@ -533,10 +552,12 @@ function useCue(on: boolean) {
   return cue;
 }
 
-function Status({ primary, playtest }: { primary: Extract<LivePrimary, { kind: 'status' }>; playtest: LiveBack['playtest'] }) {
+function Status({ primary, playtest, replayBack }: { primary: Extract<LivePrimary, { kind: 'status' }>; playtest: LiveBack['playtest']; replayBack?: LiveBack['replayBack'] }) {
   const cue = useCue(primary.move !== undefined);
+  const action = playtest ? <button type="button" onClick={playtest}>Back to playtest</button>
+    : replayBack ? <button type="button" onClick={replayBack}>Back to replay</button> : undefined;
   return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined} cue={cue}
-    action={playtest && <button type="button" onClick={playtest}>Back to playtest</button>}>{primary.text}</TableBarStatus>;
+    action={action}>{primary.text}</TableBarStatus>;
 }
 
 /** Pass and its menu. Its own component, so the menu's open state ends

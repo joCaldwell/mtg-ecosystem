@@ -120,7 +120,7 @@ impl Walker<'_> {
             // CR 608.2c: "that player" in the pool of a choice `for`
             // each player is the member it is made for.
             P::ThatPlayer(_)
-                if let Some(step) = step_of(path)
+                if let Some(step) = discourse::mode_step(path)
                     && matches!(self.paths.effect(step),
                         Some(ast::Effect::ChooseObject(choice)) if choice.r#for.is_some()) =>
             {

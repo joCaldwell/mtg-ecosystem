@@ -276,7 +276,7 @@ impl PendingBatch {
                             .instructions
                             .get(frame.cursor as usize)
                             .ok_or("missing fight instruction")?;
-                        let kernel!(Fight { first, second } @ source_block) = instruction else {
+                        let kernel!(Fight { first, second }) = instruction.verb() else {
                             return Err("fight batch requires a fight instruction".into());
                         };
                         game.validate_fight_damage(
@@ -285,7 +285,7 @@ impl PendingBatch {
                             frame,
                             first,
                             second,
-                            *source_block,
+                            instruction.source_block(),
                         )?;
                     }
                     (DamageKind::Noncombat, BatchCompletion::Evaluated { resume }) => {

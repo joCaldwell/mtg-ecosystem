@@ -6730,6 +6730,10 @@
             "kind": {
               "const": "short_casts",
               "type": "string"
+            },
+            "none_short": {
+              "description": "Only while announcing a spell's costs: choosing none of the options\nis legal and provably can't be paid either. `candidates` can then\nbe empty.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -16429,7 +16433,15 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 603.7c, 603.12: a trigger a resolving spell or ability created.",
           "properties": {
+            "about": {
+              "description": "The objects it was created about that it would still find now, by\nthe handles their viewer already has.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "origin": {
               "const": "followup",
               "type": "string"

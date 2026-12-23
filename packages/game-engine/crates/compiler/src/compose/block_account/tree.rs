@@ -284,6 +284,7 @@ pub(super) fn printed_number(object: &ast::ObjectRef) -> Option<bool> {
         ast::ObjectRef::All(_) | ast::ObjectRef::Rest(_) => Some(false),
         ast::ObjectRef::Filter(chosen) => fixed_one(&chosen.count),
         ast::ObjectRef::FromPool(chosen) => fixed_one(&chosen.count),
+        ast::ObjectRef::Target(target) => fixed_one(&target.count),
         _ => None,
     }
 }

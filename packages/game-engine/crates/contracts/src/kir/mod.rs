@@ -65,6 +65,7 @@ mod pred;
 mod refs;
 mod signatures;
 mod statics;
+mod supplies;
 pub(crate) mod tiers;
 mod verbs;
 
@@ -81,6 +82,7 @@ pub use pred::*;
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;
+pub use supplies::*;
 pub use tiers::*;
 pub(crate) use tiers::{inspect_executable_source, validate_detached};
 pub use verbs::*;
@@ -118,21 +120,15 @@ impl Context {
 // Patterns
 // ---------------------------------------------------------------------------
 
-/// Pattern for an instruction that is one kernel verb. `kernel!(Draw { .. })`
-/// ignores the source block; `kernel!(Draw { .. } @ 0)` matches it too.
+/// Pattern for the [`crate::Instruction::verb`] of an instruction that is one
+/// verb, whether or not a later step names it: `kernel!(Draw { .. })`.
 #[macro_export]
 macro_rules! kernel {
     ($verb:ident { $($fields:tt)* }) => {
-        $crate::Instruction::Kernel {
-            node: $crate::kir::Node::Do($crate::kir::Verb::$verb { $($fields)* }),
-            ..
-        }
+        Some($crate::kir::Verb::$verb { $($fields)* })
     };
-    ($verb:ident { $($fields:tt)* } @ $block:pat) => {
-        $crate::Instruction::Kernel {
-            node: $crate::kir::Node::Do($crate::kir::Verb::$verb { $($fields)* }),
-            source_block: $block,
-        }
+    ($verb:ident ( $($fields:tt)* )) => {
+        Some($crate::kir::Verb::$verb($($fields)*))
     };
 }
 

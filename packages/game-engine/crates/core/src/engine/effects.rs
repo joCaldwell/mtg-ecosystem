@@ -115,12 +115,10 @@ pub struct VisiblePtDelta {
     pub power: Quantity,
     pub toughness: Quantity,
 }
-use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, DamageEvent,
-    EventChange, Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr,
-    Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, Until, Verb,
-    ZoneExpr,
+    Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer, Node,
+    PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr, SpellCostChange,
+    StaticRule, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
 
@@ -770,30 +768,24 @@ fn latest_setter<T>(setters: impl Iterator<Item = (Stamp, T)>) -> Option<T> {
 
 /// The duration a resolving instruction gives the effect it creates: its
 /// verb's own `until`, otherwise this turn (CR 514.2).
-fn instruction_until(instruction: &Instruction) -> Until {
-    match instruction {
-        Instruction::Kernel {
-            node:
-                Node::Do(
-                    Verb::Continuous(Lasting {
-                        hold: Fixed { until, .. },
-                        ..
-                    })
-                    | Verb::InstallReplacement { until, .. }
-                    | Verb::InstallRule { until, .. }
-                    | Verb::SetCombatRules { until, .. }
-                    | Verb::GrantPlay { until, .. },
-                ),
-            ..
-        } => until.clone(),
-        Instruction::Kernel {
-            node: Node::Do(verb),
-            ..
-        } if verb.entry_changes().is_some()
-            || matches!(
-                verb,
-                Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
-            ) =>
+fn instruction_until(verb: Option<&Verb>) -> Until {
+    match verb {
+        Some(
+            Verb::Continuous(Lasting {
+                hold: Fixed { until, .. },
+                ..
+            })
+            | Verb::InstallReplacement { until, .. }
+            | Verb::InstallRule { until, .. }
+            | Verb::SetCombatRules { until, .. }
+            | Verb::GrantPlay { until, .. },
+        ) => until.clone(),
+        Some(verb)
+            if verb.entry_changes().is_some()
+                || matches!(
+                    verb,
+                    Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+                ) =>
         {
             Until::Indefinite
         }

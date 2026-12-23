@@ -225,14 +225,7 @@ fn lower_delayed_trigger(
         }
         _ => None,
     };
-    compose::resolution_triggers::delayed(
-        e,
-        cx.context,
-        cx.source_block,
-        cx.program,
-        watched_target,
-        cx.event,
-    )
+    compose::resolution_triggers::delayed(cx, e, watched_target)
 }
 
 /// CR 106.4, 605.5a, 608.2h: mana from a spell or ability that uses the
@@ -635,7 +628,16 @@ fn dispatch_combat_and_counters(
         // CR 702.170c: "it becomes plotted", the card just exiled.
         E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
             reads_only(s, &["what", "status"])?;
-            let on = card_result::exiled_card(cx, &e.what)?
+            let on = named::live(cx, &e.what)?
+                .filter(|set| {
+                    matches!(
+                        set,
+                        SetExpr::Past {
+                            reached: Some(kir::ZoneExpr::Exile),
+                            ..
+                        }
+                    )
+                })
                 .ok_or_else(|| operand("become_status_subject", variant(&*e.what)))?;
             Ok(cx.act(Verb::DesignateObjects {
                 on,
@@ -649,7 +651,7 @@ fn dispatch_combat_and_counters(
             let on = if is_set(&e.what) {
                 pilot_board_set(cx, &e.what, None)?
             } else {
-                printed_set(cx, &e.what, TargetRequirement::Permanent)?
+                referent::acted_on(cx, &e.what)?
             };
             Ok(cx.act(Verb::DesignateObjects {
                 on,

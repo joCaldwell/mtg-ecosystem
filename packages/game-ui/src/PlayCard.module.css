@@ -712,6 +712,9 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
    column starts above it, or keeps its own place on art when that is higher.
    PlayAmount reads the same two lengths. */
 .slot:has(> [data-play-amount]) { --game-amount-h: 1.625rem; --game-amount-at: calc(var(--game-h) * .2); }
+.slot:not([data-tapped]):has(> [data-pile]):has(> .stats) { --game-amount-at: max(var(--game-h) * .2, var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .125rem); }
+[data-overlap] > .slot:not(:last-child) { --game-amount-shift: var(--game-lane-shift, 0px); }
+[data-overlap] > .slot[data-tapped]:not(:last-child) { --game-amount-shift: var(--game-lane-wide, 0px); }
 .slot[data-tapped]:has(> [data-play-amount]) { --game-amount-at: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .3); }
 .slot:not([data-size='mini']):has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-amount-at) + var(--game-amount-h) + .1875rem); }
 .slot:not([data-tapped], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
@@ -728,9 +731,14 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   --game-amount-at: calc(var(--game-h) * .03);
 }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) { --game-amount-at: var(--game-stats-top); }
-.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) > .badges { display: none; }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]:not([data-pile])) > .badges { display: none; }
+/* A stack keeps its count there, the number in a row of its own above it. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) { --game-pile-foot: calc(var(--game-h) * .03); --game-amount-at: calc(var(--game-pile-foot) + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]):has(> .stats) { --game-pile-foot: var(--game-stats-top); --game-amount-at: calc(var(--game-pile-foot) + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) > .badges { inset-block-end: var(--game-pile-foot); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) > .card .text { padding-block-end: calc(var(--game-amount-at) + var(--game-badge-row)); }
 /* A Room's locked doors (PlayDoors): the locked half of the art dims, a lock
    at its centre, clear of the corners' marks and the badge column's edge. */
 .doors {

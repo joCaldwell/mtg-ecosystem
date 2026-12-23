@@ -5,10 +5,17 @@
 //! together (CR 701.23e, 903.9b). A departing chooser's answer is withdrawn
 //! before it can move their cards (CR 800.4a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//!
+//! - `settle`: found-card routing, entry-question handling, and single or group settlement.
+//! - `validate`: search visibility queries and snapshot invariant validation.
 use super::*;
-use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals, SearchBounds};
-use crate::engine::replacement::ReplacementChoice;
-use mtg_contracts::kir::{EntryFace, SearchSpec, SelectionZone};
+use crate::engine::kir::exec::library::{EntryReveals, SearchBounds};
+use mtg_contracts::kir::{SearchSpec, SelectionZone};
+
+mod settle;
+mod validate;
+
+use settle::settle_group;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,118 +165,6 @@ impl RulesTxn {
     fn search_cause(&self, task: &Task) -> Result<BatchCause, String> {
         search_cause(self, task)
     }
-
-    #[inline]
-    fn search_hand_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
-        search_hand_cards(destination, found)
-    }
-
-    #[inline]
-    fn entry_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
-        entry_cards(destination, found)
-    }
-
-    #[inline]
-    fn search_enters(destination: &Destination) -> bool {
-        search_enters(destination)
-    }
-
-    #[inline]
-    fn route_found_cards(
-        &mut self,
-        task: Task,
-        chooser: PlayerId,
-        maximum: u32,
-        search: &SearchSpec,
-        found: Vec<ObjectId>,
-    ) -> Result<(), String> {
-        route_found_cards(self, task, chooser, maximum, search, found)
-    }
-
-    /// CR 701.23a, e, 110.2, 303.4f, 614.1c, 903.9b: move the (already
-    /// revealed, when printed) found cards together, each commander to the
-    /// zone its owner chose. A battlefield search pays the chosen entry
-    /// life first, then enters its entrants in one simultaneous batch, each
-    /// Aura attached to its chosen host, tapped when printed (a shockland
-    /// paid for still enters tapped then). Revealed cards that reach the
-    /// hand stay publicly counted there by Oracle identity.
-    #[inline]
-    fn settle_found_cards(
-        &mut self,
-        task: &Task,
-        player: PlayerId,
-        search: &SearchSpec,
-        found: &[ObjectId],
-        answers: &EntryAnswers,
-    ) -> Result<(), String> {
-        settle_found_cards(self, task, player, search, found, answers)
-    }
-
-    #[inline]
-    fn search_entry_question(
-        &self,
-        chooser: PlayerId,
-        destination: &Destination,
-        found: &[ObjectId],
-        answers: &EntryAnswers,
-    ) -> Result<Option<EntryQuestion>, String> {
-        search_entry_question(self, chooser, destination, found, answers)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    fn continue_search_entry(
-        &mut self,
-        task: Task,
-        chooser: PlayerId,
-        maximum: u32,
-        search: &SearchSpec,
-        found: Vec<ObjectId>,
-        answers: EntryAnswers,
-        group: SearchGroup,
-    ) -> Result<(), String> {
-        continue_search_entry(self, task, chooser, maximum, search, found, answers, group)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn revalidate_search_departure(&mut self) -> Result<(), String> {
-        revalidate_search_departure(self)
-    }
-
-    #[inline]
-    fn active_library_search(&self) -> Option<&SearchProgress> {
-        active_library_search(self)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn search_library_viewer(&self) -> Option<PlayerId> {
-        search_library_viewer(self)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn search_library_visible(
-        &self,
-        viewer: PlayerId,
-        object: ObjectId,
-    ) -> bool {
-        search_library_visible(self, viewer, object)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn revealed_search_cards(
-        &self,
-    ) -> Result<Option<(PlayerId, &[ObjectId])>, String> {
-        revealed_search_cards(self)
-    }
-
-    #[inline]
-    pub(in crate::engine::kir::control) fn validate_search(
-        &self,
-        task: &Task,
-        progress: &SearchProgress,
-    ) -> Result<(), String> {
-        validate_search(self, task, progress)
-    }
 }
 
 /// CR 107.3a, 701.23a: use the same announced X for the offer,
@@ -327,6 +222,7 @@ fn begin_search(
     let maximum = search_maximum(txn, &task, search)?;
     start_pick(txn, task, chooser, maximum, search, SearchGroup::default())
 }
+
 /// CR 608.2h: a counted maximum ("up to X ..., where X is the number of
 /// lands you control") is determined once, when the search begins, and
 /// kept for every searcher. An absent operand counts nothing, so the
@@ -337,6 +233,7 @@ fn search_maximum(txn: &RulesTxn, task: &Task, search: &SearchSpec) -> Result<u3
         Resolved::Absent(_) => 0,
     })
 }
+
 fn start_pick(
     txn: &mut RulesTxn,
     task: Task,
@@ -364,6 +261,7 @@ fn start_pick(
         group,
     )
 }
+
 /// CR 101.4, 800.4a: the live players a group search still denotes after
 /// `after`, in APNAP order. Denotation only shrinks as players leave.
 fn later_searchers(
@@ -382,11 +280,13 @@ fn later_searchers(
         .filter(|seat| denoted.contains(seat) && txn.is_live(*seat))
         .collect())
 }
+
 fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> usize {
     txn.apnap_seats()
         .position(|seat| seat == player)
         .unwrap_or(usize::MAX)
 }
+
 /// CR 101.4: the next live searcher picks. After the last, entry questions
 /// begin, so no searcher learns another's find before picking.
 fn next_searcher(
@@ -403,6 +303,7 @@ fn next_searcher(
         None => next_entry(txn, task, None, maximum, &search, group),
     }
 }
+
 /// CR 101.4, 303.4f, 614.1c, 614.12: each live owner after `after` answers
 /// the entry questions for their own picks, in APNAP order. Then every
 /// pick enters together.
@@ -450,6 +351,7 @@ fn next_entry(
         None => settle_group(txn, &task, search, &group),
     }
 }
+
 fn evaluate_shuffle(
     txn: &mut RulesTxn,
     task: Task,
@@ -501,6 +403,7 @@ fn evaluate_shuffle(
     };
     txn.complete_evaluated(&task, None, [outcome])
 }
+
 fn search_operands<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
@@ -512,6 +415,7 @@ fn search_operands<'txn>(
     }
     Err("missing search operands".into())
 }
+
 fn suspend_search(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -533,6 +437,7 @@ fn suspend_search(
     txn.install_kernel(task);
     Ok(())
 }
+
 fn search_request(
     txn: &RulesTxn,
     task: &Task,
@@ -586,6 +491,7 @@ fn search_request(
             .map(|question| txn.entry_question_decision(chooser, question)),
     })
 }
+
 fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Result<(), String> {
     let SearchProgress {
         chooser,
@@ -666,11 +572,13 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
         }
     }
 }
+
 /// CR 401.4: an ordered selection names the new top card first. A
 /// library search that shuffles around a single find has no such order.
 fn ordered_selection(search: &SearchSpec) -> bool {
     search.from == SelectionZone::Hand && search.to == Destination::OwnerLibraryTop
 }
+
 fn complete_search(
     txn: &mut RulesTxn,
     task: Task,
@@ -761,609 +669,8 @@ fn order_found_cards(
         Ok(found)
     }
 }
+
 fn search_cause(txn: &RulesTxn, task: &Task) -> Result<BatchCause, String> {
     let (_, block) = txn.node_at(task)?;
     Ok(txn.instruction_cause(txn.kernel_root()?, block)?)
-}
-fn search_hand_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
-    match destination {
-        Destination::OwnerHand => found,
-        Destination::OneTappedRestOwnerHand => found.get(1..).unwrap_or(&[]),
-        _ => &[],
-    }
-}
-/// The found cards whose front faces enter and may ask an entry question.
-fn entry_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
-    match destination {
-        Destination::OneTappedRestOwnerHand => &found[..found.len().min(1)],
-        // CR 701.40a, g: a face-down entry reads no front face.
-        Destination::Battlefield {
-            face: EntryFace::FaceDown(_),
-            ..
-        } => &[],
-        _ => found,
-    }
-}
-fn search_enters(destination: &Destination) -> bool {
-    matches!(
-        destination,
-        Destination::Battlefield { .. } | Destination::OneTappedRestOwnerHand
-    )
-}
-fn route_found_cards(
-    txn: &mut RulesTxn,
-    task: Task,
-    chooser: PlayerId,
-    maximum: u32,
-    search: &SearchSpec,
-    found: Vec<ObjectId>,
-) -> Result<(), String> {
-    if RulesTxn::search_enters(&search.to) {
-        txn.continue_search_entry(
-            task,
-            chooser,
-            maximum,
-            search,
-            found,
-            EntryAnswers::default(),
-            SearchGroup::default(),
-        )
-    } else if maximum == 0 && found.is_empty() {
-        // CR 107.3c, 608.2h: a zero maximum leaves no move to suspend.
-        // Complete the search normally before the following shuffle.
-        txn.settle_found_cards(&task, chooser, search, &found, &EntryAnswers::default())
-    } else {
-        txn.suspend_search(
-            task,
-            chooser,
-            search.from,
-            maximum,
-            SearchPhase::Settle { found },
-            SearchGroup::default(),
-        )
-    }
-}
-
-fn settle_found_cards(
-    txn: &mut RulesTxn,
-    task: &Task,
-    player: PlayerId,
-    search: &SearchSpec,
-    found: &[ObjectId],
-    answers: &EntryAnswers,
-) -> Result<(), String> {
-    let destination = &search.to;
-    let battlefield = RulesTxn::search_enters(destination);
-    let tapped = matches!(
-        destination,
-        Destination::Battlefield { tapped: true, .. } | Destination::OneTappedRestOwnerHand
-    );
-    let attacking = match destination {
-        Destination::Battlefield { attacking, .. } => {
-            txn.evaluated_entry_attack(task, attacking.as_ref())?
-        }
-        _ => None,
-    };
-    let split_hand = if *destination == Destination::OneTappedRestOwnerHand {
-        RulesTxn::search_hand_cards(destination, found)
-    } else {
-        &[]
-    };
-    let face_down = match destination {
-        Destination::Battlefield { face, .. } => face.face_down(),
-        _ => None,
-    };
-    let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield && face_down.is_none() {
-        txn.search_entrants(
-            RulesTxn::entry_cards(destination, found),
-            &answers.hosts,
-            None,
-            faces::EnteringFace::Front,
-        )?
-    } else {
-        found.iter().map(|o| (*o, None)).collect()
-    };
-    let mut result = search.result_zone().map(|_| StepResult {
-        amount: Some(Quantity::zero()),
-        ..StepResult::default()
-    });
-    if entering.is_empty() && split_hand.is_empty() {
-        return txn.complete_evaluated(
-            task,
-            result,
-            [InstructionOutcome::SetMoved { movements: vec![] }],
-        );
-    }
-    let cause = txn.search_cause(task)?;
-    let extra = split_hand
-        .iter()
-        .map(|object| ProposedEvent::Move {
-            object: *object,
-            destination: Zone::Hand { owner: player },
-        })
-        .collect();
-    let batch = if let Some(entry) = face_down {
-        crate::engine::face_down::commit_entry(txn, cause, player, entry, found)?
-    } else if battlefield {
-        txn.commit_entry_group(
-            cause,
-            Some(player),
-            &entering,
-            (tapped, attacking, faces::EnteringFace::Front),
-            &[],
-            None,
-            &answers.paid,
-            &answers.revealed,
-            extra,
-        )?
-    } else if ordered_selection(search) {
-        // CR 401.4: each occurrence prepends one card. Commit bottom
-        // first in the same batch so replacements share the prior state.
-        let occurrences = found
-            .iter()
-            .rev()
-            .map(|&object| ProposedEvent::PutInOwnerLibrary { object, depth: 1 })
-            .collect();
-        txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?
-    } else {
-        let to = match destination {
-            Destination::OwnerHand => Zone::Hand { owner: player },
-            Destination::OwnerGraveyard => Zone::Graveyard { owner: player },
-            Destination::Exile {
-                counters,
-                face_down: false,
-            } if counters.is_empty() => Zone::Exile,
-            Destination::ExileLinkedToSource { face_down: false } => Zone::Exile,
-            _ => return Err("missing search destination".into()),
-        };
-        let mut occurrences: Vec<_> = entering
-            .iter()
-            .map(|(object, _)| ProposedEvent::Move {
-                object: *object,
-                destination: to,
-            })
-            .collect();
-        occurrences.extend(extra);
-        txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?
-    };
-    let movements = batch
-        .occurrences
-        .iter()
-        .filter_map(|occurrence| occurrence.actual.movement.clone())
-        .collect::<Vec<_>>();
-    if movements.len() != entering.len() + split_hand.len() {
-        return Err("search movement invariant".into());
-    }
-    if ordered_selection(search) {
-        // CR 400.7, 614.6: only actual arrivals belong to this private order.
-        let top: Vec<_> = movements
-            .iter()
-            .rev()
-            .filter(|m| m.destination == (Zone::Library { owner: player }))
-            .map(|m| m.successor)
-            .collect();
-        if !top.is_empty() {
-            txn.remember_library_order(player, &top)?;
-        }
-    }
-    // CR 607.2a, 608.2c: each card this choice actually put into exile is
-    // linked to the ability's source; one a replacement sent elsewhere is not.
-    if matches!(destination, Destination::ExileLinkedToSource { .. }) {
-        let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-        for occurrence in &batch.occurrences {
-            if let Some(movement) = &occurrence.actual.movement
-                && movement.destination == Zone::Exile
-            {
-                let moved = Some(occurrence.id.clone());
-                txn.link_exile_return(source, movement.successor, moved, true);
-            }
-        }
-    }
-    if search.reveal {
-        let revealed: Vec<_> = movements
-            .iter()
-            .filter(|m| m.destination == (Zone::Hand { owner: player }))
-            .map(|m| m.successor)
-            .collect();
-        if !revealed.is_empty() {
-            txn.remember_revealed_hand(player, &revealed)?;
-        }
-    }
-    record_entered(txn, &mut result, &batch, found, Some(player));
-    txn.complete_evaluated(task, result, [InstructionOutcome::SetMoved { movements }])
-}
-/// CR 400.7j, 401.2, 614.6: only the chosen cards that actually arrived in
-/// a public zone,
-/// each under `searcher` or, for a group search, its owner (CR 110.2a).
-/// No pre-move facts or other cards from the library.
-fn record_entered(
-    txn: &RulesTxn,
-    result: &mut Option<StepResult>,
-    batch: &CommittedBatch,
-    found: &[ObjectId],
-    searcher: Option<PlayerId>,
-) {
-    let Some(result) = result else {
-        return;
-    };
-    for occurrence in &batch.occurrences {
-        if let Some(movement) = &occurrence.actual.movement
-            && matches!(movement.destination, Zone::Battlefield | Zone::Exile)
-            && found.contains(&movement.previous)
-        {
-            let player =
-                searcher.unwrap_or_else(|| txn.state.rules.cards[&movement.previous.card].owner);
-            result.events.push(occurrence.id.clone());
-            result.record_move(player, movement, None, None);
-        }
-    }
-}
-/// CR 110.2a, 608.2f, 800.4a: every live owner's picks enter in one event
-/// with no payer, each under its searcher's control (its owner here, as
-/// each searched their own library) and with that owner's entry answers.
-/// A departed owner's picks left with them.
-fn settle_group(
-    txn: &mut RulesTxn,
-    task: &Task,
-    search: &SearchSpec,
-    group: &SearchGroup,
-) -> Result<(), String> {
-    let tapped = match &search.to {
-        Destination::Battlefield {
-            tapped,
-            attacking: None,
-            face: EntryFace::Front,
-            counters,
-            ..
-        } if counters.is_empty() => *tapped,
-        _ => return Err("group search enters only the battlefield".into()),
-    };
-    let none = EntryAnswers::default();
-    let (mut entering, mut found, mut paid, mut revealed) = (vec![], vec![], vec![], vec![]);
-    for (owner, cards) in group.found.iter().filter(|(owner, _)| txn.is_live(*owner)) {
-        let answers = group
-            .answers
-            .iter()
-            .find(|(answered, _)| answered == owner)
-            .map_or(&none, |(_, answers)| answers);
-        entering.extend(txn.search_entrants(
-            cards,
-            &answers.hosts,
-            None,
-            faces::EnteringFace::Front,
-        )?);
-        found.extend_from_slice(cards);
-        paid.extend_from_slice(&answers.paid);
-        revealed.extend_from_slice(&answers.revealed);
-    }
-    let mut result = search.result_zone().map(|_| StepResult {
-        amount: Some(Quantity::zero()),
-        ..StepResult::default()
-    });
-    if entering.is_empty() {
-        return txn.complete_evaluated(
-            task,
-            result,
-            [InstructionOutcome::SetMoved { movements: vec![] }],
-        );
-    }
-    let cause = txn.search_cause(task)?;
-    let batch = txn.commit_entry_group(
-        cause,
-        None,
-        &entering,
-        (tapped, None, faces::EnteringFace::Front),
-        &[],
-        None,
-        &paid,
-        &revealed,
-        vec![],
-    )?;
-    let movements: Vec<_> = batch
-        .occurrences
-        .iter()
-        .filter_map(|occurrence| occurrence.actual.movement.clone())
-        .collect();
-    if movements.len() != entering.len() {
-        return Err("search movement invariant".into());
-    }
-    record_entered(txn, &mut result, &batch, &found, None);
-    txn.complete_evaluated(task, result, [InstructionOutcome::SetMoved { movements }])
-}
-fn search_entry_question(
-    txn: &RulesTxn,
-    chooser: PlayerId,
-    destination: &Destination,
-    found: &[ObjectId],
-    answers: &EntryAnswers,
-) -> Result<Option<EntryQuestion>, String> {
-    txn.next_entry_question(
-        chooser,
-        RulesTxn::entry_cards(destination, found),
-        &answers.hosts,
-        &answers.paid,
-        &answers.revealed,
-        None,
-        faces::EnteringFace::Front,
-    )
-}
-#[allow(clippy::too_many_arguments)]
-fn continue_search_entry(
-    txn: &mut RulesTxn,
-    task: Task,
-    chooser: PlayerId,
-    maximum: u32,
-    search: &SearchSpec,
-    found: Vec<ObjectId>,
-    answers: EntryAnswers,
-    mut group: SearchGroup,
-) -> Result<(), String> {
-    if RulesTxn::search_enters(&search.to)
-        && txn
-            .search_entry_question(chooser, &search.to, &found, &answers)?
-            .is_some()
-    {
-        return txn.suspend_search(
-            task,
-            chooser,
-            search.from,
-            maximum,
-            SearchPhase::Entry { found, answers },
-            group,
-        );
-    }
-    if txn.search_operands(&task)?.0.is_group() {
-        group.answers.push((chooser, answers));
-        return next_entry(txn, task, Some(chooser), maximum, search, group);
-    }
-    txn.settle_found_cards(&task, chooser, search, &found, &answers)
-}
-fn revalidate_search_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    if let Frame::Kernel { task } = &txn.state.rules.frame
-        && let Some(progress) = task.search_progress()
-    {
-        let chooser = progress.chooser;
-        let settle = match &progress.phase {
-            // CR 303.4g: losing the last host can remove the final
-            // question. Settle now, leaving that Aura where it was.
-            SearchPhase::Entry { found, answers, .. } if txn.is_live(chooser) => {
-                let search = txn.search_operands(task)?.1;
-                txn.search_entry_question(chooser, &search.to, found, answers)?
-                    .is_none()
-            }
-            _ => false,
-        };
-        if settle {
-            let (task, progress) = ((**task).clone(), progress.clone());
-            txn.rules_mut().pending = None;
-            txn.step_search(task, progress)?;
-        }
-    }
-    Ok(())
-}
-fn active_library_search(txn: &RulesTxn) -> Option<&SearchProgress> {
-    let Frame::Kernel { task } = &txn.state.rules.frame else {
-        return None;
-    };
-    let progress = task.search_progress()?;
-    (txn.is_live(progress.chooser)
-        && progress.from == SelectionZone::Library
-        && !matches!(progress.phase, SearchPhase::Settle { .. }))
-    .then_some(progress)
-}
-fn search_library_viewer(txn: &RulesTxn) -> Option<PlayerId> {
-    txn.active_library_search().map(|progress| progress.chooser)
-}
-fn search_library_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
-    txn.active_library_search()
-        .is_some_and(|progress| progress.chooser == viewer && progress.library_visible(object))
-}
-fn revealed_search_cards(txn: &RulesTxn) -> Result<Option<(PlayerId, &[ObjectId])>, String> {
-    let Some(task) = txn.active_kernel_task() else {
-        return Ok(None);
-    };
-    let Some(progress) = task.search_progress() else {
-        return Ok(None);
-    };
-    if !txn.is_live(progress.chooser) {
-        return Ok(None);
-    }
-    let found: &[_] = match &progress.phase {
-        SearchPhase::Pick { .. } => return Ok(None),
-        SearchPhase::Split { found } => found,
-        SearchPhase::Settle { found, .. } | SearchPhase::Entry { found, .. } => found,
-    };
-    let search = txn.search_operands(task)?.1;
-    // Split selections explicitly publish the found identities through
-    // settlement. Other reveals remain in the published event history.
-    Ok(
-        (search.reveal && search.to == Destination::OneTappedRestOwnerHand)
-            .then_some((progress.chooser, found)),
-    )
-}
-fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Result<(), String> {
-    let (player, search) = txn.search_operands(task)?;
-    let chooser = progress.chooser;
-    let live = txn.is_live(chooser);
-    let invalid = || "snapshot search continuation invariant".to_owned();
-    // CR 608.2h: a printed maximum is locked as printed. A counted one was
-    // determined when the search began; a search for zero cards never waits.
-    let maximum = progress.maximum;
-    let locked = match search.maximum.as_fixed() {
-        Some(printed) => printed.to_u32() == Some(maximum),
-        None => maximum > 0,
-    };
-    let chooser_valid = if player.is_group() {
-        valid_group(txn, task, player, search, progress)?
-    } else {
-        progress.group.is_empty() && txn.captured_chooser(task, player)? == Some(chooser)
-    };
-    if !chooser_valid || search.from != progress.from || !locked {
-        return Err(invalid());
-    }
-    let locked = mtg_contracts::kir::Amount::fixed(i64::from(maximum));
-    let valid_found =
-        |found: &[ObjectId]| txn.valid_looked(txn.kernel_root()?, chooser, found, &locked);
-    let bounds = live
-        .then(|| measured_search_bounds(txn, task, chooser, search, maximum))
-        .transpose()?;
-    let lawful_answer = |found: &[ObjectId]| match &bounds {
-        Some(bounds) => txn.valid_search_answer(chooser, search, bounds, found),
-        None => valid_found(found),
-    };
-    let valid = match &progress.phase {
-        SearchPhase::Pick { found } => {
-            bounds
-                .as_ref()
-                .is_none_or(|bounds| bounds.needs_choice(ordered_selection(search)))
-                && (found.is_empty()
-                    || (search.group.is_some()
-                        && match &bounds {
-                            Some(bounds) => found.len() < bounds.maximum,
-                            None => found.len() < maximum as usize,
-                        }
-                        && lawful_answer(found)?))
-        }
-        SearchPhase::Split { found } => {
-            search.to == Destination::OneTappedRestOwnerHand
-                && found[0].card < found[1].card
-                && lawful_answer(found)?
-        }
-        SearchPhase::Settle { found } => {
-            // The pending move must still name one of the frozen picks.
-            if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
-                && let Some(request) = &order.request
-                && matches!(request.choice, ReplacementChoice::Move { .. })
-                && txn
-                    .active_kernel_task()
-                    .is_some_and(|saved| std::ptr::eq(saved, task))
-                && !request
-                    .object()
-                    .is_some_and(|holder| found.contains(&holder))
-            {
-                return Err(invalid());
-            }
-            !RulesTxn::search_enters(&search.to)
-                && lawful_answer(found)?
-                && (ordered_selection(search)
-                    || (search.to != Destination::OwnerLibraryTop
-                        && found.windows(2).all(|w| w[0] < w[1])))
-        }
-        SearchPhase::Entry { found, answers } => {
-            // Found cards stay in their origin zone until entry choices
-            // finish. Host and other entry answers are saved separately.
-            RulesTxn::search_enters(&search.to)
-                && valid_found(found)?
-                && (search.to == Destination::OneTappedRestOwnerHand
-                    || order_found_cards(txn, search, found.clone())? == *found)
-                && txn.valid_entry_answers(
-                    chooser,
-                    maximum as usize,
-                    RulesTxn::entry_cards(&search.to, found),
-                    &answers.hosts,
-                    &answers.paid,
-                    &answers.revealed,
-                )?
-                && (!live
-                    || (lawful_answer(found)?
-                        && txn
-                            .search_entry_question(chooser, &search.to, found, answers)
-                            .is_ok_and(|next| next.is_some())))
-        }
-    };
-    if !valid {
-        return Err(invalid());
-    }
-    Ok(())
-}
-/// CR 101.4, 101.4a, 800.4a: a group search's current searcher is a
-/// denoted seat, or one who has since left. Its saved picks belong to
-/// denoted owners in APNAP order: only earlier ones while searchers still
-/// pick, all of them once entry questions begin. Each part is checked on
-/// its own: the picks against the owner's library and bounds, the answers
-/// against that owner's picks, and no earlier owner's question is left
-/// unanswered. A departed owner's part is ignored.
-fn valid_group(
-    txn: &RulesTxn,
-    task: &Task,
-    player: &PlayerExpr,
-    search: &SearchSpec,
-    progress: &SearchProgress,
-) -> Result<bool, String> {
-    let Resolved::Present(denoted) = txn.denoted_players(task, player)? else {
-        return Ok(false);
-    };
-    let (chooser, maximum, group) = (progress.chooser, progress.maximum, &progress.group);
-    let rank = |player: PlayerId| apnap_rank(txn, player);
-    let entry = match &progress.phase {
-        SearchPhase::Pick { .. } => None,
-        SearchPhase::Entry { found, .. } => Some(found),
-        SearchPhase::Split { .. } | SearchPhase::Settle { .. } => return Ok(false),
-    };
-    let increasing = |owners: &mut dyn Iterator<Item = PlayerId>| {
-        let owners: Vec<_> = owners.collect();
-        owners.windows(2).all(|w| rank(w[0]) < rank(w[1]))
-    };
-    if (txn.is_live(chooser) && !denoted.contains(&chooser))
-        || !increasing(&mut group.found.iter().map(|(owner, _)| *owner))
-        || !increasing(&mut group.answers.iter().map(|(owner, _)| *owner))
-        || (entry.is_none()
-            && (!group.answers.is_empty()
-                || group
-                    .found
-                    .iter()
-                    .any(|(owner, _)| rank(*owner) >= rank(chooser))))
-        || group
-            .answers
-            .iter()
-            .any(|(owner, _)| rank(*owner) >= rank(chooser))
-    {
-        return Ok(false);
-    }
-    if let Some(found) = entry
-        && txn.is_live(chooser)
-        && !group.found.contains(&(chooser, found.clone()))
-    {
-        return Ok(false);
-    }
-    let root = txn.kernel_root()?;
-    let locked = mtg_contracts::kir::Amount::fixed(i64::from(maximum));
-    let none = EntryAnswers::default();
-    for (owner, cards) in group.found.iter().filter(|(owner, _)| txn.is_live(*owner)) {
-        let bounds = measured_search_bounds(txn, task, *owner, search, maximum)?;
-        let answers = group.answers.iter().find(|(answered, _)| answered == owner);
-        let earlier = entry.is_some() && rank(*owner) < rank(chooser);
-        if cards.is_empty()
-            || !denoted.contains(owner)
-            || !txn.valid_looked(root, *owner, cards, &locked)?
-            || !txn.valid_search_answer(*owner, search, &bounds, cards)?
-            || order_found_cards(txn, search, cards.clone())? != *cards
-        {
-            return Ok(false);
-        }
-        let answers = match answers {
-            Some((_, answers)) => {
-                if !txn.valid_entry_answers(
-                    *owner,
-                    maximum as usize,
-                    RulesTxn::entry_cards(&search.to, cards),
-                    &answers.hosts,
-                    &answers.paid,
-                    &answers.revealed,
-                )? {
-                    return Ok(false);
-                }
-                answers
-            }
-            None => &none,
-        };
-        if earlier
-            && txn
-                .search_entry_question(*owner, &search.to, cards, answers)?
-                .is_some()
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }

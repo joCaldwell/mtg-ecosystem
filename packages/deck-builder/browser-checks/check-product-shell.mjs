@@ -37,6 +37,10 @@ try {
   const before = await (await owner.request.get(`/api/decks/${deck.id}`)).json();
   const page = await owner.newPage();
   const errors = [], gameRequests = [];
+  // The disposable app has no native host or precon catalog.
+  const precons = [1, 2, 3, 4, 5].map(id => ({ id, name: 'Starter ' + id, commanders: ['Commander ' + id],
+    commanders_playable: true, color_identity: null, commander_art: [] }));
+  await page.route('**/api/games/precons', route => route.fulfill({ json: { precons } }));
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (/\/(v1|presentation)\//.test(new URL(request.url()).pathname)) gameRequests.push(request.url()); });
 
@@ -62,7 +66,7 @@ try {
     await page.getByRole('dialog').getByText(deck.name, { exact: true }).first().click();
     await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('link', { name: 'Edit deck', exact: true }).waitFor();
-    const seats = page.getByRole('group', { name: 'Game seats' }).getByRole('button');
+    const seats = page.getByRole('group', { name: 'Game seats' }).locator('button[aria-haspopup="dialog"]');
     assert.equal(await seats.count(), 4);
     assert.ok((await page.locator('main').innerText()).includes(deck.name));
     assert.ok(await page.getByRole('button', { name: 'Start game', exact: true }).isDisabled());
@@ -109,6 +113,9 @@ try {
     await page.getByRole('searchbox', { name: 'Search decks' }).fill(second.name);
     await page.getByRole('dialog').getByText(second.name, { exact: true }).first().click();
     await page.getByRole('button', { name: 'Use this deck' }).click();
+    await page.getByRole('button', { name: 'Unlock Bot 1' }).waitFor();
+    await page.getByRole('button', { name: 'Shuffle opponents' }).click();
+    assert.ok((await bot.getAttribute('aria-label')).includes(second.name));
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await page.getByRole('link', { name: 'Manage servers' }).click();
     await page.getByRole('link', { name: 'Back to Play' }).click();

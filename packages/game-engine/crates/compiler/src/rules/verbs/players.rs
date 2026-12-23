@@ -41,9 +41,10 @@ pub(super) fn pilot_player(
         | ast::PlayerRef::PreventionEventPlayer(_) => {
             referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
         }
-        ast::PlayerRef::Controller(relation) => Ok(PlayerExpr::ControllerOf {
-            object: pilot_object(cx, &relation.of)?,
-        }),
+        ast::PlayerRef::Controller(relation) => {
+            let object = pilot_object(cx, &relation.of)?;
+            Ok(referent::controller_of(cx, object))
+        }
         ast::PlayerRef::Owner(relation) => Ok(PlayerExpr::OwnerOf {
             object: pilot_object(cx, &relation.of)?,
         }),

@@ -1,0 +1,145 @@
+//! CR 603.7c: what a created trigger's text takes of the ability creating it
+//! ([`kir::Take`]). The text asks for an entry as the block account names it;
+//! each entry gets one name, whoever asks.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+use mtg_contracts::{Instruction, kir};
+
+use crate::Context;
+use crate::operands::EventRoles;
+use crate::references;
+use crate::rules::{StepCx, step_supply};
+
+/// Where an entry comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// The creator's instruction at this index.
+    Step(usize),
+    Event(kir::EventObjectRole),
+    /// The creator's target slot.
+    Target(u32),
+}
+
+/// What an ability offers the trigger it creates.
+#[derive(Debug)]
+pub(crate) struct Creator {
+    /// The instruction each step of the block lowered to.
+    steps: HashMap<String, usize>,
+    /// What each instruction leaves, where the trigger's text finds it, and
+    /// whether the step put or made it there.
+    supplies: Vec<Option<(kir::Supply, bool)>>,
+    event: EventRoles,
+    /// The slot of each announced selection, and whether it is a permanent.
+    targets: BTreeMap<String, (u32, bool)>,
+}
+
+impl Creator {
+    pub(crate) fn of(cx: &StepCx<'_>) -> Self {
+        let instructions = &cx.program.instructions;
+        let supplies = (0..instructions.len()).map(|index| {
+            let instruction = &instructions[index];
+            (index >= cx.floor.instructions && instruction.source_block() == cx.source_block)
+                .then(|| left(instruction, step_supply(instructions, index)?))
+                .flatten()
+        });
+        let targets = (cx.slots.iter())
+            .filter(|(_, slot)| **slot as usize >= cx.floor.targets)
+            .filter_map(|(selection, &slot)| {
+                let domain = &cx.program.targets.get(slot as usize)?.domain;
+                Some((selection.clone(), (slot, domain.is_battlefield_permanent())))
+            });
+        Self {
+            steps: references::lowered_steps(),
+            supplies: supplies.collect(),
+            event: match cx.context {
+                Context::Triggered => cx.event,
+                _ => EventRoles::default(),
+            },
+            targets: targets.collect(),
+        }
+    }
+}
+
+/// CR 400.7j, 603.7c: what of `supply` the created trigger can take: tokens
+/// its controller made, permanents the step put there, or exiled cards.
+fn left(
+    Instruction::Kernel { node, .. }: &Instruction,
+    supply: kir::Supply,
+) -> Option<(kir::Supply, bool)> {
+    use kir::{Home, ZoneExpr};
+    let (home, made) = match supply.home {
+        Home::Stay if node.unnamed().controller_creation().is_some() => (Home::Stay, true),
+        Home::Reached(ZoneExpr::Battlefield) => (Home::Stay, true),
+        Home::Reached(ZoneExpr::Exile) => (Home::Public, false),
+        _ => return None,
+    };
+    let one = supply.one;
+    Some((kir::Supply { one, home }, made))
+}
+
+/// The entries one created trigger takes.
+#[derive(Debug, Default)]
+pub(crate) struct Takes {
+    creator: Option<Rc<Creator>>,
+    taken: RefCell<Vec<(u32, Source)>>,
+}
+
+impl Takes {
+    /// `known`: the entries it is already known to take, named from zero.
+    pub(crate) fn new(creator: Option<Rc<Creator>>, known: &[Source]) -> Self {
+        Self {
+            creator,
+            taken: RefCell::new((0..).zip(known.iter().copied()).collect()),
+        }
+    }
+
+    pub(crate) fn entries(&self) -> Vec<(u32, Source)> {
+        self.taken.borrow().clone()
+    }
+
+    /// The name of the entry from `source`. One not known before gets a name
+    /// no step of the text has.
+    pub(crate) fn take(&self, source: Source) -> u32 {
+        let mut taken = self.taken.borrow_mut();
+        let known = taken.iter().find(|(_, from)| *from == source);
+        known.map(|(id, _)| *id).unwrap_or_else(|| {
+            let id = u32::MAX - taken.len() as u32;
+            taken.push((id, source));
+            id
+        })
+    }
+
+    /// The creator's instruction for the archive path `step`, what it left,
+    /// and whether it put or made that there.
+    pub(crate) fn step(&self, step: &str) -> Option<(usize, kir::Supply, bool)> {
+        let creator = self.creator.as_ref()?;
+        let index = *creator.steps.get(step)?;
+        let (supply, made) = creator.supplies.get(index)?.clone()?;
+        Some((index, supply, made))
+    }
+
+    /// The creator's slot for `selection`, and whether it is a permanent.
+    pub(crate) fn target(&self, selection: &str) -> Option<(u32, bool)> {
+        self.creator.as_ref()?.targets.get(selection).copied()
+    }
+
+    /// CR 400.7e: the role an object of the creator's event has for the
+    /// created trigger: the permanent itself, or for one that `departed` the
+    /// `card` it became.
+    pub(crate) fn event(
+        &self,
+        role: kir::EventObjectRole,
+        departed: bool,
+        card: bool,
+    ) -> Option<kir::EventObjectRole> {
+        let event = self.creator.as_ref()?.event;
+        if departed {
+            let next = kir::EventObjectRole::ZoneChangeSuccessor;
+            return (card && event.supplies_object(next)).then_some(next);
+        }
+        event.supplies_battlefield_object(role).then_some(role)
+    }
+}

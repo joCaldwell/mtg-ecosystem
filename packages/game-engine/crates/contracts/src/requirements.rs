@@ -566,7 +566,7 @@ fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|instruction| match instruction {
+        .any(|instruction| match instruction.verb() {
             kernel!(Move {
                 what: target_object!(target_slot),
                 to: kir::Destination::OwnerHand
@@ -581,7 +581,7 @@ fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
 fn has_tap(program: &SpellProgram) -> bool {
     program.instructions.iter().any(|i| {
         matches!(
-            i,
+            i.verb(),
             kernel!(Tap {
                 what: target_object!(_)
             })
@@ -592,7 +592,7 @@ fn has_tap(program: &SpellProgram) -> bool {
 fn has_untap(program: &SpellProgram) -> bool {
     program.instructions.iter().any(|i| {
         matches!(
-            i,
+            i.verb(),
             kernel!(Untap {
                 what: target_object!(_)
             })
@@ -604,7 +604,7 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
+        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), up_to: false, random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
 }
 
 // One primitive mapping for targeted and set grants, including schema closure.

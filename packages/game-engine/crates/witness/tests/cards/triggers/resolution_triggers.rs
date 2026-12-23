@@ -78,6 +78,27 @@ fn delayed_and_reflexive_resolution_triggers() {
             "zone 0=H0",
         ),
         (
+            // CR 608.2h: Halana's trigger took the creature that entered.
+            "the entered creature deals its last known power after it died",
+            &[
+                record!("f5aa7385-12ea-4ecb-86eb-e8622ebb6908"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+            ],
+            "any; 0B Halana, Kessig Ranger; 0H Grizzly Bears; 0H Murder; 0B Forest*4; 0B Swamp*3; 1B Yoked Ox; libs Island*6",
+            "play 1 pay=3,4 prio; to_choice; opt y; pay 5,6; recover; t 10; recover; play 2 t=1 pay=7..=9 prio; settle",
+            "zone 1=G0; dmg 10=2",
+        ),
+        (
+            "the creature a spell returned fights when it did",
+            &[
+                record!("670df8be-21cd-49d8-92e3-d7cc38b256d6"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+            ],
+            "any; 0H Back for More; 0G Grizzly Bears; 0B Forest*3; 0B Swamp*3; 1B Yoked Ox; libs Island*6",
+            "cast 0; t 1; pay 2..=7; to_choice; recover; t 8; recover; settle",
+            "zone 1=B; dmg 8=2",
+        ),
+        (
             "falcon declined stays without a trigger; sacrificed, its reflexive return fires",
             &[record!("9f4093a6-83f1-4c1d-8b03-8fe15647fb11")],
             "0B The Falcon, Airship Restored; 0B Grizzly Bears; 0G Grizzly Bears; libs Island*6",
@@ -97,6 +118,41 @@ fn delayed_and_reflexive_resolution_triggers() {
             "0H Curse of Shallow Graves; 0B Swamp*3; 1B Grizzly Bears; libs Island*8",
             "play 0 t=p2 pay=1..=3; settle; to_turn 1; to Main; atk 4->2; to_choice; chk reason=1:OptionalEffect; recover; opt y; settle",
             "tok 1=1; tok 0=0; tap T0=y",
+        ),
+        (
+            "with no counter to remove, woeleecher does nothing for its if you do",
+            &[record!("52e73390-75e4-45a1-8dbe-96e7cceb0a14")],
+            "0B Woeleecher; 0B Plains; 0B Grizzly Bears; libs Island*6",
+            "act 0; t 2; pay 1; settle",
+            "tap 0=y; life 0=40",
+        ),
+        (
+            "halana deals the power of the creature that entered and has left since",
+            &[record!("f5aa7385-12ea-4ecb-86eb-e8622ebb6908")],
+            "any; 0B Halana, Kessig Ranger; 0H Grizzly Bears; 1H Murder; 0B Forest*4; 1B Swamp*3; 1B Colossal Dreadmaw; libs Island*6",
+            "play 1 pay=3,4 prio; pass 5; cast 2; t 1; pay 7..=9; pass 5; chk zone 1=G0; to_choice; opt y; pay 5,6; recover; t 10; settle",
+            "dmg 10=2",
+        ),
+        (
+            "a land risen reef's controller leaves goes to the hand",
+            &[record!("2ae71e86-4400-4a30-9077-4d57a43e7395")],
+            "0H Risen Reef; 0B Forest*2; 0B Island; libs Island*6",
+            "play 0 pay=1..=3 prio; to_choice; recover; opt n; settle",
+            "hand 0=1; lib 0=5",
+        ),
+        (
+            "flameshadow conjuring exiles at the end step the copy its payment made",
+            &[record!("343460ea-7999-4d9e-b425-97fa1621f9d6")],
+            "0B Flameshadow Conjuring; 0H Grizzly Bears; 0B Forest*2; 0B Mountain; libs Island*6",
+            "play 1 pay=2,3 prio; to_choice; opt y; pay 4; recover; settle; chk tok 0:Grizzly Bears=1; to End; settle",
+            "tok 0=0; zone 1=B",
+        ),
+        (
+            "one cosmic larva takes two lands and the other, with one left, is sacrificed",
+            &[record!("97428d25-d850-4a98-8852-9440e06a9091")],
+            "0B Cosmic Larva*2; 0B Mountain*3; libs Island*8",
+            "to_turn 3; to_choice; opt y; to_choice; pickc 2,3; recover; settle",
+            "zone 0=G0; zone 1=B; zone 2=G0; zone 3=G0; zone 4=B",
         ),
     ]);
 

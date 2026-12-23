@@ -223,7 +223,7 @@ fn announced_x_counts_chosen_object_costs() {
         ],
         "0B Chatterfang, Squirrel General; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
         "play 1 pay=2..=6 check; act 0; x 2; t 8; pay 7; req",
-        "reason=0:SacrificeCost; prompt 0=Sacrifice 2 Squirrels",
+        "reason=0:SacrificeCost; prompt 0=Sacrifice two Squirrels",
     );
     // Eliminate the Competition: an additional cost; X=2 sacrifices both own Bears, destroys two.
     let mut g = setup(
@@ -233,6 +233,6 @@ fn announced_x_counts_chosen_object_costs() {
     // CR 601.2h: pay in reverse order after recovery.
     exec(
         &mut g,
-        r#"cast 0; x 2; t 9,10; pay 1..=5; req; chk reason=0:SacrificeCost; chk offer_objs=6,7,8; chk prompt 0=Sacrifice 2 creatures; recover; pickc 8,6; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=B; chk zone 8=G0; settle; chk zone 9=G1; chk zone 10=G1"#,
+        r#"cast 0; x 2; t 9,10; pay 1..=5; req; chk reason=0:SacrificeCost; chk offer_objs=6,7,8; chk prompt 0=Sacrifice two creatures; recover; pickc 8,6; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=B; chk zone 8=G0; settle; chk zone 9=G1; chk zone 10=G1"#,
     );
 }

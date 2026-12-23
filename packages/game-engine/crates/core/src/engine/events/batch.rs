@@ -375,7 +375,7 @@ fn facts(
                 // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
                 if let TokenCreationSpec::Copy { original, .. } = spec
-                    && txn.is_battlefield_object(*original)
+                    && txn.current(*original).is_ok()
                 {
                     objects.insert(*original);
                 }
@@ -902,19 +902,19 @@ fn entry_effect(
         _ => return Ok(None),
     };
     let entry = txn.entry(frame.stack_id)?;
-    let Some(
-        kernel!(Move {
+    let instructions = &txn.program_for(entry)?.instructions;
+    let Some(instruction) = instructions.get(frame.cursor as usize) else {
+        return Ok(None);
+    };
+    let kernel!(Move {
         what: SetExpr::One { object: named },
         to: Destination::BattlefieldWithEffects { .. },
-    } @ block),
-    ) = txn
-        .program_for(entry)?
-        .instructions
-        .get(frame.cursor as usize)
+    }) = instruction.verb()
     else {
         return Ok(None);
     };
-    if *cause != txn.instruction_cause(frame, *block)? {
+    let block = instruction.source_block();
+    if *cause != txn.instruction_cause(frame, block)? {
         return Err("unbound entry effects".into());
     }
     let named = match named {
@@ -939,7 +939,7 @@ fn entry_effect(
             return Err("entry effects require the resolving move's card".into());
         }
     }
-    Ok(Some(*block))
+    Ok(Some(block))
 }
 
 fn commit_batch_inner(

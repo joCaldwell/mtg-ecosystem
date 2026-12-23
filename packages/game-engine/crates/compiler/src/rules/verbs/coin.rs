@@ -99,10 +99,13 @@ pub(super) fn lower(
     };
     // CR 705.2: test the result of this pass, including the final loss.
     let node = if flip.until.is_some() {
+        let id = cx.free_name();
         kir::Node::Repeat {
-            body: Box::new(kir::Node::Seq(vec![choice])),
+            body: Box::new(kir::Node::Seq(vec![choice.keep(id)])),
             again: kir::Cond::Compare {
-                left: step_amount(),
+                left: Amount::Var {
+                    of: Ref::kept(id, kir::StepRole::Amount),
+                },
                 cmp: kir::Cmp::Exactly,
                 right: Amount::fixed(1),
             },
@@ -115,16 +118,6 @@ pub(super) fn lower(
         source_block: cx.source_block,
         node,
     })
-}
-
-/// A flip is the first step of its pass, and its repetition the first step of the joined sequence.
-fn step_amount() -> Amount {
-    Amount::Var {
-        of: Ref::StepResult {
-            step: 0,
-            role: kir::StepRole::Amount,
-        },
-    }
 }
 
 /// CR 608.2c: “for each flip you won” refers to this immediately preceding run.
@@ -141,13 +134,14 @@ pub(super) fn wins(
         || !matches!(count.who.as_ref(), ast::PlayerRef::You(_))
         || from < cx.floor.instructions
         || !matches!(&instructions[from], Instruction::Kernel { node, source_block }
-            if *source_block == cx.source_block && node.repeated_flipper().is_some())
-        || cx.result_from.is_some_and(|previous| previous != from)
+            if *source_block == cx.source_block && node.unnamed().repeated_flipper().is_some())
     {
         return Err(reject("win_scope"));
     }
-    cx.result_from = Some(from);
-    Ok(step_amount())
+    let id = card_result::keep(cx, from);
+    Ok(Amount::Var {
+        of: Ref::kept(id, kir::StepRole::Amount),
+    })
 }
 
 /// One printed outcome of a random instruction (a coin's side, a die
@@ -163,10 +157,15 @@ pub(super) fn outcome(
     effects: &[ast::Sentence],
     reject: fn(&str) -> Failure,
 ) -> Result<kir::Node, Failure> {
+    use crate::compose::names::nodes;
     let timing = cx.program.timing;
     let mut program = SpellProgram::instructions(timing);
-    branch(&mut program, cx.slots, effects)?;
+    // CR 608.2c: each outcome's names stay clear of the program's and of the
+    // other outcomes'.
+    cx.vars.names.reserve(nodes(&cx.program.instructions));
+    references::own_program(|| branch(&mut program, cx.slots, effects))?;
     let instructions = std::mem::take(&mut program.instructions);
+    cx.vars.names.reserve(nodes(&instructions));
     if program != SpellProgram::instructions(timing) {
         return Err(reject("outcome_program"));
     }

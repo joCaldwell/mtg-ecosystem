@@ -1,0 +1,128 @@
+//! CR 608.2c: how a mention's own description fits a back-referring noun.
+use super::*;
+
+impl Walker<'_> {
+    /// The description a demonstrative prints ("that source", "the creature
+    /// an opponent controls").
+    fn demonstrative(&self, path: &str) -> Option<&ast::ObjectFilter> {
+        match self.paths.object(path)? {
+            ast::ObjectRef::That(that) => Some(&that.filter),
+            _ => None,
+        }
+    }
+
+    /// Whether the description at `at` says every word of the anaphor's noun
+    /// ("a Sliver deals damage to a creature, destroy that creature"). `None`
+    /// when either prints no noun to compare.
+    pub(super) fn restates(&self, path: &str, at: &str) -> Option<bool> {
+        use ast::ObjectFilterCls::{Card, Permanent};
+        let noun = self.demonstrative(path)?;
+        let kind = |filter: &ast::ObjectFilter| {
+            (filter.cls).filter(|cls| !matches!(cls, Card | Permanent))
+        };
+        let types = noun.types.as_deref().unwrap_or_default();
+        let subtypes = noun.subtypes.as_deref().unwrap_or_default();
+        if types.is_empty() && subtypes.is_empty() && kind(noun).is_none() && noun.control.is_none()
+        {
+            return None;
+        }
+        let holds = |all: &[String], of: Option<&[String]>| {
+            all.iter()
+                .all(|word| of.is_some_and(|of| of.contains(word)))
+        };
+        if let Some(ast::Effect::CreateToken(create)) = self.paths.effect(at) {
+            let ast::TokenSpec::SpecifiedTokenSpec(token) = create.token.as_ref() else {
+                return None;
+            };
+            return Some(
+                holds(types, Some(&token.types))
+                    && holds(subtypes, Some(&token.subtypes))
+                    && kind(noun).is_none_or(|cls| cls == ast::ObjectFilterCls::Token),
+            );
+        }
+        let described = self.paths.filter(&format!("{at}/filter"))?;
+        if described.any_of.is_some() || described.all_of.is_some() && !types.is_empty() {
+            return None;
+        }
+        Some(
+            holds(types, described.types.as_deref())
+                && holds(subtypes, described.subtypes.as_deref())
+                && kind(noun).is_none_or(|cls| described.cls == Some(cls))
+                && noun
+                    .control
+                    .as_ref()
+                    .is_none_or(|control| described.control.as_ref() == Some(control)),
+        )
+    }
+
+    /// CR 201.5: whether `at` prints the source, by "this <type>" or by name.
+    pub(in super::super) fn prints_source(&self, at: &str) -> bool {
+        matches!(
+            self.paths.object(at),
+            Some(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
+        )
+    }
+
+    /// CR 109.2: whether `at` is a described permanent its instruction leaves
+    /// on the battlefield, so that no later "card" can be it.
+    pub(super) fn permanent_in_place(&self, at: &str) -> bool {
+        let Some((step, "what" | "on")) = at.rsplit_once('/') else {
+            return false;
+        };
+        let permanent = self.paths.filter(&format!("{at}/filter")).is_some_and(|f| {
+            f.zone.is_none()
+                && f.from_among.is_none()
+                && !matches!(f.cls, Some(cls) if cls != ast::ObjectFilterCls::Permanent)
+        });
+        permanent
+            && self.paths.effect(step).is_some_and(|effect| {
+                !object_evidence::blocks_prior_object(effect)
+                    && object_evidence::produced(effect).is_none()
+                    && !matches!(effect, ast::Effect::Destroy(_))
+            })
+    }
+
+    /// CR 400.7, 701.21a: whether `path` is what an instruction pumps or
+    /// gives abilities to, and the instruction at `step` took its objects off
+    /// the battlefield: an object that is gone gains nothing, so the words
+    /// name another one.
+    pub(super) fn gone_from_play(&self, step: &str, path: &str) -> bool {
+        path.strip_suffix("/what").is_some_and(|reader| {
+            matches!(
+                self.paths.effect(reader),
+                Some(ast::Effect::Pump(_) | ast::Effect::GainAbilities(_))
+            )
+        }) && matches!(
+            self.paths.effect(step),
+            Some(ast::Effect::Sacrifice(_) | ast::Effect::ReturnToHand(_))
+        )
+    }
+
+    /// CR 608.2h: the damage source, for "its" in the amount its own
+    /// instruction prints before the recipient ("This creature deals damage
+    /// equal to its power to that creature").
+    pub(super) fn dealt_by(&self, anaphor: &Anaphor<'_>) -> Option<(ResolvedRef, String)> {
+        let step = instruction(anaphor.path)?;
+        let amount = format!("{step}/amount");
+        if !anaphor.it
+            || !within(&amount, anaphor.path)
+            || !matches!(self.paths.effect(step), Some(ast::Effect::Damage(_)))
+        {
+            return None;
+        }
+        let start = |at: String| self.starts.get(&at).copied().flatten();
+        if start(amount)? > start(format!("{step}/to"))? {
+            return None;
+        }
+        let source = format!("{step}/source");
+        let entry = self.out.iter().find(|entry| entry_path(entry) == source)?;
+        let named = match entry {
+            RefEntry::Ref(row) => (*row.r#ref).clone(),
+            _ if matches!(self.paths.object(&source), Some(ast::ObjectRef::Each(_))) => {
+                super::super::bound_var(&source)
+            }
+            _ => return None,
+        };
+        Some((named, source))
+    }
+}

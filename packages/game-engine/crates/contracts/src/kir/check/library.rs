@@ -13,25 +13,21 @@ use super::*;
 pub(super) struct Library;
 
 impl VerbDesc for Library {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            result_zone: match verb {
-                Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
-                Verb::Mill { .. } => Some(ResultZone::MillDestination),
-                Verb::Search { search, .. } => search.result_zone(),
-                _ => None,
-            },
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            // CR 607.2a: only an ability of the source exiles cards with it.
+            Verb::ExileLibraryTop { linked: true, .. }
+                if !walk.scan
+                    && !matches!(walk.env.context, Context::Activated | Context::Triggered) =>
+            {
+                unaudited("linked library exile outside an ability of its object")
+            }
             // CR 701.57a, 702.85a: the found cards are counted.
             Verb::ExileLibraryTop {
                 player,
                 amount,
                 until: Some(until),
+                linked: _,
             } => {
                 walk.player(player)?;
                 walk.amount(amount)?;
@@ -45,6 +41,7 @@ impl VerbDesc for Library {
                 player,
                 amount,
                 until: None,
+                linked: _,
             }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
                 walk.player(player)?;
@@ -154,10 +151,8 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } => self.target_records_controller(*slot),
-            // CR 603.7c, 608.2h: a departed target's captured controller.
-            PlayerExpr::ControllerOf {
-                object: Ref::Captured,
-            } => self.captured_facts == Some(true),
+            // CR 603.7c, 608.2h: the controller a departed target had.
+            PlayerExpr::ControllerOf { object } => self.took_controller(object),
             _ => false,
         }
     }
@@ -502,7 +497,7 @@ impl Walk<'_, '_> {
 /// "that card" and "the rest" would each be one per player, which no binding
 /// holds; what follows may read only the move's result.
 pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination) -> bool {
-    match body {
+    match body.unnamed() {
         Node::Seq(steps) => steps.split_first().is_some_and(|(first, rest)| {
             moves_every_revealed_card(var, first, to)
                 && rest

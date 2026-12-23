@@ -121,7 +121,10 @@ function ownedRows(db: Database, actor: Actor) {
 export function exportAccount(db: Database, actor: Actor) {
   accountInfo(db, actor);
   const rows = ownedRows(db, actor);
-  const tables = Object.fromEntries(Object.entries(rows).map(([table, data]) => [table, data.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => !secretColumns.has(key))))]));
+  const tables = Object.fromEntries(Object.entries(rows).map(([table, data]) => [table, data.map(row => Object.fromEntries(
+    Object.entries(row).filter(([key]) => !secretColumns.has(key))
+      .map(([key, value]) => [key, value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value]),
+  ))]));
   // Verification payloads are opaque OAuth codes/state and may contain tokens.
   tables.verification = rows.verification.map(({ id, identifier }) => ({ id, identifier }));
   return { exported_at: new Date().toISOString(), tables, decks: (db.prepare("SELECT id,name FROM decks WHERE user_id=?").all(actor.user_id) as { id: number; name: string }[]).map(d => ({ ...d, archidekt: exportDeck(db, actor, d.id, { includeMaybe: true }).text })) };

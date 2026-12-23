@@ -7,6 +7,7 @@ import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { formStart, liveControl, manaSplit, splitAmounts } from './live-form.tsx';
 import type { LivePayment } from './use-live-payment.ts';
+import type { LivePiles } from './use-live-piles.ts';
 
 export interface LiveFormInput {
   readonly asked: DecisionRequest | null;
@@ -25,14 +26,14 @@ export interface LiveFormInput {
   readonly payment: LivePayment;
   readonly respond: (response: DecisionCompletion['response']) => boolean;
   readonly onSplitAttack: (ids: readonly string[], seat: string) => void;
-  readonly onSplitPick: (ids: readonly string[]) => void;
+  readonly piles: LivePiles;
 }
 
 /** Non-table form decisions, in-place card split steppers, and anchored table
  * overlays (`PlayManaSplit`, `PlayManaChooser`, and `CountPrompt` for a pile's attack or pick). */
 export function useLiveForm({
   asked, labels, explanation, current, identity, pick, pairing, attacking, binding,
-  checkDraft, cardAt, opponentCards, chipNames, payment, respond, onSplitAttack, onSplitPick,
+  checkDraft, cardAt, opponentCards, chipNames, payment, respond, onSplitAttack, piles,
 }: LiveFormInput) {
   // A decision the table cannot answer by clicking: the bar's form, from
   // core's defaults. Combat damage waits on the host's check of the split.
@@ -83,12 +84,12 @@ export function useLiveForm({
   const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
   const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
 
-  // How many of a stack: attack the seat `at` it was dropped on, or, with core's `verb`, are picked where it lies.
-  const [splitting, setSplitting] = useState<{ ids: readonly string[]; at: string; verb?: string; identity: string } | null>(null);
-  const splitVerb = splitting?.verb;
-  // Focus returns to the card whose menu asked.
+  // How many of a stack: attack the seat `at` it was dropped on, or are picked where it lies.
+  const [splitting, setSplitting] = useState<{ ids: readonly string[]; at: string; pick?: true; identity: string } | null>(null);
+  const pile = splitting?.pick && splitting.identity === identity ? piles.at(splitting.ids) : null;
+  // Focus returns to the card whose number asked.
   const closeSplit = () => {
-    if (splitting && splitVerb) document.querySelector<HTMLElement>(`[data-play-card][data-play-id="${CSS.escape(splitting.at)}"]`)?.focus({ preventScroll: true });
+    if (splitting?.pick) document.querySelector<HTMLElement>(`[data-play-card][data-play-id="${CSS.escape(splitting.at)}"]`)?.focus({ preventScroll: true });
     setSplitting(null);
   };
 
@@ -106,11 +107,12 @@ export function useLiveForm({
     overlayPlacement: 'card' as const, overlayAnchor: payment.chooser ?? payment.follow ?? payment.orderAt,
     // A cost order has nothing to take back: only the bar's Cancel gives up the action.
     onOverlayDismiss: payment.orderAt ? undefined : () => { if (payment.follow && asked?.cancel) payment.cancel(); else if (payment.follow) payment.stage(payment.manual); else if (payment.edited?.picks) payment.openChooser(null); else payment.resetEdit(); },
-  } : splitting && current && (splitVerb ? pick : attacking) && splitting.identity === identity ? {
-    overlay: <CountPrompt title={splitVerb ? `${splitVerb} ${cardAt(splitting.at)?.face.name ?? 'cards'}` : `Attack ${chipNames.get(splitting.at) ?? 'that seat'}`}
-      verb={splitVerb ?? 'Attack'} max={splitting.ids.length} onClose={closeSplit}
-      onSubmit={(n) => { const ids = splitting.ids.slice(-n); if (splitVerb) onSplitPick(ids); else onSplitAttack(ids, splitting.at); closeSplit(); }} />,
-    overlayAnchor: splitting.at, overlayPlacement: splitVerb ? 'card' as const : 'popover' as const, onOverlayDismiss: () => setSplitting(null),
+  } : splitting && current && (splitting.pick ? pile : attacking) && splitting.identity === identity ? {
+    overlay: <CountPrompt title={pile ? `Choose ${cardAt(splitting.at)?.face.name ?? 'cards'}` : `Attack ${chipNames.get(splitting.at) ?? 'that seat'}`}
+      verb={pile ? 'Choose' : 'Attack'} max={pile?.most ?? splitting.ids.length} onClose={closeSplit}
+      {...pile && { min: 0, start: pile.start, all: pile.most === splitting.ids.length }}
+      onSubmit={(n) => { if (pile) pile.set(n); else onSplitAttack(splitting.ids.slice(-n), splitting.at); closeSplit(); }} />,
+    overlayAnchor: splitting.at, overlayPlacement: pile ? 'card' as const : 'popover' as const, onOverlayDismiss: () => setSplitting(null),
   } : {};
 
   return {

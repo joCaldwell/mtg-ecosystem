@@ -17,13 +17,16 @@
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, Past, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 mod control;
 mod exec;
 pub use control::Task;
-pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
+pub(super) use control::{
+    KeptSteps, NamedStep, Shown, Taken, nothing_kept, places_own_choice, result_zone,
+    unfinished_temptations,
+};
 pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
@@ -240,6 +243,7 @@ fn announcement_amount(
         legal_targets: vec![],
         target_facts: vec![],
         outcomes: vec![],
+        kept: KeptSteps::default(),
     };
     kernel_amount(txn, &frame, amount)
 }
@@ -256,19 +260,9 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::RetargetStackObject { .. })) {
         return txn.begin_retarget(frame);
     }
-    if let Node::Delayed {
-        capture_from,
-        capture_event_object,
-        capture_target,
-        ..
-    } = &node
-    {
-        return txn.execute_delayed_trigger(
-            frame,
-            *capture_from,
-            *capture_event_object,
-            *capture_target,
-        );
+    if let Node::Delayed { take, .. } = &node {
+        txn.create_delayed_trigger(&frame, take)?;
+        return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     }
     // CR 608.2n: a spell's own departure is not an evaluated movement; a
     // permanent's "exile this" is evaluated below.
@@ -294,6 +288,14 @@ fn execute_kernel(
         return txn.begin_kernel_control(frame);
     }
     if !matches!(node, Node::Do(_)) {
+        return txn.begin_kernel_control(frame);
+    }
+    // CR 608.2c: only the control route reads what an earlier step did, but a
+    // fight finds its own fighters.
+    if frame.cursor > 0
+        && !matches!(node, Node::Do(Verb::Fight { .. }))
+        && mtg_contracts::kir::reads_past(&node)
+    {
         return txn.begin_kernel_control(frame);
     }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
@@ -516,6 +518,7 @@ fn resolved_kernel_set(
             other = true;
             match object {
                 Ref::Source => excluded.extend(entry.source),
+                Ref::AttachedTo => excluded.extend(txn.source_host(entry)?),
                 Ref::Target { slot } => {
                     if frame.legal_targets.get(*slot as usize) == Some(&true) {
                         excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
@@ -862,8 +865,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         // CR 602.2b, 608.2h: the number the invocation's cost paid.
         Amount::Var {
             of:
-                Ref::CostResult {
+                Ref::Past {
+                    of: Past::Cost,
                     role: mtg_contracts::kir::StepRole::Amount,
+                    ..
                 },
         } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
         // CR 601.2d, 608.2b: a slot announced for no target has no share.
@@ -1067,8 +1072,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         Amount::StatOf {
             object:
                 object @ (Ref::EventObject { .. }
-                | Ref::CostResult {
+                | Ref::Past {
+                    of: Past::Cost,
                     role: mtg_contracts::kir::StepRole::Objects,
+                    ..
                 }),
             stat,
         } => txn.measured_stat(frame, object, *stat),

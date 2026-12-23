@@ -201,7 +201,14 @@ pub enum CopyException {
     /// CR 707.9b, 205.3d: the copy also has these subtypes "in addition
     /// to its other types"; each joins only an object of its correlated
     /// card type, so a type-defining ability is still copied (CR 707.9d).
-    Subtypes { add: Vec<String> },
+    Subtypes {
+        add: Vec<String>,
+        /// CR 205.1a, 707.9d: `add`, all creature types, replaces every
+        /// creature type of the original, one its defining ability gave
+        /// included.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        set_creature_types: bool,
+    },
     /// CR 707.9b, 707.9d: the copy's base power and toughness are these
     /// constants, and a characteristic-defining ability of the original
     /// that defines them is not copied.
@@ -236,10 +243,14 @@ impl CopyException {
                         .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
             }
             Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
-            Self::Subtypes { add } => {
+            Self::Subtypes {
+                add,
+                set_creature_types,
+            } => {
                 !add.is_empty()
                     && add.iter().enumerate().all(|(i, subtype)| {
-                        crate::kir::subtype_card_type(subtype).is_some()
+                        crate::kir::subtype_card_type(subtype)
+                            .is_some_and(|kind| !set_creature_types || kind == CardKind::Creature)
                             && !add[..i].contains(subtype)
                     })
             }

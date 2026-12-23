@@ -63,10 +63,20 @@ pub enum EventObjectRole {
     Transformed,
     /// CR 614.6: the permanent an effect kept from being destroyed.
     Spared,
+    /// CR 603.2: the permanent the event happened to, where no other role
+    /// names it: it became tapped, untapped, a target or a blocker, got
+    /// counters, or performed a keyword action.
+    Subject,
 }
 
 impl EventObjectRole {
-    pub const ALL: [Self; 16] = [
+    /// CR 603.10a: the permanent the event moved off the battlefield, as it
+    /// last existed there.
+    pub fn departed(self) -> bool {
+        matches!(self, Self::Died | Self::Sacrificed | Self::LeftBattlefield)
+    }
+
+    pub const ALL: [Self; 17] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -83,6 +93,7 @@ impl EventObjectRole {
         Self::TurnedFaceUp,
         Self::Transformed,
         Self::Spared,
+        Self::Subject,
     ];
 }
 
@@ -114,10 +125,13 @@ pub enum EventPlayerRole {
     /// CR 115.1, 603.2: the controller of the spell or ability that made the
     /// triggering object its target.
     TargetingPlayer,
+    /// CR 603.2: the player who discarded, milled, sacrificed, flipped the
+    /// coin or performed the keyword action.
+    ActingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
@@ -129,6 +143,7 @@ impl EventPlayerRole {
         Self::ControllerOfEventObject,
         Self::ActivePlayer,
         Self::TargetingPlayer,
+        Self::ActingPlayer,
     ];
 }
 
@@ -152,6 +167,45 @@ pub enum StepRole {
     Player,
     /// The number the step actually produced (cards drawn, damage dealt).
     Amount,
+}
+
+/// Something that happened before the words that read it.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "past", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Past {
+    /// CR 608.2c: the step this resolution performed under this name
+    /// ([`Node::Keep`]).
+    Kept { id: u32 },
+    /// CR 601.2h, 602.2b, 608.2h: the payment of the invocation's cost: the
+    /// one object it moved (sacrificed, discarded, exiled or returned) or
+    /// otherwise paid with, its payer, or the number paid.
+    #[serde(deserialize_with = "no_operands")]
+    Cost,
+}
+
+impl Past {
+    pub fn kept_id(self) -> Option<u32> {
+        match self {
+            Self::Kept { id } => Some(id),
+            Self::Cost => None,
+        }
+    }
+}
+
+/// CR 608.2h: which object of an action a measure means.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// The object before the action ("its power" of a destroyed creature):
+    /// as it is now while it is still that object, else as it last was.
+    Was,
+    /// What the action made of it: a card where it went ("the exiled card"),
+    /// or a permanent it put onto the battlefield.
+    Became,
 }
 
 /// The closed reference vocabulary. Every operand that is not a literal is
@@ -182,10 +236,6 @@ pub enum Ref {
     /// CR 303.4m: the player the source enchants at the event or static read.
     #[serde(deserialize_with = "no_operands")]
     AttachedPlayer,
-    /// CR 603.7c, 608.2h: the creator's target a delayed ability captured
-    /// (`Node::Delayed::capture_target`), read only as its controller.
-    #[serde(deserialize_with = "no_operands")]
-    Captured,
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left, read by the Aura's
     /// host-departure trigger.
@@ -197,15 +247,14 @@ pub enum Ref {
     EventPlayer {
         role: EventPlayerRole,
     },
-    StepResult {
-        step: u32,
+    /// CR 608.2c, 608.2h: what an earlier action did. A read that measures
+    /// one of its objects says which `side` of the action it means; a read
+    /// that acts on or excludes the object has no side.
+    Past {
+        of: Past,
         role: StepRole,
-    },
-    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost
-    /// moved (sacrificed, discarded, exiled or returned) or otherwise paid
-    /// with, its payer, or the number paid.
-    CostResult {
-        role: StepRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<Side>,
     },
     /// CR 601.2b, 702.174a: the opponent the caster chose to pay an option of
     /// the card ([`crate::CastOption::opponent`]), for the spell and for the
@@ -284,6 +333,23 @@ pub enum PlayerExpr {
 }
 
 impl Ref {
+    /// The players or the number the step named `id` settled.
+    pub fn kept(id: u32, role: StepRole) -> Self {
+        Self::Past {
+            of: Past::Kept { id },
+            role,
+            side: None,
+        }
+    }
+
+    /// The named step a reference reads.
+    pub fn kept_id(&self) -> Option<u32> {
+        match self {
+            Self::Past { of, .. } => of.kept_id(),
+            _ => None,
+        }
+    }
+
     pub fn controller(context: Context) -> Self {
         Self::Controller {
             role: context.controller_role(),
@@ -315,13 +381,25 @@ impl PlayerExpr {
             Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
             Self::Where { players, .. } => players.is_group(),
             Self::Is {
-                who: Ref::StepResult { .. },
+                who:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
             } => true,
             Self::ControllerOf {
-                object: Ref::StepResult { .. },
+                object:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
             }
             | Self::OwnerOf {
-                object: Ref::StepResult { .. },
+                object:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
             } => true,
             _ => false,
         }

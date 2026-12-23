@@ -188,8 +188,10 @@ fn paid_counter_production(
     cost: &RemoveCounterCost,
 ) -> Result<ManaProduction, Failure> {
     let removed = Amount::Var {
-        of: kir::Ref::CostResult {
+        of: kir::Ref::Past {
+            of: kir::Past::Cost,
             role: kir::StepRole::Amount,
+            side: None,
         },
     };
     // CR 107.3a: "Remove X counters: Add X mana in any combination" or

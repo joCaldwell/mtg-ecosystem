@@ -113,8 +113,10 @@ impl ManaOutput {
         matches!(
             self.amount,
             kir::Amount::Var {
-                of: kir::Ref::CostResult {
-                    role: kir::StepRole::Amount
+                of: kir::Ref::Past {
+                    of: kir::Past::Cost,
+                    role: kir::StepRole::Amount,
+                    ..
                 }
             }
         )

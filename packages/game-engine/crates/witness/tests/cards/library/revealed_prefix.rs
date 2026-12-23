@@ -109,6 +109,25 @@ fn revealed_prefix_table_scenarios() {
             "zone 3=H0; zone 4=G0; zone 5=H0; zone 6=G0; lib_order 0=7",
         ),
         (
+            // CR 608.2c: "the rest" is what neither pick took.
+            "a creature card and/or a land card, and the rest goes to the graveyard",
+            &[record!("d39c378b-f0a2-400f-af40-a632e24b6d72")],
+            "empty; 0H Relentless Pursuit; 0B Forest*3; 0L Grizzly Bears; 0L Forest; 0L Storm Crow; 0L Island; 0L Sol Ring",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,6; pickc 4; choice; recover; chk offer_objs=5,7; pickc 5; settle",
+            "zone 4=H0; zone 5=H0; zone 6=G0; zone 7=G0; lib_order 0=8",
+        ),
+        (
+            "muxus puts every small Goblin onto the battlefield without asking, and the rest on the bottom",
+            &[
+                record!("07c82cde-f00d-4454-9df4-9286e344c9bb"),
+                record!("c18013e4-0b99-44e3-a2b2-027ace68723a"),
+                record!("c18ab011-c5e0-4174-b623-d89e4d745ce6"),
+            ],
+            "empty; 0H Muxus, Goblin Grandee; 0B Mountain*6; 0L Skirk Prospector; 0L Grizzly Bears; 0L Mardu Scout; 0L Storm Crow; 0L Island*2; 0L Forest",
+            "cast 0; pay 1..=6; settle",
+            "zone 7=B; zone 9=B; lib 0=5",
+        ),
+        (
             "bounty of skemfar's declined land is among the rest",
             &[BOUNTY_OF_SKEMFAR],
             "empty; 0H Bounty of Skemfar; 0B Forest*3; 0L Plains; 0L Llanowar Elves; 0L Grizzly Bears; 0L Lightning Bolt; 0L Storm Crow; 0L Sol Ring; 0L Island",

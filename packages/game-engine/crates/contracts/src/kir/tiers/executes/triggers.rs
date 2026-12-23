@@ -350,7 +350,8 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
             d.activated
                 .iter()
                 .filter_map(|ability| ability.restriction.as_ref()?.condition.as_ref()),
-        );
+        )
+        .chain((d.triggered.iter()).filter_map(|ability| ability.condition.intervening_if()));
     linked_reads += conditions
         .filter(|condition| kir::statics::reads_linked(condition))
         .count();

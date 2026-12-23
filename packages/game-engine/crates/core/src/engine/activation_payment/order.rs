@@ -1,6 +1,7 @@
 //! Binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 use super::{ILLEGAL_ORDER, PaymentBinding, life_cost_event, object_cost_event};
 use crate::engine::history_query::{HistoryId, HistoryLedger};
+use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
     BatchCause, Candidate, ChosenCostAction, CostTerm, CounterAmount, CounterCost,
     CounterPlacementSubject, Decision, EventGroup, EventId, ObjectCost, ObjectId, OccurrenceId,
@@ -8,6 +9,7 @@ use crate::engine::{
     Shared, TraceEvidence, TraceMode, capacities, chosen_cost,
 };
 use mtg_contracts::kir::CounterKind;
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub(in crate::engine) struct BoundCostTerm {
@@ -413,15 +415,9 @@ impl BoundPayment {
         let mut representatives = vec![];
         let mut proved = vec![];
         for order in permutations_in_order {
-            let mut fork = txn.fork();
-            // The same orders whatever the room, so a replay asks alike.
-            fork.rules_mut().room = capacities::LAST_ROOM;
-            fork.in_rule_step = true;
-            fork.trace = TraceEvidence::new(TraceMode::Off);
-            fork.actual_journal = None;
-            fork.replacement_answers = None;
-            let bound = self.bound_in(&fork, &order);
-            match bound.and_then(|bound| bound.settle(&mut fork, &order)) {
+            // The same orders whatever was answered, so a replay asks alike.
+            let mut fork = trial(txn, None);
+            match self.settle_in(&mut fork, &order) {
                 Ok(occurrences) => {
                     let mut history = std::mem::replace(
                         &mut fork.rules_mut().history,
@@ -468,20 +464,64 @@ impl BoundPayment {
                     }
                     proved.push(outcome);
                 }
-                Err(error)
-                    if error == ILLEGAL_ORDER
-                        && fork.replacement_request.is_none()
-                        && fork.state.rules.typed_fault.is_none() =>
-                {
-                    continue;
-                }
+                settled @ Err(_) if out_of_order(&fork, &settled) => continue,
                 // No equivalence proof when replacement settlement is waiting
                 // for a choice or a capacity bound prevents us checking it.
-                Err(_) => {}
+                Err(_) => {
+                    if fork.replacement_request.is_some() && !self.payable_answered(txn, &order) {
+                        continue;
+                    }
+                }
             }
             representatives.push(with_random(order));
         }
         representatives
+    }
+
+    fn settle_in(&self, txn: &mut RulesTxn, order: &[u8]) -> Result<Vec<OccurrenceResult>, String> {
+        self.bound_in(txn, order)?.settle(txn, order)
+    }
+
+    /// CR 601.2h, 616.1: whether answers to the replacement questions of
+    /// `order` let every cost in it be paid. Each trial gives all of them
+    /// the answer at the same place in their lists.
+    fn payable_answered(&self, txn: &RulesTxn, order: &[u8]) -> bool {
+        let (mut place, mut places) = (0, 1);
+        while place < places {
+            let mut answers: Vec<OrderAnswer> = vec![];
+            loop {
+                let mut fork = trial(txn, Some(answers.clone().into()));
+                let settled = self.settle_in(&mut fork, order);
+                let Some(request) = fork.replacement_request.take() else {
+                    if out_of_order(&fork, &settled) {
+                        break;
+                    }
+                    return true;
+                };
+                let offered = request.answers();
+                let Some(chosen) = offered.get(place).or(offered.last()).cloned() else {
+                    return true;
+                };
+                places = places.max(offered.len());
+                answers.push(OrderAnswer {
+                    request: *request,
+                    chosen,
+                });
+            }
+            place += 1;
+        }
+        false
+    }
+
+    /// CR 601.2h, 733.1: whether the answers now given to its replacement
+    /// questions leave a cost of `order` that can't be paid.
+    pub(in crate::engine) fn answered_unpayable(&self, txn: &RulesTxn, order: &[u8]) -> bool {
+        let Some(answers) = &txn.replacement_answers else {
+            return false;
+        };
+        let mut fork = trial(txn, Some(answers.clone()));
+        let settled = self.settle_in(&mut fork, order);
+        out_of_order(&fork, &settled)
     }
 
     pub(in crate::engine) fn decision(
@@ -500,6 +540,24 @@ impl BoundPayment {
             1,
         )
     }
+}
+
+/// A fork that settles a payment only to learn how it ends.
+fn trial(txn: &RulesTxn, answers: Option<Arc<[OrderAnswer]>>) -> RulesTxn {
+    let mut fork = txn.fork();
+    fork.rules_mut().room = capacities::LAST_ROOM;
+    fork.in_rule_step = true;
+    fork.trace = TraceEvidence::new(TraceMode::Off);
+    fork.actual_journal = None;
+    fork.replacement_answers = answers;
+    fork
+}
+
+/// Whether `trial` stopped at a cost that can't be paid at its place.
+fn out_of_order(trial: &RulesTxn, settled: &Result<Vec<OccurrenceResult>, String>) -> bool {
+    settled.as_ref().is_err_and(|error| error == ILLEGAL_ORDER)
+        && trial.replacement_request.is_none()
+        && trial.state.rules.typed_fault.is_none()
 }
 
 struct OrderOutcome {

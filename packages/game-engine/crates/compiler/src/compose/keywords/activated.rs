@@ -276,8 +276,10 @@ pub(in crate::compose) fn ninjutsu(
                 tapped: true,
                 counters: vec![],
                 attacking: Some(kir::AttackEntry::SameAs {
-                    object: Ref::CostResult {
+                    object: Ref::Past {
+                        of: kir::Past::Cost,
                         role: StepRole::Objects,
+                        side: None,
                     },
                 }),
             },
@@ -535,22 +537,15 @@ pub(in crate::compose) fn encore(
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    use kir::{
-        Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, StepRole, Until,
-    };
-    let tokens = SetExpr::Pool {
-        pool: Ref::StepResult {
-            step: 0,
-            role: StepRole::Objects,
-        },
-    };
+    use kir::{Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, Until};
+    let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
         over: Domain::Players {
             players: PlayerExpr::opponents(Context::Activated),
         },
         body: Box::new(Node::Seq(vec![
-            source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]),
+            source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
             Node::Do(Verb::SetCombatRules {
                 affects: CombatScope::Target {
                     target: tokens.clone(),
@@ -575,16 +570,18 @@ pub(in crate::compose) fn encore(
     let delayed = delayed_created(
         block,
         BeginningStep::End,
+        1,
         Verb::Sacrifice {
             player: PlayerExpr::you(Context::Triggered),
-            what: SetExpr::Captured {},
+            what: SetExpr::kept(0),
             count: None,
+            up_to: false,
         },
     );
     Ok(exile_this(
         keyword_mana(keyword, "Encore", text)?,
         SpellProgram::instructions(SpellTiming::MainPhase)
-            .with_instructions([kernel(copies, block), delayed]),
+            .with_instructions([kernel(copies.keep(1), block), delayed]),
     ))
 }
 
@@ -620,6 +617,7 @@ pub(in crate::compose) fn graveyard_copy(
         kir::CopyException::NoManaCost {},
         kir::CopyException::Subtypes {
             add: vec!["Zombie".into()],
+            set_creature_types: false,
         },
     ];
     if let Some(size) = size {

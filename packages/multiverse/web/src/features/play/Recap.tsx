@@ -3,7 +3,7 @@ import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound, 
 import { useQuery } from "../../api/useQuery.ts";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useFolders } from "../../app/Folders.tsx";
-import { gameBrowserHost } from "../../app/game-host.ts";
+import { gameBrowserHost, navigateReplay, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
@@ -11,13 +11,13 @@ import { admissionMessage, opened } from "./GameLaunch.tsx";
 import { RecapGraph, seatName, stats } from "./RecapGraph.tsx";
 import styles from "./Recap.module.css";
 
-export function RenameGame({ item, onSave, onClose }: { item: GameHistoryItem; onSave(): void; onClose(): void }) {
+export function RenameGame({ item, onSave, onClose }: { item: { id: string; title?: string | null }; onSave?(): void; onClose(): void }) {
   const [title, setTitle] = useState(item.title ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
-    try { await api.renameGame(item.id, title); onSave(); onClose(); }
+    try { await api.renameGame(item.id, title); onSave?.(); onClose(); }
     catch (e) { setError(errorWords(e)); setBusy(false); }
   }
   return <Dialog title="Rename game" onClose={onClose} busy={busy}>
@@ -118,7 +118,20 @@ function verdict({ item, game }: GameRecap) {
   }
 }
 
-function finish(rounds: GameRound[]) {
+function finish(rounds: GameRound[], lost: boolean) {
+  if (lost) {
+    const index = rounds.findIndex(r => r.seats.some(s => s.seat === 0 && s.out));
+    if (index < 0) return null;
+    const round = rounds[index], reason = round.seats.find(s => s.seat === 0)?.reason;
+    const exact = round.round === 1 || (index > 0 && rounds[index - 1].round === round.round - 1 &&
+      rounds[index - 1].seats.some(s => s.seat === 0 && !s.out));
+    const when = round.round === 0 ? "during setup" : `${exact ? "in" : "by"} round ${round.round}`;
+    if (reason === "conceded") return `You conceded ${when}.`;
+    if (reason === "commander_damage") return `You lost to commander damage ${when}.`;
+    if (reason === "poison") return `You lost to poison ${when}.`;
+    if (reason === "failed_draw") return `You tried to draw from an empty library ${when}.`;
+    return `You went out ${when}.`;
+  }
   const last = rounds.at(-1);
   const out = last?.seats.filter(p => p.out && !rounds.at(-2)?.seats.find(s => s.seat === p.seat)?.out) ?? [];
   if (!last?.final || !out.length || rounds.at(-2)?.round !== last.round - 1) return null;
@@ -135,12 +148,28 @@ function finish(rounds: GameRound[]) {
   }).filter(Boolean).join(" ");
 }
 
-export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; beforeLoad?: () => Promise<void>;
+function replayCoverage(rounds: readonly number[]) {
+  const sorted = Array.from(new Set(rounds)).sort((a, b) => a - b);
+  if (!sorted.length) return "";
+  const parts: string[] = [];
+  let i = 0;
+  if (sorted[0] === 0) { parts.push("opening"); i = 1; }
+  while (i < sorted.length) {
+    const start = sorted[i]!;
+    let end = start;
+    while (i + 1 < sorted.length && sorted[i + 1] === end + 1) { end = sorted[++i]!; }
+    parts.push(start === end ? `round ${start}` : `rounds ${start}–${end}`);
+    i++;
+  }
+  return parts.join(", ");
+}
+
+export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad }: {
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; beforeLoad?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
-  const { setEditing: chooseSeat, setBots } = usePlaySetup();
+  const { resetLineup } = usePlaySetup();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -162,9 +191,25 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
   const deck = decks.data?.find(d => d.id === item.deckId);
   const title = item.title || deck?.name || item.seats[0]?.commanders.join(" + ") || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
+  const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
   const lineup = game.bots ? [game.deck, ...game.bots] : [];
   const same = !!lineup.length && lineup.every(s => "precon" in s || decks.data?.some(d => d.id === s.deck_id && d.revision === s.revision));
-  const exchange = item.outcome && finish(rounds);
+  const exchange = item.outcome && finish(rounds, item.outcome.kind === "win" && !youWon);
+  const replayLink: ReplayLink | undefined = replay
+    ? { ...replay, saved: Boolean(replay.saved || data.replay) }
+    : data.replay && data.replay.rounds.length
+      ? { rounds: data.replay.rounds, partial: data.replay.partial, saved: true, watch: round => navigateReplay(gameId, round) }
+      : undefined;
+  const coverage = replayLink?.partial ? replayCoverage(replayLink.rounds) : "";
+  const replayNote = replayLink
+    ? replayLink.saved
+      ? (coverage ? `Recorded ${coverage}.` : "")
+      : `${coverage ? `Recorded ${coverage}. ` : ""}Replay expires when you leave or reload the table.`
+    : "";
+  function watch(round?: number) {
+    onClose();
+    replayLink?.watch(round);
+  }
   async function rematch() {
     setBusy(true); setError("");
     request.current ??= crypto.randomUUID();
@@ -182,24 +227,25 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
     <DeckArt cards={item.seats[winner]?.art} variant="banner" named priority="high">
       <div className={styles.hero}>
         <div className={styles.back}><Button variant="glass" disabled={busy} onClick={onClose}><Icon name="back" />{finalBoard ? "Final board" : "Back"}</Button></div>
-        <div className={styles.verdict}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
+        <div className={styles.verdict} data-won={youWon || undefined}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
-        {deck && <Toolbar label="Play again" className={styles.play}>
-          {same && <Button variant="primary" disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
-          <Button variant="ghost" disabled={busy} onClick={() => {
+        {(deck || replayLink) && <Toolbar label="Game actions" className={styles.play}>
+          {replayLink && <Button variant="primary" disabled={busy} onClick={() => watch()}><Icon name="play" />{replayLink.partial ? "Watch partial replay" : "Watch replay"}</Button>}
+          {deck && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
+          {deck && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
-            setBots(["self", "self", "self"]);
-            chooseSeat(1);
+            resetLineup();
             navigate({ page: "play", deckId: deck.id, server: game.server });
-          }}>{same ? "New opponents" : "Set up new game"}</Button>
+          }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}
+        {replayNote && <small className={styles.replayNote}>{replayNote}</small>}
       </div>
     </DeckArt>
     <div className={styles.inside}>
       {(error || recap.error) && <ErrorLine>{error || recap.error}</ErrorLine>}
       {!!lineup.length && !same && deck && <small>The original lineup changed. Set up a new game with your current decks.</small>}
-      {rounds.length > 1 && <RecapGraph rounds={rounds} />}
+      {rounds.length > 1 && <RecapGraph rounds={rounds} seats={item.seats} replay={busy || !replayLink ? undefined : { ...replayLink, watch }} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={deck?.name} />
       {finalBoard === undefined && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}

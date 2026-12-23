@@ -38,7 +38,9 @@ mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod mana_steps;
+pub(crate) mod meanings;
 mod modal;
+pub(crate) mod names;
 mod opening_hand;
 mod printed;
 mod printed_alternative;
@@ -48,6 +50,7 @@ mod quoted;
 pub(super) mod resolution_triggers;
 mod room;
 mod sagas;
+pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
     departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,

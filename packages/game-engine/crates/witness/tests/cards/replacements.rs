@@ -77,7 +77,12 @@ fn printed_life_and_draw_replacements() {
 /// instead of a move, a draw or a gain of life, and when it may be declined.
 #[test]
 fn replacements_that_do_something_else_instead() {
+    const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+    const STUDY: &str = record!("53236dd7-845a-444c-96d5-f41ed7325d8f");
+    const SPITE: &str = record!("7d69be1e-701a-4bcb-a83e-38b4174f7828");
     const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
+    const ECLIPSE: &str = record!("5beb8d6e-d3c1-46a5-8516-d6bf66413cff");
+    const STRIDER: &str = record!("3adbd963-e85d-4569-963a-4472594f06f9");
     const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
     const COLOSSUS: &str = record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1");
     const THIEF: &str = record!("f8dab16e-1d50-443e-9431-8b6f1cf61c9c");
@@ -152,7 +157,7 @@ fn replacements_that_do_something_else_instead() {
             "a cost whose permanent leaves with its owner takes the activation back",
             &[NECROMANCER, KALITAS, REST],
             "any; 1>0B Apprentice Necromancer; 0B Swamp; 0G Grizzly Bears; 2B Kalitas, Traitor of Ghet; 2B Rest in Peace; libs Island*4",
-            "act 0; t 2; mana 1; pay -; pick 0; req; chk reason=0:Replacement; concede 1; req; recover; settle",
+            "act 0; t 2; mana 1; pay -; req; chk reason=0:Replacement; concede 1; req; recover; settle",
             "stack=0; tap 1=n; zone 2=G0; tok 2=0",
         ),
         (
@@ -161,6 +166,48 @@ fn replacements_that_do_something_else_instead() {
             "any; 0H Fling; 2>0B Grizzly Bears; 0B Wand of the Worldsoul; 0B Mountain; 0B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
             "act 2; settle; cast 0; t p1; reserve 1; mana 3; finish; pickc 4; req; chk reason=0:Replacement; concede 2; recover; reserve 4; finish; pickc 4; pick 0; settle",
             "zone 0=E; zone 4=E; life 1=38",
+        ),
+        (
+            "a question in a payment stays, with the answers given, when a player it doesn't concern leaves",
+            &[SPITE, KALITAS, REST],
+            "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears*2; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
+            "cast 0; t p1; pay 1..=3; pick 0; req; pick 0; req; chk reason=0:Replacement; leaves; concede 3; recover; pick 0; settle",
+            "zone 4=E; zone 5=E; life 1=35",
+        ),
+        (
+            "a permanent sacrificed with others leaves with its owner while another asks, and the cost is paid without it",
+            &[SPITE, KALITAS, REST],
+            "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears; 2>0B Grizzly Bears; 0H Forest; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
+            "cast 0; t p1; pay 1..=3; pick 0; req; chk reason=0:Replacement; leaves; concede 2; recover; pick 0; settle",
+            "zone 4=E; zone 6=E; life 1=35",
+        ),
+        (
+            "a payment an effect asks for ends unpaid when the payer leaves while its mana source asks",
+            &[STUDY, CANTOR, KALITAS, REST],
+            "any; 1B Rhystic Study; 0B Wild Cantor; 0B Forest*2; 0H Grizzly Bears; 1B Kalitas, Traitor of Ghet; 3B Rest in Peace; libs Swamp*8",
+            "cast 4; pay 2,3; choice; opt y; mana 1; req; chk reason=0:Replacement; leaves; concede 0; req; recover; opt y; settle",
+            "live 0=n; stack=0; hand 1=1",
+        ),
+        (
+            "an order that no answer lets the player finish isn't offered",
+            &[FOUNTAIN, REST, COLOSSUS],
+            "any; 0H Blood Fountain; 0H Darksteel Colossus; 0B Swamp*2; 1B Rest in Peace; libs Island*4",
+            "cast 0; pay 2; settle; act T0; pay 3; pickc 1; chk offer_count=3; pick 2; req; chk reason=0:Replacement; recover; pick 0; settle",
+            "zone T0=gone; hand 0=1; stack=0",
+        ),
+        (
+            "what a cost was paid with stays recorded when a player leaves, whoever the effect that exiled it spoke of",
+            &[FLING, ALTAR, LEYLINE],
+            "any; 0H Fling; 0B Mountain; 0B Phyrexian Altar; 2>0B Grizzly Bears*2; 1B Leyline of the Void; libs Swamp*8",
+            "cast 0; t p1; mana 2; pickc 3; req; col R; leaves; mana 1; pay -; pickc 4; req; leaves; concede 2; recover; settle",
+            "zone 0=E; stack=0; life 1=38",
+        ),
+        (
+            "and when the payer leaves, whose creature an effect of the turn exiled",
+            &[ECLIPSE, STRIDER],
+            "any; 0H Malicious Eclipse; 0B Swamp*3; 1B Woe Strider; 1B Colossal Dreadmaw*2; 1B Glorious Anthem; libs Island*10",
+            "play 0 pay=1..=3; pass; act 4; pickc 5; req; chk zone 5=E; choice; leaves; concede 1; req; recover; settle",
+            "live 1=n; stack=0",
         ),
         (
             "a permanent returned during a payment still enters when the payer leaves",

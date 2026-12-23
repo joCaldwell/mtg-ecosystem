@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
+import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
-import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, pileTablePicks, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { CombatForecast } from '../../presentation/combat-forecast.ts';
@@ -20,7 +20,7 @@ import type { TrailStep } from '../../session/read-state.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { useDecisionMats, usePanorama } from './use-panorama.ts';
 import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
-import { LIVE_HOTKEYS } from './live-hotkeys.ts';
+import { LIVE_HOTKEYS, REPLAY_HOTKEYS } from './live-hotkeys.ts';
 import { LiveBar, type LiveBack } from './LiveBar.tsx';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
@@ -31,6 +31,7 @@ import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
+import { useLivePiles } from './use-live-piles.ts';
 import { useLiveStage } from './use-live-stage.tsx';
 import { useLiveTableView } from './use-live-table-view.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -58,7 +59,7 @@ const NO_TRAIL: readonly TrailStep[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], over = null, ended = false, winner, beats, departed, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, replay, menu = [], over = null, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -129,6 +130,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly advise?: Advise | undefined;
   /** The host's autopilot for this seat: pass stops and auto-pay. */
   readonly pilot?: Pilot | undefined;
+  /** Playback controls in place of the live decision bar. */
+  readonly replay?: ReactNode;
   /** The way out of the game, at the start of the bar. */
   readonly back?: LiveBack | undefined;
   /** Session details and actions for This game. */
@@ -143,6 +146,10 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly beats?: LiveBeats | undefined;
   /** A departed option's card, by its supplied last-known face or as this seat last saw it. */
   readonly departed?: ((handle: string, oracle?: string | null, name?: string) => PlayCard | undefined) | undefined;
+  /** What the bots cast: the row on the table and the list beside the hand. */
+  readonly casts?: PlayCasts | null | undefined;
+  /** The viewer acted on their own turn, or put the list away. */
+  readonly onCastsSeen?: (() => void) | undefined;
   /** The opening hand's card names, in the order the viewer had them. */
   readonly startHand?: readonly string[] | undefined;
   /** The hand's card ids as this tab last had them, and where each new order goes. */
@@ -299,6 +306,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
+    if (!autopilot.forcing) actedOnTurn?.();
     // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
     const pass = sendingPass.current;
     setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
@@ -342,11 +350,12 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // Combat playback has no draft. Only the host's current priority can pass.
   const live = beats?.liveDuringCombat;
+  const actedOnTurn = view.turn_owner === view.viewer ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
     view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
-    onPassed: (token) => setMoved({ token, to: 'pass', id: '' }),
+    onYield: actedOnTurn, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
   });
   flushStops.current = autopilot.flushStops;
 
@@ -389,6 +398,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const drafting = (pairing?.role === 'attack' || pairing?.role === 'block') && !!request && request.token === asked?.token && picked(state.picks);
   const forecastRows = drafting && declaration.checked?.answer === 'pick' && picked(declaration.checked.picks) ? declaration.result?.forecast : forecast;
 
+  const piles = useLivePiles({ view, asked, pick, on: current && !payment.running && !payment.sources && !openingAction, fate: explanation?.fate, state, draftStep });
+
   const form = useLiveForm({
     asked, labels, explanation, current, identity, pick, pairing, attacking, binding,
     checkDraft, cardAt, opponentCards, chipNames, payment, respond,
@@ -396,10 +407,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       const next = declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, seat) : null;
       if (next) draftStep({ picks: next, armed: null });
     },
-    onSplitPick: (ids) => {
-      const next = asked && pick ? pileTablePicks(asked, state.picks, ids, offered).at(-1) : null;
-      if (next) draftStep({ picks: next.picks, focus: null, armed: null });
-    },
+    piles,
   });
 
   // A pick whose every candidate sits on one other seat's board shows that board;
@@ -425,7 +433,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // seats can queue turns of beats after the viewer is out.
   const beat = useStackBeats({ scope, manualRevision: layout.manualRevision, board: panorama ? `panorama:${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
     speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null,
-    combat: !!beats?.liveDuringCombat, onStackIdle: beats?.onStackIdle,
+    atOnce: !!beats?.liveDuringCombat || !!beats?.brief, onStackIdle: beats?.onStackIdle,
     yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
     played: moved?.to === 'lands' ? moved.id : '' });
 
@@ -445,7 +453,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const adapter = useLiveAdapter({
     own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-    move, browse, setBrowse, autopilot, payment, stage, form, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
+    move, browse, setBrowse, autopilot, payment, stage, form, piles, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
   const { band, deciding } = useLiveDecisionBand({
@@ -495,11 +503,15 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       onKeys={() => drawers.setKeysOpen(true)}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && drawers.anyEffects) drawers.openEffects(); }}
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
-      menu={menu} menuAt={menuAt} />
+      menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={ended && beat.resultReady && back?.recap ?
+      <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
         <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>}
-          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} /> : band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
+          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} />
+        : ended && beat.resultReady && back?.practice && back.replayBack ?
+          <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
+            commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
@@ -516,7 +528,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         <TableAction tone="go" onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>
       </TableActions>
     </dialog>}
-    {drawers.keysOpen && <HotkeySheet groups={LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}
+    {drawers.keysOpen && <HotkeySheet groups={replay ? REPLAY_HOTKEYS : LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}
     <TableMenu label="Stack object" open={bar.stackMenuOpen} anchor={bar.stackMenuAnchor} enter={bar.stackEnter} align="start" manual
       onClose={bar.closeStackMenu} items={bar.stackItems()} />
   </div>;

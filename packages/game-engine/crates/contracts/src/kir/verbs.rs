@@ -295,12 +295,15 @@ pub enum Verb {
     /// The moved cards are the step's public result (CR 400.7). With
     /// `until`, cards are exiled one at a time until `amount` exiled cards
     /// match it or the library is empty; each card is tested as it is in
-    /// exile (CR 701.57a, 702.85a).
+    /// exile (CR 701.57a, 702.85a). `linked` cards are "exiled with" the
+    /// ability's source (CR 607.2a).
     ExileLibraryTop {
         player: PlayerExpr,
         amount: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        linked: bool,
     },
     /// CR 611.2a-c, 400.7: grant play from exile or the graveyard.
     /// A granted ability fixes its recipients as the effect begins.
@@ -347,6 +350,9 @@ pub enum Verb {
         /// Omitting the count discards the entire hand without a choice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         amount: Option<Amount>,
+        /// CR 107.1c, 608.2d: at most `amount`, or without one any number.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         random: bool,
         /// CR 701.9a-b, 609.3: the cards to discard, with no count and no
@@ -363,6 +369,9 @@ pub enum Verb {
         player: PlayerExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<Amount>,
+        /// CR 107.1c, 608.2d: at most `count`, or without one any number.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         what: SetExpr,
     },
     /// CR 106.4.
@@ -508,6 +517,7 @@ impl Verb {
                 Destination::ExileLinkedToSource { face_down } => Some(*face_down),
                 _ => None,
             },
+            Self::ExileLibraryTop { linked: true, .. } => Some(false),
             _ => None,
         }
     }

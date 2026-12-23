@@ -30,6 +30,9 @@ pub struct Autopilot {
     /// The decision open when the stops arrived: the player may be
     /// answering it, so only `asked` answers it.
     pub skip: Option<DecisionToken>,
+    /// The branched practice match's initial decision: never auto-passed by
+    /// stops, rules or yields unless the player explicitly asks to answer it.
+    pub hold_initial: Option<DecisionToken>,
     /// The decision the seat asked the host to answer now.
     pub asked: Option<DecisionToken>,
     pub pay: Option<Paying>,
@@ -131,7 +134,9 @@ impl Autopilot {
         let decision = observation.decision.as_ref()?;
         let asked = self.asked.as_ref() == Some(&decision.id);
         if decision.player != observation.view.viewer
-            || (!asked && self.skip.as_ref() == Some(&decision.id))
+            || (!asked
+                && (self.skip.as_ref() == Some(&decision.id)
+                    || self.hold_initial.as_ref() == Some(&decision.id)))
         {
             return None;
         }
@@ -224,6 +229,9 @@ impl Autopilot {
         let open = observation.and_then(|observation| {
             let decision =
                 (observation.decision.as_ref()).filter(|d| d.player == observation.view.viewer)?;
+            if self.hold_initial.as_ref() == Some(&decision.id) {
+                return None;
+            }
             Some(PilotVerdict {
                 token: decision.id.clone(),
                 verdict: self.judge(observation, decision)?,
@@ -776,7 +784,7 @@ fn only_pass_offered(
     mutes: &[AbilityKey],
 ) -> bool {
     let short = match &decision.mana_hint {
-        Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+        Some(ManaHint::ShortCasts { candidates, .. }) => candidates.as_slice(),
         _ => &[],
     };
     decision.candidates.iter().enumerate().all(|(i, c)| {
@@ -1010,7 +1018,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
         } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
-        VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Emblem { .. } => None,
+        VisibleTriggerAbility::Followup { .. } | VisibleTriggerAbility::Emblem { .. } => None,
     }
 }
 fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Option<&'a PassRule> {

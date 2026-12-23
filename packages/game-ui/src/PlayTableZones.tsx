@@ -72,7 +72,7 @@ export function Battlefield({ children, seat, order, mat }: { mat?: boolean; chi
   }
   function down(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || e.pointerType === 'touch') return;
-    if ((e.target as HTMLElement).closest('[data-play-card], button, input, a, [data-play-keep]')) return;
+    if ((e.target as HTMLElement).closest('[data-play-card], [data-play-amount], button, input, a, [data-play-keep]')) return;
     start.current = { x: e.clientX, y: e.clientY, additive: e.ctrlKey || e.metaKey || e.shiftKey };
     e.currentTarget.setPointerCapture(e.pointerId);
   }

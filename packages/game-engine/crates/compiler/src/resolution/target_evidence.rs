@@ -1,8 +1,7 @@
 //! CR 601.2c, 608.2b–c, 700.2c: a target slot is an announced occurrence,
 //! including targets scoped to a modal choice or the reflexive ability.
-use super::vocabulary::{ResolvedRefStepResult, StepResultRole};
+use super::vocabulary::StepResultRole;
 use super::*;
-use crate::rules::card_result::{land_mention, movement_mention, recorded_mention};
 
 /// CR 700.2: the mode a path lies in, and the path within it.
 pub(crate) fn mode_split(path: &str) -> (&str, &str) {
@@ -381,134 +380,6 @@ impl<'a> Paths<'a> {
             _ => None,
         }
     }
-
-    /// A local object result has a producer in the same direct instruction
-    /// sequence: a move's successors, or the tokens a step created (CR
-    /// 111.1). KIR separately proves the noun, cardinality and incarnation.
-    pub(super) fn step_result(&self, path: &str, result: &ResolvedRefStepResult) -> bool {
-        let Some((consumer, field)) = path.rsplit_once('/') else {
-            return false;
-        };
-        // CR 611.2a: a play permission's card, or the card its "as long as
-        // it remains exiled" duration follows.
-        let (consumer, field) = match consumer.rsplit_once('/') {
-            Some((effect, "permission")) if field == "what" => (effect, "permission"),
-            // CR 608.2g: the cards a resolution cast chooses from among.
-            Some((effect, "instruction")) if field == "fromAmong" => (effect, "instruction"),
-            Some((effect, "condition")) if field == "what" => match effect.rsplit_once('/') {
-                Some((effect, "duration")) => (effect, "permission"),
-                _ => (consumer, field),
-            },
-            _ => (consumer, field),
-        };
-        // CR 608.2c, 611.2c: a tap status change of the set an earlier
-        // pump or control change selected ("Creatures you control get
-        // +1/+1 until end of turn. Untap them."; "Gain control of all
-        // artifacts your opponents control until end of turn. Untap
-        // them."): the set the effect captured.
-        if result.role == StepResultRole::Group {
-            return field == "what"
-                && matches!(self.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
-                && ((matches!(self.effect(consumer), Some(ast::Effect::GainAbilities(_)))
-                    && result.step.strip_suffix("/forEach").is_some_and(|step| {
-                        matches!(self.effect(step), Some(ast::Effect::Draw(_)))
-                            && ordered(step, consumer)
-                    }))
-                    || (matches!(self.effect(consumer), Some(ast::Effect::MoveZone(_)))
-                        && result
-                            .step
-                            .strip_suffix("/adjustments/0/amount/of")
-                            .is_some_and(|step| {
-                                matches!(self.effect(step), Some(ast::Effect::RollDice(_)))
-                                    && consumer
-                                        .strip_prefix(step)
-                                        .is_some_and(|rest| rest.starts_with("/table/rows/"))
-                            })));
-        }
-        if result.role == StepResultRole::Selection {
-            // The selection is the producer's own operand, under its step.
-            let Some((producer, operand)) = result.step.rsplit_once('/') else {
-                return false;
-            };
-            let captured = matches!(
-                (self.effect(consumer), field, self.effect(producer)),
-                (
-                    Some(ast::Effect::Variant105(_)),
-                    "what",
-                    Some(ast::Effect::Pump(_) | ast::Effect::GainControl(_))
-                )
-            );
-            // CR 608.2c: the set a step acted on without moving it, read
-            // from one snapshot (`rules::verbs::card_result::acted_selection`).
-            let acted = matches!(
-                (self.effect(producer), operand),
-                (Some(ast::Effect::PutCounters(_)), "on")
-                    | (Some(ast::Effect::Variant105(_)), "what")
-            ) && matches!(
-                (self.effect(consumer), field),
-                (
-                    Some(
-                        ast::Effect::Variant105(_)
-                            | ast::Effect::GainAbilities(_)
-                            | ast::Effect::Pump(_)
-                    ),
-                    "what"
-                ) | (Some(ast::Effect::PutCounters(_)), "on")
-            );
-            return (captured || acted)
-                && self.object(path).and_then(recorded_mention) == Some(true)
-                && ordered(producer, consumer);
-        }
-        if result.role != StepResultRole::Objects
-            || !matches!(
-                (self.effect(consumer), field),
-                (Some(ast::Effect::MoveZone(_)), "what")
-                    | (Some(ast::Effect::PutCounters(_)), "on")
-                    | (
-                        Some(
-                            ast::Effect::GainAbilities(_)
-                                | ast::Effect::Variant105(_)
-                                | ast::Effect::ModifyCharacteristics(_)
-                        ),
-                        "what"
-                    )
-                    | (Some(ast::Effect::GrantPlayPermission(_)), "permission")
-                    | (Some(ast::Effect::PlayCard(_)), "instruction")
-            )
-        {
-            return false;
-        }
-        let mention: fn(&ast::ObjectRef) -> Option<bool> = match self.effect(&result.step) {
-            Some(ast::Effect::Exile(_)) => {
-                |object| movement_mention(object, kir::ResultZone::Exile)
-            }
-            Some(ast::Effect::MoveZone(producer)) if producer.to.zone == ast::Zone::Battlefield => {
-                |object| {
-                    movement_mention(object, kir::ResultZone::Battlefield)
-                        .or_else(|| land_mention(object))
-                }
-            }
-            Some(ast::Effect::CreateToken(_)) => recorded_mention,
-            _ => return false,
-        };
-        ordered(&result.step, consumer) && self.object(path).and_then(mention).is_some()
-    }
-}
-
-/// The producer comes before the consumer in the same effect list.
-fn ordered(producer: &str, consumer: &str) -> bool {
-    let (Some((producer_scope, sentence, step)), Some((consumer_scope, next_sentence, next_step))) =
-        (position(producer), position(consumer))
-    else {
-        return false;
-    };
-    producer_scope == consumer_scope && (sentence, step) < (next_sentence, next_step)
-}
-
-fn position(path: &str) -> Option<(&str, usize, usize)> {
-    let (sentence_path, step) = path.rsplit_once("/steps/")?;
-    let (effects_path, sentence) = sentence_path.rsplit_once('/')?;
-    Some((effects_path, sentence.parse().ok()?, step.parse().ok()?))
 }
 
 pub(super) fn verify(
@@ -540,6 +411,7 @@ pub(super) fn verify(
                 // announced slot: the event's subject, the source or its
                 // host. Each gets its own typed proof as the step lowers.
                 ResolvedRef::EventObject(_)
+                | ResolvedRef::EventStackObject(_)
                 | ResolvedRef::Source(_)
                 | ResolvedRef::AttachedTo(_) => {}
                 // CR 122.1, 603.2c: the counter operand reads the
@@ -559,8 +431,9 @@ pub(super) fn verify(
                         && path.strip_suffix("/what").is_some_and(|step| {
                             matches!(paths.effect(step), Some(ast::Effect::GainAbilities(_)))
                         }) => {}
-                // A proved local object result supplies the operand.
-                ResolvedRef::StepResult(result) if paths.step_result(path, result) => {}
+                // CR 608.2c: an earlier step's named record supplies the
+                // operand, proved as the step lowers.
+                ResolvedRef::StepResult(_) => {}
                 // A member of a bound set has no last-known facts yet.
                 ResolvedRef::BoundVar(_) => {
                     return Err(unsupported(
@@ -600,7 +473,9 @@ pub(super) fn verify(
         };
         // CR 115.3: a relative target qualifier is bound through the
         // excluding slot's announcement rule.
-        if let Some(subject) = path.strip_suffix("/filter/other")
+        if let Some(subject) = path
+            .strip_suffix("/filter/other")
+            .or_else(|| path.strip_suffix("/other"))
             && u32::try_from(target.slot).is_ok_and(|prior| {
                 paths
                     .announced(subject, targets)
@@ -627,14 +502,15 @@ pub(super) fn verify(
         let (mode, _) = mode_split(path);
         let modal_anaphor = !mode.is_empty() && paths.target_anaphor(path);
         let player_owner = named_player || (modal_anaphor && paths.their_zone(path));
-        // CR 608.2c: an "all other" set excludes the occurrence the
+        // CR 608.2c: an "all other" set or a "for each other" count excludes the occurrence the
         // account resolved its "other" to.
-        let set_other = path.strip_suffix("/filter/other").is_some_and(|set| {
-            matches!(
-                paths.object(set),
-                Some(ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
-            )
-        });
+        let set_other = path.ends_with("/forEach/other")
+            || path.strip_suffix("/filter/other").is_some_and(|set| {
+                matches!(
+                    paths.object(set),
+                    Some(ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
+                )
+            });
         let occurrence = || {
             (paths.indirect_object(path)
                 || paths.ability_recipient(path)

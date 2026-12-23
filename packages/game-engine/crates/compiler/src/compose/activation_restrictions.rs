@@ -181,7 +181,7 @@ pub(super) fn condition(
         },
         // CR 602.5: "only if this permanent is a creature", as it is now.
         object: Some(&|_, what, was| {
-            (!was && crate::references::names_source(what))
+            (was == condition::Read::Now && crate::references::names_source(what))
                 .then_some(kir::Ref::Source)
                 .ok_or_else(reject)
         }),

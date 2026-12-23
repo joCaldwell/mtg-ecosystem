@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
-export type { GameOpening };
+import type { PackedReplay, ReplayLink } from "../app/session.ts";
+export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
 export interface StashedLaunch {
   readonly game?: GameRecord | undefined;
@@ -15,6 +16,8 @@ export interface StartingLaunch {
   readonly id: number;
   readonly seats: SeatChoice[];
   readonly server?: string | undefined;
+  readonly title?: string | undefined;
+  readonly onCreated?: (() => void) | undefined;
   readonly requestId: string;
   readonly promise: Promise<GameLaunchResult>;
 }
@@ -29,17 +32,23 @@ export interface GameBrowserHost {
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
+  onRename?: () => void;
   /** The final table's result, or null when opened from game details. */
-  onRecap?: (finalBoard: GameRecord["outcome"]) => void;
+  onRecap?: (finalBoard: GameRecord["outcome"], replay?: ReplayLink) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
+  /** Archive a finished game's viewer-only replay on the server. */
+  saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then the three bots'. */
     gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
-    launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
+    launchGame(seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
+    /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
+    branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
+    getReplay?(id: string, signal: AbortSignal): Promise<unknown>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameRecord }>;
@@ -52,7 +61,7 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
-  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string): boolean;
+  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
   navigateGame(id: string, opening?: GameOpening, game?: GameRecord, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
@@ -62,6 +71,8 @@ export interface GameBrowserHost {
   navigateBack?(): void;
   /** Open a deck's playtest, where a board game began. */
   navigatePlaytest(deckId: number): void;
+  /** Return to a finished game's replay at `cursor` (`?replayCursor=<decimal>`, never a token). */
+  navigateReplay?(gameId: string, cursor: string): void;
   /** Ending a game begun from a playtest with its board as the playtest's.
    * `notNow` says why it can't be done at the moment (`fault`: a rules error
    * stopped the game), `kept` when the board of a game at a limit is from. `Dialog` shows what the

@@ -97,5 +97,37 @@ fn counted_results_groups_and_attacked_recipients() {
             "atk 1->1; play 2 t=1 pay=3",
             "zone 1=H0; life 1=39",
         ),
+        (
+            // CR 608.2c, 614.6: what was really drawn, not what was printed.
+            "\"that many\" counts the cards a doubled draw drew",
+            &[
+                r7!("5fcbb5d3-71d1-4946-b806-ba6376338eba"),
+                r7!("692a6833-3014-42f6-b1ad-333bb3292c65"),
+            ],
+            "any; 0B Horrid Shadowspinner; 0B Thought Reflection; libs Island*9",
+            "atk 0->1; to_choice; opt y; settle_stack",
+            "hand 0=0; lib 0=5",
+        ),
+        (
+            "scapeshift finds up to as many lands as were sacrificed",
+            &[r7!("c235015e-a7a9-4f8d-bf4a-cf68b3847f83")],
+            "any; 0H Scapeshift; 0B Forest*4; libs Island*5",
+            "cast 0; pay 1..=4; to_choice; recover; chk offer_slot 0=0..4; pickc 1,2; to_choice; recover; chk offer_slot 0=0..2; pickc 5,6; settle",
+            "zone 1=G0; zone 3=B; zone 5=B; tap 6=y; lib 0=3",
+        ),
+        (
+            "a hand shuffled away is replaced card for card",
+            &[r7!("13a3f2c1-0454-4661-a462-542254f8360d")],
+            "any; 0H Whirlpool Rider; 0H Grizzly Bears*3; 0B Island*2; libs Island*5",
+            "cast 0; pay 4,5; settle",
+            "hand 0=3; lib 0=5",
+        ),
+        (
+            "an attack counts its legendary creatures only",
+            &[r7!("5a824aff-52fe-4402-b074-884afb5286d4")],
+            "any; 0B Amazing Alliance; 0B Isamaru, Hound of Konda; 0B Grizzly Bears; libs Island*5",
+            "atk 1->1,2->1; settle_stack",
+            "life 0=41",
+        ),
     ]);
 }

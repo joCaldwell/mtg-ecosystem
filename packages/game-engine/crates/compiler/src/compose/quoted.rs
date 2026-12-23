@@ -276,7 +276,7 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
             None,
         );
         env.granted = true;
-        control::admitted(&peeled, &lowered.program.instructions, &env)?;
+        control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
         Ok(lowered)
     };
     let ability = if adds_mana {
@@ -426,7 +426,7 @@ fn quoted_trigger(
         lowered.condition.event(),
     );
     env.granted = true;
-    control::admitted(&peeled, &lowered.program.instructions, &env)?;
+    control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
     // CR 603.7c, 603.12: a granted creator makes only a delayed trigger
     // that captures nothing or its own tokens.
     if mtg_contracts::kir::granted_creator_refused(&lowered.program) {

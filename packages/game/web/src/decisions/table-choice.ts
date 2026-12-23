@@ -142,11 +142,37 @@ export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 
   return detail && plain(detail) !== plain(prompt) ? detail : null;
 }
 
-/** The bar's question. A cost core words at length ("Tap creatures with total
- * power 10 or greater") moves to its `detail`, under a prompt that only says
- * a cost is due, so the cost itself is asked. */
+/** Decisions that take a player's own cards. */
+const TAKES: ReadonlySet<Decision['reason']['reason']> = new Set(['chosen_object_cost', 'sacrifice_cost', 'sacrifice', 'forced_sacrifice', 'discard', 'resolve_discard']);
+/** What core asks where its own words are too long for a prompt (`overflow_prompt`, decision_context/wording.rs). */
+const STAND_INS: ReadonlySet<string> = new Set(['Choose cards', 'Choose what pays the cost']);
+
+/** How many a pick of several from one set takes, where that is no one number: "any number", "up to 3", "at least 2". */
+function pickRange(request: Decision): string | null {
+  const { shape } = request, slot = shape?.shape === 'pick' && shape.slots.length === 1 ? shape.slots[0]! : null;
+  if (!slot || shape.shape !== 'pick' || slot.repeat || slot.subject != null || slot.max < 2 || slot.min === slot.max || totalRule(shape)) return null;
+  // A joint rule can hold the picks below all that are offered.
+  const all = slot.max >= slot.allowed.length && !shape.rules.length;
+  return slot.min === 0 ? all ? 'any number' : `up to ${slot.max}` : !all ? `${slot.min} to ${slot.max}` : slot.min === 1 ? 'one or more' : `at least ${slot.min}`;
+}
+
+/** The numbers core spells out (decision_context/wording/nouns.rs `number`). */
+const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
+
+/** The bar's question. A cost core words at length ("Sacrifice a creature with
+ * power 3 or greater") moves to its `detail`, under a prompt that only says
+ * something is due, so the cost itself is asked. One worded by the most it
+ * takes ("Sacrifice 15 lands") says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
-  return request.reason.reason === 'chosen_object_cost' && detail ? detail : prompt;
+  const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
+  const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
+  return range && request.shape.shape === 'pick' && (SPELLED[most!] ?? Number(most)) === request.shape.slots[0]!.max ? `${verb} ${range}${range === 'any number' ? ' of' : ''} ${what}` : said;
+}
+
+/** The draft's progress, and how many may be picked where the question doesn't say: "2 chosen, up to 3". */
+export function pickProgress(request: Decision, draft: TableDraft, asked: string): string {
+  const range = pickRange(request), progress = tableProgress(request, draft);
+  return range && !/\d|\b(any|up to|at least|or more|or both)\b/i.test(asked) ? `${progress}, ${range}` : progress;
 }
 
 /** What a trigger asking for its targets does (CR 603.3d), its mode's line if it has
@@ -164,7 +190,7 @@ export function offerNote(request: Decision, context: Pick<DecisionContext, 'pro
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
-  const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote(context) : null;
+  const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
   const aimed = targetNote(request, context);
   if (aimed) return aimed;
@@ -207,7 +233,12 @@ export interface CardOffer {
 }
 
 /** The candidates core says the player lacks the mana for: legal, marked as such wherever they are offered. */
-export const shortCasts = (request: Decision): readonly number[] => request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
+export const shortCasts = ({ mana_hint: hint, reason, candidates }: Decision): readonly number[] => hint?.kind === 'short_casts' ? hint.candidates
+  // An offer to pay mana ("unless you pay"): every answer but the refusal.
+  : hint?.kind === 'insufficient' && reason.reason === 'optional_effect' ? candidates.flatMap((c, index) => c.candidate === 'flag' && c.flag === 'decline' ? [] : [index]) : [];
+
+/** Whether core says a spell can't be paid for with none of its options either: its printed price. */
+export const noneShort = ({ mana_hint: hint }: Decision): boolean => hint?.kind === 'short_casts' && !!hint.none_short;
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
@@ -253,6 +284,15 @@ export function castCosts(request: Decision, context: Pick<DecisionContext, 'can
   return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
 
+/** What picking each object takes off the price of the spell being cast, where
+ * core says so (CR 601.2f): emerge's creatures, harmonize's. */
+export function costCuts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {
+  return new Map(request.candidates.flatMap((c, i) => {
+    const less = context?.candidates?.[i]?.less;
+    return c.candidate === 'object' && less != null ? [[c.object, less] as const] : [];
+  }));
+}
+
 /** The options that play or cast a card from hand, one per candidate:
  * a hand card dragged to the battlefield takes the only one, or opens the
  * card's menu when core offers several (or none). "cast" leaves out land
@@ -263,6 +303,15 @@ export function playOffers(request: Decision, options: readonly TableOption[], o
     const c = request.candidates[option.index];
     return c?.candidate === 'action' && plays.has(c.action.action) ? [[option.index, option] as const] : [];
   })).values()];
+}
+
+/** The button that picks nothing: core's words, or for a lone pick that may stay
+ * empty its question's verb ("Tap none"), as such a pick has no confirm. */
+export function noneLabel(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'empty'>, pick: Pick<TablePick, 'single' | 'pass'>): string | null {
+  if (context.empty) return context.empty;
+  if (!pick.single || pick.pass !== null || !tableDraftComplete(request, emptyTableDraft(request))) return null;
+  const verb = /^(Tap|Sacrifice|Exile|Discard|Return|Reveal)\b/.exec(askedPrompt(request, context))?.[1];
+  return verb ? `${verb} none` : 'None';
 }
 
 /** Picks drafted on the table, one list per slot. */
@@ -407,21 +456,45 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
-/** Picking a pile's cards together: each copy a click could still add, the
- * pile's last first, with the draft once it is in. Empty for an order and
- * for several targets, where each card's place matters. */
-export function pileTablePicks(request: Decision, draft: TableDraft, ids: readonly string[], offered: (id: string) => readonly Pick<TableOption, 'index' | 'slot'>[]): { readonly id: string; readonly picks: TableDraft }[] {
-  if (request.shape.shape !== 'pick' || namedSlots(request, null)) return [];
-  const size = (picks: TableDraft) => picks.reduce((n, slot) => n + slot.length, 0);
-  let all = draft;
-  return [...ids].reverse().flatMap((id) => {
-    const options = offered(id);
-    if (new Set(options.map((option) => option.index)).size !== 1 || options.some((option) => all[option.slot]?.includes(option.index))) return [];
-    const next = chooseTablePick(request, all, options);
-    if (!next || size(next) <= size(all)) return [];
-    all = next;
-    return [{ id, picks: next }];
-  });
+/** The rule asking the picks for a total, such as power (crew), rather than a number of them. */
+function totalRule(shape: PickShape | null): WeightRule | undefined {
+  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+}
+
+/** The cards one number can pick from their stack: those of a pick of several
+ * from one set, by handle. Copies with one `key` are alike to the question.
+ * None for an order, several targets or a repeatable option, where each pick stands for itself. */
+export function pileOptions(request: Decision, pick: TablePick): ReadonlyMap<string, { readonly key: string; readonly index: number }> {
+  const { shape } = request, slot = shape.shape === 'pick' && shape.slots.length === 1 ? shape.slots[0]! : null;
+  if (shape.shape !== 'pick' || !slot || slot.repeat || slot.max === 1 || pick.single || takenSlot(request, slot)) return new Map();
+  const found = new Map<string, { key: string; index: number }>(), twice = new Set<string>();
+  for (const { handle, index, verb, action } of pick.options) {
+    if (!handle) continue;
+    if (found.has(handle)) twice.add(handle);
+    found.set(handle, { index, key: JSON.stringify([verb, action, shape.rules.map((rule) => rule.rule === 'weight_at_least' ? rule.weights[index] : null)]) });
+  }
+  for (const handle of twice) found.delete(handle);
+  return found;
+}
+
+/** How many of a stack's `copies` are held and how many it can hold now. `click`
+ * is what a click on the stack makes it: all still needed of an exact number,
+ * else one more, as how many is the player's to say; none once it is full. */
+export function pileCount(request: Decision, draft: TableDraft, copies: readonly number[]) {
+  const shape = tableShape(request)!, slot = shape.slots[0]!, own = new Set(copies), picks = draft[0] ?? [];
+  const held = picks.filter((index) => own.has(index)), exact = slot.min === slot.max && !totalRule(shape);
+  /** The draft holding `count` of them: the last ones picked go back first. */
+  const to = (count: number): TableDraft => {
+    if (count <= held.length) { const back = new Set(held.slice(count)); return [picks.filter((index) => !back.has(index))]; }
+    let next: TableDraft = [picks], room = count - held.length;
+    for (const index of [...copies].reverse()) {
+      if (!room) break;
+      if (admitsTablePick(request, next, { index, slot: 0 })) { next = [[...next[0]!, index]]; room--; }
+    }
+    return next;
+  };
+  const most = held.length + to(copies.length)[0]!.length - picks.length;
+  return { held: held.length, most, exact, needed: slot.max - picks.length, limit: slot.max, to, click: most === held.length ? 0 : exact ? most : held.length + 1 };
 }
 
 /** A click no open slot takes, placed by moving one held pick to another
@@ -481,8 +554,8 @@ export function tableMost(request: Decision): number {
  * requirement. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
-  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
-  if (threshold?.rule === 'weight_at_least') {
+  const threshold = totalRule(shape);
+  if (threshold) {
     const power = request.reason.reason === 'chosen_object_cost' && request.reason.action === 'tap';
     return `${power ? 'Power ' : ''}${pickedWeight(threshold.weights, draft) ?? '–'} of ${threshold.min}`;
   }

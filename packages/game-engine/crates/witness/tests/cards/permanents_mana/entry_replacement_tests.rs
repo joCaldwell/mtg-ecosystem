@@ -9,6 +9,7 @@ const SEACHROME_COAST: &str = record!("9e7a240d-dc33-47ac-9f17-77fab4c1c340");
 const DESERTED_BEACH: &str = record!("f0ec8681-da50-466b-8cdd-1dc710deccd9");
 const FAITHFUL_WATCHDOG: &str = record!("139fb542-89fd-4b9e-87e6-ec925bcca93a");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
+const FLICKERWISP: &str = record!("b23a3d30-6b8e-4aad-890f-db0c3af43ace");
 const PORT_TOWN: &str = record!("458d2b12-f578-4392-98d3-c3bc83f316c4");
 const GILT_LEAF_PALACE: &str = record!("85573a3d-2993-491a-8f8d-bbdb844fa84e");
 const TURBULENT_CRATER: &str = record!("e86a0b64-fe4a-4ea8-99e8-35860dbac765");
@@ -87,6 +88,15 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         check(&g, &format!("tap 0={tap}; life 0={fin}"));
         g.checked_recoverable();
     }
+
+    // CR 603.7c: a delayed return pauses for the offer with the land it took.
+    run_cases(&[(
+        "a returning shockland is still the one Flickerwisp exiled",
+        &[HALLOWED_FOUNTAIN, FLICKERWISP],
+        "0H Flickerwisp; 0B Plains*3; 0B Hallowed Fountain",
+        "cast 0; pay 1..=3; to_choice; t 4; settle; chk zone 4=E; to End; to_choice; chk reason=OptionalEffect; recover; flag accept; settle",
+        "zone 4=B; tap 4=n; life 0=38",
+    )]);
 
     // Hand-reveal lands: private ask (Decline, subject, matches); 701.20a reveal at each seat's land.
     for (rec, land, hand, offered, reveal) in [

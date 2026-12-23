@@ -54,8 +54,7 @@
 //! relation field's player word (`relation:<field>=<word>`); a
 //! nested ability other than a quoted grant, or a delayed or reflexive
 //! trigger whose instructions take unproved relations or bound values;
-//! only a reflexive body after fixed mana payment or the source's death-event
-//! exile may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
+//! only a reflexive body may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
 //! has an object (CR 603.7c); more than one binding or an unannounced X; a
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
@@ -143,6 +142,7 @@ mod nested;
 mod object_choice;
 mod object_evidence;
 mod object_refs;
+mod others;
 mod player_refs;
 mod related;
 mod relations;
@@ -285,7 +285,7 @@ fn face_account(
             &tree,
             &line.node_starts,
             permanent,
-            aura(&source.type_line),
+            Some(&source.type_line),
             x_cost,
             true,
             &linked,

@@ -6,7 +6,7 @@ use super::*;
 use crate::mana_made::{ManaMade, Units};
 use crate::query::ObjectFacts;
 use mtg_contracts::ManaColors;
-use mtg_contracts::kir::StepRole;
+use mtg_contracts::kir::{Past, StepRole};
 
 /// The types each land on the battlefield could produce (CR 106.7).
 type CouldProduce = BTreeMap<ObjectId, BTreeSet<Color>>;
@@ -236,9 +236,12 @@ fn read_amount(
             sum
         }
         Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
+            of:
+                Ref::Past {
+                    of: Past::Cost,
+                    role: StepRole::Amount,
+                    ..
+                },
         } => (reader.removed.cloned()).ok_or("missing settled mana counter removal")?,
         Amount::CountersOn {
             object: Ref::Source,

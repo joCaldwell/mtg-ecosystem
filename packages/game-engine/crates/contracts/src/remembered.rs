@@ -188,7 +188,9 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
         &SetExpr::LinkedExile {
             filter: Pred::default(),
         },
-    ) || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
+    ) || any_object(value, &|object| {
+        object.get("linked") == Some(&Value::Bool(true))
+    }) || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
         || has_form(value, "rule", &StaticRule::LinkedExileLook)
     {
         facts.insert(RememberedFact::LinkedExile);
