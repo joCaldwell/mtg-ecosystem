@@ -34,6 +34,8 @@ export interface Option {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  /** A cost option's label without its mana, for a row that shows the mana apart. */
+  readonly bare?: string;
   /** The handle of the table object this option names, for its image. */
   readonly object?: string;
   /** The printed card behind a source-backed option, for its image when the
@@ -134,11 +136,13 @@ export function sourceName(labels: readonly Label[], source: DecisionSource): st
   return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
-/** What a choice of X pays: a spell's printed mana cost with X in it, else its
- * additional cost with one (CR 601.2b); or an activated ability's own cost, the
+/** What a choice of X pays: the mana cost with X in it that a spell is cast
+ * for, printed or `declared` in its place (CR 118.9), else its additional cost
+ * with one (CR 601.2b); or an activated ability's own cost, the
  * host's ability text up to its colon (CR 602.1a) less an ability word; null
  * when that text shows none, as with a keyword. */
-export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
+export function xCost(source: DecisionSource | null | undefined, printed: string | null | undefined, declared?: readonly { readonly label: string; readonly instead?: boolean }[]): string | null {
+  const instead = declared?.find((option) => option.instead), manaCost = instead ? /(?:\{[^{}]+\})+/.exec(instead.label)?.[0] : printed;
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
   if (source?.kind !== 'spell') return null;
   if (manaCost?.includes('{X}')) return manaCost;
@@ -226,8 +230,9 @@ export function candidateOption(
   const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
+  const named = name + ordinal + (lender ? ` (${lender})` : '');
   return {
-    id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms + less, detail,
+    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: (promised ? `${label?.text} to ${promised}` : named) + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };

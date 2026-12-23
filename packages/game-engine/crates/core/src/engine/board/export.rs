@@ -560,7 +560,9 @@ impl Export<'_> {
         let no_doors = withheld(!unlocked.is_empty(), allowed.unlocked);
         let not_prepared = withheld(prepared, allowed.prepared);
         let not_monstrous = withheld(*monstrous, allowed.monstrous);
-        if no_level || no_doors || not_prepared || not_monstrous {
+        // CR 702.103b: a bestowed Aura can be a copy of what never attaches.
+        let not_attached = withheld(attached_to.is_some(), shown[0].face.attaches());
+        if no_level || no_doors || not_prepared || not_monstrous || not_attached {
             inexact = inexact.or(Some(None));
         }
         if let Some(source) = inexact {
@@ -582,7 +584,7 @@ impl Export<'_> {
             self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {
-            Some(_) if txn.lost_host(object) => None,
+            Some(_) if not_attached || txn.lost_host(object) => None,
             None => None,
             Some(AttachmentHost::Player { player }) => Some(BoardHost::Player(*player)),
             Some(AttachmentHost::Object(host)) => match self.row(*host) {

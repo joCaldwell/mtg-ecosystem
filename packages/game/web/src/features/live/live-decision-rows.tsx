@@ -329,7 +329,7 @@ export function useDecisionRow({
     if (form.splitAt) return { ...words, options: [], commits: [], busy: !current };
     const built = form.control && form.formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control: form.control, draft: form.formDraft,
       onDraft: form.setFormDraft, onSend: respond, media, owner: holder, disabled: !current, inPlace: form.splitOn?.inPlace,
-      cost: asked.reason.reason === 'announce_x' ? xCost(explanation?.source, cardAt(explanation?.source?.object ?? '')?.face.manaCost) : null,
+      cost: asked.reason.reason === 'announce_x' ? xCost(explanation?.source, cardAt(explanation?.source?.object ?? '')?.face.manaCost, view.stack.find((entry) => entry.spell && entry.spell === explanation?.source?.object)?.declared) : null,
       highest: asked.mana_hint?.kind === 'highest_x' ? asked.mana_hint.x : null }) : null;
     if (!built || !form.control) return { ...words, options: [], commits: [], busy: !current };
     const combat = asked?.reason.reason === 'combat_damage';
@@ -501,7 +501,7 @@ export function useDecisionRow({
         const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
         const was = replaced(option), short = quiet.includes(option.index);
         const cost = said?.mana || was ? <>{was && <s aria-hidden="true"><PlayManaText text={was} /></s>}{said?.mana && <PlayManaText text={costText(said.mana)} />}</> : null;
-        const text = lineOf(option) ?? said?.text ?? option.label;
+        const text = lineOf(option) ?? option.bare ?? said?.text ?? option.label;
         return <TableChoiceRow key={option.index} label={short ? `${text}: not enough mana` : text} cost={cost} short={short} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }

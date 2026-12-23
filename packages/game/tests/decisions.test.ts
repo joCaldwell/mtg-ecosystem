@@ -122,7 +122,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
     { text: 'Gift a card' },
   ] });
   assert.ok(costSurface.status === 'supported' && costSurface.control.kind === 'choice');
-  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object]), [['Synthetic cost text (Same label)', 'Synthetic cost text', 'copy-a'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b'], ['Promise to Seat 3', 'Gift a card', undefined]]);
+  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object, o.bare]), [['Synthetic cost text (Same label)', 'Synthetic cost text', 'copy-a', 'Synthetic cost text (Same label)'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b', undefined], ['Promise to Seat 3', 'Gift a card', undefined, 'Gift a card to Seat 3']]);
 
   const costOrder: Decision = { ...structuredBase, reason: { reason: 'order_costs' },
     candidates: [{ candidate: 'cost_term', order: [0, 1] }, { candidate: 'cost_term', order: [1, 0] }],
