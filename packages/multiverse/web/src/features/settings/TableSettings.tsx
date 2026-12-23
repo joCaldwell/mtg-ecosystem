@@ -5,7 +5,7 @@ import { useCardSearch } from "../../api/useCardSearch.ts";
 import { usePreferences } from "../../app/Preferences.tsx";
 import { useTableLook } from "../../app/TableAppearance.tsx";
 import { artCredit, creditedArt, type CreditedArt } from "../../domain/art.ts";
-import { Button, ErrorLine, Loading, TextField } from "../../ui/index.ts";
+import { Button, ErrorLine, ErrorPanel, Loading, TextField } from "../../ui/index.ts";
 import { useSettingsAutosave } from "./useSettingsAutosave.ts";
 import { TablePreview, usePreviewDice } from "./TablePreview.tsx";
 import styles from "./TableSettings.module.css";
@@ -28,7 +28,15 @@ function Option({ name, artist, children, selected, choose }: {
 }
 
 export default function TableSettings() {
-  const { reloadPreferences, loaded } = usePreferences();
+  const { tableLook, preferencesError, reloadPreferences } = usePreferences();
+  if (tableLook === undefined) return preferencesError
+    ? <ErrorPanel title="Couldn't load your table settings" onRetry={reloadPreferences}>{preferencesError}</ErrorPanel>
+    : <Loading />;
+  return <TableEditor />;
+}
+
+function TableEditor() {
+  const { reloadPreferences } = usePreferences();
   const saved = useTableLook();
   const { value: look, edit, error, flush } = useSettingsAutosave({
     saved, equal: same, label: "Table",
@@ -48,7 +56,6 @@ export default function TableSettings() {
   const cards = useCardSearch(!showArt ? "" : search && query.trim() ? query : landscapes.map(name => `!"${name}"`).join(" or "));
   const art = cards.results?.flatMap(card => creditedArt([card])) ?? [];
   const update = (patch: Partial<TableLook>) => edit({ ...look, ...patch });
-  if (!loaded) return <Loading />;
   return <TableLookContext.Provider value={look}>
     <section className={styles.settings}>
       <div className={styles.row}>

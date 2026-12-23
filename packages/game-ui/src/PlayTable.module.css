@@ -3,6 +3,8 @@
 .table:focus { outline: none; }
 .table {
   position: relative;
+  /* Keep the felt behind the board while arrows, menus and overlays share one stack. */
+  isolation: isolate;
   /* Dragging and clicking cards never selects page text. */
   -webkit-user-select: none;
   user-select: none;
@@ -13,7 +15,6 @@
   background: var(--game-shelf);
 }
 .layout {
-  isolation: isolate;
   /* First-paint fallbacks. */
   --game-card-w: 9.375rem;
   --game-hand-w: 9.375rem;
