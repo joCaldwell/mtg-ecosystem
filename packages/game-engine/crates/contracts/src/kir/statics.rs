@@ -293,7 +293,7 @@ pub enum StaticRule {
         activator: PlayerExpr,
         change: SpellCostChange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyword: Option<crate::ActivationKeyword>,
+        keyword: Option<KeywordAbility>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         targets: Option<Scope>,
     },

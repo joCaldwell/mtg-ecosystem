@@ -181,27 +181,24 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
     Some(trigger_on(own_cast(), program))
 }
 
-pub(super) fn lower_cast_trigger(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-) -> Option<TriggeredAbility> {
+/// The trigger of a spell's own casting ([`cast_keyword_trigger`]).
+pub(super) fn own_cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    cast_keyword_trigger(&i.keyword.keyword, i.block)
+        .map(|trigger| vec![Piece::Triggered(trigger)])
+        .ok_or_else(|| i.refuse("source"))
+}
+
+pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    let Holder {
-        creature,
-        permanent,
-    } = holder;
-    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, block) {
-        return Some(trigger);
-    }
+    let block = i.block;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {
         object: Ref::Source,
     };
-    let pattern = match keyword.keyword.as_str() {
+    let pattern = match i.keyword.keyword.as_str() {
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
-        "extort" if permanent => {
+        "extort" => {
             let you = PlayerExpr::you(Context::Triggered);
             program.instructions.push(kernel(
                 Node::IfPays {
@@ -246,7 +243,7 @@ pub(super) fn lower_cast_trigger(
         }
         // CR 702.108a: "Whenever you cast a noncreature spell, this
         // creature gets +1/+1 until end of turn."
-        "prowess" if creature => {
+        "prowess" => {
             program.instructions.push(kernel(pump(this, 1, 1), block));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
@@ -259,7 +256,7 @@ pub(super) fn lower_cast_trigger(
                 not_from: None,
             }
         }
-        _ => return None,
+        _ => return Err(i.refuse("source")),
     };
-    Some(trigger_on(pattern, program))
+    Ok(vec![Piece::Triggered(trigger_on(pattern, program))])
 }

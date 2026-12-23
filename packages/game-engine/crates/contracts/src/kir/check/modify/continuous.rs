@@ -525,7 +525,10 @@ pub(super) fn capabilities(
             }
             Change::GrantAbility {
                 ability: GrantedAbility::Keywords(held),
-            } => grant_capabilities(&held.keywords, out),
+            } => {
+                let names: Vec<_> = held.keywords.iter().map(|k| k.name).collect();
+                grant_capabilities(&names, out)
+            }
             _ => {}
         }
     }

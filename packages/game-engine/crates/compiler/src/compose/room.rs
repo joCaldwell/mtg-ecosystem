@@ -56,7 +56,7 @@ pub(super) fn start(
         .splice(0..0, left.static_abilities.iter().cloned());
     definition
         .keywords
-        .splice(0..0, left.keywords.iter().copied());
+        .splice(0..0, left.keywords.iter().cloned());
     definition
         .protection_qualities
         .splice(0..0, left.protection_qualities.iter().cloned());

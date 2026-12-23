@@ -272,8 +272,8 @@ fn activation_cost(
                 Some(_) => return Err(gap("cost-modification:activation:targets")),
             };
             let keyword = match keyword {
-                ast::CostModificationScopeActivateKeyword::Equip => ActivationKeyword::Equip,
-                ast::CostModificationScopeActivateKeyword::Cycling => ActivationKeyword::Cycling,
+                ast::CostModificationScopeActivateKeyword::Equip => KeywordAbility::Equip,
+                ast::CostModificationScopeActivateKeyword::Cycling => KeywordAbility::Cycling,
                 _ => return Err(gap("cost-modification:activation:keyword")),
             };
             Ok(rule_for(

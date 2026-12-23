@@ -1,5 +1,4 @@
 //! Trigger event predicate evaluation and frozen-fact matching helpers.
-#[cfg(feature = "testkit")]
 use super::grouping;
 use super::{AttackDestination, CastOccurrence, CopyOccurrence, TriggerEventWitness};
 use crate::engine::history_query;
@@ -11,6 +10,8 @@ use crate::engine::{
     chosen_cost,
 };
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
+#[cfg(feature = "testkit")]
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Pred, Ref};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -217,7 +218,7 @@ impl ObjectFacts for Frozen<'_> {
         Some(Cow::Borrowed(&self.facts.characteristics))
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        self.facts.keywords.contains(&keyword).into()
+        self.facts.keywords.has_any(keyword).into()
     }
     fn controller_is_live(&self) -> Tri {
         self.live.into()

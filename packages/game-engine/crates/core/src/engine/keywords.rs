@@ -110,13 +110,13 @@ fn has_keyword<'a>(
 ) -> Result<bool, String> {
     Ok(match object.into() {
         KeywordSource::Current(object) => txn.current_keywords(object)?.contains(&keyword),
-        KeywordSource::Historical(object) => object.keywords.contains(&keyword),
+        KeywordSource::Historical(object) => object.keywords.has(keyword),
     })
 }
 fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn
         .copiable_keywords(object)?
-        .contains(&KeywordAbility::ProtectionFromEverything)
+        .has(KeywordAbility::ProtectionFromEverything)
         && !txn.printed_abilities_lost(object)?)
 }
 fn effective_protection_colors(
@@ -140,7 +140,7 @@ fn protected_from(
     {
         return Ok(false);
     }
-    let held = attachments::current_abilities(txn, target, None)?;
+    let held = attachments::current_abilities::<KeywordAbility>(txn, target, None)?;
     Ok(held
         .keywords
         .contains(&KeywordAbility::ProtectionFromEverything)

@@ -1,80 +1,30 @@
-//! Ward lowering, permanent holder descriptor and granted keyword dispatch (CR 113.10, 702.21).
+//! Ward, and what a keyword asks of the object that has it (CR 113.10, 702.21).
 use super::*;
 
 /// CR 702.21a: "Ward [cost]" means "Whenever this permanent becomes the
 /// target of a spell or ability an opponent controls, counter that spell or
 /// ability unless that player pays [cost]."
-pub(in crate::compose) fn ward(
-    holder: Holder,
-    payment: kir::ResolutionCost,
-    block: u32,
-) -> Result<TriggeredAbility, Failure> {
-    if !holder.permanent {
-        return Err(unsupported("keyword", "keyword:ward:source"));
-    }
-    Ok(TriggeredAbility::ward(payment, block))
-}
-
-/// Braced costs can occur in a list or a granted ability (CR 702.21a).
-fn ward_mana(keyword: &ast::KeywordInstance) -> Result<(kir::ResolutionCost, String), Failure> {
-    let reject = || unsupported("keyword", "keyword:ward:cost");
-    if parameters(keyword) != ["cost"] {
-        return Err(reject());
-    }
-    let spelling = format!("Ward {}", single_mana(keyword).ok_or_else(reject)?);
-    let cost = keyword_mana(keyword, "Ward", &spelling)?;
-    Ok((control::payment(CostTerm::Mana { cost }, None)?, spelling))
-}
-
-/// A dash cost occupies its own recorded line. In a comma-separated
-/// list each `None` in `names` is one braced ward instance (CR 702.1).
-pub(in crate::compose) fn ward_printed(
-    names: &[Option<String>],
-    wards: &[ast::KeywordInstance],
-    line: &SourceLine,
-) -> Result<Vec<kir::ResolutionCost>, Failure> {
-    let reject = || unsupported("keyword", "keyword:ward:printed");
-    let text = line.text.as_str();
-    if let ([None], [keyword]) = (names, wards)
-        && single_mana(keyword).is_none()
-    {
-        let [term] = costs::keyword(keyword, line)?
-            .try_into()
-            .map_err(|_| reject())?;
-        return Ok(vec![control::payment(term, None)?]);
-    }
-    let mut payments = Vec::new();
-    let mut wards = wards.iter();
-    let mut expected = String::new();
-    for (index, name) in names.iter().enumerate() {
-        let item = match name {
-            Some(name) => name.clone(),
-            None => {
-                let (payment, spelling) = ward_mana(wards.next().ok_or_else(reject)?)?;
-                payments.push(payment);
-                spelling
-            }
-        };
-        if index > 0 {
-            expected.push_str(", ");
+pub(super) fn ward(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let term = |term| control::payment(term, None);
+    let payment = match (i.keyword.cost.as_deref(), i.line) {
+        (Some([ast::Cost::Mana(_)]), _) => term(CostTerm::Mana { cost: i.mana()? })?,
+        (Some(_), Some(line)) => {
+            let [one] = costs::keyword(i.keyword, line)?
+                .try_into()
+                .map_err(|_| i.refuse("cost"))?;
+            term(one)?
         }
-        expected.push_str(&item);
-    }
-    if wards.next().is_some() {
-        return Err(reject());
-    }
-    let body = text.strip_suffix('.').unwrap_or(text);
-    let mut chars = expected.chars();
-    let expected: String = match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => return Err(reject()),
+        // A grant has no keyword line with recorded object spans.
+        (Some(costs @ [ast::Cost::PayLife(_)]), None) => {
+            let payment = control::sentence_payment(costs, None)?;
+            (payment.life().and_then(kir::Amount::as_fixed)).ok_or_else(|| i.refuse("cost"))?;
+            payment
+        }
+        _ => return Err(i.refuse("cost")),
     };
-    if body.to_lowercase() != expected.to_lowercase()
-        || body.chars().next() != expected.chars().next()
-    {
-        return Err(reject());
-    }
-    Ok(payments)
+    Ok(vec![Piece::Triggered(TriggeredAbility::ward(
+        payment, i.block,
+    ))])
 }
 
 /// What a keyword's lowering asks of the permanent that has the ability
@@ -110,67 +60,4 @@ impl Holder {
             }
         }
     }
-}
-
-/// CR 113.10, 702.1: the triggered or activated ability a keyword of a
-/// permanent is, and the keyword's spelling, for a static that grants it:
-/// the same lowering a printed instance uses (ward CR 702.21a, equip
-/// 702.6a, outlast 702.107a, crew 702.122a). `None` when the keyword is no
-/// such ability.
-pub(in crate::compose) fn granted(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-) -> Result<Option<(kir::GrantedAbility, String)>, Failure> {
-    use kir::GrantedAbility::{Activated, Triggered};
-    let lowered = match keyword.keyword.as_str() {
-        "ward" => {
-            // A grant has no standalone keyword line with recorded object spans.
-            let (payment, spelling) = match keyword.cost.as_deref() {
-                Some(costs @ [ast::Cost::PayLife(_)]) if parameters(keyword) == ["cost"] => {
-                    let payment = control::sentence_payment(costs, None)?;
-                    let amount = payment
-                        .life()
-                        .and_then(kir::Amount::as_fixed)
-                        .ok_or_else(|| unsupported("keyword", "keyword:ward:cost"))?;
-                    let spelling = format!("Ward—pay {amount} life");
-                    (payment, spelling)
-                }
-                _ => ward_mana(keyword)?,
-            };
-            (Triggered(ward(holder, payment, block)?), spelling)
-        }
-        "crew" => {
-            let spelling = format!("Crew {}", amount(keyword).unwrap_or_default());
-            (Activated(crew(keyword, block, &spelling)?), spelling)
-        }
-        "equip" => {
-            let (spelling, filter) = equip_spelling(keyword)?;
-            let cost = costs::lower(keyword.cost.as_deref().unwrap_or_default())?;
-            (Activated(equip_ability(block, filter, cost)), spelling)
-        }
-        "outlast" => {
-            let spelling = format!("Outlast {}", single_mana(keyword).unwrap_or_default());
-            (
-                Activated(counter_activation(holder, keyword, block, &spelling)?),
-                spelling,
-            )
-        }
-        // Only printed instances lower, never a grant.
-        "level up" | "persist" | "undying" | "graft" | "fabricate" | "modular" => {
-            return Err(unsupported(
-                "keyword",
-                format!("keyword:{}:granted", keyword.keyword),
-            ));
-        }
-        _ if is_triggered(keyword) => {
-            let spelling = match amount(keyword) {
-                Some(n) => format!("{} {n}", keyword.keyword),
-                None => keyword.keyword.clone(),
-            };
-            (Triggered(triggered(holder, keyword, block)?), spelling)
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(lowered))
 }

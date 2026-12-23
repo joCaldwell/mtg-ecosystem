@@ -5,6 +5,7 @@ use crate::engine::{
     KeywordAbility, ObjectId, PlayerId, RulesTxn, StackInstance, Zone, replacement, triggers,
 };
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{Atom, Pred};
 
 impl RulesTxn {
@@ -113,7 +114,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
         if source.before.object != entry.source_id()?
             || source.before.characteristics.has_type(CardKind::Creature)
                 && !source.before.attack_ready
-                && !source.before.keywords.contains(&KeywordAbility::Haste)
+                && !source.before.keywords.has(KeywordAbility::Haste)
         {
             return Err("snapshot chosen-object source tap invariant".into());
         }

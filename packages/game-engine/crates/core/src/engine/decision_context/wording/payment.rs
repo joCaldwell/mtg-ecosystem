@@ -9,9 +9,9 @@ use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, sources,
 };
 use crate::engine::{
-    Action, ActivationKeyword, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction,
-    CostQuantity, CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame,
-    JointRule, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
+    Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
+    CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
+    KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
     PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment, face_down,
     payments,
 };
@@ -302,7 +302,7 @@ fn chosen<C: PartialEq>(
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
-            if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
+            if program.is_some_and(|p| p.keyword == Some(KeywordAbility::Crew)) {
                 return ("Tap creatures to crew".into(), "Crew", None);
             }
             return (object_cost_name(&cost), "Tap", None);

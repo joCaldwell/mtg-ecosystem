@@ -1117,11 +1117,12 @@ fn token_facts(
     let face = values.current()?;
     let is = values.characteristics()?;
     let keywords: Vec<_> = (values.keywords()?.iter())
-        .map(|keyword| mtg_view::keyword_wire(*keyword).replace('_', " "))
+        .filter_map(mtg_view::VisibleKeyword::shown)
+        .map(|keyword| keyword.text)
         .collect();
     let line = keywords.join(", ");
     let only_keywords = !is.all_creature_types
-        && PrintedAbilities::of_keywords(face.keywords.clone()).matches(face);
+        && PrintedAbilities::of_keywords(face.keywords.iter().map(|k| k.name)).matches(face);
     let text = match &face.source_labels {
         _ if only_keywords => Some(line),
         Some(labels) => Some(format!("{line}\n{}", labels.text).trim().to_owned()),

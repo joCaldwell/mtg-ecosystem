@@ -61,7 +61,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     }
     if ability_word.is_none()
         && let [keyword] = keywords.as_slice()
-        && keywords::deck_construction(keyword)
+        && keywords::named(keyword).is_some_and(KeywordAbility::deck_construction)
     {
         if !keywords::deck_construction_line(keyword, text) {
             return Err(unsupported(
@@ -80,7 +80,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
         text
     };
     if matches!(keywords.as_slice(), [keyword] if keyword.keyword == "for mirrodin!"
-        && keywords::bare(keyword))
+        && keywords::alone(keyword).is_some())
     {
         return Ok(text == "For Mirrodin!");
     }
@@ -115,7 +115,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
 /// The printed form of one keyword instance this proof reads, or `None`
 /// for any other instance (a non-mana cost, a quality outside the forms
 /// below, or any further field), which is declined.
-fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
+pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     if keyword.enchant_player == Some(ast::KeywordInstanceEnchantPlayer::Player) {
         return super::keywords::enchant(keyword, "Enchant player")
             .ok()
@@ -198,6 +198,10 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                 (fields == Some(&["subtypes"]) && !subtype.is_empty())
                     .then(|| format!("{}cycling", subtype.to_lowercase()))?
             }
+        }
+        // CR 702.6c: "equip [quality]".
+        (None, None, Some(filter), Some(_)) if name == "equip" => {
+            format!("equip {}", keywords::equip_quality(filter)?.0)
         }
         // CR 702.41a, 205.3i: "affinity for [basic land type]s"; Plains is
         // its own plural.

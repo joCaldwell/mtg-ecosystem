@@ -3,31 +3,22 @@
 use super::*;
 
 /// CR 702.30a: "Echo [cost]" is the upkeep trigger
-/// [`TriggeredAbility::echo`] paying one fixed mana cost.
-pub(in crate::compose) fn echo(
-    keyword: &ast::KeywordInstance,
-    block: u32,
-    text: &str,
-) -> Result<TriggeredAbility, Failure> {
-    Ok(TriggeredAbility::echo(
-        block,
-        keyword_mana(keyword, "Echo", text)?,
-    ))
+/// [`TriggeredAbility::echo`].
+pub(super) fn echo(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    Ok(vec![Piece::Triggered(TriggeredAbility::echo(
+        i.block,
+        i.mana()?,
+    ))])
 }
 
-pub(super) fn lower_death_trigger(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    n: u32,
-    block: u32,
-) -> Result<Option<TriggeredAbility>, Failure> {
+pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    if !holder.permanent {
-        return Ok(None);
-    }
+    let block = i.block;
+    let n = amount(i.keyword).unwrap_or(1);
+    let mut beside = None;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let mut intervening = None;
-    let pattern = match keyword.keyword.as_str() {
+    let pattern = match i.keyword.keyword.as_str() {
         // CR 702.135a: "When this permanent is put into a graveyard from the
         // battlefield, create N 1/1 white and black Spirit creature tokens
         // with flying."
@@ -39,7 +30,7 @@ pub(super) fn lower_death_trigger(
                         count: kir::Amount::fixed(i64::from(n)),
                         token: kir::TokenSpec::Recipe(TokenRecipe {
                             abilities: PrintedAbilities {
-                                keywords: vec![KeywordAbility::Flying],
+                                keywords: vec![KeywordAbility::Flying.into()],
                                 ..PrintedAbilities::default()
                             },
                             ..TokenRecipe::creature(
@@ -66,7 +57,7 @@ pub(super) fn lower_death_trigger(
         // -1/-1 [+1/+1] counter on it." The counts are read as it died
         // (CR 603.4, 603.10a).
         "persist" | "undying" => {
-            let counter = if keyword.keyword == "persist" {
+            let counter = if i.keyword.keyword == "persist" {
                 kir::CounterKind::MinusOneMinusOne
             } else {
                 kir::CounterKind::PlusOnePlusOne
@@ -105,7 +96,12 @@ pub(super) fn lower_death_trigger(
             }
         }
         // CR 702.43a, 608.2h: measure the departed battlefield incarnation.
+        // It also enters with N +1/+1 counters.
         "modular" => {
+            beside = Some(enters_with(
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::fixed(i64::from(n)),
+            ));
             program.targets.push(
                 TargetSpec::new(0, "artifact-creature", TargetDomain::BattlefieldPermanent)
                     .with_filter(
@@ -176,7 +172,10 @@ pub(super) fn lower_death_trigger(
                 object: Pred::source(),
             }
         }
-        _ => return Ok(None),
+        _ => return Err(i.refuse("source")),
     };
-    Ok(Some(trigger_on_if(pattern, intervening, program)))
+    let trigger = trigger_on_if(pattern, intervening, program);
+    Ok((beside.into_iter().map(Piece::Static))
+        .chain([Piece::Triggered(trigger)])
+        .collect())
 }

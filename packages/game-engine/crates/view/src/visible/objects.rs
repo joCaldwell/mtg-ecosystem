@@ -134,9 +134,9 @@ pub struct VisibleExilePermission {
 #[serde(deny_unknown_fields)]
 pub struct VisibleKeywordChanges {
     /// CR 613.1f, 707.2: current keywords absent from copiable values, sorted.
-    pub gained: Vec<String>,
+    pub gained: Vec<VisibleKeyword>,
     /// CR 613.1f, 707.2: copiable keywords absent from current values, sorted.
-    pub lost: Vec<String>,
+    pub lost: Vec<VisibleKeyword>,
     /// CR 702.16a, 613.1f, 707.2: current protection qualities absent from
     /// copiable values (display text). Face-down permanents have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -182,7 +182,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<String>,
+    pub keywords: Vec<VisibleKeyword>,
     /// CR 708.2, 613.1f: current abilities from face-down values, including copies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub face_down_abilities: Vec<VisibleAbilityLine>,
@@ -297,8 +297,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
 
 impl<H, E> VisibleObject<H, E> {
     pub fn has_keyword_ability(&self, keyword: mtg_contracts::KeywordAbility) -> bool {
-        let wire = keyword_wire(keyword);
-        self.keywords.iter().any(|k| k == &wire)
+        self.keywords.iter().any(|k| k.name == keyword)
     }
 
     pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
@@ -475,7 +474,7 @@ pub enum ManaText {
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
     pub name: String,
-    pub keywords: Vec<String>,
+    pub keywords: Vec<VisibleKeyword>,
     /// CR 111.10, 707.2: the token's copiable values match this whole
     /// predefined recipe, including its active printed mana and activated
     /// abilities, with their costs. Omitted means unproved, or a recipe with

@@ -6,7 +6,7 @@ use crate::*;
 fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 702.6a: only the Equip keyword imposes sorcery timing and
     // the controlled creature target on this use of Attach.
-    if a.keyword == Some(ActivationKeyword::Equip)
+    if a.counts_as(KeywordAbility::Equip)
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
@@ -31,6 +31,13 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     Ok(())
 }
 
+/// Whether another object's effect changes what this ability costs, or
+/// pays for it, by its keyword.
+fn payable_by_name(a: &ActivatedAbility) -> bool {
+    use KeywordAbility::{Crew, Cycling, Equip};
+    [Equip, Crew, Cycling].iter().any(|k| a.counts_as(*k))
+}
+
 fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
     // ability's total; a keyword or zone activation has no such lock.
@@ -38,7 +45,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
         if let Err(reason) = computed_life_cost(amount) {
             return cell("cost", format!("computed_life:{reason}"));
         }
-        if a.keyword.is_some() || a.functioning_zone != FunctioningZone::Battlefield {
+        if payable_by_name(a) || a.functioning_zone != FunctioningZone::Battlefield {
             return cell("cost", "computed_life:keyword_or_zone");
         }
     }
@@ -47,7 +54,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-            && (!a.hybrid_mana.is_empty() || !a.cost_changes.is_empty() || a.keyword.is_some())
+            && (!a.hybrid_mana.is_empty() || !a.cost_changes.is_empty() || payable_by_name(a))
     {
         return cell(
             "cost",
@@ -120,7 +127,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
 
 fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 702.122a: the keyword alone makes an activation a crew ability.
-    let crew = a.keyword == Some(crate::ActivationKeyword::Crew);
+    let crew = a.counts_as(KeywordAbility::Crew);
     let total_power = a
         .cost
         .chosen()
@@ -159,7 +166,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
         return cell("activated", "total_power_beside_another_cost");
     }
     if crew && !total_power
-        || a.keyword == Some(crate::ActivationKeyword::Saddle)
+        || a.counts_as(KeywordAbility::Saddle)
         || unsupported_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
@@ -276,9 +283,14 @@ fn try_off_battlefield_activation(
             false,
         ));
     }
-    // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
-    // exact hand card, then draw one or search, reveal and shuffle.
-    if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
+    // CR 702.29a/e, 602.2a: cycling and typecycling discard the exact hand
+    // card, then draw one or search, reveal and shuffle.
+    if a.functioning_zone == FunctioningZone::Hand && a.counts_as(KeywordAbility::Cycling) {
+        if !restriction_supported(a, false)
+            || !a.cost.has_source_object_cost(ChosenCostAction::Discard)
+        {
+            return Some(cell("activated", "cycling"));
+        }
         return Some(program(
             &a.program,
             Context::Activated,

@@ -14,7 +14,7 @@ use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
     EffectMark, EffectMarkIcon, EffectMarkTone, VisibleEffect, VisibleEffectKind,
     VisibleEffectSource, VisiblePlayerRule, VisibleRestrictedMana, VisibleTarget, VisibleUnmet,
-    beginning_step_label, counter_kind_label, keyword_wire,
+    beginning_step_label, counter_kind_label, keyword_name, keyword_text,
 };
 use std::collections::BTreeSet;
 
@@ -148,14 +148,6 @@ fn kind_word(kind: CardKind) -> &'static str {
     mtg_view::card_kind_str(kind)
 }
 
-fn keyword_text(kw: KeywordAbility) -> String {
-    if kw == KeywordAbility::ProtectionFromEverything {
-        "protection from everything".into()
-    } else {
-        keyword_wire(kw).replace('_', " ")
-    }
-}
-
 fn protection_hue(kw: KeywordAbility) -> Option<&'static str> {
     match kw {
         KeywordAbility::ProtectionFromWhite => Some("white"),
@@ -168,19 +160,19 @@ fn protection_hue(kw: KeywordAbility) -> Option<&'static str> {
 }
 
 /// CR 702.16g-h: collapse multiple colour protections into one phrase.
-fn granted_keywords(kws: &[KeywordAbility]) -> Vec<String> {
+fn granted_keywords(kws: &[Keyword]) -> Vec<String> {
     let mut hues = Vec::new();
-    for &kw in kws {
-        if let Some(h) = protection_hue(kw)
+    for kw in kws {
+        if let Some(h) = protection_hue(kw.name)
             && !hues.contains(&h)
         {
             hues.push(h);
         }
     }
     if hues.len() < 2 {
-        return kws.iter().copied().map(keyword_text).collect();
+        return kws.iter().map(keyword_text).collect();
     }
-    let first = kws.iter().position(|&kw| protection_hue(kw).is_some());
+    let first = kws.iter().position(|kw| protection_hue(kw.name).is_some());
     let one = if hues.len() == 5 {
         "protection from each color".to_owned()
     } else {
@@ -199,10 +191,10 @@ fn granted_keywords(kws: &[KeywordAbility]) -> Vec<String> {
     };
     kws.iter()
         .enumerate()
-        .filter_map(|(i, &kw)| {
+        .filter_map(|(i, kw)| {
             if Some(i) == first {
                 Some(one.clone())
-            } else if protection_hue(kw).is_some() {
+            } else if protection_hue(kw.name).is_some() {
                 None
             } else {
                 Some(keyword_text(kw))
@@ -397,9 +389,9 @@ pub(in crate::engine) fn noun_phrase(
             }
             Atom::Token => token = true,
             Atom::NotToken => before.push("nontoken".into()),
-            Atom::Keyword { keyword } => after.push(format!("with {}", keyword_text(*keyword))),
+            Atom::Keyword { keyword } => after.push(format!("with {}", keyword_name(*keyword))),
             Atom::NotKeyword { keyword } => {
-                after.push(format!("without {}", keyword_text(*keyword)))
+                after.push(format!("without {}", keyword_name(*keyword)))
             }
             Atom::Named { name } => after.push(format!("named {name}")),
             Atom::ControlledBy { player } => {
@@ -1095,11 +1087,11 @@ fn change_text(
             )
         }),
         ResolvedChange::RemoveKeywords { keywords } => (!keywords.is_empty()).then(|| {
-            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
             format!("{} {}", verb("loses", "lose"), list(&words))
         }),
         ResolvedChange::ForbidKeywords { keywords } => (!keywords.is_empty()).then(|| {
-            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
             format!("can\u{2019}t have {}", alternatives(&words))
         }),
         ResolvedChange::GrantAbility { .. } => {
@@ -1897,7 +1889,7 @@ where
             } else {
                 "have"
             };
-            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
             let does = format!("{have} {}", list(&words));
             let every = every_player(ps, &live);
             player_rule = Some(VisiblePlayerRule {
@@ -2233,13 +2225,13 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
     changes: &[ResolvedChange],
     live_members: &[(ObjectId, O)],
 ) -> Result<(Option<String>, Vec<VisibleUnmet<O>>), String> {
-    let given: Vec<KeywordAbility> = changes
+    let given: Vec<Keyword> = changes
         .iter()
         .flat_map(|c| match c {
             ResolvedChange::AddKeywords { keywords } => keywords.as_slice(),
             _ => &[],
         })
-        .copied()
+        .cloned()
         .collect();
     let qualities: Vec<&Pred> = changes
         .iter()
@@ -2267,11 +2259,11 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
             if obj.zone != Zone::Battlefield || obj.phased_out.is_some() {
                 continue;
             }
-            let held = attachments::current_abilities(txn, *oid, None)?;
-            let missing: Vec<KeywordAbility> = given
+            let held = attachments::current_abilities::<Keyword>(txn, *oid, None)?;
+            let missing: Vec<Keyword> = given
                 .iter()
-                .copied()
                 .filter(|kw| !held.keywords.contains(kw))
+                .cloned()
                 .collect();
             if missing.is_empty() {
                 continue;
@@ -2285,7 +2277,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
                 } = &other.kind
                     && targets.contains(oid)
                     && other_changes.iter().any(|c| {
-                        matches!(c, ResolvedChange::ForbidKeywords { keywords } if missing.iter().all(|kw| keywords.contains(kw)))
+                        matches!(c, ResolvedChange::ForbidKeywords { keywords } if missing.iter().all(|kw| keywords.iter().any(|k| kw.name.counts_as(*k))))
                     })
                 {
                     let other_src = txn
@@ -2322,7 +2314,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
             {
                 continue;
             }
-            let held = attachments::current_abilities(txn, *oid, None)?;
+            let held = attachments::current_abilities::<Keyword>(txn, *oid, None)?;
             let missing: Vec<Pred> = qualities
                 .iter()
                 .filter(|q| !held.qualities.contains(q))

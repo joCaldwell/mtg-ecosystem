@@ -1,11 +1,12 @@
 //! CR 109.2, 205: an object filter in words. Every condition is said, or the
 //! filter has no words and the caller keeps its plain noun.
 
-use super::{colour, keyword_name, kind_name, title};
+use super::{colour, kind_name, title};
 use crate::engine::{CardKind, CreaturePowerFilter, StackTargetClass, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, AttackPlayerTest, Cmp, PlayerExpr, Pred, Ref, subtype_plural,
 };
+use mtg_view::keyword_name;
 
 /// A filter's noun with all its qualifiers ("nontoken creature you control"),
 /// and whether it excludes its own source (CR 109.4: "another").
@@ -400,11 +401,12 @@ impl Parts {
                 return Some(());
             }
             Atom::Keyword { keyword } => {
-                self.with.push(format!("with {}", keyword_name(keyword)));
+                self.with.push(format!("with {}", keyword_name(*keyword)));
                 return Some(());
             }
             Atom::NotKeyword { keyword } => {
-                self.with.push(format!("without {}", keyword_name(keyword)));
+                self.with
+                    .push(format!("without {}", keyword_name(*keyword)));
                 return Some(());
             }
             Atom::Power { cmp, value } => {

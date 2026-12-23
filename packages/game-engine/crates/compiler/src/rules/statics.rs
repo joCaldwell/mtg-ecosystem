@@ -56,7 +56,7 @@ use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
-use protection::granted_keywords;
+use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Stated, stated_replacement};
 use scope::{
@@ -110,8 +110,10 @@ pub(crate) fn held_keywords(statics: &[StaticAbility]) -> Option<GrantedAbility>
 }
 
 /// Lowers a granted keyword for the recipients of a scope.
-type KeywordHook<'a> =
-    &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;
+type KeywordHook<'a> = &'a dyn Fn(
+    &ast::GainedAbility,
+    &Scope,
+) -> Result<Option<crate::compose::keywords::Recipe>, Failure>;
 
 /// Lowers the sentences a static performs in place of a draw, given how
 /// their instructions lower.
@@ -127,9 +129,8 @@ type SentencesHook<'a> = &'a dyn Fn(
 pub(crate) struct StaticSite<'a> {
     /// Lowers the quoted ability at a grant leaf.
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
-    /// Lowers a granted keyword that is a triggered or activated ability for the
-    /// recipients of a scope, as its printed instance lowers (CR 113.10);
-    /// `None` when the keyword is no such ability.
+    /// What a granted keyword gives the recipients of a scope, as its printed
+    /// instance has it (CR 113.10); `None` for any other grant.
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,

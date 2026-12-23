@@ -472,17 +472,7 @@ fn compose_text(
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
     if let Some(mut back) = back {
-        let keywords: Vec<_> = front
-            .keywords
-            .iter()
-            .chain(&back.keywords)
-            .copied()
-            .collect();
-        keywords::printed(
-            &card.source,
-            &keywords,
-            !front.protection_qualities.is_empty() || !back.protection_qualities.is_empty(),
-        )?;
+        keywords::printed(&card.source, &front, Some(&back))?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -529,7 +519,7 @@ fn compose_text(
         }
         front.capabilities = front.requirements();
     } else {
-        keywords::printed_with_grants(&card.source, &front)?;
+        keywords::printed(&card.source, &front, None)?;
     }
     Ok(front)
 }

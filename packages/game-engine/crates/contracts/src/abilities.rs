@@ -1,7 +1,7 @@
 use crate::{
     ActivationCost, Color, ColorHybridSymbol, FunctioningZone, HybridPayment, Instruction,
-    ManaCost, ManaUnitRule, ModalSpell, Quantity, SpellProgram, is_false, is_zero_u8, kir,
-    modal_programs, x_part,
+    KeywordAbility, ManaCost, ManaUnitRule, ModalSpell, Quantity, SpellProgram, is_false,
+    is_zero_u8, kir, modal_programs, x_part,
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
@@ -373,27 +373,15 @@ pub struct ActivatedAbility {
     /// in printed order, locked into the total as the activation begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<ActivationCostChange>,
-    /// The keyword ability this is, for effects that name it ("equip
-    /// abilities", "cycling abilities"); none for any other ability.
+    /// The keyword this ability comes with, for effects that name it
+    /// ("equip abilities", "cycling abilities"); none for any other ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keyword: Option<ActivationKeyword>,
+    pub keyword: Option<KeywordAbility>,
     /// CR 207.2c: the printed keyword or ability word ("Cycling", "Channel")
     /// a player sees for an ability that functions from hand or graveyard;
     /// none otherwise. No rules code reads `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-}
-
-/// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
-/// activated abilities. Typecycling abilities are cycling abilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ActivationKeyword {
-    Crew,
-    /// Named alongside Crew by a contribution, never an admitted activation.
-    Saddle,
-    Equip,
-    Cycling,
 }
 
 /// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
@@ -430,6 +418,11 @@ impl ActivationRestriction {
 }
 
 impl ActivatedAbility {
+    /// Whether an effect that names `family` abilities means this one.
+    pub fn counts_as(&self, family: KeywordAbility) -> bool {
+        self.keyword.is_some_and(|k| k.counts_as(family))
+    }
+
     /// CR 107.3a, 602.2b: the activation announces an X, for `{X}` mana or
     /// a chosen-object count.
     pub fn announces_x(&self) -> bool {

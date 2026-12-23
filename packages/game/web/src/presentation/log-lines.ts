@@ -126,7 +126,7 @@ export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
   for (const object of objects) { const run = runs.find((r) => sameCard(r.object, object)); if (run) run.n++; else runs.push({ object, n: 1 }); }
   const named = (some: typeof runs) => some.flatMap(({ object, n }, i): LogPart[] => {
     const token = seen(object) && !object.face_down && object.token;
-    const detail = token && some.some(({ object: o }) => seen(o) && !o.face_down && o.token?.name === token.name && o.token.keywords.join() !== token.keywords.join())
+    const detail = token && some.some(({ object: o }) => seen(o) && !o.face_down && o.token?.name === token.name && keywordText(o.token.keywords) !== keywordText(token.keywords))
       ? keywordText(token.keywords) : null;
     return [...(i ? [', '] : []), cardPart(object), ...(n > 1 ? [` ×${n}`] : []), ...(detail ? [` (${detail})`] : [])];
   });

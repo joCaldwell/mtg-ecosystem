@@ -33,7 +33,7 @@ pub enum ResolvedChange {
     },
     SwitchPowerToughness,
     AddKeywords {
-        keywords: Vec<KeywordAbility>,
+        keywords: Vec<Keyword>,
     },
     QualityProtection {
         qualities: Vec<Pred>,

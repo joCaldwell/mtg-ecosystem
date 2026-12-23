@@ -365,8 +365,7 @@ fn collect_static_ability_rows<'a>(
                         let keyword =
                             mtg_contracts::fixed_color_protection::keyword_for_color(*color)
                                 .ok_or("protection colour")?;
-                        let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
-                        rows.push((granting, grant));
+                        rows.push((granting, AbilityRow::GrantName(*keyword)));
                     }
                 }
                 Change::GrantAbility { ability } => rows.push((
@@ -454,7 +453,7 @@ pub(super) fn ability_rows<'a>(
         if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
             rows.push((
                 (stack.timestamp, 1, 0, None, false),
-                AbilityRow::Grant(std::slice::from_ref(keyword)),
+                AbilityRow::GrantName(*keyword),
             ));
         }
     }
@@ -465,11 +464,11 @@ pub(super) fn ability_rows<'a>(
         && o.zone == Zone::Battlefield
         && o.entry_haste
     {
-        const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
         let timestamp = o
             .battlefield_entry_timestamp
             .ok_or("missing haste grant timestamp")?;
-        rows.push(((timestamp, 1, 0, None, false), AbilityRow::Grant(HASTE)));
+        let haste = AbilityRow::GrantName(KeywordAbility::Haste);
+        rows.push(((timestamp, 1, 0, None, false), haste));
     }
     collect_resolved_ability_rows(txn, object, &mut rows, &mut forbidden)?;
     rows.sort_by_key(|(order, _)| *order);

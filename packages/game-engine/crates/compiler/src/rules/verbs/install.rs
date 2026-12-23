@@ -447,7 +447,7 @@ pub(super) fn modify_spells_cast(
 }
 
 /// The keyword a cast-keyword grant prints.
-pub(crate) fn cast_keyword_name(e: &ast::EffectGrantCastKeyword) -> &'static str {
+fn cast_keyword_name(e: &ast::EffectGrantCastKeyword) -> &'static str {
     match e.keyword {
         ast::LitCascade::Cascade => "cascade",
     }

@@ -134,12 +134,18 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
 fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
     let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
-    let kw_wire = |s| values(s).map(|k| keyword_wire(parse_keyword(k)));
+    let shown = |got: &[mtg_core::VisibleKeyword], want: &str| {
+        let want = values(want).map(|k| k.replace('_', " ").to_lowercase());
+        assert!(
+            got.iter().map(|k| k.text.clone()).eq(want),
+            "{raw}: {got:?}"
+        );
+    };
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
         "player_kw" => {
             let got = &g.observe_seat(0).view.players[parse_u8(arg) as usize].keywords;
-            assert!(got.iter().cloned().eq(kw_wire(rhs)));
+            assert!(got.iter().map(String::as_str).eq(values(rhs)), "{raw}");
         }
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
@@ -175,8 +181,8 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                 }
             } else if let Some(changes) = &row.keyword_changes {
                 let (gained, lost) = rhs.split_once('/').expect("gained/lost");
-                assert!(changes.gained.iter().cloned().eq(kw_wire(gained)), "{raw}");
-                assert!(changes.lost.iter().cloned().eq(kw_wire(lost)), "{raw}");
+                shown(&changes.gained, gained);
+                shown(&changes.lost, lost);
             } else {
                 assert_eq!(rhs, "-", "{raw}");
             }

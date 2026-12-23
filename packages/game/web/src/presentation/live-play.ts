@@ -360,7 +360,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         ...(land ? [land.mark] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face. A replaced land type says it too (CR 305.7).
-        ...(lost ? land?.replaced ? [] : [LOST_ABILITIES] : (object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword))),
+        ...(lost ? land?.replaced ? [] : [LOST_ABILITIES] : (object.keyword_changes?.lost ?? []).map(lostKeywordMark)),
         // Protection qualities core says it lost (CR 702.16a), as one struck mark.
         ...(!lost && lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
@@ -450,10 +450,6 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     qualities: (handle) => {
       const object = byHandle.get(handle);
       return object?.zone.zone === 'battlefield' && !object.phased_out && !object.face_down ? object.protection_qualities ?? [] : null;
-    },
-    keywords: (handle) => {
-      const object = byHandle.get(handle);
-      return object?.zone.zone === 'battlefield' && !object.phased_out ? object.keywords ?? [] : null;
     },
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {

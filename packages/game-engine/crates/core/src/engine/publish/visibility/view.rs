@@ -172,7 +172,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         keywords: txn
             .player_keywords(player, sources)?
             .into_iter()
-            .map(mtg_view::keyword_wire)
+            .map(|keyword| keyword.name().to_owned())
             .collect(),
     })
 }

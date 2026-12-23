@@ -463,8 +463,10 @@ fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) 
         ResolvedChange::PowerToughness { .. }
         | ResolvedChange::SetPowerToughness { .. }
         | ResolvedChange::SwitchPowerToughness => board.reads_pt,
-        ResolvedChange::AddKeywords { keywords }
-        | ResolvedChange::RemoveKeywords { keywords }
+        ResolvedChange::AddKeywords { keywords } => {
+            board.haste_matters && keywords.has(KeywordAbility::Haste)
+        }
+        ResolvedChange::RemoveKeywords { keywords }
         | ResolvedChange::ForbidKeywords { keywords } => {
             board.haste_matters && keywords.contains(&KeywordAbility::Haste)
         }

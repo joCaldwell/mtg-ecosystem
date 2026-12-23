@@ -40,20 +40,14 @@ pub struct PrintedAbilities {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
 }
 
 impl PrintedAbilities {
-    /// CR 111.4, 702.147a: a token's text of only these keywords; decayed
-    /// brings its own trigger.
-    pub fn of_keywords(keywords: Vec<KeywordAbility>) -> Self {
-        let decayed = keywords.contains(&KeywordAbility::Decayed);
+    /// CR 111.4: a token's text of only keywords that are whole by name.
+    pub fn of_keywords(keywords: impl IntoIterator<Item = KeywordAbility>) -> Self {
         Self {
-            triggered: decayed
-                .then(|| TriggeredAbility::decayed(0))
-                .into_iter()
-                .collect(),
-            keywords,
+            keywords: keywords.into_iter().map(Keyword::from).collect(),
             ..Self::default()
         }
     }
@@ -285,9 +279,8 @@ impl TokenRecipe {
     ///   a lone artifact or enchantment; only a creature has P/T (CR 208.1).
     /// - A noncreature type's rules subtypes the engine runs (no Aura or
     ///   Equipment); distinct, alphabetic subtypes, at least one unless named.
-    /// - Distinct real colors (CR 105.1); distinct keywords, none whose rules
-    ///   a token recipe does not carry (flash, flanking, the unreviewed
-    ///   protections); statics as `statics_reviewed` admits.
+    /// - Distinct real colors (CR 105.1); distinct keywords that work on the
+    ///   battlefield; statics as `statics_reviewed` admits.
     /// - A back face with fixed characteristics and no ability.
     pub fn validate(&self) -> Result<(), String> {
         let creature = self.is_creature();
@@ -307,7 +300,10 @@ impl TokenRecipe {
                 .into_iter()
                 .flatten()
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
-            || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
+            || self
+                .name
+                .as_deref()
+                .is_some_and(|name| name.trim().is_empty())
             || !self.statics_reviewed()
             || self.back.as_ref().is_some_and(|back| {
                 back.back.is_some()
@@ -322,14 +318,10 @@ impl TokenRecipe {
                 && self.subtypes.iter().any(|s| {
                     unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
                 }))
-            || keywords.contains(&KeywordAbility::ProtectionFromEverything)
-            || keywords.contains(&KeywordAbility::Flash)
-            // CR 702.25a: a token recipe carries no flanking trigger.
-            || keywords.contains(&KeywordAbility::Flanking)
-            || keywords
+            || !keywords
                 .iter()
-                .enumerate()
-                .any(|(i, k)| keywords[..i].contains(k))
+                .all(|k| k.name.facts().given || k.name.is_color_protection())
+            || repeated_keyword(keywords)
             || self.colors.contains(&Color::C)
             || self.colors.iter().collect::<BTreeSet<_>>().len() != self.colors.len()
             || (self.subtypes.is_empty() && self.name.is_none())
@@ -658,7 +650,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Vibranium,
             TokenRecipe::of(Artifact, &["Vibranium"]).with(PrintedAbilities {
-                keywords: vec![KeywordAbility::Indestructible],
+                keywords: vec![KeywordAbility::Indestructible.into()],
                 ..powerstone_mana()
             }),
             &[

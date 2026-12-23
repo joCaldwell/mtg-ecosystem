@@ -184,7 +184,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.triggered.is_empty()
                 && back.mana_abilities.is_empty()
                 && back.static_abilities.is_empty()
-                && back.keywords.is_empty()
+                && named_only(&back.keywords)
                 && back.protection_qualities.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs; permanent
@@ -217,7 +217,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         && half.triggered.is_empty()
                         && half.static_abilities.is_empty()
                         && half.mana_abilities.is_empty()
-                        && half.keywords.is_empty()
+                        && named_only(&half.keywords)
                         && half.protection_qualities.is_empty()
                 })
         }
@@ -611,8 +611,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
 
 pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
-    let cast_timing = if c.kind == CardKind::Instant || d.keywords.contains(&KeywordAbility::Flash)
-    {
+    let cast_timing = if c.kind == CardKind::Instant || d.keywords.has(KeywordAbility::Flash) {
         SpellTiming::Instant
     } else {
         SpellTiming::MainPhase
@@ -693,4 +692,9 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         return cell("shell", name(&c.kind));
     }
     Ok(())
+}
+
+/// Keywords that bring what a spell needs, none that works on a permanent.
+fn named_only(keywords: &[Keyword]) -> bool {
+    keywords.iter().all(|k| !k.name.facts().whole)
 }

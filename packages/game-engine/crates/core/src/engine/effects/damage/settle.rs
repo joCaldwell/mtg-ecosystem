@@ -97,7 +97,7 @@ fn write_damage(
         let mut has_lifelink = false;
         let mut has_deathtouch = false;
         for keyword in &appearance.keywords {
-            match keyword {
+            match keyword.name {
                 KeywordAbility::Infect => infect = true,
                 KeywordAbility::Wither => wither = true,
                 KeywordAbility::Lifelink => has_lifelink = true,

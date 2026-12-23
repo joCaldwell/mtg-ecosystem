@@ -187,7 +187,7 @@ impl CounterKind {
             | Self::Time
             | Self::Shield
             | Self::Finality => true,
-            Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
+            Self::Keyword { keyword } => keyword.facts().counter,
             // CR 306.5b: intrinsic loyalty and additional loyalty on
             // entering planeswalkers (entry_counter_kind) are entry-only.
             Self::Loyalty => false,

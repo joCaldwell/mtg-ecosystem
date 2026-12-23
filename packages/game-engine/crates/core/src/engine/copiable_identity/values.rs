@@ -1,6 +1,6 @@
 //! Live, fact, and stack copiable-values projection, names, and merged-values helpers.
 use mtg_contracts::{
-    CardFace, Characteristics, Definition, FaceLayout, KeywordAbility, Quantity, SpellResolution,
+    CardFace, Characteristics, Definition, FaceLayout, Keyword, Quantity, SpellResolution,
 };
 
 use crate::engine::{
@@ -113,7 +113,7 @@ impl<'d> CopiableValues<'d, '_> {
 
     /// CR 707.9a: the keywords of the face that is up and those the copy
     /// exceptions added.
-    pub(crate) fn keywords(&self) -> Result<std::borrow::Cow<'d, [KeywordAbility]>, String> {
+    pub(crate) fn keywords(&self) -> Result<std::borrow::Cow<'d, [Keyword]>, String> {
         let face = self.current()?;
         if self.changes.is_empty() {
             return Ok(std::borrow::Cow::Borrowed(&face.keywords));
@@ -258,7 +258,7 @@ impl RulesTxn {
     pub(crate) fn copiable_keywords(
         &self,
         object: ObjectId,
-    ) -> Result<Vec<KeywordAbility>, String> {
+    ) -> Result<std::borrow::Cow<'_, [Keyword]>, String> {
         copiable_keywords(self, object)
     }
 
@@ -844,11 +844,11 @@ fn copiable_characteristics<'txn>(
     }
 }
 
-fn copiable_keywords(txn: &RulesTxn, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
-    Ok(txn
-        .copiable_values(CopiableView::Live(object))?
-        .keywords()?
-        .into_owned())
+fn copiable_keywords(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<std::borrow::Cow<'_, [Keyword]>, String> {
+    txn.copiable_values(CopiableView::Live(object))?.keywords()
 }
 
 fn stack_definition<'txn>(
