@@ -498,6 +498,11 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.card_pools.iter().rev().find(|pool| pool.var == id)
     }
 
+    /// The one player's library or hand that `id` shows cards of.
+    pub(super) fn inspected_zone(&self, id: u32) -> Option<&InspectedZone> {
+        (self.inspected_zones.iter().rev()).find(|zone| zone.var == id)
+    }
+
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {

@@ -51,22 +51,24 @@ impl Walk<'_, '_> {
         if !player.is_you() {
             return unaudited("random outcome needs its controller");
         }
-        let graveyard = matches!(
-            domain,
+        let graveyard = match domain {
             ChoiceDomain::Objects {
-                set: SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { .. },
-                    ..
-                },
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Graveyard { of },
+                        ..
+                    },
                 ..
-            }
-        );
+            } => Some(of),
+            _ => None,
+        };
         self.bind(var, bound)?;
-        if graveyard {
+        if let Some(owner) = graveyard {
             self.card_pools.push(CardPool {
                 var,
                 hand: false,
                 taker: Some(player.clone()),
+                owner: Some(owner.clone()),
             });
         }
         // CR 705.1, 706.1: one flip or roll performs its body once.
@@ -78,7 +80,7 @@ impl Walk<'_, '_> {
         } else {
             self.nested(body, true)
         };
-        if graveyard {
+        if graveyard.is_some() {
             self.card_pools.pop();
         }
         self.bound.pop();

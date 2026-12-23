@@ -1139,13 +1139,16 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         }
     }
     if let Some(Verb::Move { to, .. }) = option {
-        match to {
-            mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
-            mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),
-            mtg_contracts::kir::Destination::OwnerLibraryNth { depth } => {
-                return Some(crate::engine::effects::display::from_top(*depth));
+        if let mtg_contracts::kir::Destination::Library { at, .. } = to {
+            use mtg_contracts::kir::LibraryPlace;
+            match at {
+                LibraryPlace::Top => return Some("Top".into()),
+                LibraryPlace::Bottom => return Some("Bottom".into()),
+                LibraryPlace::Nth { depth } => {
+                    return Some(crate::engine::effects::display::from_top(*depth));
+                }
+                LibraryPlace::Shuffled { .. } => {}
             }
-            _ => {}
         }
     }
     let targets = &txn

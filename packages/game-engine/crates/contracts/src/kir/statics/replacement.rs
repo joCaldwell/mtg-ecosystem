@@ -129,7 +129,8 @@ pub(super) fn validate_replacement(
                     face_down: false,
                     counters,
                 } => counters.is_empty(),
-                Destination::OwnerHand | Destination::OwnerLibraryTop => true,
+                Destination::OwnerHand => true,
+                to if to.is_top() => true,
                 // CR 110.2a, 614.12: under the control of the player whose
                 // hand it is in, with a stated number of counters.
                 Destination::Battlefield {

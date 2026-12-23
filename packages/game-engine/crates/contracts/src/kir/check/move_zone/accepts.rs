@@ -4,7 +4,7 @@ use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
     Atom, Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry,
-    PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    LibraryOrder, LibraryPlace, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -63,28 +63,12 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         (
             &[Source],
             &[Battlefield],
-            &[&[
-                P::ExileUntil,
-                P::Graveyard,
-                P::Bottom,
-                P::Nth,
-                P::BottomRandom,
-            ]],
+            &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
         ),
         (
             &[Source],
             &[Graveyard, Hand],
-            &[
-                EXILES,
-                &[
-                    P::Graveyard,
-                    P::Bottom,
-                    P::Nth,
-                    P::BottomRandom,
-                    P::Shuffled,
-                    P::Changed,
-                ],
-            ],
+            &[EXILES, &[P::Graveyard, P::BottomRandom, P::Changed]],
         ),
         (
             &[Source],
@@ -119,14 +103,7 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         (
             &[Host],
             &[Battlefield],
-            &[&[
-                P::ExileUntil,
-                P::Graveyard,
-                P::Bottom,
-                P::Nth,
-                P::BottomRandom,
-                P::Shuffled,
-            ]],
+            &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
         ),
         (
             &[AuraCard],
@@ -137,7 +114,7 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         (
             &[Event],
             &[Battlefield],
-            &[&[P::ExileUntil, P::Graveyard], LIBRARY],
+            &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
         ),
         (&[Target], &[Stack], &[EXILES, LIBRARY, &[P::Graveyard]]),
         (
@@ -155,18 +132,11 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
             &[Graveyard],
             &[&[P::ExileUntil, P::Graveyard, P::Nth, P::BottomRandom]],
         ),
-        (&[Targets], &[Battlefield], &[LIBRARY, &[P::Graveyard]]),
+        (&[Targets], &[Battlefield], &[&[P::Graveyard]]),
         (
             &[Targets],
             &[Graveyard],
-            &[&[
-                P::Graveyard,
-                P::Top,
-                P::Bottom,
-                P::Nth,
-                P::BottomRandom,
-                P::Changed,
-            ]],
+            &[&[P::Graveyard, P::Changed]],
         ),
         (
             &[Taken, Earlier],
@@ -186,7 +156,12 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
         ),
         (
             &[Pick],
-            &[Public, Unproven],
+            &[Public],
+            &[&[P::ExileUntil, P::Graveyard, P::Changed]],
+        ),
+        (
+            &[Pick],
+            &[Unproven],
             &[&[P::ExileUntil, P::Graveyard, P::Changed], LIBRARY],
         ),
         (
@@ -196,48 +171,29 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
                 P::ExileUntil,
                 P::Hand,
                 P::Graveyard,
-                P::Bottom,
-                P::Nth,
                 P::BottomRandom,
-                P::Shuffled,
                 P::Changed,
             ]],
         ),
         (
             &[Shown],
-            &[Hidden],
-            &[&[P::ExileUntil, P::Nth, P::Shuffled, P::Changed]],
+            &[Hidden, Hand],
+            &[&[P::ExileUntil, P::Changed]],
         ),
         (
             &[Filter],
             &[Battlefield],
-            &[&[P::ExileUntil, P::Graveyard], LIBRARY],
+            &[&[P::ExileUntil, P::Graveyard]],
         ),
         (
             &[Filter],
             &[Graveyard],
-            &[&[
-                P::ExileUntil,
-                P::Graveyard,
-                P::Top,
-                P::Bottom,
-                P::Nth,
-                P::BottomRandom,
-                P::Changed,
-            ]],
+            &[&[P::ExileUntil, P::Graveyard, P::Changed]],
         ),
         (
             &[Filter],
             &[Hand],
-            &[&[
-                P::ExileUntil,
-                P::Hand,
-                P::Graveyard,
-                P::Top,
-                P::Bottom,
-                P::Nth,
-                P::BottomRandom,
-            ]],
+            &[&[P::ExileUntil, P::Hand, P::Graveyard]],
         ),
         (&[Filter], &[Hand], &[&[P::Battlefield, P::Changed]]),
         (
@@ -260,28 +216,17 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
             Whose::You | Whose::Opponents | Whose::Everyone => false,
             Whose::AnyTarget | Whose::Player | Whose::Unsaid => true,
         },
-        (Named::Filter, At::Graveyard, P::Shuffled) => {
-            !matches!(from.whose, Whose::You | Whose::AnyTarget | Whose::Everyone)
+        (Named::Filter, At::Graveyard | At::Hand, P::Exile | P::Shuffled) => {
+            from.whose == Whose::Unsaid
         }
-        (Named::Filter, At::Hand, P::Shuffled) => from.whose != Whose::You,
-        (Named::Filter, At::Graveyard | At::Hand, P::Exile) => from.whose == Whose::Unsaid,
-        (Named::Target, At::Battlefield, P::Bottom | P::Nth | P::Shuffled) => {
-            from.whose == Whose::You
-        }
-        (Named::Target, At::Battlefield, P::Top) => from.whose == Whose::You && !from.creature,
-        (Named::Target | Named::Targets, At::Graveyard, P::Shuffled) => from.whose != Whose::You,
         (Named::Targets, At::Graveyard, P::Battlefield) => !from.creature,
         _ => false,
     };
-    // CR 401.4: several cards that arrive together need an order.
-    let ordered = matches!(from.named, Named::Taken | Named::Earlier)
-        && !from.one
-        && matches!(place, P::Top | P::Bottom | P::Nth | P::Shuffled);
-    // CR 701.24c: a target that may be absent, or stand beside others.
-    let beside = from.named == Named::Target && place == P::Shuffled && !from.sole;
+    // CR 701.24c: nothing names every owner of several earlier cards.
+    let owners =
+        matches!(from.named, Named::Taken | Named::Earlier) && !from.one && place == P::Shuffled;
     owner
-        || ordered
-        || beside
+        || owners
         || CLOSED.iter().any(|(named, at, places)| {
             named.contains(&from.named)
                 && at.contains(&from.at)
@@ -305,11 +250,13 @@ impl Walk<'_, '_> {
             Destination::ExileLinkedToSource { .. } => Place::ExileLinked,
             Destination::OwnerHand => Place::Hand,
             Destination::OwnerGraveyard => Place::Graveyard,
-            Destination::OwnerLibraryTop => Place::Top,
-            Destination::OwnerLibraryBottom => Place::Bottom,
-            Destination::OwnerLibraryNth { .. } => Place::Nth,
-            Destination::OwnerLibraryBottomRandom => Place::BottomRandom,
-            Destination::OwnerLibraryShuffled => Place::Shuffled,
+            Destination::Library { at, order } => match at {
+                LibraryPlace::Bottom if *order == LibraryOrder::Random => Place::BottomRandom,
+                LibraryPlace::Top => Place::Top,
+                LibraryPlace::Bottom => Place::Bottom,
+                LibraryPlace::Nth { .. } => Place::Nth,
+                LibraryPlace::Shuffled { .. } => Place::Shuffled,
+            },
             Destination::Battlefield { .. } => Place::Battlefield,
             Destination::BattlefieldWithEffects { .. } => Place::Changed,
             Destination::OneTappedRestOwnerHand => Place::SearchSplit,
@@ -322,8 +269,13 @@ impl Walk<'_, '_> {
         if self.links(to) && what.parts().contains(&SetExpr::source()) {
             return unaudited("source exile linked to itself");
         }
+        if let Some(whose) = to.shuffles() {
+            self.audit_evaluated_player(whose)?;
+        }
         let SetExpr::Union { parts } = what else {
-            return self.accepts(to, &self.origin(what)?);
+            let from = self.origin(what)?;
+            self.shuffles_for(what, &from, to)?;
+            return self.accepts(to, &from);
         };
         self.arrives(to, None)?;
         match self.place(to) {
@@ -336,6 +288,7 @@ impl Walk<'_, '_> {
                     if from.named == Named::Spell {
                         return unaudited("resolving spell leaves separately");
                     }
+                    self.shuffles_for(part, &from, to)?;
                     Ok(tiers.meet(self.accepts(to, &from)?))
                 })
             }
@@ -356,6 +309,50 @@ impl Walk<'_, '_> {
                 self.accepts(to, &self.origin(part)?)
             }),
             _ => unaudited("verb"),
+        }
+    }
+
+    /// CR 400.3, 701.24c-d: the players who shuffle include the owner of every
+    /// card `what` can name. Otherwise a card would keep a known position.
+    fn shuffles_for(
+        &self,
+        what: &SetExpr,
+        from: &Origin<'_>,
+        to: &Destination,
+    ) -> Result<(), KirError> {
+        let Some(whose) = to.shuffles() else {
+            return Ok(());
+        };
+        let members = match whose {
+            PlayerExpr::Union { members } => members.as_slice(),
+            whose => std::slice::from_ref(whose),
+        };
+        let names = |test: &dyn Fn(&PlayerExpr) -> bool| {
+            members.contains(&PlayerExpr::EachPlayer) || members.iter().any(test)
+        };
+        let owns = |object: &Ref| {
+            names(&|player| matches!(player, PlayerExpr::OwnerOf { object: of } if of == object))
+        };
+        let covered = match what {
+            SetExpr::One { object } => owns(object) || from.whose == Whose::You
+                && from.at == At::Graveyard && names(&PlayerExpr::is_you),
+            SetExpr::Targets { slots } => {
+                from.whose == Whose::You && from.at == At::Graveyard && names(&PlayerExpr::is_you)
+                    || slots.iter().all(|slot| owns(&Ref::Target { slot: *slot }))
+            }
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
+                ..
+            } => names(&|player| player == of),
+            SetExpr::Pool { .. } | SetExpr::Revealed { .. } => {
+                (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
+            }
+            _ => names(&|_| false),
+        };
+        if covered {
+            Ok(())
+        } else {
+            unaudited("shuffled library owner")
         }
     }
 
@@ -542,18 +539,18 @@ impl Walk<'_, '_> {
                     && from.at != At::StackOrBattlefield
                     && (from.named != Named::Source || triggered)
             }
-            Place::Top | Place::Bottom if from.named == Named::Shown => {
-                // CR 401.4: the owner orders the cards, so only the
-                // controller's own library cards are admitted.
-                if from.whose != Whose::You {
+            Place::Top | Place::Bottom | Place::Nth if from.named == Named::Shown => {
+                // CR 401.4: the owner orders the cards, so another player's
+                // are admitted only from a hand, which that owner knows.
+                if from.whose != Whose::You && from.at != At::Hand {
                     return unaudited("foreign ordered library");
                 }
                 true
             }
-            // CR 401.1, 404.1, 701.24c: a set of one zone is all of it,
-            // even if no card moves. A death's card is where it went.
+            // CR 401.1, 404.1, 701.24c: a set of a hand is all of it, even
+            // if no card moves. A death's card is where it went.
             Place::Shuffled => match from.named {
-                Named::Filter => from.whole,
+                Named::Filter => from.whole || from.at != At::Hand,
                 Named::Became => {
                     triggered && self.event_is(|event| matches!(event, EventPattern::Dies { .. }))
                 }

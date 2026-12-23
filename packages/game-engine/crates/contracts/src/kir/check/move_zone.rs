@@ -26,7 +26,10 @@ impl VerbDesc for MoveZone {
                     object: Ref::Source,
                 },
                 to:
-                    Destination::OwnerLibraryShuffled
+                    Destination::Library {
+                        at: LibraryPlace::Shuffled { .. },
+                        ..
+                    }
                     | Destination::Exile {
                         face_down: false, ..
                     },
@@ -130,10 +133,6 @@ impl VerbDesc for MoveZone {
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Move {
-                to: Destination::OwnerLibraryShuffled,
-                ..
-            } => unaudited("library shuffle movement needs a top-level instruction"),
-            Verb::Move {
                 to: Destination::BattlefieldWithEffects { .. },
                 ..
             } => unaudited("entry effects require a direct instruction"),
@@ -224,16 +223,22 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(|entry| self.amount(&entry.amount))
             }
-            // CR 401.7: the first card from the top is the top.
-            Destination::OwnerLibraryNth { depth: 0 | 1 } => unaudited("library depth"),
+            Destination::Library { at, order } => {
+                // CR 401.4: only cards put together on the bottom are ever
+                // printed in a random order.
+                if *order == LibraryOrder::Random && *at != LibraryPlace::Bottom {
+                    return unaudited("library order");
+                }
+                match at {
+                    // CR 401.7: the first card from the top is the top.
+                    LibraryPlace::Nth { depth: 0 | 1 } => unaudited("library depth"),
+                    LibraryPlace::Shuffled { whose } => self.player(whose),
+                    _ => Ok(()),
+                }
+            }
             Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { .. }
-            | Destination::OwnerLibraryNth { .. }
             | Destination::OwnerHand
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryBottomRandom
-            | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard => Ok(()),
             Destination::BattlefieldWithEffects {
@@ -298,7 +303,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         super::counters::capabilities(&entry.counter, &entry.amount, out);
     }
     match what {
-        SetExpr::Matching { .. } if *to == Destination::OwnerLibraryShuffled => {
+        SetExpr::Matching { .. } if to.shuffles().is_some() => {
             out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
         SetExpr::Matching {
@@ -320,11 +325,13 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                     Capability::LinkedZoneReturnV1
                 }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
-                Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
-                Destination::OwnerLibraryBottom | Destination::OwnerLibraryNth { .. } => {
-                    Capability::OwnerLibraryBottomMoveV1
-                }
-                Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
+                Destination::Library { at, .. } => match at {
+                    LibraryPlace::Top => Capability::OwnerLibraryTopMoveV1,
+                    LibraryPlace::Bottom | LibraryPlace::Nth { .. } => {
+                        Capability::OwnerLibraryBottomMoveV1
+                    }
+                    LibraryPlace::Shuffled { .. } => Capability::OwnerLibraryShuffleMoveV1,
+                },
                 Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
                     Capability::GraveyardRecursionV1
                 }
@@ -336,7 +343,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                 capabilities(part, to, out);
             }
         }
-        SetExpr::Targets { .. } if *to == Destination::OwnerLibraryShuffled => {
+        SetExpr::Targets { .. } if to.shuffles().is_some() => {
             out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
         SetExpr::Targets { .. }

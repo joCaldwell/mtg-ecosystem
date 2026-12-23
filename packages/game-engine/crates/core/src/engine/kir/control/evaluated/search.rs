@@ -581,7 +581,7 @@ fn complete_search(
             txn.search_cause(&task)?,
         )?;
     }
-    if search.to == Destination::OwnerLibraryTop {
+    if search.to.is_top() {
         let top = match found.as_slice() {
             [] => None,
             [object] => Some(*object),

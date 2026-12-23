@@ -499,8 +499,9 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::ShuffleIntoLibrary(e) => {
-            reads_only(s, &["who", "what", "library"])?;
-            library::shuffle_into(cx, &e.who, &e.what, &e.library)
+            reads_only(s, &["who", "what", "library", "optional"])?;
+            let lowered = library::shuffle_into(cx, &e.who, &e.what, &e.library);
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::Variant111(e) => {
             reads_only(s, &["amount"])?;

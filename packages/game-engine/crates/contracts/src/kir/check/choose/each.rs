@@ -172,6 +172,7 @@ impl Walk<'_, '_> {
                 var,
                 hand,
                 taker: None,
+                owner: None,
             });
         } else {
             self.permanent_choices.push((var, set.clone(), false));

@@ -219,7 +219,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     };
     // Only an unfiltered hand or graveyard can suspend a shuffle. Concession
     // can remove frozen members but cannot add a card to that zone.
-    if *to == Destination::OwnerLibraryShuffled {
+    if to.shuffles().is_some() {
         if !reads_filter(what) {
             return Err("unexpected shuffle progress".into());
         }

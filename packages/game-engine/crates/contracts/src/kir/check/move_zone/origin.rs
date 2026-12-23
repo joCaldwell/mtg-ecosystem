@@ -90,6 +90,8 @@ pub(super) struct Origin<'a> {
     pub(super) looked: bool,
     /// CR 110.2a: the one player who chose the cards.
     pub(super) taker: Option<PlayerExpr>,
+    /// CR 108.3: whose zone chosen or inspected cards came from.
+    pub(super) owner: Option<PlayerExpr>,
     /// Why the set itself can't be read, whatever the destination.
     pub(super) refusal: Option<KirError>,
 }
@@ -107,6 +109,7 @@ impl<'a> Origin<'a> {
             sole: false,
             looked: false,
             taker: None,
+            owner: None,
             refusal: None,
         }
     }
@@ -180,17 +183,25 @@ impl Walk<'_, '_> {
                 Origin {
                     one: self.single_vars.contains(id),
                     taker: pool.and_then(|pool| pool.taker.clone()),
+                    owner: pool.and_then(|pool| pool.owner.clone()),
                     ..Origin::new(Named::Pick, at)
                 }
             }
-            SetExpr::Revealed { var, .. } => Origin {
-                looked: self.looked.contains(var),
-                ..Origin::new(Named::Shown, At::Hidden).of(if self.own_library.contains(var) {
-                    Whose::You
-                } else {
-                    Whose::Unsaid
-                })
-            },
+            SetExpr::Revealed { var, .. } => {
+                let shown = self.inspected_zone(*var);
+                let hand = shown.is_some_and(|zone| zone.hand);
+                Origin {
+                    looked: self.looked.contains(var),
+                    owner: shown.map(|zone| zone.player.clone()),
+                    ..Origin::new(Named::Shown, if hand { At::Hand } else { At::Hidden }).of(
+                        if shown.is_some_and(|zone| zone.player.is_you()) {
+                            Whose::You
+                        } else {
+                            Whose::Unsaid
+                        },
+                    )
+                }
+            }
             SetExpr::Pool { .. }
             | SetExpr::EventMembers { .. }
             | SetExpr::TappedFor { .. }
@@ -279,6 +290,8 @@ impl Walk<'_, '_> {
                 refusal: Self::graveyard_card_filter(filter).err(),
                 ..origin(At::Graveyard).of(if of.is_you() {
                     Whose::You
+                } else if *of == PlayerExpr::EachPlayer {
+                    Whose::Everyone
                 } else if self.targets_any_player(of) {
                     Whose::AnyTarget
                 } else if self.player_target(of)?.is_some()
@@ -312,6 +325,8 @@ impl Walk<'_, '_> {
                 refusal: self.audit_evaluated_player(of).err(),
                 ..origin(At::Hand).of(if of.is_you() {
                     Whose::You
+                } else if *of == PlayerExpr::EachPlayer {
+                    Whose::Everyone
                 } else if Self::evaluated_singleton(of) {
                     Whose::Player
                 } else {

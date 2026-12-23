@@ -250,11 +250,7 @@ pub(crate) fn immediate_mana_program(program: &SpellProgram) -> bool {
     let to_library = |destination: &Destination| {
         matches!(
             destination,
-            Destination::OwnerLibraryTop
-                | Destination::OwnerLibraryBottom
-                | Destination::OwnerLibraryNth { .. }
-                | Destination::OwnerLibraryBottomRandom
-                | Destination::OwnerLibraryShuffled
+            Destination::Library { .. }
         )
     };
     let from_library = |what: &SetExpr| {

@@ -132,10 +132,21 @@ impl Walk<'_, '_> {
                 return Err(error);
             }
         }
-        let own = matches!(source, InspectSource::LibraryTop { player, .. } if player.is_you());
-        if own {
-            self.own_library.push(var);
-            self.own_library.extend(until.map(|until| until.found));
+        let outer = self.inspected_zones.len();
+        let zone = match source {
+            InspectSource::LibraryTop { player, .. } => Some((player, false)),
+            InspectSource::Hand { player } => Some((player, true)),
+            InspectSource::Objects { .. } => None,
+        };
+        let own = matches!(zone, Some((player, false)) if player.is_you());
+        if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
+            for var in std::iter::once(var).chain(until.map(|until| until.found)) {
+                self.inspected_zones.push(InspectedZone {
+                    var,
+                    player: player.clone(),
+                    hand,
+                });
+            }
         }
         let looked = visibility == InspectVisibility::Private
             && viewer.is_you()
@@ -158,10 +169,7 @@ impl Walk<'_, '_> {
         if looked {
             self.looked.pop();
         }
-        if own {
-            self.own_library
-                .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));
-        }
+        self.inspected_zones.truncate(outer);
         if until.is_some() {
             self.bound.pop();
         }

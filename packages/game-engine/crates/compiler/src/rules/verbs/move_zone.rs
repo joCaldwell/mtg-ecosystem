@@ -1,7 +1,6 @@
 //! Targeted battlefield entry and owner-zone moves (CR 400.3, 401.4, 614.1c).
 use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
 
 /// Move the announced card or the source to the printed destination.
 pub(super) fn lower(
@@ -338,7 +337,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if tapped.is_some() {
             return Err(step("move-zone", "entry_modifier"));
         }
-        if who.is_some() || controller.is_some() {
+        if controller.is_some()
+            || match who.as_deref() {
+                None => false,
+                Some(ast::PlayerRef::You(_)) => true,
+                Some(who) => referent::player(cx, who)?.as_ref() != Some(&owner),
+            }
+        {
             return Err(step("move-zone", "mover"));
         }
         let to = selection::inspected_destination(to, *order, &owner, library)?;
@@ -360,24 +365,27 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         let to = owners_place(&place, *order)?;
         return Ok(cx.act(Verb::Move { what, to }));
     }
+    if tapped.is_some() {
+        return Err(step("move-zone", "entry_modifier"));
+    }
     // CR 401.4: the owner orders cards put together in one library
     // position. The order belongs to this choice, not battlefield entry.
-    if library::zone_is(
-        to,
-        ast::Zone::Library,
-        Some(&Owner::Your),
-        Some(Position::Top),
-    ) && matches!(order, None | Some(ast::EffectMoveZoneOrder::Any))
-        && tapped.is_none()
-        && entry.is_none()
-        && who.is_none()
-        && controller.is_none()
-        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop)?
-    {
-        return Ok(choice);
-    }
-    if tapped.is_some() || order.is_some() {
-        return Err(step("move-zone", "entry_modifier"));
+    if to.zone == ast::Zone::Library && controller.is_none() {
+        let own = |owner: &Owner| *owner == Owner::Your;
+        let theirs = |owner: &Owner| matches!(owner, Owner::Their | Owner::ItsOwner);
+        let picked = match who.as_deref() {
+            None => match moving::place(to, *order, own) {
+                Some(to) => chosen(cx, what, to)?,
+                None => None,
+            },
+            Some(who) => match moving::place(to, *order, theirs) {
+                Some(to) => moving::own_pick(cx, who, what, to)?,
+                None => None,
+            },
+        };
+        if let Some(picked) = picked {
+            return Ok(picked);
+        }
     }
     if who.is_some() || controller.is_some() {
         return Err(step("move-zone", "mover"));
@@ -390,16 +398,17 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         // library" only when it is restricted to an opponent's.
         let graveyard_owner = from.owner.as_deref();
         let own_library = to.owner.as_deref() == Some(&Owner::Your);
-        let destination = moving::place(to, None, |owner| match owner {
+        // CR 115.1: nothing yet holds a group's later targets to the first
+        // one's graveyard, so only one target reads "an opponent's".
+        let several = matches!(what, ast::ObjectRef::Target(target)
+            if (target.selection_id.as_deref()).is_some_and(|id| id.contains('/')));
+        let destination = moving::place(to, *order, |owner| match owner {
             Owner::Your | Owner::ItsOwner => true,
-            Owner::Their => graveyard_owner == Some(&Owner::AnOpponent),
+            Owner::Their => !several && graveyard_owner == Some(&Owner::AnOpponent),
             _ => false,
         })
         .ok_or_else(|| operand("destination", variant(&to.zone)))?;
-        if !matches!(
-            destination,
-            Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom
-        ) {
+        if !matches!(destination, Destination::Library { .. }) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
         let slot = graveyard_target(cx, what, own_library)?;
@@ -409,11 +418,16 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     // own, so "your library" is its owner's.
     let yours = to.zone == ast::Zone::Library && to.owner.as_deref() == Some(&Owner::Your);
     let mut place = to.as_ref().clone();
-    if yours && cx.event.your_dead() {
+    // CR 108.3: so is a card of yours outside the battlefield, or a permanent
+    // "you own".
+    let owned = matches!(what, ast::ObjectRef::This(this) if this.noun == "card")
+        || matches!(what, ast::ObjectRef::Target(target)
+            if target.filter.own == Some(ast::ObjectFilterOwn::You));
+    if yours && (owned || cx.event.your_dead()) {
         place.owner = Some(Box::new(Owner::ItsOwner));
     }
-    let to = owners_place(&place, None)?;
-    if yours && referent::successor(cx, what, &to)?.is_none() {
+    let to = owners_place(&place, *order)?;
+    if yours && !owned && referent::successor(cx, what, &to)?.is_none() {
         return Err(operand("destination", "library"));
     }
     let what = moving::which(cx, what, &to, TargetRequirement::Permanent)?;
@@ -551,13 +565,12 @@ pub(super) fn chosen(
     };
     let ChosenCards {
         from,
-        ref filter,
         up_to,
         ..
     } = cards;
-    if to == Destination::OwnerLibraryTop {
-        if from != ast::Zone::Hand || up_to || !filter.is_empty() {
-            return Err(operand("chosen_cards", "library_top"));
+    if to.orders() {
+        if up_to && cards.count > 1 {
+            return Err(operand("chosen_cards", "library_order"));
         }
     } else if from == ast::Zone::Hand && !matches!(to, Destination::Battlefield { .. }) {
         return Err(operand("chosen_cards", "hand_destination"));

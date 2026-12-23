@@ -77,11 +77,7 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         | Destination::ExileUntilSourceLeaves
         | Destination::ExileLinkedToSource { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
-        Destination::OwnerLibraryTop
-        | Destination::OwnerLibraryBottom
-        | Destination::OwnerLibraryNth { .. }
-        | Destination::OwnerLibraryBottomRandom
-        | Destination::OwnerLibraryShuffled => Zone::Library { owner },
+        Destination::Library { .. } => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
         Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
             Zone::Battlefield

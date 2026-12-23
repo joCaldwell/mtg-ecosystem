@@ -601,13 +601,16 @@ pub(super) fn inspected_destination(
     }
     match moving::place(to, order, |_| true) {
         Some(to @ (Destination::OwnerHand | Destination::OwnerGraveyard)) => Ok(to),
-        Some(to @ Destination::OwnerLibraryBottomRandom) if library => Ok(to),
+        Some(to) if library && to == Destination::bottom_at_random() => Ok(to),
+        // CR 402.3: a card you saw in a hand goes to its owner's library.
+        Some(to @ Destination::Library { .. }) if !library => Ok(to),
         _ if to.zone == ast::Zone::Library && to.position.is_some() && !own => {
             Err(reject("library_owner"))
         }
-        Some(to @ (Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom)) if library => {
-            Ok(to)
-        }
+        Some(to @ Destination::Library {
+            at: kir::LibraryPlace::Top | kir::LibraryPlace::Bottom,
+            ..
+        }) if library => Ok(to),
         _ => rejected("inspected_zone"),
     }
 }

@@ -978,11 +978,7 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                 kir::Verb::Move {
                     what,
                     to: kir::Destination::OwnerHand
-                        | kir::Destination::OwnerLibraryTop
-                        | kir::Destination::OwnerLibraryBottom
-                        | kir::Destination::OwnerLibraryNth { .. }
-                        | kir::Destination::OwnerLibraryBottomRandom
-                        | kir::Destination::OwnerLibraryShuffled,
+                        | kir::Destination::Library { .. },
                 },
             ) if match what {
                 SetExpr::One { object: Ref::Target { slot: s } } => *s == slot,

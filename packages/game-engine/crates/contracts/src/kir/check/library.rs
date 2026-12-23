@@ -102,7 +102,7 @@ impl VerbDesc for Library {
                     Capability::FixedMillProgramV1
                 });
             }
-            Verb::Search { search, .. } if search.to == Destination::OwnerLibraryTop => {
+            Verb::Search { search, .. } if search.to.is_top() => {
                 out.insert(Capability::SearchLibraryTopV1);
             }
             Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
@@ -261,8 +261,10 @@ impl Walk<'_, '_> {
             }
             // CR 701.24b: this search includes the shuffle of everything
             // except its one found card, followed by positioning that card.
-            Destination::OwnerLibraryTop
-                if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
+            Destination::Library {
+                at: LibraryPlace::Top,
+                ..
+            } if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
             {
                 return Ok(());
             }

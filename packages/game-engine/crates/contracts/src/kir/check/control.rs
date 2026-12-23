@@ -184,11 +184,7 @@ impl Walk<'_, '_> {
         let library = |to: &Destination| {
             matches!(
                 to,
-                Destination::OwnerLibraryTop
-                    | Destination::OwnerLibraryBottom
-                    | Destination::OwnerLibraryNth { .. }
-                    | Destination::OwnerLibraryBottomRandom
-                    | Destination::OwnerLibraryShuffled
+                Destination::Library { .. }
             )
         };
         let takes_top = matches!(
@@ -327,6 +323,7 @@ impl Walk<'_, '_> {
                 var,
                 hand: false,
                 taker: None,
+                owner: None,
             });
         }
         let result = self.nested_with(body, true, false);

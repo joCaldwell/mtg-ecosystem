@@ -10,7 +10,7 @@ use crate::engine::{
     Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, LibraryPlace, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -63,16 +63,18 @@ pub(super) fn destination(to: &Destination) -> &'static str {
     use Destination::*;
     match to {
         OwnerHand => "Put into hand",
-        OwnerLibraryTop => "Put on top of the library",
-        OwnerLibraryBottom | OwnerLibraryBottomRandom => "Put on the bottom of the library",
-        OwnerLibraryNth { depth: 2 } => "Put second from the top of the library",
-        OwnerLibraryNth { depth: 3 } => "Put third from the top of the library",
-        OwnerLibraryNth { depth: 4 } => "Put fourth from the top of the library",
-        OwnerLibraryNth { depth: 5 } => "Put fifth from the top of the library",
-        OwnerLibraryNth { depth: 6 } => "Put sixth from the top of the library",
-        OwnerLibraryNth { depth: 7 } => "Put seventh from the top of the library",
-        OwnerLibraryNth { .. } => "Put into the library",
-        OwnerLibraryShuffled => "Shuffle into the library",
+        Library { at, .. } => match at {
+            LibraryPlace::Top => "Put on top of the library",
+            LibraryPlace::Bottom => "Put on the bottom of the library",
+            LibraryPlace::Nth { depth: 2 } => "Put second from the top of the library",
+            LibraryPlace::Nth { depth: 3 } => "Put third from the top of the library",
+            LibraryPlace::Nth { depth: 4 } => "Put fourth from the top of the library",
+            LibraryPlace::Nth { depth: 5 } => "Put fifth from the top of the library",
+            LibraryPlace::Nth { depth: 6 } => "Put sixth from the top of the library",
+            LibraryPlace::Nth { depth: 7 } => "Put seventh from the top of the library",
+            LibraryPlace::Nth { .. } => "Put into the library",
+            LibraryPlace::Shuffled { .. } => "Shuffle into the library",
+        },
         OwnerGraveyard => "Put into the graveyard",
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
@@ -257,10 +259,6 @@ pub(super) fn pick_route<'a, S: Space>(
     let whole = match to {
         OwnerHand
         | OwnerGraveyard
-        | OwnerLibraryTop
-        | OwnerLibraryBottom
-        | OwnerLibraryBottomRandom
-        | OwnerLibraryShuffled
         | OneTappedRestOwnerHand
         | Exile { .. }
         | ExileUntilSourceLeaves
@@ -278,7 +276,8 @@ pub(super) fn pick_route<'a, S: Space>(
                 && face.is_front()
                 && chooser.is_none_or(|p| p == controller)
         }
-        BattlefieldWithEffects { .. } | OwnerLibraryNth { .. } => false,
+        Library { at, .. } => !matches!(at, LibraryPlace::Nth { .. }),
+        BattlefieldWithEffects { .. } => false,
     };
     whole.then_some(PickRoute::To(to))
 }
@@ -358,7 +357,11 @@ fn describe_library(
         OrderLibraryTop => {
             direction = Some(OrderDirection::TopFirst);
             if let Some(Verb::Move {
-                to: Destination::OwnerLibraryNth { depth },
+                to:
+                    Destination::Library {
+                        at: LibraryPlace::Nth { depth },
+                        ..
+                    },
                 ..
             }) = node.and_then(Node::verb)
             {

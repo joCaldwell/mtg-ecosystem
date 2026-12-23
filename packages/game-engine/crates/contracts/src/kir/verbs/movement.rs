@@ -67,6 +67,40 @@ pub struct FaceDownListing {
     pub toughness: Option<Quantity>,
 }
 
+/// Where in its owner's library a card goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibraryPlace {
+    Top,
+    Bottom,
+    /// CR 401.7: `depth` cards from the top, at least 2, or on the bottom of
+    /// a library with fewer cards above it.
+    Nth {
+        depth: u32,
+    },
+    /// CR 701.24c-d: anywhere, as these players then shuffle their libraries,
+    /// even when no card arrives.
+    Shuffled {
+        whose: PlayerExpr,
+    },
+}
+
+/// Who orders cards that go to one place of a library together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryOrder {
+    /// CR 401.4: their owner.
+    #[default]
+    Owner,
+    Random,
+}
+
+impl LibraryOrder {
+    fn is_owner(&self) -> bool {
+        *self == Self::Owner
+    }
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
@@ -96,21 +130,11 @@ pub enum Destination {
     /// CR 400.3: an object goes to its owner's hand, library or graveyard.
     #[serde(deserialize_with = "no_operands")]
     OwnerHand,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryTop,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryBottom,
-    /// CR 401.7: `depth` cards from the top of its owner's library, at least
-    /// 2, or on the bottom of a library with fewer cards above it.
-    OwnerLibraryNth { depth: u32 },
-    /// CR 401.4: several objects go to the bottom of their owners' libraries
-    /// in a random order.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryBottomRandom,
-    /// CR 701.24c: put one object into its owner's library and shuffle it,
-    /// even when the object changes destination or is no longer present.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryShuffled,
+    Library {
+        at: LibraryPlace,
+        #[serde(default, skip_serializing_if = "LibraryOrder::is_owner")]
+        order: LibraryOrder,
+    },
     /// Search only: choose one found card to enter tapped under the
     /// searcher's control, then put the remainder into the owner's hand.
     #[serde(deserialize_with = "no_operands")]
@@ -173,6 +197,58 @@ impl Destination {
         Self::Exile {
             counters: vec![],
             face_down: false,
+        }
+    }
+
+    /// A library place whose owner orders the cards (CR 401.4).
+    pub const fn library(at: LibraryPlace) -> Self {
+        Self::Library {
+            at,
+            order: LibraryOrder::Owner,
+        }
+    }
+
+    /// CR 401.4: on the bottom "in a random order".
+    pub const fn bottom_at_random() -> Self {
+        Self::Library {
+            at: LibraryPlace::Bottom,
+            order: LibraryOrder::Random,
+        }
+    }
+
+    pub const fn shuffled_into(whose: PlayerExpr) -> Self {
+        Self::library(LibraryPlace::Shuffled { whose })
+    }
+
+    pub fn is_top(&self) -> bool {
+        matches!(
+            self,
+            Self::Library {
+                at: LibraryPlace::Top,
+                ..
+            }
+        )
+    }
+
+    /// CR 401.4: whether two cards that go there together need an order.
+    pub fn orders(&self) -> bool {
+        matches!(
+            self,
+            Self::Library {
+                at: LibraryPlace::Top | LibraryPlace::Bottom | LibraryPlace::Nth { .. },
+                order: LibraryOrder::Owner,
+            }
+        )
+    }
+
+    /// The players who shuffle once the cards are in their libraries.
+    pub fn shuffles(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Library {
+                at: LibraryPlace::Shuffled { whose },
+                ..
+            } => Some(whose),
+            _ => None,
         }
     }
 

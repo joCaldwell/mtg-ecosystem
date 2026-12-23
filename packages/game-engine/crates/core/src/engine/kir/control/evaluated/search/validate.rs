@@ -149,7 +149,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
             }
             !RulesTxn::search_enters(&search.to)
                 && lawful_answer(found)?
-                && search.to != Destination::OwnerLibraryTop
+                && !search.to.is_top()
                 && found.windows(2).all(|w| w[0] < w[1])
         }
         SearchPhase::Entry { found, answers } => {

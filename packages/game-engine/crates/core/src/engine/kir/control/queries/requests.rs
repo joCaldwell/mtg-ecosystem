@@ -342,7 +342,11 @@ fn object_pick_request(
     if cards.as_ref().is_some_and(CardPick::ordered) && maximum > 1 {
         return Ok(Some(txn.order(
             player,
-            Reason::OrderLibraryTop,
+            if cards.is_some_and(|cards| cards.beneath()) {
+                Reason::OrderLibraryBottom
+            } else {
+                Reason::OrderLibraryTop
+            },
             candidates,
             bound(maximum)?,
         )));

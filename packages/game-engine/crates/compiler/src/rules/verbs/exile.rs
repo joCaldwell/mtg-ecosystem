@@ -558,7 +558,7 @@ pub(crate) fn exile_until_cast(
     }
     nodes.push(kir::Node::Do(Verb::Move {
         what: exiled(kir::Pred::default()),
-        to: Destination::OwnerLibraryBottomRandom,
+        to: Destination::bottom_at_random(),
     }));
     kir::Node::Seq(nodes)
 }

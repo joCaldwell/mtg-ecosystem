@@ -586,7 +586,7 @@ fn instead(replacement: &Replacement, owner: PlayerId) -> Result<Zone, String> {
     Ok(match to {
         Destination::Exile { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
-        Destination::OwnerLibraryTop => Zone::Library { owner },
+        to if to.is_top() => Zone::Library { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
         _ => return Err("unchecked move replacement destination".into()),
     })

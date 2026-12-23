@@ -37,12 +37,12 @@ impl SpellProgram {
             }
             node => node,
         };
-        // CR 701.24d: a shuffle of cards in your graveyard still
-        // names your library when no cards were chosen.
-        let shuffle = matches!(
+        // CR 401.4, 701.24d: cards of your graveyard go to your library
+        // together, which is still shuffled when none were chosen.
+        let library = matches!(
             node.verb(),
             Some(kir::Verb::Move {
-                to: kir::Destination::OwnerLibraryShuffled,
+                to: kir::Destination::Library { .. },
                 ..
             })
         );
@@ -64,7 +64,7 @@ impl SpellProgram {
             && matches!(node.verb(), Some(kir::Verb::Damage { .. }));
         self.targets.iter().all(|target| {
             target.domain.is_battlefield_permanent()
-                || shuffle
+                || library
                     && matches!(
                         target.domain,
                         TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard

@@ -212,21 +212,67 @@ pub(super) fn place(
         (ast::Zone::Hand, None, None, None) => Destination::OwnerHand,
         (ast::Zone::Graveyard, None, None, None) => Destination::OwnerGraveyard,
         (ast::Zone::Library, Some(Position::Top), None, None | Some(Order::Any)) => {
-            Destination::OwnerLibraryTop
+            Destination::library(kir::LibraryPlace::Top)
         }
         (ast::Zone::Library, Some(Position::Top), Some(depth), None) => {
-            Destination::OwnerLibraryNth {
+            Destination::library(kir::LibraryPlace::Nth {
                 depth: u32::try_from(*depth).ok().filter(|depth| *depth > 1)?,
-            }
+            })
         }
         (ast::Zone::Library, Some(Position::Bottom), None, None | Some(Order::Any)) => {
-            Destination::OwnerLibraryBottom
+            Destination::library(kir::LibraryPlace::Bottom)
         }
         (ast::Zone::Library, Some(Position::Bottom), None, Some(Order::Random)) => {
-            Destination::OwnerLibraryBottomRandom
+            Destination::bottom_at_random()
         }
         _ => return None,
     })
+}
+
+/// CR 701.24c-d: `what` shuffled into the libraries of the players it names,
+/// who shuffle even when it names no card.
+pub(super) fn shuffled(cx: &StepCx<'_>, what: &SetExpr) -> Option<Destination> {
+    let owner = |object: Ref| match object {
+        // CR 400.3: a card of your graveyard is yours, chosen or not.
+        Ref::Target { slot }
+            if matches!(
+                cx.program.targets.get(slot as usize)?.domain,
+                TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+            ) =>
+        {
+            Some(PlayerExpr::you(cx.context))
+        }
+        object => Some(PlayerExpr::OwnerOf { object }),
+    };
+    let mut players: Vec<PlayerExpr> = vec![];
+    for part in what.parts() {
+        let found = match part {
+            SetExpr::One { object } => vec![owner(*object)?],
+            SetExpr::Targets { slots } => (slots.iter())
+                .map(|slot| owner(Ref::Target { slot: *slot }))
+                .collect::<Option<_>>()?,
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyard { of } | kir::ZoneExpr::Hand { of },
+                ..
+            } => vec![of.clone()],
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Battlefield,
+                ..
+            } => vec![PlayerExpr::EachPlayer],
+            _ => return None,
+        };
+        for player in found {
+            if !players.contains(&player) {
+                players.push(player);
+            }
+        }
+    }
+    let whose = match players.as_slice() {
+        [player] => player.clone(),
+        players if players.contains(&PlayerExpr::EachPlayer) => PlayerExpr::EachPlayer,
+        _ => PlayerExpr::Union { members: players },
+    };
+    Some(Destination::shuffled_into(whose))
 }
 
 /// CR 110.2a, 508.4: how cards enter the battlefield under `controller`.

@@ -489,7 +489,7 @@ pub(crate) fn until_put(
                 Put::Rest => put(
                     shown.id(),
                     Some(found.id()),
-                    Destination::OwnerLibraryBottomRandom,
+                    Destination::bottom_at_random(),
                 ),
             })
         });

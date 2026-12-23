@@ -295,7 +295,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
                     }),
                     Node::Do(Verb::Move {
                         what: revealed(looked, Some(chosen)),
-                        to: kir::Destination::OwnerLibraryBottomRandom,
+                        to: kir::Destination::bottom_at_random(),
                     }),
                 ])),
             }),

@@ -391,11 +391,7 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
         if let Node::Do(kir::Verb::Move {
             what: kir::SetExpr::Revealed { var, except, .. },
             to:
-                D::OwnerLibraryTop
-                | D::OwnerLibraryBottom
-                | D::OwnerLibraryNth { .. }
-                | D::OwnerLibraryBottomRandom
-                | D::OwnerLibraryShuffled,
+                D::Library { .. },
         }) = node
         {
             if *var == chosen {
@@ -419,11 +415,7 @@ fn hides(chosen: u32, node: &Node) -> bool {
             node,
             Node::Do(kir::Verb::Move {
                 to: D::OwnerHand
-                    | D::OwnerLibraryTop
-                    | D::OwnerLibraryBottom
-                    | D::OwnerLibraryNth { .. }
-                    | D::OwnerLibraryBottomRandom
-                    | D::OwnerLibraryShuffled
+                    | D::Library { .. }
                     | D::OneTappedRestOwnerHand,
                 what,
             }) if !matches!(what, kir::SetExpr::Revealed { var, except, .. }

@@ -1,7 +1,7 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
     ActivationProhibition, Amount, Atom, Cmp, CombatScope, CounterKind, CounterPart, DamageHit,
-    DamageTo, Destination, Domain, Edges, InstallableRule, Past, PlayerExpr, Pred, Ref, SetExpr,
+    DamageTo, Destination, Domain, Edges, InstallableRule, LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr,
     StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
     target_slots,
 };
@@ -247,9 +247,21 @@ impl CardPick<'_> {
     }
 
     /// CR 401.4: the player who picks also orders the cards, in one answer:
-    /// the first card picked is the new top card.
+    /// the first card picked is the highest of them. The owner of another
+    /// player's cards orders them once they are picked.
     pub fn ordered(&self) -> bool {
-        self.to == Some(&Destination::OwnerLibraryTop)
+        self.of == self.player && self.to.is_some_and(Destination::orders)
+    }
+
+    /// Whether the cards go to the bottom of a library.
+    pub fn beneath(&self) -> bool {
+        matches!(
+            self.to,
+            Some(Destination::Library {
+                at: LibraryPlace::Bottom,
+                ..
+            })
+        )
     }
 }
 

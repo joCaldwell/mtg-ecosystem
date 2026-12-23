@@ -90,16 +90,28 @@ impl Walk<'_, '_> {
                 var,
                 hand: cards.as_ref().is_some_and(CardPick::hidden),
                 taker: Some(chooser.clone()),
+                owner: match from {
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
+                        ..
+                    } => Some(of.clone()),
+                    _ => None,
+                },
             });
         }
         let binding_attachment = attachment.is_some();
         if binding_attachment {
             self.attachment_choices.push(var);
         }
-        let own = matches!(from, SetExpr::Revealed { var: pool, .. }
-            if self.own_library.contains(pool));
-        if own {
-            self.own_library.push(var);
+        let zones = self.inspected_zones.len();
+        if let SetExpr::Revealed { var: pool, .. } = from
+            && let Some(zone) = self.inspected_zone(*pool)
+        {
+            let zone = super::super::InspectedZone {
+                var,
+                ..zone.clone()
+            };
+            self.inspected_zones.push(zone);
         }
         let looked = matches!(from, SetExpr::Revealed { var: pool, .. }
             if self.looked.contains(pool));
@@ -116,9 +128,7 @@ impl Walk<'_, '_> {
             self.nested_with(body, true, !once)
         };
         self.partition = outer;
-        if own {
-            self.own_library.pop();
-        }
+        self.inspected_zones.truncate(zones);
         if looked {
             self.looked.pop();
         }

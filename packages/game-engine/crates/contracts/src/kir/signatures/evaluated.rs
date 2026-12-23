@@ -331,8 +331,8 @@ impl Verb {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: to @ (Destination::OwnerLibraryShuffled | Destination::Exile { .. }),
-            } => Some(to),
+                to,
+            } if matches!(to, Destination::Exile { .. }) || to.shuffles().is_some() => Some(to),
             _ => None,
         }
     }

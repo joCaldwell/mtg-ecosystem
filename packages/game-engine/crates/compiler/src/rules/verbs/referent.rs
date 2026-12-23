@@ -600,10 +600,7 @@ pub(super) fn successor(
         Destination::Exile { .. }
             | Destination::OwnerHand
             | Destination::OwnerGraveyard
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryNth { .. }
-            | Destination::OwnerLibraryShuffled
+            | Destination::Library { .. }
             | Destination::Battlefield { .. }
     ) {
         return Err(operand("destination", "successor"));

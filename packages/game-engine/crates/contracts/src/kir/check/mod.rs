@@ -240,6 +240,17 @@ struct CardPool {
     hand: bool,
     /// CR 110.2a: the one player who took them.
     taker: Option<PlayerExpr>,
+    /// The one player whose hand or graveyard they came from.
+    owner: Option<PlayerExpr>,
+}
+
+/// CR 401.4, 701.20e: whose cards an inspected variable shows.
+#[derive(Clone)]
+struct InspectedZone {
+    var: u32,
+    player: PlayerExpr,
+    /// Their hand, not their library.
+    hand: bool,
 }
 
 struct Walk<'a, 'e> {
@@ -297,10 +308,9 @@ struct Walk<'a, 'e> {
     linked_pool: Option<u32>,
     /// Singleton choices binding one side of this attachment (CR 608.2d).
     attachment_choices: Vec<u32>,
-    /// Inspected variables whose cards are the controller's own library
-    /// cards: an inspection of their library's top, or a choice among one.
-    /// The controller is then the owner who orders them (CR 401.4).
-    own_library: Vec<u32>,
+    /// CR 401.4: the one player's library or hand each inspected variable
+    /// shows cards of, or a choice among them. That player owns the cards.
+    inspected_zones: Vec<InspectedZone>,
     /// CR 406.3: inspected variables whose library cards only the
     /// controller looked at, and choices among them. The controller may go on
     /// looking at one exiled face down.
@@ -460,7 +470,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             linked_pool: None,
             attachment_choices: vec![],
-            own_library: vec![],
+            inspected_zones: vec![],
             looked: vec![],
             public_prefix: None,
             partition: None,
