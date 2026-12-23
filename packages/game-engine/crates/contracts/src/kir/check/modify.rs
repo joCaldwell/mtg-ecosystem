@@ -773,6 +773,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::Damaged
                 | EventObjectRole::TurnedFaceUp
                 | EventObjectRole::Spared
+                | EventObjectRole::Subject
         ) && self
             .env
             .event

@@ -166,6 +166,7 @@ pub(super) fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_s
         | ResolvedRef::Controller(_)
         | ResolvedRef::AttachedTo(_)
         | ResolvedRef::EventObject(_)
+        | ResolvedRef::EventStackObject(_)
         | ResolvedRef::EventMembers(_)
         | ResolvedRef::SourceSuccessor(_)
         | ResolvedRef::EventPlayer(_) => true,

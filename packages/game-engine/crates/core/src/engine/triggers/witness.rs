@@ -405,6 +405,11 @@ fn collect_pass(
                             continue;
                         };
                         Some(player)
+                    } else if pattern.names_host_controller() {
+                        let Some(host) = identity(&Ref::AttachedTo) else {
+                            continue;
+                        };
+                        Some(observers.current(host)?.controller)
                     } else {
                         None
                     },

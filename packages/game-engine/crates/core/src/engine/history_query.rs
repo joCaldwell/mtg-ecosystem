@@ -1238,6 +1238,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                             role: mtg_contracts::kir::EventObjectRole::Entered
                                                 | mtg_contracts::kir::EventObjectRole::Attacked
                                                 | mtg_contracts::kir::EventObjectRole::DealtDamage
+                                                | mtg_contracts::kir::EventObjectRole::Subject
                                         }
                                 )
                                 || object.zone != Zone::Battlefield

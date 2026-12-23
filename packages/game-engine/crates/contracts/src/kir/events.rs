@@ -606,15 +606,22 @@ impl EventPattern {
 
     /// CR 303.4m: whether matching this event needs the Aura's player host.
     pub fn names_enchanted_player(&self) -> bool {
+        self.names_player(&PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        })
+    }
+
+    /// CR 301.5, 303.4: whether matching this event needs the controller of
+    /// the permanent the source is attached to.
+    pub fn names_host_controller(&self) -> bool {
+        self.names_player(&PlayerExpr::ControllerOf {
+            object: Ref::AttachedTo,
+        })
+    }
+
+    fn names_player(&self, who: &PlayerExpr) -> bool {
         use EventPattern::*;
-        let named = |p: &PlayerExpr| {
-            matches!(
-                p,
-                PlayerExpr::Is {
-                    who: Ref::AttachedPlayer
-                }
-            )
-        };
+        let named = |p: &PlayerExpr| p == who;
         let filter = |p: &Pred| {
             any_atom(p, &|a| {
                 matches!(a, Atom::ControlledBy { player }
@@ -627,10 +634,8 @@ impl EventPattern {
                 || d.planeswalker_controller.as_ref().is_some_and(named)
         };
         match self {
-            AnyOf { first, second } => {
-                first.names_enchanted_player() || second.names_enchanted_player()
-            }
-            Grouped { pattern, .. } => pattern.names_enchanted_player(),
+            AnyOf { first, second } => first.names_player(who) || second.names_player(who),
+            Grouped { pattern, .. } => pattern.names_player(who),
             CountersPlaced { object, placer, .. } => {
                 filter(object) || placer.as_ref().is_some_and(named)
             }
@@ -1027,6 +1032,22 @@ impl EventPattern {
                 },
                 Role::Damaged,
             ) => Some(object),
+            (
+                Self::BecomesTapped {
+                    activator: None, ..
+                }
+                | Self::BecomesTarget { .. }
+                | Self::Blocks { .. }
+                | Self::KeywordAction { .. }
+                | Self::CountersPlaced { .. }
+                | Self::CounterThreshold { .. },
+                Role::Subject,
+            ) => self.object(),
+            (Self::BecomesStatus { object, status }, Role::Subject)
+                if *status != ObjectStatus::FaceUp =>
+            {
+                Some(object)
+            }
             _ => None,
         }
     }
@@ -1048,16 +1069,18 @@ impl EventPattern {
                 by: EventGroupBy::Source,
                 pattern,
             } if role == EventObjectRole::DealtDamage => pattern.supplies_object(role),
-            // CR 400.7, 603.6c: a leave names its card's public zone.
-            _ if role == EventObjectRole::ZoneChangeSuccessor => matches!(
-                event,
+            // CR 400.7e, 603.6c: a move that names its card's public zone.
+            _ if role == EventObjectRole::ZoneChangeSuccessor => match event {
                 Self::Enters { .. }
-                    | Self::Dies { .. }
-                    | Self::LeavesBattlefield {
-                        to: Some(HistoryZone::Exile),
-                        ..
-                    }
-            ),
+                | Self::Dies { .. }
+                | Self::Discards { .. }
+                | Self::LeavesBattlefield {
+                    to: Some(HistoryZone::Exile),
+                    ..
+                } => true,
+                Self::Moves { to: Some(to), .. } => to.is_graveyard(),
+                _ => false,
+            },
             _ => event.object_role_predicate(role).is_some(),
         })
     }
@@ -1088,7 +1111,8 @@ impl EventPattern {
                     | Role::ManaProducer
                     | Role::AbilitySource
                     | Role::TurnedFaceUp
-                    | Role::Spared,
+                    | Role::Spared
+                    | Role::Subject,
                 ) => true,
                 _ => false,
             })
@@ -1164,6 +1188,17 @@ impl EventPattern {
             Role::DrawingPlayer => matches!(event, Self::Draws { .. }),
             Role::GainingPlayer => matches!(event, Self::GainsLife { .. }),
             Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
+            Role::ActingPlayer => matches!(
+                event,
+                Self::Discards { .. }
+                    | Self::Mills { .. }
+                    | Self::Sacrifices { .. }
+                    | Self::CoinFlip { .. }
+                    | Self::KeywordAction {
+                        subject: ActionSubject::Player(_),
+                        ..
+                    }
+            ),
             Role::DefendingPlayer => matches!(
                 event,
                 Self::Attacks { .. }
@@ -1212,6 +1247,17 @@ impl EventPattern {
                     | Self::Attacks { .. }
                     | Self::AttacksAlone { .. }
                     | Self::AttacksWithGreaterPower { .. }
+                    | Self::AttacksUnblocked { .. }
+                    | Self::BecomesBlocked { .. }
+                    | Self::Blocks { .. }
+                    | Self::BecomesTarget { .. }
+                    | Self::BecomesStatus { .. }
+                    | Self::CountersPlaced { .. }
+                    | Self::CounterThreshold { .. }
+                    | Self::KeywordAction {
+                        subject: ActionSubject::Object(_),
+                        ..
+                    }
                     | Self::BlockingPair {
                         subject: BlockingSubject::Attacker,
                         ..
@@ -1933,7 +1979,11 @@ fn check_event_branches(
         } => &[recipient],
         _ => &[],
     };
-    if let Some(player) = players.iter().find(|p| !event_players(p)) {
+    // Only a step's active player is compared with the host's controller.
+    let host_step = attachment
+        && matches!(pattern, EventPattern::StepBegins { .. })
+        && pattern.names_host_controller();
+    if let Some(player) = players.iter().find(|p| !host_step && !event_players(p)) {
         return Err(KirError::Unaudited(format!("event player {player:?}")));
     }
     if let Some(defender) = pattern.attack_defender() {

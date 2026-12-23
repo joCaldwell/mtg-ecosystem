@@ -633,6 +633,9 @@ impl Resolution {
                         role: object_role(&e.role)?,
                     }
                 }
+                ResolvedRef::EventStackObject(_) if kind == BlockKind::Triggered => {
+                    kir::Ref::EventStackObject
+                }
                 _ => return None,
             };
             Some(kir::PlayerExpr::ControllerOf { object })
@@ -804,6 +807,7 @@ pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
         Role::ControllerOfEventObject => "controller-of-event-object",
         Role::ActivePlayer => "active-player",
         Role::TargetingPlayer => "targeting-player",
+        Role::ActingPlayer => "acting-player",
     }
 }
 
@@ -874,6 +878,7 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
         Role::ZoneChangeSuccessor => "zone-change-successor",
         Role::TurnedFaceUp => "turned-face-up",
         Role::Spared => "spared",
+        Role::Subject => "subject",
     }
 }
 

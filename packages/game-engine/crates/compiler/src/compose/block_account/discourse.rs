@@ -336,10 +336,35 @@ impl Walker<'_> {
             return Ok(attacked);
         }
         match candidates.as_slice() {
-            [] => Err(no("ref:unbound")),
+            [] => self
+                .returned_owner(anaphor)
+                .ok_or_else(|| no("ref:unbound")),
             [only] => (*only).clone().map_err(no),
             _ => Err(no("ref:ambiguous")),
         }
+    }
+
+    /// CR 608.2c, 608.2h: "Return target permanent to its owner's hand. Then
+    /// that player discards a card": with no other player named, the owner
+    /// the return named.
+    fn returned_owner(&self, anaphor: &PlayerAnaphor) -> Option<Candidate> {
+        let path = anaphor.path.as_str();
+        let returned = |(named, at): &(Named, String)| {
+            let Named::Target(slot) = named else {
+                return None;
+            };
+            let step = at.strip_suffix("/what")?;
+            let ast::Effect::ReturnToHand(back) = self.paths.effect(step)? else {
+                return None;
+            };
+            (back.to == ast::EffectReturnToHandTo::Owner
+                && self.one_object(at)
+                && self.before(at, path) == Some(true))
+            .then(|| Candidate::Related(PlayerRelation::Owner, target_ref(*slot)))
+        };
+        let mut owners = self.named.iter().filter_map(returned);
+        let owner = owners.next()?;
+        (anaphor.pronoun == Pronoun::Demonstrative && owners.next().is_none()).then_some(owner)
     }
 
     /// CR 508.3e, 608.2c: a trigger names the attacking player and the
@@ -538,7 +563,7 @@ impl Walker<'_> {
         // An elided subject names what it named where it was printed, never
         // an object its own sentence has since acted on.
         let elided = self.elided_subject(path);
-        for (named, at) in named {
+        for (named, at) in self.before_acting(path, named) {
             if elided
                 .as_ref()
                 .is_some_and(|subject| sentence_of(at) == sentence_of(path) && !within(subject, at))
@@ -579,6 +604,14 @@ impl Walker<'_> {
         // What may restate the replaced half's object names only the
         // "instead" half's own mention, never an earlier object in its place.
         let restated = self.restated(anaphor, trigger);
+        if local.is_none()
+            && restated.is_none()
+            && let Some((entry, at)) = self.stack_subject(anaphor, candidates.is_empty())
+        {
+            self.live(path, &entry)?;
+            super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(at), vec![]));
+            return Ok((entry, Some(at.to_owned())));
+        }
         if restated.is_some() && candidates.is_empty() {
             return Err(no("ref:evaluated"));
         }
@@ -612,6 +645,69 @@ impl Walker<'_> {
         self.live(path, &entry)?;
         super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&pick.at), places));
         Ok((entry, Some(pick.at)))
+    }
+
+    /// The mentions `path` can name, in printed order. CR 608.2c: a condition
+    /// printed after its own instruction ("Exile target creature if its power
+    /// is 3 or less") is tested before that instruction acts, so there the
+    /// instruction's operands are still the objects it names.
+    fn before_acting<'n>(
+        &self,
+        path: &str,
+        named: &'n [(Named, String)],
+    ) -> Vec<(&'n Named, &'n String)> {
+        let sentence = sentence_of(path);
+        let trailing = within(&format!("{sentence}/condition"), path)
+            && (self.paths.sentence(&sentence))
+                .is_some_and(|sentence| sentence.condition_position.is_some());
+        named
+            .iter()
+            .flat_map(|(entry, at)| match entry {
+                Named::Produced { moved, .. } if trailing && within(&sentence, at) => {
+                    self.before_acting(path, moved)
+                }
+                _ => vec![(entry, at)],
+            })
+            .collect()
+    }
+
+    /// CR 112.1, 603.2, 702.21a: the spell or ability that did the targeting
+    /// ("counter that spell or ability unless its controller pays {2}") or,
+    /// with nothing else to name (`alone`), the spell the trigger saw cast
+    /// ("if at least four mana was spent to cast it").
+    fn stack_subject(
+        &self,
+        anaphor: &Anaphor<'_>,
+        alone: bool,
+    ) -> Option<(ResolvedRef, &'static str)> {
+        use ast::ObjectFilterCls::Spell;
+        let targeting = match self.trigger? {
+            ast::Trigger::Cast(_) if anaphor.it && alone => {
+                let entry = event_object(EventObjectRole::CastSpell);
+                return Some((entry, "/trigger/what"));
+            }
+            ast::Trigger::BecomesTarget(event) => &event.of,
+            _ => return None,
+        };
+        let noun = !anaphor.it
+            && anaphor.one
+            && anaphor.types.is_empty()
+            && match anaphor.cls {
+                Some(cls) => cls == Spell && targeting.cls == Some(Spell),
+                None => anaphor.described && targeting.all_of.is_some(),
+            };
+        let countered = || {
+            let sentence = sentence_of(anaphor.path);
+            within(&format!("{sentence}/condition"), anaphor.path)
+                && matches!(
+                    self.paths.effect(&format!("{sentence}/steps/0")),
+                    Some(ast::Effect::Counter(_))
+                )
+        };
+        (noun || anaphor.it && countered()).then(|| {
+            let object = Box::new(resolution::vocabulary::ResolvedRefEventStackObject {});
+            (ResolvedRef::EventStackObject(object), "/trigger/of")
+        })
     }
 
     /// The dump's line for `anaphor` ([`super::super::meanings`]).
@@ -833,7 +929,10 @@ impl Walker<'_> {
             && self
                 .paths
                 .sentence(&sentence_of(path))
-                .is_some_and(|sentence| sentence.condition_position.is_none())
+                .is_some_and(|sentence| {
+                    sentence.condition_position.is_none()
+                        && sentence.condition_kind != Some(ast::SentenceConditionKind::Unless)
+                })
         {
             return Ok(false);
         }
@@ -2379,7 +2478,7 @@ fn recipient_filter(object: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
 
 /// One referent per entity, at its most salient mention.
 /// `inner` is `outer` or lies within it.
-fn within(outer: &str, inner: &str) -> bool {
+pub(super) fn within(outer: &str, inner: &str) -> bool {
     inner == outer || inner.starts_with(&format!("{outer}/"))
 }
 

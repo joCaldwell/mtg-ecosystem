@@ -124,7 +124,11 @@ impl Walker<'_> {
                     // "enchanted/equipped" read the current host (CR
                     // 301.5f, 303.4m), another object once the Aura or
                     // Equipment is attached elsewhere (CR 701.3a).
-                    None if in_trigger => Named::UnprovedTriggerObject,
+                    // "The upkeep of enchanted creature's controller" is no
+                    // event of that creature.
+                    None if in_trigger && !discourse::within("/trigger/whose", path) => {
+                        Named::UnprovedTriggerObject
+                    }
                     // An explicitly attached host names that host even
                     // when the pattern supplies no event-object role.
                     None => Named::Attached,

@@ -633,7 +633,9 @@ fn validate_trigger_pattern(
     let mut alternatives = pattern.alternatives();
     let first = alternatives.next().ok_or("missing trigger event")?;
     let check = |pattern: &EventPattern| {
-        if pattern.names_enchanted_player() != players.enchanted_player.is_some() {
+        if (pattern.names_enchanted_player() || pattern.names_host_controller())
+            != players.enchanted_player.is_some()
+        {
             return Err("snapshot enchanted player does not match event".into());
         }
         txn.validate_trigger_branch(

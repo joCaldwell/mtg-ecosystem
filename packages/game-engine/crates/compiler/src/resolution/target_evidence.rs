@@ -411,6 +411,7 @@ pub(super) fn verify(
                 // announced slot: the event's subject, the source or its
                 // host. Each gets its own typed proof as the step lowers.
                 ResolvedRef::EventObject(_)
+                | ResolvedRef::EventStackObject(_)
                 | ResolvedRef::Source(_)
                 | ResolvedRef::AttachedTo(_) => {}
                 // CR 122.1, 603.2c: the counter operand reads the

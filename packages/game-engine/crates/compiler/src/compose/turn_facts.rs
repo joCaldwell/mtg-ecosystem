@@ -1136,7 +1136,7 @@ fn combat_declaration(clause: &ast::ConditionCombatActionHistory) -> Option<Hist
     use ast::{
         ConditionCombatActionHistoryAction as Action, ConditionCombatActionHistoryDuring as During,
     };
-    if !matches!(clause.what.as_ref(), ast::ObjectRef::This(object) if object.noun != "spell")
+    if matches!(clause.what.as_ref(), ast::ObjectRef::This(object) if object.noun == "spell")
         || !crate::references::names_source(&clause.what)
     {
         return None;
@@ -1352,6 +1352,12 @@ pub(super) fn trigger_cast(
             // CR 702.33d: another spell's kicker is any it was printed with.
             let paid = PaidOptions::Keyword(CastKeyword::Kicker);
             Some(Check::occurred(HistoryQuery::paid_cost(paid)))
+        }
+        // CR 601.2h, 603.4: the mana spent on another spell this trigger saw.
+        ast::Condition::ManaSpentToCast(_)
+            if matches!(pattern, kir::EventPattern::Cast { .. }) && !pattern.casts_source() =>
+        {
+            event_mana(refs, path, clause)
         }
         _ if *pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path) => {
             paid_cost_read(clause).map(|(_, query)| Check::occurred(query))

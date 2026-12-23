@@ -59,7 +59,7 @@ use replacement::*;
 pub(super) use replacement::{Stated, stated_replacement};
 use scope::{
     and, class_alternatives, graveyard_zone, host_filter_fold, matching, player,
-    qualified_condition, scope, static_filter, zoned_scope,
+    qualified_condition, same_host, scope, static_filter, zoned_scope,
 };
 pub(crate) use spell_grants::*;
 use turn_steps::*;
@@ -154,8 +154,25 @@ fn lower_conditional(
     if matches!(&*x.effect, S::LinkedCreatureCharacteristics(_)) {
         return Err(gap("linked-creature-characteristics:last-exiled"));
     }
-    if x.otherwise.is_some() {
-        return Err(gap("conditional:otherwise"));
+    // CR 611.3a: "Otherwise" is the same condition failing.
+    if let Some(otherwise) = &x.otherwise {
+        if let ast::Condition::IsFilter(is) = x.condition.as_ref()
+            && !names_source_subject(&is.what)
+        {
+            let mut abilities = host_filter_fold(is, &x.effect, site, false)?;
+            let failed = host_filter_fold(is, otherwise, site, true)?;
+            abilities.extend(same_host(failed, &lower_static(&x.effect, site)?));
+            return Ok(abilities);
+        }
+        let held = condition(&x.condition)?;
+        let abilities = lower_static(&x.effect, site)?;
+        let otherwise = same_host(lower_static(otherwise, site)?, &abilities);
+        let failed = Cond::Not {
+            condition: Box::new(held.clone()),
+        };
+        let mut abilities = guarded(abilities, &held)?;
+        abilities.extend(guarded(otherwise, &failed)?);
+        return Ok(abilities);
     }
     // CR 400.7d, 702.33e: a fixed entry placement may depend on
     // the entrant's linked caster declaration. Compound entry riders
@@ -190,7 +207,7 @@ fn lower_conditional(
     if let ast::Condition::IsFilter(is) = x.condition.as_ref()
         && !names_source_subject(&is.what)
     {
-        return host_filter_fold(is, &x.effect, site);
+        return host_filter_fold(is, &x.effect, site, false);
     }
     if let S::Modify(modification) = &*x.effect
         && !crate::references::in_quoted()
@@ -240,7 +257,11 @@ fn lower_conditional(
         return Ok(abilities);
     }
     let guard = condition(&x.condition)?;
-    let mut abilities = lower_static(&x.effect, site)?;
+    guarded(lower_static(&x.effect, site)?, &guard)
+}
+
+/// `abilities`, each applying only while `guard` holds.
+fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<StaticAbility>, Failure> {
     for a in &mut abilities {
         let condition = match &mut a.effect {
             // CR 613.8: a condition on a layer-4 creature-type change

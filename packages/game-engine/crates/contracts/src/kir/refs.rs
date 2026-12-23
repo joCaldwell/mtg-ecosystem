@@ -61,10 +61,14 @@ pub enum EventObjectRole {
     TurnedFaceUp,
     /// CR 614.6: the permanent an effect kept from being destroyed.
     Spared,
+    /// CR 603.2: the permanent the event happened to, where no other role
+    /// names it: it became tapped, untapped, a target or a blocker, got
+    /// counters, or performed a keyword action.
+    Subject,
 }
 
 impl EventObjectRole {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -80,6 +84,7 @@ impl EventObjectRole {
         Self::ZoneChangeSuccessor,
         Self::TurnedFaceUp,
         Self::Spared,
+        Self::Subject,
     ];
 }
 
@@ -111,10 +116,13 @@ pub enum EventPlayerRole {
     /// CR 115.1, 603.2: the controller of the spell or ability that made the
     /// triggering object its target.
     TargetingPlayer,
+    /// CR 603.2: the player who discarded, milled, sacrificed, flipped the
+    /// coin or performed the keyword action.
+    ActingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
@@ -126,6 +134,7 @@ impl EventPlayerRole {
         Self::ControllerOfEventObject,
         Self::ActivePlayer,
         Self::TargetingPlayer,
+        Self::ActingPlayer,
     ];
 }
 

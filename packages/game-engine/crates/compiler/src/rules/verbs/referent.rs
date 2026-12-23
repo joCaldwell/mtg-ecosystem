@@ -745,9 +745,10 @@ pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerE
         RefEntry::Derived(derived) => {
             let of = &*derived.derived.of;
             match (derived.derived.relation, of) {
-                (PlayerRelation::Controller, _) => Ok(PlayerExpr::ControllerOf {
-                    object: related(cx, of)?,
-                }),
+                (PlayerRelation::Controller, _) => {
+                    let object = related(cx, of)?;
+                    Ok(controller_of(cx, object))
+                }
                 (PlayerRelation::Owner, _) => Ok(PlayerExpr::OwnerOf {
                     object: related(cx, of)?,
                 }),
@@ -756,6 +757,16 @@ pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerE
         }
         RefEntry::Evaluated(_) => Err(operand("player", "evaluated")),
     }
+}
+
+/// CR 608.2h: `object`'s controller. CR 603.2: a spell or ability that did
+/// the targeting had the player who targeted.
+pub(super) fn controller_of(cx: &StepCx<'_>, object: Ref) -> PlayerExpr {
+    let targeting = kir::EventPlayerRole::TargetingPlayer;
+    if object == Ref::EventStackObject && cx.event.supplies(targeting) {
+        return PlayerExpr::event(targeting);
+    }
+    PlayerExpr::ControllerOf { object }
 }
 
 fn bound_ref(
@@ -787,6 +798,7 @@ fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
+        ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
         ResolvedRef::StepResult(result) => named::facts(cx, result, false)?
             .ok_or_else(|| operand("player", "related:step_result"))?,
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
@@ -834,6 +846,8 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
             }
             Ref::EventObject { role }
         }
+        // CR 110.1: nor on a spell or ability.
+        ResolvedRef::EventStackObject(_) if !acting => Ref::EventStackObject,
         ResolvedRef::StepResult(result) => match acting {
             true => named::one(cx, result)?,
             false => named::facts(cx, result, named::names_card(object))?,
@@ -843,6 +857,7 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::Controller(_)
         | ResolvedRef::EventMembers(_)
+        | ResolvedRef::EventStackObject(_)
         | ResolvedRef::EventPlayer(_)
         | ResolvedRef::LinkedResult(_)
         | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),

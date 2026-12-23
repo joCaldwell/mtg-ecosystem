@@ -52,7 +52,8 @@ pub struct PendingTrigger {
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grantor: Option<Box<actions::GrantorFacts>>,
-    /// CR 303.4m, 603.10a: the host as observed by this event.
+    /// CR 303.4m, 603.10a: the player host, or the host's controller where the
+    /// event names that player, as observed by this event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) enchanted_player: Option<PlayerId>,
     /// CR 603.2d: which additional time this ability triggered on its
@@ -1630,9 +1631,9 @@ impl TriggerEventWitness {
     /// its `ZoneChangeSuccessor`.
     fn other_successors(&self, role: EventObjectRole) -> Vec<ObjectId> {
         match self {
-            Self::ZoneChange { change, .. } if role == EventObjectRole::ZoneChangeSuccessor => {
-                change.landed().skip(1).collect()
-            }
+            Self::ZoneChange {
+                change, part: None, ..
+            } if role == EventObjectRole::ZoneChangeSuccessor => change.landed().skip(1).collect(),
             _ => vec![],
         }
     }
@@ -1673,6 +1674,18 @@ impl TriggerEventWitness {
                     .next()
                     .map(|card| appearance(card, change.destination));
             }
+            // CR 400.7e: a card put into a graveyard, or discarded into any
+            // public zone, is the object it became there.
+            (Self::ZoneChange { .. }, Role::ZoneChangeSuccessor) => {
+                return self
+                    .arrival()
+                    .filter(|moved| matches!(moved.destination, Zone::Graveyard { .. }))
+                    .map(|moved| appearance(moved.successor, moved.destination));
+            }
+            (Self::Discarded { movement, .. }, Role::ZoneChangeSuccessor) => {
+                return matches!(movement.destination, Zone::Graveyard { .. } | Zone::Exile)
+                    .then(|| appearance(movement.successor, movement.destination));
+            }
             (
                 Self::Entered {
                     entrant,
@@ -1707,6 +1720,24 @@ impl TriggerEventWitness {
                     object,
                 },
                 Role::TurnedFaceUp,
+            ) => object,
+            (Self::BecameStatus { status, object }, Role::Subject)
+                if *status != kir::ObjectStatus::FaceUp =>
+            {
+                object
+            }
+            (
+                Self::Tapped { object, .. }
+                | Self::BecameTarget { target: object, .. }
+                | Self::Blocked {
+                    blocker: object, ..
+                }
+                | Self::CounterChanged { holder: object, .. }
+                | Self::KeywordAction {
+                    participant: Some(object),
+                    ..
+                },
+                Role::Subject,
             ) => object,
             // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
             (
@@ -1854,6 +1885,14 @@ impl TriggerEventWitness {
             | (Self::LifeGained { player, .. }, Role::GainingPlayer)
             | (Self::DamagePrevented { player, .. }, Role::DamagedPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
+            (
+                Self::Discarded { player, .. }
+                | Self::Milled { player, .. }
+                | Self::Sacrificed { player, .. }
+                | Self::CoinFlip { player, .. }
+                | Self::KeywordAction { player, .. },
+                Role::ActingPlayer,
+            ) => Some(*player),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
             }

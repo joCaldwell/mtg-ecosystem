@@ -1096,6 +1096,7 @@ pub fn event_object_role_display(
         R::ZoneChangeSuccessor => "Became",
         R::TurnedFaceUp => "Turned face up",
         R::Spared => "Not destroyed",
+        R::Subject => "Triggered by",
     };
     let saw = match role {
         R::Entered => Some("saw {} enter"),
@@ -1109,7 +1110,11 @@ pub fn event_object_role_display(
         R::ManaProducer => Some("saw {} tapped for mana"),
         R::TurnedFaceUp => Some("saw {} turned face up"),
         R::Spared => Some("kept {} from being destroyed"),
-        R::AbilitySource | R::CombatCounterpart | R::Chosen | R::ZoneChangeSuccessor => None,
+        R::AbilitySource
+        | R::CombatCounterpart
+        | R::Chosen
+        | R::ZoneChangeSuccessor
+        | R::Subject => None,
     };
     (key, label.into(), saw.map(str::to_owned))
 }
@@ -1128,6 +1133,7 @@ pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (
         R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
         R::ActivePlayer => "Active player",
         R::TargetingPlayer => "Targeting player",
+        R::ActingPlayer => "Player who did it",
         R::ControllerOfEventObject => "Its controller",
     };
     (key, label.into())

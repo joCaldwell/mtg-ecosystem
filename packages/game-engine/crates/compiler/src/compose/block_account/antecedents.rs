@@ -244,12 +244,54 @@ pub(super) fn trigger_object_mentions(
             &[("what", Role::DealtDamage), ("to", Role::Damaged)]
         }
         T::DealsDamage(_) => &[("what", Role::DealtDamage)],
+        // CR 603.2: the permanent the event happened to. A group has no one
+        // such object, and the source named as the subject stays the source.
+        T::Blocks(_) | T::BecomesTarget(_) | T::Variant25(_) | T::Variant34(_) | T::Exerts(_)
+            if !trigger.grouped() && event_what(trigger).is_some_and(|what| !is_source(what)) =>
+        {
+            &[("what", Role::Subject)]
+        }
+        T::CounterChange(_)
+            if !trigger.grouped() && event_what(trigger).is_some_and(|what| !is_source(what)) =>
+        {
+            &[("on/what", Role::Subject)]
+        }
+        // CR 400.7e: the card the event put into a public zone.
+        T::PutIntoGraveyard(put) if put.grouping.is_none() && !is_source(&put.what) => {
+            &[("what", Role::ZoneChangeSuccessor)]
+        }
+        T::Discards(discard)
+            if discard.grouping.is_none()
+                && discard.what.as_deref().is_some_and(|what| !is_source(what)) =>
+        {
+            &[("what", Role::ZoneChangeSuccessor)]
+        }
         _ => &[],
     };
     fields
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
         .collect()
+}
+
+/// The object an event that names only one happened to.
+fn event_what(trigger: &ast::Trigger) -> Option<&ast::ObjectRef> {
+    use ast::Trigger as T;
+    match trigger {
+        T::Blocks(event) => Some(&event.what),
+        T::BecomesTarget(event) => Some(&event.what),
+        T::Variant25(event) => Some(&event.what),
+        T::Variant34(event) => Some(&event.what),
+        T::Exerts(event) => Some(&event.what),
+        T::CounterChange(event) => match event.on.as_ref() {
+            ast::CounterChangeRecipient::CounterChangeSingleRecipient(one) => match one.as_ref() {
+                ast::CounterChangeSingleRecipient::Object(object) => Some(&object.what),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 201.5: the printed words name the ability's own source.

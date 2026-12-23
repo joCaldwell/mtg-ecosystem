@@ -550,11 +550,6 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             filter,
             except,
         } => txn.revealed_objects(task, *var, filter, *except)?,
-        // CR 608.2c: what an earlier step of the same resolution acted on.
-        SetExpr::Past { .. } => match txn.evaluated_objects(task, set)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => vec![],
-        },
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],
@@ -599,6 +594,12 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             }
             objects
         }
+        // CR 608.2c: what an earlier step of the same resolution acted on,
+        // or one object the event or an earlier choice names.
+        SetExpr::Past { .. } | SetExpr::One { .. } => match txn.evaluated_objects(task, set)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
         _ => return Err("unsupported kernel object expression".into()),
     })
 }

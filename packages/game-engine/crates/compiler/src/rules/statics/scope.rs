@@ -61,6 +61,7 @@ pub(super) fn host_filter_fold(
     is: &ast::ConditionIsFilter,
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
+    otherwise: bool,
 ) -> Result<Vec<StaticAbility>, Failure> {
     use ast::ObjectRef as R;
     let ast::ConditionIsFilter { what, filter, time } = is;
@@ -76,16 +77,28 @@ pub(super) fn host_filter_fold(
         return Err(gap("conditional:is_filter:subject"));
     };
     let mut held = host.to_vec();
-    held.extend(static_filter(filter)?.0);
+    let described = static_filter(filter)?.0;
+    if otherwise {
+        let [atom] = described.as_slice() else {
+            return Err(gap("conditional:otherwise"));
+        };
+        held.push(lacks(atom).ok_or_else(|| gap("conditional:otherwise"))?);
+    } else {
+        held.extend(described);
+    }
     let mut abilities = lower_static(effect, site)?;
     for a in &mut abilities {
-        let StaticEffect::Continuous {
-            affects,
-            condition: None,
-            ..
-        } = &mut a.effect
-        else {
-            return Err(gap("conditional:is_filter:effect"));
+        let affects = match &mut a.effect {
+            StaticEffect::Continuous {
+                affects,
+                condition: None,
+                ..
+            }
+            | StaticEffect::Rule {
+                rule: StaticRule::Combat { affects, .. },
+                condition: None,
+            } => affects,
+            _ => return Err(gap("conditional:is_filter:effect")),
         };
         let Some(rest) = affects.attachment() else {
             return Err(gap("conditional:is_filter:effect"));
@@ -95,6 +108,53 @@ pub(super) fn host_filter_fold(
         *affects = Scope::attached(Pred(atoms));
     }
     Ok(abilities)
+}
+
+/// CR 301.5, 303.4: `abilities` on a host called "it" say what kind of
+/// permanent `first` called it ("enchanted creature").
+pub(super) fn same_host(
+    mut abilities: Vec<StaticAbility>,
+    first: &[StaticAbility],
+) -> Vec<StaticAbility> {
+    fn host(effect: &mut StaticEffect) -> Option<&mut Scope> {
+        match effect {
+            StaticEffect::Continuous { affects, .. }
+            | StaticEffect::Rule {
+                rule: StaticRule::Combat { affects, .. },
+                ..
+            } => affects.attachment().is_some().then_some(affects),
+            _ => None,
+        }
+    }
+    let noun = first.first().and_then(|ability| {
+        let mut effect = ability.effect.clone();
+        host(&mut effect)?.attachment().map(<[_]>::to_vec)
+    });
+    for affects in abilities.iter_mut().filter_map(|a| host(&mut a.effect)) {
+        let mut atoms = noun.clone().unwrap_or_default();
+        let rest = affects.attachment().unwrap_or_default();
+        atoms.extend(
+            rest.iter()
+                .filter(|a| !atoms.contains(a))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        *affects = Scope::attached(Pred(atoms));
+    }
+    abilities
+}
+
+/// The test an object passes exactly when it fails `atom`.
+fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
+    use kir::Atom;
+    Some(match atom.clone() {
+        Atom::Type { kind } => Atom::NotType { kind },
+        Atom::Subtype { subtype } => Atom::NotSubtype { subtype },
+        Atom::Color { color } => Atom::NotColor { color },
+        Atom::Legendary => Atom::NotLegendary,
+        Atom::Keyword { keyword } => Atom::NotKeyword { keyword },
+        _ => return None,
+    })
 }
 
 pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {

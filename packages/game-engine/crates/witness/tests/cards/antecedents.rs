@@ -76,6 +76,33 @@ fn arcane_x_and_the_identity_of_the_blocking_creature() {
 fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
     run_cases(&[
         (
+            "\"that creature's controller\" is the tapped creature's after the Aura moved",
+            &[
+                record!("33a6d78a-a3c7-44f1-8ce9-d6632123fec1"),
+                record!("445c46d1-b571-4fe9-92cc-2873242d748f"),
+            ],
+            "any; 0H Insolence; 0B Mountain*3; 1B Grizzly Bears; 2B Grizzly Bears; 0H Aura Finesse; 0B Island; libs Island*8",
+            "play 0 t=4 pay=1,2,3; to_main 1; atk 4->3; pass 3; cast 6; t 0,5; pay 7; settle",
+            "attach 0=5; life 1=38; life 2=40",
+        ),
+        (
+            "\"its controller\" is whoever cast the spell that targeted frost titan",
+            &[record!("4c5a2443-a038-44d3-83a4-5e9a6db7b1a7")],
+            "any; 0B Frost Titan; 1H Unsummon*2; 1B Island*4; libs Island*8",
+            "to_main 1; play 1 t=0 pay=3 prio; to_choice; opt n; settle; chk zone 1=G1; chk zone 0=B; cast 2; t 0; pay 4; to_choice; opt y; pay 5,6; settle",
+            "zone 0=H0; zone 2=G1",
+        ),
+        (
+            "\"otherwise, it\" is the enchanted creature while it isn't white",
+            &[
+                record!("1521f26b-9972-4e95-9e14-3ccbb078a1c8"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+            ],
+            "any; 0H Serra's Boon*2; 0B Plains*6; 1B Grizzly Bears; 1B Yoked Ox; libs Island*8",
+            "play 0 t=8 pay=2,3,4; play 1 t=9 pay=5,6,7",
+            "pt 8=0/1; pt 9=1/6",
+        ),
+        (
             "only the declared creature returns to its owner's hand when it dies this turn",
             &[record!("36b19ec0-d581-4213-bfae-1d7808a2f60d")],
             "any; 0H Together Forever; 0B Plains*3; 0B Grizzly Bears; 1B Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*2; libs Forest*4",
