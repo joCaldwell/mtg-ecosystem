@@ -1,6 +1,6 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, ReportForm, useReport } from "../app/session.ts";
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
-import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
+import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
@@ -242,9 +242,9 @@ export function LiveGamePage({ gameId, host, TableAppearance }: {
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && reportable(game) ? reporting : undefined;
-  function recap(winner: number | undefined) {
-    if (winner === undefined) host.onRecap?.({ kind: "draw" });
-    else if (winner === 0 || winner === 1 || winner === 2 || winner === 3) host.onRecap?.({ kind: "win", winner });
+  function recap(winner: number | undefined, replay?: ReplayLink) {
+    if (winner === undefined) host.onRecap?.({ kind: "draw" }, replay);
+    else if (winner === 0 || winner === 1 || winner === 2 || winner === 3) host.onRecap?.({ kind: "win", winner }, replay);
     else host.onRecap?.(null);
   }
   // The table's own bar leads back to Play once the session shows.
