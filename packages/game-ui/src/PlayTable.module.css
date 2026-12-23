@@ -71,14 +71,14 @@
     radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top-now), var(--game-mat-base-now) 75%),
     var(--game-mat-base-now);
   transition: --game-mat-on var(--game-fast) ease-out, --game-mat-seat var(--game-fast) ease-out;
-  box-shadow: 0 .625rem 1.375rem rgb(0 0 0 / .7);
+  box-shadow: 0 2px 0 #090a09, 0 4px 3px #000c, 0 .625rem 1.375rem rgb(0 0 0 / .7);
   pointer-events: none;
 }
 .felt[data-seat] { --game-mat-on: 100%; }
 @property --game-mat-on { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 @property --game-mat-seat { syntax: '<color>'; inherits: false; initial-value: #121611; }
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
-.layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
+.layout[data-reveal='full'] > .felt { --game-binding: 0px; grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
    breaks them. One unit (FIT.seatGap) insets the band's sides and parts its chips. */
 .seats {

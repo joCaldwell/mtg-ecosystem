@@ -47,7 +47,7 @@ export function TablePreview({ preview }: { preview: ReturnType<typeof usePrevie
           <span>{name}<small>{[4, 5, 3, 6][i]} in hand</small></span></div>)}
       </div>
       <div className={styles.felt}>
-        <Playmat sample={look.mat === "Classic" ? "Classic" : undefined} bare={bare} />
+        <Playmat bare={bare} />
         {!bare && <>
           <div className={styles.board} aria-hidden="true">
             <div>{row(army, 1)}</div><div>{row(lands, 3)}</div>
@@ -56,7 +56,7 @@ export function TablePreview({ preview }: { preview: ReturnType<typeof usePrevie
             {Object.entries(zones).map(([name, card]) => <div key={name}>
               {name}
               {card ? <div className={styles.card}>{face(card)}</div>
-                : <button className={styles.card} type="button" aria-label="Inspect sleeve" onClick={() => setFan(true)}><TableSleeve /></button>}
+                : <button className={styles.card} type="button" aria-label="Inspect sleeve" onClick={() => setFan(true)}><TableSleeve deck /></button>}
             </div>)}
           </div>
         </>}

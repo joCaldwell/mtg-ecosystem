@@ -206,7 +206,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       <div ref={layout} className={styles.layout} style={sizing} data-play-layout="" data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}
         data-stage={stage ? stage.open ? 'open' : 'shut' : undefined}>
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
-          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties}>{!board && <Playmat />}</div>
+          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties}><Playmat seat={board ? 'opponent' : 'viewer'} /></div>
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
             width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}

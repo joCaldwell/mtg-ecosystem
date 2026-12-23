@@ -27,25 +27,31 @@ export interface TableLook {
 export const defaultLook: TableLook = { mat: 'Classic', intensity: 62, dice: 'Ivory', sleeve: 'Multiverse' };
 export const TableLookContext = createContext(defaultLook);
 
-export function Playmat({ sample, bare }: { sample?: TableLook['mat']; bare?: boolean }) {
+export function Playmat({ sample, bare, seat }: { sample?: TableLook['mat']; bare?: boolean; seat?: 'viewer' | 'opponent' }) {
   const look = useContext(TableLookContext);
-  const mat = sample ?? look.mat;
-  if (typeof mat === 'string') {
-    if (!sample && mat === 'Classic') return null;
-    const color = felts[mat];
-    const edge = mat === 'Classic' ? '#121611' : `color-mix(in srgb, ${color} 61%, black)`;
-    return <span className={styles.fill} style={{ background: `radial-gradient(ellipse 80% 70% at 50% 40%, ${color}, ${edge} 75%)` }} />;
-  }
-  return <span className={styles.fill}>
-    <img className={styles.fill} src={mat.image_art_crop} alt="" style={{ opacity: sample ? 1 : look.intensity / 100 }} />
-    {!sample && !bare && <span className={styles.shade} />}
+  const mat = seat === 'opponent' ? 'Classic' : sample ?? look.mat;
+  // In play, let the host's felt underneath supply the seat tint.
+  const art = typeof mat === 'string' ? null : mat;
+  const felt = typeof mat === 'string' ? mat : 'Classic';
+  const color = felts[felt];
+  const edge = felt === 'Classic' ? '#121611' : `color-mix(in srgb, ${color} 61%, black)`;
+  return <span className={styles.fill} aria-hidden="true"
+    style={seat && felt === 'Classic' ? undefined : { background: `radial-gradient(ellipse 80% 70% at 50% 40%, ${color}, ${edge} 75%)` }}>
+    {art && <img className={styles.fill} src={art.image_art_crop} alt="" style={{ opacity: sample ? 1 : look.intensity / 100 }} />}
+    {art && !sample && !bare && <span className={styles.shade} />}
+    {!sample && <span className={`${styles.fill} ${styles.cloth}`} />}
   </span>;
 }
 
-export function TableSleeve({ sample }: { sample?: TableLook['sleeve'] }) {
+export function TableSleeve({ sample, deck }: { sample?: TableLook['sleeve']; deck?: boolean }) {
   const look = useContext(TableLookContext);
   const sleeve = sample ?? look.sleeve;
-  if (typeof sleeve !== 'string') return <img className={styles.fill} src={sleeve.image_art_crop} alt="" />;
+  return <span aria-hidden="true" className={`${styles.fill} ${styles.sleeve} ${deck ? styles.deck : ''}`}>
+    {typeof sleeve === 'string' ? <SleevePrint sleeve={sleeve} /> : <img className={styles.fill} src={sleeve.image_art_crop} alt="" />}
+  </span>;
+}
+
+function SleevePrint({ sleeve }: { sleeve: keyof typeof sleeves }) {
   const [base, center, foil, motif] = sleeves[sleeve];
   return <svg className={styles.fill} viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden="true">
     <rect width="100" height="140" fill={base} />

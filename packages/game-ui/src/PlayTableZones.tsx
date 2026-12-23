@@ -354,7 +354,8 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         // unless the viewer may look at it.
         : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
         : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
-        : <span className={styles.back} aria-hidden="true">{pile.sleeved && <TableSleeve />}</span>}
+        : pile.sleeved ? <TableSleeve deck />
+        : <span className={styles.back} aria-hidden="true" />}
       {choices > 0 && <span className={styles.pileChoices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}
     </button>
   </div>;
