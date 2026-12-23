@@ -60,9 +60,7 @@ export function useLiveAutopilot({
   const [fullTurn, setFullTurn] = useState<number | null>(held?.fullTurn ?? null);
   useEffect(() => { onHeldChange?.({ yields, fullTurn }); }, [yields, fullTurn, onHeldChange]);
   const full = ctrl || fullTurn === view.turn.number;
-  // A press on a step can pass through "no stop" on its way to the state the
-  // player wants, and the host would pass by it. So a stop added goes to the
-  // host at once, and one taken away only when the presses pause or before the
+  // Send additions at once. Send removals only after a pause or before the
   // player's next command (`flushStops`): until then the host stops wherever
   // the settled stops or the shown ones do.
   const stopsText = JSON.stringify(stops);

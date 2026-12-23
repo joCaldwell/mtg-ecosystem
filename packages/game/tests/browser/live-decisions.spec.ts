@@ -787,12 +787,16 @@ test('Space on the next priority while the last pass is unanswered is sent when 
   await expect.poll(() => proof.commands.length).toBe(2);
 });
 
-test('presses through "no stop" never take a held stop from the host, and the last state goes out after them or before a pass', async ({ page }) => {
+test('editing both sides keeps the picker open and holds removals until the pause or next command', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const proof = await host(page, 'priority');
   const main = ownSteps(page).getByRole('button', { name: /^Main 1:/ });
   await expect.poll(() => proof.sentStops.length).toBe(1);
-  // Others' turns, both, no stop, your turn, others' turns: quicker than the pause.
-  await main.evaluate(async (step: HTMLElement) => { for (let i = 0; i < 5; i++) { step.click(); await new Promise(requestAnimationFrame); } });
+  await main.click();
+  const picker = page.getByRole('menu', { name: 'Main 1' });
+  const others = picker.getByRole('menuitemcheckbox', { name: 'Other players’ turns' });
+  await others.click();
+  await picker.getByRole('menuitemcheckbox', { name: 'Your turns' }).click();
   await expect(main).toHaveAccessibleName(/stops on others' turns/);
   await expect.poll(() => proof.sentStops.at(-1)!.own).not.toContain('precombat_main');
   expect(proof.sentStops.at(-1)!.others).toContain('precombat_main');
@@ -803,9 +807,9 @@ test('presses through "no stop" never take a held stop from the host, and the la
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
   await page.waitForTimeout(300);
   expect(proof.passed.length + proof.commands.length, 'stops govern later steps only').toBe(0);
-  // Pass sends the stop still to be taken away first: both, then no stop.
-  await main.click();
-  await main.click();
+  // The remaining stop is removed before Pass.
+  await others.click();
+  await page.keyboard.press('Escape');
   await expect(main).not.toBeFocused();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands.length).toBe(1);
@@ -815,11 +819,29 @@ test('presses through "no stop" never take a held stop from the host, and the la
 test('at a limit an added stop goes to the host at once, and one taken away before Go on', async ({ page }) => {
   const proof = await host(page, 'priority', { stop: { limit: 'tokens', number: 512, go_on: { to: 1024, next: 1024, player: 0 } } });
   await ownSteps(page).getByRole('button', { name: /^Main 1: stops on your turn\./ }).click();
+  const grid = page.getByRole('menu', { name: 'All stops' });
+  await grid.getByRole('menuitemcheckbox', { name: "Others' turns: Main 1" }).click();
+  await grid.getByRole('menuitemcheckbox', { name: 'Your turn: Main 1' }).click();
+  await page.keyboard.press('Escape');
   await expect.poll(() => proof.sentStops.at(-1)?.others).toContain('precombat_main');
   await page.getByRole('button', { name: 'Go on', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ kind: 'go_on', to: 1024 }]);
   expect(proof.sentStops.at(-1)).toMatchObject({ own: expect.not.arrayContaining(['precombat_main']), after: 0 });
 });
+test('Combat exposes individual stops before combat and keeps both sides in sync with the full picker', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, 'priority');
+  await ownSteps(page).getByRole('button', { name: /^Combat:/ }).click();
+  const combat = page.getByRole('menu', { name: 'Combat stops' });
+  await combat.getByRole('menuitemcheckbox', { name: 'Your turn: Beginning of combat' }).click();
+  await combat.getByRole('menuitemcheckbox', { name: "Others' turns: Beginning of combat" }).click();
+  await combat.getByRole('menuitem', { name: 'All stops' }).click();
+  const grid = page.getByRole('menu', { name: 'All stops' });
+  await expect(grid.getByRole('menuitemcheckbox', { name: /Beginning of combat/, checked: true })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(grid).toHaveCount(0);
+});
+
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

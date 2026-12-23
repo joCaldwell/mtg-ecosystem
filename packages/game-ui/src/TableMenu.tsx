@@ -16,13 +16,16 @@ export type TableMenuItem =
     media?: ReactNode;
     /** A quiet second line under the label. */
     sub?: ReactNode;
-    /** Pressing it again does the next thing, such as a stop's next state:
-     * the menu stays open and the row keeps one height. */
+    /** Keep the menu open when changing its contents. */
     stays?: boolean | undefined; onSelect: () => void }
   | { kind: 'disclosure'; id: string; label: string; items: readonly TableMenuItem[] }
   | { kind: 'check'; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
   /** An on/off setting drawn as a switch at the row's end. */
-  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; onToggle: () => void }
+  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; stays?: boolean; onToggle: () => void }
+  /** Independent settings sharing a row label. */
+  | { kind: 'switches'; id: string; label: ReactNode; options: readonly {
+    name: string; title?: string | undefined; checked: boolean; onToggle: () => void;
+  }[] }
   /** A row that only says something, such as what a menu acts on. */
   | { kind: 'text'; id: string; label: ReactNode; media?: ReactNode; sub?: ReactNode }
   /** A menu's closing command, drawn as a button at the end. */
@@ -159,7 +162,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   /** The item list, shared with the trigger so arrows reach an open menu. */
   list?: RefObject<HTMLDivElement | null> | undefined;
   onClose: () => void;
-  align?: 'start' | 'end' | undefined;
+  align?: 'start' | 'end' | 'center' | undefined;
   placement?: 'below' | 'above' | undefined;
   variant?: 'settings' | undefined;
   /** A short menu of a few choices, with no room for a row label. */
@@ -280,7 +283,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
               <Disclosure {...itemProps()} label={item.label}>{item.items.map(row)}</Disclosure>
             ) : item.kind === 'action' ? (
               <button {...itemProps(item.disabled)} role="menuitem" className={styles.menuItem}
-                data-tall={item.sub != null || undefined} data-stays={item.stays || undefined} onClick={() => { if (!item.stays) finish('command'); item.onSelect(); }}>
+                data-tall={item.sub != null || undefined} onClick={() => { if (!item.stays) finish('command'); item.onSelect(); }}>
                 {item.media != null && <span className={styles.media}>{item.media}</span>}
                 {lines(item.label, item.sub)}
                 {item.detail != null && <span className={styles.detail} data-tone={item.detailTone}>{item.detail}</span>}
@@ -305,9 +308,19 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
               <button {...itemProps()} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem} {...toggle(item.onToggle)}>
                 <span className={styles.slot} />{item.label}
               </button>
+            ) : item.kind === 'switches' ? (
+              <div className={styles.switchRow}>
+                {item.label}
+                {item.options.map(option => (
+                  <button key={option.name} {...itemProps()} role="menuitemcheckbox" aria-label={option.name}
+                    aria-checked={option.checked} title={option.title} className={styles.menuItem} onClick={option.onToggle}>
+                    <span className={styles.switch} />
+                  </button>
+                ))}
+              </div>
             ) : item.kind === 'switch' ? (
               <button {...itemProps(item.disabled)} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem}
-                data-tall={item.sub != null || undefined} {...toggle(item.onToggle)}>
+                data-tall={item.sub != null || undefined} {...(item.stays ? { onClick: item.onToggle } : toggle(item.onToggle))}>
                 {lines(item.label, item.sub)}<span className={styles.switch} />
               </button>
             ) : (
@@ -357,14 +370,14 @@ function escapeLayersOf(doc: object): (() => void)[] {
  * preferred side if it fits, else the opposite side if that fits or has
  * more room, clamped inside the viewport. */
 function placeNear(anchor: DOMRect, size: { width: number; height: number }, view: { width: number; height: number },
-  prefer: 'below' | 'above', align: 'start' | 'end'): { left: number; top: number } {
+  prefer: 'below' | 'above', align: 'start' | 'end' | 'center'): { left: number; top: number } {
   const gap = 4, margin = 8;
   const below = view.height - margin - (anchor.bottom + gap), above = anchor.top - gap - margin;
   const side = prefer === 'below'
     ? below < size.height && (above >= size.height || above > below) ? 'above' : 'below'
     : above < size.height && (below >= size.height || below > above) ? 'below' : 'above';
   const top = side === 'below' ? anchor.bottom + gap : anchor.top - gap - size.height;
-  const left = align === 'end' ? anchor.right - size.width : anchor.left;
+  const left = align === 'end' ? anchor.right - size.width : align === 'center' ? anchor.left + (anchor.width - size.width) / 2 : anchor.left;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
   return { left: clamp(left, margin, view.width - size.width - margin), top: clamp(top, margin, view.height - size.height - margin) };
 }
@@ -378,7 +391,7 @@ function MenuPopover({ anchor, open, onClose, placement, align, manual, variant,
   open: boolean;
   onClose: (reason?: 'outside' | 'escape') => void;
   placement: 'below' | 'above';
-  align: 'start' | 'end';
+  align: 'start' | 'end' | 'center';
   manual?: boolean | undefined;
   variant?: 'settings' | undefined;
   narrow?: boolean | undefined;
