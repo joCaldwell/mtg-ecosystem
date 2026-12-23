@@ -122,7 +122,8 @@ const LIST = { name: 28, least: 18, head: 20, gap: 8, wide: 230, narrow: 120, si
 
 function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
   const play = usePlay();
-  const [room, setRoom] = useState<{ width: number; height: number; bottom: number } | null>(null);
+  // Placed from its first paint: the first row's cards are already on their way to it.
+  const [room, setRoom] = useState(() => layout.current && listRoom(layout.current));
   const measure = useRef(() => {});
   measure.current = () => {
     const frame = layout.current;
@@ -143,7 +144,7 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
   const fixed = groups.length * LIST.head + (groups.length - 1) * LIST.gap;
   const least = room ? Math.max(1, Math.floor((room.height - fixed) / LIST.least)) : total;
   // The oldest go first, and the list says so.
-  const none = room !== null && room.height < LIST.head + 2 * LIST.least;
+  const none = room?.height === 0;
   let hidden = none ? total : total > least ? total - least + 1 : 0;
   const line = room ? Math.min(LIST.name, Math.max(LIST.least, Math.floor((room.height - fixed) / (total - hidden + (hidden ? 1 : 0))))) : LIST.name;
   const more = hidden;
@@ -190,5 +191,7 @@ function listRoom(frame: HTMLElement) {
   // A bar with no room under it is what the list stands on.
   const floor = Math.min(foot, ...bars.filter((b) => b.bottom > foot - LIST.head - 2 * LIST.least).map((b) => b.top));
   const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
-  return { width: Math.round(width), height: Math.round(Math.max(0, floor - top)), bottom: Math.round(outer.height - floor) };
+  // With no room for a name the one line that says so goes right over the hand.
+  const none = floor - top < LIST.head + 2 * LIST.least;
+  return { width: Math.round(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
 }

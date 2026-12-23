@@ -1,7 +1,7 @@
 /* What other players cast: the row over the felt, then the list beside the
    hand (free-lane.ts and PlayCasts.tsx place them). Nothing in the row takes
-   the pointer. */
-.row { position: absolute; inset: 0; z-index: 10; pointer-events: none; font-family: var(--game-sans); }
+   the pointer, and it lies over the beats' landing rings (z 30). */
+.row { position: absolute; inset: 0; z-index: 31; pointer-events: none; font-family: var(--game-sans); }
 .row > * { position: absolute; }
 .dim { border-radius: 1rem; background: rgb(7 8 7 / .86); }
 .who, .also {

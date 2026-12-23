@@ -106,7 +106,8 @@ export function castSpots(frame: HTMLElement, blocks: readonly Lane[], n: number
   if (mats.length && !frame.querySelector('[data-opponent-mat] [data-attacking]')) {
     const x = Math.min(...mats.map((m) => m.x)), y = Math.min(...mats.map((m) => m.y));
     const area = { x, y, w: Math.max(...mats.map((m) => m.x + m.w)) - x, h: Math.max(...mats.map((m) => m.y + m.h)) - y };
-    return place(area, area);
+    // The mats' names stand half over their top edge.
+    return place(area, { ...area, y: y - 14, h: area.h + 14 });
   }
   const field = lane('[data-play-field]') ?? { x: 0, y: 0, w: outer.width, h: hand.y }, middle = field.x + field.w / 2;
   const most = { w: 0 };
