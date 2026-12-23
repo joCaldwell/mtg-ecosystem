@@ -333,7 +333,7 @@ pub(in crate::engine::kir::control::evaluated) fn perform_card_copies(
     else {
         return Err("card copy outside an instruction".into());
     };
-    let program_key = txn.entry(stack_id)?.program_key()?;
+    let program_key = txn.printed_key(txn.entry(stack_id)?)?;
     for original in originals {
         let card_oracle_id = txn
             .state

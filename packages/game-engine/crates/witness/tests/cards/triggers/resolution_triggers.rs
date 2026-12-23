@@ -156,6 +156,29 @@ fn delayed_and_reflexive_resolution_triggers() {
         ),
     ]);
 
+    // CR 113.7a: Ziatora printed the trigger that made the Treasures, though Dimir Doppelganger has
+    // become a copy of Grizzly Bears since.
+    let mut g = setup(
+        &[ZIATORA, record!("1916f120-4418-404a-aed5-b95ebf60d3a3")],
+        "any; 0B Dimir Doppelganger; 0B Grizzly Bears; 0G Ziatora, the Incinerator; 0G Grizzly Bears; 0B Island*2; 0B Swamp*4; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "act 0; t 2; pay 4,6,7; settle; to Main2; to_pending; req",
+    );
+    let ability = ActivatedAbilityIdentity::Gained { index: 0 };
+    let object = g.obj(0);
+    Driver::action(&mut g, Action::ActivateAbility { object, ability });
+    exec(
+        &mut g,
+        "t 3; pay 5,8,9; to_choice; recover; pickc 1; recover; t p1; settle; recover",
+    );
+    check(
+        &g,
+        "zone 1=G0; subtypes 0=Bear; life 1=38; tok 0:Treasure Token=3",
+    );
+    super::super::token_creation::check_creator(&g, "Treasure Token", 2);
+
     // Eerie Interlude returns every exiled member under its owner, and a returned Clone's copy choice goes to its owner.
     let mut g = setup(
         &[
@@ -163,12 +186,17 @@ fn delayed_and_reflexive_resolution_triggers() {
             super::super::permanent_copies::CLONE,
             super::super::payment_advice::GLORIOUS_ANTHEM,
         ],
-        "any; 1>0B Clone; 0B Glorious Anthem; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; 1B Colossal Dreadmaw; libs Island*6",
+        "any; 1>0B Clone; 0B Glorious Anthem; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; 1B Colossal Dreadmaw; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; libs Island*6",
     );
     exec(
         &mut g,
-        "cast 2; t 0,3; pay 4..=6; settle; to End; to_choice",
+        "cast 2; t 0,3; pay 4..=6; settle; cast 8; t 9; pay 10..=12; settle; to Main2; to_pending; req",
     );
+    // CR 603.3b: the order choice tells the two returns apart by what each exiled.
+    let asked = g.observe_seat(0).decision_context.unwrap();
+    let about = (asked.candidates.iter()).map(|label| label.about.len());
+    assert_eq!(about.collect::<Vec<_>>(), [2, 1]);
+    exec(&mut g, "order 0,1; to_choice");
     assert_eq!(g.req().player, PlayerId(1));
     exec(&mut g, "pickc 7; settle");
     check(&g, "zone 0=B; ctrl 0=1; pt 0=6/6; zone 3=B; ctrl 3=0");
