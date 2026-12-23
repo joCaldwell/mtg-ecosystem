@@ -13,7 +13,7 @@ export function useSkipBeats(active: boolean, skip: () => void) {
   useEffect(() => {
     if (!active) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented
+      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat
         || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"], [popover], [data-play-overlay]')) return;
       skip();
     };

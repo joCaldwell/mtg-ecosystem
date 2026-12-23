@@ -72,8 +72,9 @@ export function advance(state: Playback, trail: readonly LogStep[], pacing: Paci
 }
 
 /** Drops what is left to show, and what is still to come (`skips`), up to the
- * next attack on the viewer: one after the moment on screen, or from `first`. */
-export function skip(state: Playback, pacing: Pacing, first = 1): Playback {
+ * next attack on the viewer: one after the moment on screen, or from `first`.
+ * One whose pictures are still awaited has not shown yet. */
+export function skip(state: Playback, pacing: Pacing, first = state.moments[0]?.kind === 'art' ? 0 : 1): Playback {
   // An attack on the viewer always begins with the wait for its pictures.
   const at = state.moments.findIndex((m, i) => i >= first && m.kind === 'art'), attack = state.moments[at];
   if (attack) return settle({ ...state, moments: state.moments.slice(at), path: from(state.path, attack.step), since: pacing.now, arrived: pacing.now, extra: 0 }, pacing);

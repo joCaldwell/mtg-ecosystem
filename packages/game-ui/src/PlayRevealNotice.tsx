@@ -25,7 +25,7 @@ export interface PlayReveal {
   readonly pace?: 'brief' | 'stay' | undefined;
 }
 
-const SHOW_MS = 5000, BRIEF_MS = 1000;
+const SHOW_MS = 5000, BRIEF_MS = 700;
 const FADE_MS = 180;
 
 /** A reveal's beat beside its revealer: held while pointed at or focused,

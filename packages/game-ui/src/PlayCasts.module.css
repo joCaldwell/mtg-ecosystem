@@ -18,8 +18,8 @@
 .back { display: grid; place-items: center; padding: .5rem; background: var(--game-raised); color: var(--game-soft); font-size: var(--game-text-body); text-align: center; }
 .marks { position: absolute; inset-inline: 4px; inset-block-start: 42%; display: flex; flex-wrap: wrap; gap: 3px; }
 /* A text face has no art to hold them: they stand under its words. */
-.card:has(> :not([data-art='art']) > [data-face-text]) { display: flex; flex-direction: column; overflow: hidden; background: var(--game-raised); }
-.card:has(> :not([data-art='art']) > [data-face-text]) > :first-child { position: relative; inset: auto; flex: 1 1 0; min-block-size: 0; block-size: auto; }
+.card:has(> :not([data-art='art']) > [data-face-text]) { display: flex; flex-direction: column; overflow: hidden; background: var(--game-raised); outline: 1px solid var(--game-card-edge); outline-offset: -1px; --game-face-edge: transparent; }
+.card:has(> :not([data-art='art']) > [data-face-text]) > :first-child { position: relative; inset: auto; flex: 1 1 0; min-block-size: 0; block-size: auto; background: none; }
 .card:has(> :not([data-art='art']) > [data-face-text]) > .marks { position: static; padding: 4px; }
 .marks:empty { display: none; }
 .marks small {

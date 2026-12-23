@@ -8,7 +8,7 @@ import type { TrailStep } from '../session/read-state.ts';
 const CONTROLS = 'header :is(button, a, input), [role="menu"], [role="dialog"], dialog, [popover], aside';
 
 /** The table's bare felt: no card, control or notice. */
-const bareFelt = ({ target }: Event) => !!(target as Element).closest?.('[data-play-felt], [data-play-field]')
+const bareFelt = ({ target }: Event) => !!((target as Element).matches?.('[data-play-layout]') || (target as Element).closest?.('[data-play-field]'))
   && !(target as Element).closest('button, a, input, [data-play-slot], [data-play-id]')
   // A press that closes a menu or a zone viewer does only that.
   && !document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing]), [data-play-overlay]');

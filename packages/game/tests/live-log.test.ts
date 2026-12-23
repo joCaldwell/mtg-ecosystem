@@ -347,7 +347,7 @@ test('the bots\' turns show once and in order: their casts in a row, then the at
   assert.deepEqual(listed(trail), []);
   // A skip goes to the attack on you, also one still to come, and shows no cast on the way.
   const pacing = { now: 0, speed: 'normal' as const }, kinds = (from: Playback) => shows(from).map(({ kind }) => kind), early = skip(advance(live(trail[0]), trail.slice(0, 3), pacing), pacing);
-  assert.deepEqual([kinds(skip(advance(live(trail[0]), trail, pacing), pacing)), kinds(early), kinds(advance(early, trail.slice(0, 7), pacing)), kinds(advance(advance(early, trail.slice(0, 7), pacing), trail, pacing))],
+  assert.deepEqual([kinds(skip(skip(advance(live(trail[0]), trail, pacing), pacing), pacing)), kinds(early), kinds(advance(early, trail.slice(0, 7), pacing)), kinds(advance(advance(early, trail.slice(0, 7), pacing), trail, pacing))],
     [['art', 'attack', 'damage'], [], [], ['art', 'attack', 'damage']]);
   // Once the latest view is on the table, nothing before it shows again.
   assert.deepEqual(shows(advance(live(trail[8]), trail, { now: 0, speed: 'normal' })), []);
