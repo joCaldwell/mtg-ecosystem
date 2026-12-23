@@ -521,6 +521,9 @@ test('triggers about different players or creatures read apart, each naming what
   const died = { ...attacked('t5', 'b2'), event_reads: [{ kind: 'object' as const, label: 'Became', object: 'b2', role: 'zone_change_successor' }] };
   const trigger = { ...died, triggered: { ...died.triggered!, source: { announced: 'b1', current: null } } };
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field, 0, { copied_oracle_id: 'alpha', names: ['Alpha'] })] }), view({ objects: [card('b2', 'bear', yard())], stack: [trigger] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered']);
+  // CR 400.7: a creature and the card it became are one thing that died.
+  const both = { ...attacked('t6', 'b1'), event_reads: ['died', 'zone_change_successor'].map((role, i) => ({ kind: 'object' as const, label: 'Died', object: `b${i + 1}`, role })) };
+  assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', yard())], stack: [both] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Died: [Bear]']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {
