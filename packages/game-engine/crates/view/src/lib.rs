@@ -23,7 +23,7 @@ mod intent;
 pub use intent::TestRulesSpace;
 pub mod declare;
 mod pick_search;
-pub use pick_search::{first_legal_pick, pick_feasible, pick_permits};
+pub use pick_search::{first_legal_pick, greedy, pick_feasible, pick_permits};
 mod pay_options;
 mod pay_split;
 mod pay_staged;

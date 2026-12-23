@@ -1,6 +1,6 @@
 //! Prefix search over a `Shape::Pick`: whether a partial answer extends to
 //! one the joint rules admit. Shared by observation masks and policies.
-use crate::{JointRule, Quantity, Slot};
+use crate::{Answer, JointRule, Quantity, Slot};
 
 pub(super) fn picked_weight(weights: &[Quantity], picks: &[Vec<u32>]) -> Option<Quantity> {
     picks
@@ -92,6 +92,38 @@ pub fn first_legal_pick(
         picks[i].push(id);
     }
     true
+}
+
+/// Slot by slot, the planned candidates in rank order up to the wanted count,
+/// then any others the slot's minimum or the joint rules require. A decided
+/// slot is frozen so later slots complete against it.
+pub fn greedy(
+    slots: &[Slot],
+    rules: &[JointRule],
+    mut plan: impl FnMut(usize, &[Vec<u32>]) -> (Vec<u32>, usize),
+) -> Answer {
+    let mut picks = vec![vec![]; slots.len()];
+    for (i, slot) in slots.iter().enumerate() {
+        let (ranked, want) = plan(i, &picks);
+        let want = want.clamp(slot.min as usize, slot.max as usize);
+        if !matches!(rules, [JointRule::WeightAtLeast { .. }]) {
+            for id in ranked {
+                if picks[i].len() >= want {
+                    break;
+                }
+                if slot.allowed.contains(&id) && pick_permits(rules, slot, &picks, i, id) {
+                    picks[i].push(id);
+                    if !pick_feasible(slots, rules, &mut picks, i) {
+                        picks[i].pop();
+                    }
+                }
+            }
+        }
+        if !first_legal_pick(slots, rules, &mut picks, i) {
+            break;
+        }
+    }
+    Answer::Pick { picks }
 }
 
 /// Whether `id` may be added to slot `i` of `picks` without breaking a rule.
