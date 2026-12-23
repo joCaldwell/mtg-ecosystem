@@ -1283,6 +1283,52 @@ mod policy {
         let returned = [&priority, &attack, &priority, &attack, &priority].map(|d| play(2, d));
         assert_eq!(returned, ["[[0]]", "[]", "[[0]]", "[]", "[[1]]"]);
     }
+    // CR 103.5: a hand with no land goes back until the next would be under
+    // five cards, and the bottom never takes the only land.
+    #[test]
+    fn practice_mulligans_a_hand_with_no_land_down_to_five() {
+        use {mtg_server::practice::Practice, serde_json::json};
+        let bot = Automation::parse("bot,person,person,person@0").unwrap();
+        let mut seats = Practice::seats(bot, &super::fixture_catalog().into());
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        let spell = o["view"]["objects"][0]["characteristics"].clone();
+        let mut hand = vec![];
+        let mut land = json!(null);
+        for card in o["view"]["objects"].as_array_mut().unwrap() {
+            if card["zone"]["zone"] == "hand" {
+                land = std::mem::replace(&mut card["characteristics"], spell.clone());
+                hand.push(json!({"candidate": "object", "object": card["handle"]}));
+            }
+        }
+        let mut answer = |o: &serde_json::Value| {
+            let answer = seats.decide(0, &serde_json::from_value(o.clone()).unwrap(), 0);
+            serde_json::to_value(answer.unwrap()).unwrap()
+        };
+        let mut flags = |o: &mut serde_json::Value| {
+            [0, 1, 2, 3].map(|bottom| {
+                o["decision"]["reason"]["mulligans_taken"] = bottom.into();
+                o["decision"]["reason"]["bottom_if_mulligan"] = bottom.into();
+                answer(o)["picks"][0][0].as_u64().unwrap()
+            })
+        };
+        let (keep, mulligan) = (0, 1);
+        assert_eq!(flags(&mut o), [mulligan, mulligan, mulligan, keep]);
+        let last = &hand.last().unwrap()["object"];
+        for card in o["view"]["objects"].as_array_mut().unwrap() {
+            if card["handle"] == *last {
+                card["characteristics"] = land.clone();
+            }
+        }
+        assert_eq!(flags(&mut o), [keep; 4]);
+        let only = hand.len() - 1;
+        let items: Vec<_> = (0..hand.len()).collect();
+        o["decision"]["reason"] = json!({"reason": "bottom_opening"});
+        o["decision"]["candidates"] = json!(hand);
+        o["decision"]["shape"] = json!({"shape": "order", "items": items, "min": 2, "max": 2});
+        let order = answer(&o)["order"].clone();
+        assert_eq!(order.as_array().unwrap().len(), 2);
+        assert!(!order.as_array().unwrap().contains(&json!(only)));
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
