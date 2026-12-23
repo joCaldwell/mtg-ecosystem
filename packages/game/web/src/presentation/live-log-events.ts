@@ -4,7 +4,7 @@ import { COLOR_WORDS } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { madeBy, type Under } from './log-causes.ts';
-import { amount, list, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { amount, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -387,7 +387,7 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
-    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
+    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [...lossWords(view, player).flatMap((p) => p ?? []), ...(removed ? [removed] : [])]);
     // CR 708.9: its face-down cards were revealed as they left; a face-down token has no printed card to name.
     const revealed = ({ revealed_face_down = [] }: View) => revealed_face_down.filter((r) => r.owner === id);
     const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id }]));

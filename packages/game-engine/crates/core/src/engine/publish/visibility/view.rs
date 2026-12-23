@@ -154,6 +154,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
             .unwrap_or_default(),
         player,
         status: p.status,
+        lost: p.last_known.as_ref().and_then(|last| last.lost),
         life: p.life.clone(),
         mana: p.mana.clone(),
         restricted_mana: p

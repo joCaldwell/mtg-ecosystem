@@ -33,6 +33,10 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     pub counters: PlayerCounters,
     pub player: PlayerId,
     pub status: PlayerStatus,
+    /// CR 104.3: why this player lost. Absent while they are in the game, and
+    /// for a seat no one played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<PlayerLossReason>,
     pub life: Quantity,
     /// Unrestricted mana only; restricted units are in `restricted_mana`.
     pub mana: BTreeMap<Color, Quantity>,
@@ -77,6 +81,7 @@ impl<O> VisiblePlayer<O> {
             counters: self.counters.clone(),
             player: self.player,
             status: self.status,
+            lost: self.lost,
             life: self.life.clone(),
             mana: self.mana.clone(),
             restricted_mana: self.restricted_mana.clone(),
@@ -98,6 +103,7 @@ impl<O> VisiblePlayer<O> {
             counters: self.counters,
             player: self.player,
             status: self.status,
+            lost: self.lost,
             life: self.life,
             mana: self.mana,
             restricted_mana: self.restricted_mana,
@@ -210,4 +216,18 @@ where
 pub enum PlayerStatus {
     Live,
     Left,
+}
+
+/// CR 104.3: why a player lost the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerLossReason {
+    Poison,
+    CommanderDamage,
+    Life,
+    FailedDraw,
+    /// CR 104.3e: an effect states that the player loses the game.
+    Effect,
+    /// CR 104.3a: the player conceded. No loss event carries it.
+    Conceded,
 }
