@@ -14,7 +14,7 @@ const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixt
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const shots = process.env.COIN_SHOTS;
 
-test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+test.use({ trace: 'off', screenshot: 'off', video: 'off', reducedMotion: 'no-preference' });
 
 test('a published lost call queues beside its source or under the seat strip', async ({ page }, info) => {
   await page.clock.install();
@@ -48,19 +48,23 @@ test('a published lost call queues beside its source or under the seat strip', a
   const presentation = JSON.stringify(metadata);
   const digest = createHash('sha256').update(presentation).digest('hex');
   const publications: StreamPage['entries'] = [];
+  let wakeEvents: (() => void) | null = null;
+  const notifyEvents = () => { const wake = wakeEvents; wakeEvents = null; wake?.(); };
+  page.once('close', notifyEvents);
   function publish(ids: number[], update?: (next: Observation) => void, events: VisibleTableEvent[] = []) {
     const next = structuredClone(observation);
     next.view.random_outcomes = [outcome(0), ...ids.map(outcome)];
     update?.(next);
     const cursor = String(BigInt(read.next) + BigInt(publications.length + 1));
     publications.push({ cursor, publication: { kind: 'view_replaced', observation: next, events } });
+    notifyEvents();
   }
 
   await page.route('**/client-config.json', (route) => route.fulfill({ json: {
     client_config_version: 1, server_origin: 'http://127.0.0.1:18741',
   } }));
   await page.route(`**/presentation/${digest}.json`, (route) => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  await page.route('**/v1/**', (route) => {
+  await page.route('**/v1/**', async (route) => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/manifest')) return route.fulfill({ json: {
       ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0,
@@ -72,8 +76,12 @@ test('a published lost call queues beside its source or under the seat strip', a
     if (path.endsWith('/resume')) return route.fulfill({ json: read });
     if (path.endsWith('/events')) {
       const after = url.searchParams.get('after') ?? read.next;
+      if (!publications.some((item) => BigInt(item.cursor) > BigInt(after))) {
+        await new Promise<void>(resolve => { wakeEvents = resolve; });
+      }
+      if (page.isClosed()) return;
       const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
-      return route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } });
+      return route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }).catch(() => {});
     }
     return route.fulfill({ status: 404, json: {} });
   });
@@ -129,6 +137,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(flipperSeat).toHaveAttribute('data-lit', 'true');
   await expect(sourceSeat).not.toHaveAttribute('data-lit', 'true');
+  await page.clock.fastForward(6500);
   await expect(panel).toHaveCount(0, { timeout: 6500 });
 
   // A new human prompt expires the notice but leaves its toss time intact.
@@ -149,6 +158,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(toss).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await page.clock.fastForward(2000);
   await expect(panel).toHaveCount(0, { timeout: 2000 });
 
   // A die uses the same notice and the published natural result.
@@ -177,6 +187,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   });
   await expect(seat).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await page.clock.fastForward(1000);
   await expect(panel).toHaveCount(0, { timeout: 1000 });
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeFocused();
   publish([1, 2, 3, 5]);

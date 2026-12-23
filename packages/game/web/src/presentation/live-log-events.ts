@@ -106,16 +106,16 @@ export function prevented(lines: Lines, view: View, was: ReadonlyMap<string, Vis
 
 /** Mana a triggered mana ability or a resolution added (CR 605.1b, 608.2),
  * at its event, under who controls its source: "Utopia Sprawl added {U}".
- * A long amount is a number before its symbol. */
+ * A long amount is a number before its symbol; without a source to name, the player leads. */
 export function manaAdded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'mana_added') continue;
     const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
-    const by: LogPart = object ? { object } : e.oracle_id ? { oracle_id: e.oracle_id } : 'An ability';
+    const by: LogPart | null = object ? { object } : e.oracle_id ? { oracle_id: e.oracle_id } : null;
     const mana = e.mana.map(({ color, amount: n }) => (amount(n) > 5 ? `${n} {${color}}` : `{${color}}`.repeat(amount(n)))).join(e.mana.some((m) => amount(m.amount) > 5) ? ' ' : '');
     const words = `added ${mana}${e.player === e.controller ? '' : ` for ${seatWords(view, e.player)}`}`;
     lines.at = i;
-    lines.add(e.controller, [by, ` ${words}`], { did: { what: 'mana', phrase: [words] } });
+    lines.add(e.controller, by ? [by, ` ${words}`] : [`A${words.slice(1)}`], { did: { what: 'mana', phrase: [words] } });
   }
 }
 
@@ -169,11 +169,13 @@ const SKIPPED = {
 } as const;
 
 /** Each extra turn or phase and each skip an effect gave (CR 500.7-8, 614.10), each extra turn in that
- * turn, and each part skipped, in the turn it came in: a permanent that did it is named, unless it has no name (CR 708.2a). */
+ * turn, each part skipped, and each change to day or night, in the turn it came in: a permanent that did it is named, unless it has no name (CR 708.2a). */
 export function scheduled(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     lines.at = i;
-    if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
+    // CR 732.1: the game's own, so it reads under whose turn it is.
+    if (e.kind === 'day_night_changed') lines.add(lines.owner(), [`It became ${e.to}`], { did: { what: 'day_night', phrase: [`it became ${e.to}`] } });
+    else if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
     else if (e.kind === 'skipped') {
       const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
       const by: LogPart | null = !e.oracle_id ? null : object ? { object } : { oracle_id: e.oracle_id };
@@ -212,8 +214,8 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     if (!object) continue;
     lines.at = i;
     // Transformed once since the view before, that view shows the face it had.
-    const from = was.get(e.object), up = now.get(e.object)?.names?.[0];
-    const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== up && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
+    const from = was.get(e.object), seen = now.get(e.object), name = seen?.names?.[0], up = seen?.token ? name?.replace(/ Token$/, '') : name;
+    const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== name && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
     const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
     lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }

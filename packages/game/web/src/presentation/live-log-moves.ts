@@ -362,7 +362,9 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
           const exiled = through.has(to);
           // Cards one player gets from several players' graveyards read by whose each left.
           const whose: LogPart[] = !exiled && source === 'graveyard' && to.owner !== to.controller ? [' onto the battlefield from ', { word: seatOwns(view, to.owner), player: to.owner }, ' graveyard'] : [` onto the battlefield${exiled ? ' from exile' : words}`];
-          lines.group(to.controller, 'Put', to, { after: [...whose, ...why], what: 'battlefield' });
+          const copy = copying(to, events), card: Card = { oracle_id: to.oracle_id! };
+          if (copy.length) lines.add(to.controller, ['Put ', card, ...whose, ...copy, ...why], { adds: true, did: { what: 'battlefield', cards: [to], n: 1, words: copy } });
+          else lines.group(to.controller, 'Put', to, { after: [...whose, ...why], what: 'battlefield' });
         }
         break;
       case 'graveyard':

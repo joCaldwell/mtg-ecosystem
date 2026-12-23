@@ -286,12 +286,13 @@
 .slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - var(--game-token-room, 0px)); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
-   there. Tapped, that foot is the rotated face's right edge. */
+   there; only a decision's mark too wide for it goes above. Tapped, that foot is the rotated face's right edge. */
 .slot:not([data-size='mini']):has(> .card[data-text]) {
   --game-badge-row: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.8 + .1875rem);
   --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
 }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice]) { flex-flow: row wrap-reverse; align-items: flex-start; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */
@@ -356,9 +357,10 @@
    room ends at the next card. */
 .badges { --game-mark-room: min(var(--game-w) - .5rem, var(--game-w) + var(--game-lane-shift, 0px)); }
 .slot[data-tapped] > .badges { --game-mark-room: min(var(--game-h) - 3.25rem, var(--game-h) + var(--game-lane-wide, 0px)); }
+.slot[data-attacking] > .badges { --game-lane-shift: var(--game-attacker-shift, 0px); --game-lane-wide: var(--game-attacker-wide, 0px); }
 .badgeNamed {
   display: inline-block;
-  max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - 2.1em) * 9999, 100vw);
+  max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw);
   overflow-x: clip;
 }
 /* A mark's row of mana symbols shrinks to its card, but in the command zone, where marks may be wider. */
@@ -367,7 +369,7 @@
  * symbol, while the arrow and it fit the card's visible share (4em). */
 .badgeWalker {
   display: inline-block;
-  max-inline-size: min(clamp(0px, (var(--game-mark-letters) * .54em + 2.1em - var(--game-mark-room, 100vw)) * 9999, 1.5em),
+  max-inline-size: min(clamp(0px, (var(--game-mark-letters) * .54em + var(--game-mark-frame, 2.1em) - var(--game-mark-room, 100vw)) * 9999, 1.5em),
     clamp(0px, (var(--game-mark-room, 100vw) - 4em) * 9999, 1.5em));
   overflow-x: clip;
   vertical-align: -.125em;
@@ -562,6 +564,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   max-inline-size: calc(var(--game-h) - .25rem);
 }
 [data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
+/* A small attacker's mark pads less, so its seat's name still shows. */
+[data-compact-mat] .badges .attack { --game-mark-frame: .8em; padding-inline: .1875rem; }
 /* The seat this card attacks, top-left in the seat's colour; the card's
    edge takes the colour too. */
 .slot[data-tone='0'] { --game-seat: var(--game-seat-0); }

@@ -270,6 +270,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [moved, setMoved] = useState<Move | null>(null);
+  // The attackers the viewer chose to exert: the view marks them only once the attack is paid for.
+  const [exerted, setExerted] = useState<readonly string[]>([]);
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
   // Set only while a pass is sent: a pass never closes a browse.
@@ -289,6 +291,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const flushStops = useRef<() => Promise<unknown> | null>(() => null);
   function send(picks: TableDraft): boolean {
     if (!asked || !tableDraftComplete(asked, picks)) return false;
+    if (asked.reason.reason === 'attackers') setExerted([]);
+    if (asked.reason.reason === 'optional_attack_costs')
+      setExerted(picks.flat().flatMap((i) => { const c = asked.candidates[i]; return c?.candidate === 'object' && explanation?.candidates?.[i]?.verb === 'Exert' ? [c.object] : []; }));
     return respond(tableAnswer(asked, picks));
   }
   /** Sends an answer to the current decision; false when nothing was sent. */
@@ -454,7 +459,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     visibleSeats: panorama?.seats, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-    request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, move, payment,
+    request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, exerted, move, payment,
     acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
@@ -478,7 +483,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   };
 
   return <div ref={scope} className={styles.live}>
-    <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
+    <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} dayNight={barView.turn.day_night} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
       firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}

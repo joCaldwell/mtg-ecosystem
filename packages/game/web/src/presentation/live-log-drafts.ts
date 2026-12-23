@@ -79,6 +79,8 @@ export class Lines {
   }
   /** The turn a line at `at` falls in. */
   turn(at = this.at): number { return (at === undefined ? undefined : this.#began.findLast((t) => t.at <= at)?.number) ?? this.earlier; }
+  /** Whose turn that is. */
+  owner(at = this.at ?? 0): number { return this.#began.findLast((t) => t.at <= at)?.player ?? this.#before.turn_owner; }
   /** The same for a draw, a spell, combat or an ability still on the stack: with no
    * event to place it, it is the view's turn's, as no turn ends while the stack holds anything (CR 500.2). */
   latest(): number { return this.at === undefined || !this.#began.length ? this.now : this.turn(); }

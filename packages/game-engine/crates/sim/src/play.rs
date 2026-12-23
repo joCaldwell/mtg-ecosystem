@@ -530,7 +530,7 @@ pub struct VerifiedMatch {
     pub losses: Vec<(PlayerId, mtg_core::PlayerLossReason)>,
     /// The turn each entry of `losses` was committed in, in the same order.
     pub loss_turns: Vec<u64>,
-    /// Seats that conceded, in journal order (CR 104.3a).
+    /// Seats that left by conceding, in journal order (CR 104.3a).
     pub concessions: Vec<PlayerId>,
     pub outcome: OutcomeClass,
     pub resource_fault: Option<mtg_core::RuleFault>,
@@ -628,7 +628,9 @@ pub fn verify_prepared<C>(p: Prepared, e: &Evidence<C>) -> Result<VerifiedMatch,
     Ok(VerifiedMatch {
         losses: loss_facts,
         loss_turns,
-        concessions: e.journal.concessions.iter().map(|c| c.player).collect(),
+        concessions: (e.journal.concessions.iter().map(|c| c.player))
+            .filter(|seat| !g.live_players().contains(seat) && !unique.contains(seat))
+            .collect(),
         outcome,
         resource_fault: g.typed_fault().cloned(),
     })

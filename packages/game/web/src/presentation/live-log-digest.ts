@@ -88,7 +88,9 @@ function zoneMovePhrase(group: readonly LogEntry[], did: Did, cards: readonly Ca
       const deep = group.every((e) => e.did!.words?.[0] === did.words?.[0]) ? /^ was put (.+ from the top)$/.exec(String(did.words?.[0]))?.[1] : undefined;
       return ['put ', some(noun(cards, 'card')), deep ? ` ${deep}` : ' into the library'];
     }
-    case 'battlefield': return ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
+    // One that enters as a copy keeps its own name here (CR 707.5).
+    case 'battlefield': return did.words && cards.length === 1 && seen(cards[0]!) ? ['put ', { oracle_id: cards[0].oracle_id! }, ' onto the battlefield', ...did.words]
+      : ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     default: return null;
   }
@@ -158,6 +160,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
   switch (did.what) {
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'counters': return countersPhrase(group, did, cards, n, acted);
+    case 'day_night': return did.phrase!;
     case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;

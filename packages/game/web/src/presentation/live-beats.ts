@@ -261,23 +261,24 @@ export function remainingLandings(queue: readonly StackBeat[], landed: boolean):
 export type BeatSpeed = 'instant' | 'normal' | 'slow';
 
 /** Travel and landing are separate. Give simultaneous changes one shared
- * landing, with more time for visible results than hand bookkeeping. */
-export function beatPhases(beat: StackBeat, speed: BeatSpeed, reduced: boolean) {
+ * landing, with more time for visible results than hand bookkeeping.
+ * Reduced motion keeps these times: each part shows as long, without moving. */
+export function beatPhases(beat: StackBeat, speed: BeatSpeed) {
   const slow = speed === 'slow' ? 1.75 : 1;
   const major = beat.lands.some((l) => l.kind === 'life' || l.kind === 'left' || l.kind === 'counter');
   const landing = major ? 460 : beat.lands.some((l) => l.kind !== 'hand') ? 310 : 0;
   const fresh = beat.fills.filter((p) => !beat.passed.includes(p)).length;
   const tagged = beat.departing?.outcome === 'countered' || beat.departing?.outcome === 'fizzled';
   return {
-    arrive: beat.arrives && !reduced ? 320 * slow : 0,
-    dot: reduced ? 0 : beat.passes ? 200 : 80, dots: fresh,
-    tag: tagged ? reduced ? 400 : 650 * (speed === 'slow' ? 1.5 : 1) : 0,
-    fly: beat.departing && !reduced ? (beat.own ? 270 : 330) * slow : 0,
-    land: reduced ? 0 : landing * slow,
+    arrive: beat.arrives ? 320 * slow : 0,
+    dot: beat.passes ? 200 : 80, dots: fresh,
+    tag: tagged ? 650 * (speed === 'slow' ? 1.5 : 1) : 0,
+    fly: beat.departing ? (beat.own ? 270 : 330) * slow : 0,
+    land: landing * slow,
   };
 }
-export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean): number {
-  const p = beatPhases(beat, speed, reduced);
+export function beatLength(beat: StackBeat, speed: BeatSpeed): number {
+  const p = beatPhases(beat, speed);
   return p.arrive + p.dot * p.dots + p.tag + p.fly + p.land;
 }
 
@@ -295,11 +296,11 @@ export const firstSpellMs = 1500;
  * whole beat at Normal (arrive 320, three host-pass dots 600, flight and
  * landing 580) is about 1.5s; 0.6s still shows a resolution's flight and
  * landing; 3s bounds a long chain. */
-export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed, reduced: boolean): number {
+export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed): number {
   const unseen = new Set(queue.flatMap((beat) => beat.top !== null && !seen.has(beat.top) ? [beat.top] : []));
   if (!unseen.size) return 250;
   const cap = Math.min(maxCatchUp(speed), (firstSpellMs + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1));
-  return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed, reduced), 0));
+  return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed), 0));
 }
 
 /** The beats left can no longer show: less than a frame each before the
