@@ -4,6 +4,7 @@ import type { DecisionContext, DecisionRequest } from '../../decisions/controls.
 import { castCosts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
+import { seatForecasts, type CombatForecast } from '../../presentation/combat-forecast.ts';
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
@@ -38,6 +39,9 @@ export interface LiveTableViewInput {
   readonly passing: boolean;
   readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1] };
   readonly ended: boolean;
+  readonly forecast: readonly CombatForecast[] | undefined;
+  /** The viewer picks attackers: any seat may come to have a forecast. */
+  readonly attacking: boolean;
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: ((id: number) => void) | undefined;
@@ -50,7 +54,7 @@ export interface LiveTableViewInput {
 export function useLiveTableView({
   own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
   request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, move, payment,
-  acting, passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
+  acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
@@ -103,10 +107,13 @@ export function useLiveTableView({
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
+    const said = seatForecasts(ended ? undefined : forecast, model.commanders);
+    const seat = <T extends { readonly id?: string }>(of: T) => ({ ...of, forecast: said.get(of.id ?? own) ?? null });
+    const told = said.size || attacking ? { ...held, player: seat(held.player), ...(held.opponents ? { opponents: held.opponents.map(seat) } : {}) } : held;
     // An ended game's stack never resolves: the finished table shows none.
     const stackCards = ended ? [] : beat.stack;
-    return stackCards && held.stack ? { ...held, stack: { ...held.stack, cards: stackCards } } : held;
-  }, [shown, acting, beat.stack, beat.owed, ended]);
+    return stackCards && told.stack ? { ...told, stack: { ...told.stack, cards: stackCards } } : told;
+  }, [shown, acting, beat.stack, beat.owed, ended, forecast, attacking, model.commanders, own]);
 
   const flip = coin?.outcome;
   const flipSource = flip?.source;
