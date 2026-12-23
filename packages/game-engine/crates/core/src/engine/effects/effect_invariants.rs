@@ -200,6 +200,26 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         Node::Do(verb @ Verb::Move { .. }),
                         ResolvedEffectKind::Continuous { targets, .. },
                     ) => path.is_empty() && valid_entry_effect(txn, e, verb, targets),
+                    // CR 701.12a-b: the two permanents, each for the other's
+                    // controller; a player who has left is still named.
+                    (
+                        Node::Do(Verb::ExchangeControl { what }),
+                        ResolvedEffectKind::Continuous {
+                            targets,
+                            changes: saved,
+                            announced_x: None,
+                        },
+                    ) => {
+                        once && e.duration.until == Until::Indefinite
+                            && targets.len() == 2
+                            && (!what.parts().contains(&SetExpr::source())
+                                || targets.contains(&e.origin.source))
+                            && txn.valid_set_effect_targets(e, targets)
+                            && matches!(saved.as_slice(),
+                                [ResolvedChange::Exchange { controllers }]
+                                    if matches!(controllers.as_slice(),
+                                        [a, b] if a != b && a.0 < 4 && b.0 < 4))
+                    }
                     // CR 701.12g: the one value the exchange names is set.
                     (
                         Node::Do(Verb::ExchangeLife { object, stat, .. }),
@@ -962,10 +982,8 @@ fn valid_resolved_changes(
                             PlayerExpr::Is {
                                 who: Ref::Controller { .. },
                             } => *recipient == effect.origin.controller,
-                            PlayerExpr::Is {
-                                who: Ref::Target { .. },
-                            } => true,
-                            _ => false,
+                            // CR 608.2h: replay fixes any other player read once.
+                            _ => true,
                         }
                 }
                 (

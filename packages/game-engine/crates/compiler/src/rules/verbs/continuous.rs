@@ -194,6 +194,21 @@ pub(super) fn control(
         return Err(unread());
     }
     let early = early_until(cx, duration, &unread)?;
+    // CR 608.2d: you choose the opponent as the effect is applied.
+    if matches!(who, ast::PlayerRef::AnOpponent(_)) {
+        let what = objects(cx, what);
+        let (what, until) = late_until(cx, duration, early, what, &unread)?;
+        return Ok(Instruction::Kernel {
+            node: choose_object::decide(cx, who, None, |player| {
+                Ok(kir::Node::Do(effect(
+                    what,
+                    vec![Change::Controller { player }],
+                    until,
+                )))
+            })?,
+            source_block: cx.source_block,
+        });
+    }
     let controller = match gain_controller(cx, who) {
         Ok(controller) => controller,
         Err(_) if early.is_none() => return Err(unread()),
@@ -210,6 +225,20 @@ pub(super) fn control(
         vec![Change::Controller { player: controller }],
         until,
     )))
+}
+
+/// CR 701.12a: the two permanents that change controllers; one operand is
+/// a member of a counted occurrence (`target_group`).
+pub(super) fn exchange_control(
+    cx: &mut StepCx<'_>,
+    what: &[ast::ObjectRef],
+) -> Result<Instruction, Failure> {
+    let members = what
+        .iter()
+        .map(|what| objects(cx, what))
+        .collect::<Result<Vec<_>, _>>()?;
+    let what = simultaneous::combine(members).ok_or_else(|| step("exchange-control", "what"))?;
+    Ok(cx.act(Verb::ExchangeControl { what }))
 }
 
 /// CR 109.5: the player who gains control; `None` for "each player", whose
@@ -238,6 +267,14 @@ fn gain_controller(
             lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
         }
         ast::PlayerRef::EachPlayer(_) => return Ok(None),
+        // CR 608.2h: a player named through the event, an earlier word or
+        // an object, read as the effect is applied.
+        ast::PlayerRef::Controller(_)
+        | ast::PlayerRef::Owner(_)
+        | ast::PlayerRef::ThatPlayer(_)
+        | ast::PlayerRef::They(_)
+        | ast::PlayerRef::AttackingPlayer(_)
+        | ast::PlayerRef::DefendingPlayer(_) => pilot_player(cx, who)?,
         other => {
             return Err(step(
                 "gain-control",

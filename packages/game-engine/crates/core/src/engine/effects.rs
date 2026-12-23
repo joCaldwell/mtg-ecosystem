@@ -61,6 +61,42 @@ pub enum ResolvedChange {
         player: PlayerId,
     },
     Owners,
+    /// CR 701.12b: each captured object goes to the player in its place.
+    Exchange {
+        controllers: Vec<PlayerId>,
+    },
+}
+
+/// CR 613.1b: who a resolved control change gives its captured objects to.
+#[derive(Clone, Copy)]
+pub(super) struct ControlChange<'a> {
+    pub(super) targets: &'a [ObjectId],
+    to: ControlTo<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum ControlTo<'a> {
+    Player(PlayerId),
+    /// CR 108.3: each object's own owner.
+    Owners,
+    /// The player in each object's place.
+    Each(&'a [PlayerId]),
+}
+
+impl ControlChange<'_> {
+    /// CR 800.4a: each object and the player who gets it, without a player
+    /// who has left the game.
+    pub(super) fn grants(self, txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, PlayerId)> {
+        let grant = move |(place, &object): (usize, &ObjectId)| {
+            let player = match self.to {
+                ControlTo::Player(player) => player,
+                ControlTo::Owners => txn.state.rules.cards[&object.card].owner,
+                ControlTo::Each(players) => *players.get(place)?,
+            };
+            txn.is_live(player).then_some((object, player))
+        };
+        self.targets.iter().enumerate().filter_map(grant)
+    }
 }
 
 impl ResolvedChange {
@@ -377,7 +413,11 @@ impl ResolvedEffectKind {
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
             Self::Continuous { .. }
-                if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) =>
+                if verb.entry_changes().is_some()
+                    || matches!(
+                        verb,
+                        Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+                    ) =>
             {
                 true
             }
@@ -396,19 +436,22 @@ impl ResolvedEffectKind {
             | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
-    /// CR 613.1b: the captured objects and the player a resolved control
-    /// change gives them to; `None` gives each to its owner (CR 108.3).
-    pub(super) fn control_change(&self) -> Option<(&[ObjectId], Option<PlayerId>)> {
+    /// CR 613.1b: this effect's change of control.
+    pub(super) fn control_change(&self) -> Option<ControlChange<'_>> {
         let Self::Continuous {
             targets, changes, ..
         } = self
         else {
             return None;
         };
-        changes.iter().find_map(|change| match change {
-            ResolvedChange::Controller { player } => Some((targets.as_slice(), Some(*player))),
-            ResolvedChange::Owners => Some((targets.as_slice(), None)),
-            _ => None,
+        changes.iter().find_map(|change| {
+            let to = match change {
+                ResolvedChange::Controller { player } => ControlTo::Player(*player),
+                ResolvedChange::Owners => ControlTo::Owners,
+                ResolvedChange::Exchange { controllers } => ControlTo::Each(controllers),
+                _ => return None,
+            };
+            Some(ControlChange { targets, to })
         })
     }
 }
@@ -661,7 +704,12 @@ fn instruction_until(instruction: &Instruction) -> Until {
         Instruction::Kernel {
             node: Node::Do(verb),
             ..
-        } if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) => {
+        } if verb.entry_changes().is_some()
+            || matches!(
+                verb,
+                Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+            ) =>
+        {
             Until::Indefinite
         }
         _ => Until::EndOfTurn,

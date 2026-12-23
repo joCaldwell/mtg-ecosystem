@@ -194,6 +194,12 @@ pub enum Verb {
     PhaseOut {
         what: SetExpr,
     },
+    /// CR 701.12a-b, 611.2a: the two permanents of `what` each come under
+    /// the control of the other's controller, with one timestamp and no end.
+    /// Nothing happens unless both are there under different controllers.
+    ExchangeControl {
+        what: SetExpr,
+    },
     /// CR 120.6, 506.4: the permanents lose a status that is no
     /// characteristic.
     ClearStatus {
@@ -674,6 +680,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy {
                 what,
@@ -827,6 +834,7 @@ impl Verb {
             | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
+            | Self::ExchangeControl { .. }
             | Self::Attach { .. } => F::Modify,
         }
     }

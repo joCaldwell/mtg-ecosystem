@@ -24,6 +24,7 @@ mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
+pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 

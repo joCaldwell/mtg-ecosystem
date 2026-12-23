@@ -2186,6 +2186,8 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
+        // CR 701.12a: only a whole exchange can happen.
+        Evaluated::ExchangeControl { what } => exchanged_control(txn, task, what)?.is_some(),
         // CR 506.4: a permanent in combat can still leave it.
         Evaluated::ClearStatus {
             what,
@@ -2298,6 +2300,13 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     }
     if matches!(operands, Evaluated::GrantPlay { .. }) {
         return txn.grant_play(task, operands, block);
+    }
+    if let Evaluated::ExchangeControl { what } = operands {
+        // A lone instruction is performed without its task running.
+        txn.install_kernel(task.clone());
+        let outcome =
+            super::super::super::exec::exchange_control::exchange_control(txn, &task, what, block)?;
+        return txn.complete_evaluated(&task, None, [outcome]);
     }
     if let Evaluated::TapStatus { what, tap } = operands {
         let objects = match txn.evaluated_objects(&task, what)? {

@@ -152,3 +152,49 @@ fn stated_durations_and_chosen_changes() {
         ),
     ]);
 }
+
+/// CR 608.2d, 701.12a-b, 800.4a: exchanged control, and control given to a chosen opponent.
+#[test]
+fn exchanged_and_given_control() {
+    const SWITCHEROO: &str = record!("68227969-39cf-42cf-b3b8-cf8a04647d7e");
+    const LIGHTNING_BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+    const AVARICE_TOTEM: &str = record!("c4698dcc-baa0-44c5-a283-22f9dfe150f5");
+    const AKROAN_HORSE: &str = record!("8d0213d7-9e25-49d2-93fa-1d346cb2e869");
+    run_cases(&[
+        (
+            "an exchange with one target gone moves neither creature",
+            &[SWITCHEROO, LIGHTNING_BOLT],
+            "any; 0H Switcheroo; 0B Grizzly Bears; 1B Grizzly Bears; 1H Lightning Bolt; 0B Island*5; 1B Mountain; libs Forest*6",
+            "cast 0; t 1,2; pay 4..=8; pass; req; cast 3; t 1; pay 9; settle",
+            "zone 1=G0; ctrl 2=1",
+        ),
+        (
+            "an exchanged creature stays when the control effect it was under ends",
+            &[SWITCHEROO, ACT_OF_TREASON],
+            "any; 0H Switcheroo; 0H Act of Treason; 1B Grizzly Bears; 2B Grizzly Bears; 0B Island*5; 0B Mountain*3; libs Forest*6",
+            "play 1 t=2 pay=9..=11 check; cast 0; t 2,3; pay 4..=8; settle; chk ctrl 2=2; chk ctrl 3=0; to_turn 1; recover",
+            "ctrl 2=2; ctrl 3=0",
+        ),
+        (
+            "a creature given in exchange comes back when its new controller leaves",
+            &[SWITCHEROO],
+            "any; 0H Switcheroo; 0B Grizzly Bears; 1B Grizzly Bears; 0B Island*5; libs Forest*6",
+            "cast 0; t 1,2; pay 3..=7; settle; chk ctrl 1=1; chk ctrl 2=0; concede 1; recover; to End",
+            "ctrl 1=0; zone 2=gone",
+        ),
+        (
+            "Avarice Totem trades itself for a permanent of another player only",
+            &[AVARICE_TOTEM],
+            "any; 0B Avarice Totem; 0B Grizzly Bears; 1B Grizzly Bears; 0B Forest*10; libs Forest*6",
+            "use 0 t=1 pay=3..=7 check; chk ctrl 0=0; chk ctrl 1=0; use 0 t=2 pay=8..=12 check",
+            "ctrl 0=1; ctrl 2=0",
+        ),
+        (
+            "you choose the opponent who gets the Horse",
+            &[AKROAN_HORSE],
+            "any; 0H Akroan Horse; 0B Forest*4; libs Forest*6",
+            "cast 0; pay 1..=4; choice; pickp 2; settle; recover; chk ctrl 0=2; to_main 2; settle",
+            "tok 0=1; tok 1=1; tok 2=0; tok 3=1",
+        ),
+    ]);
+}

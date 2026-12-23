@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
-use crate::engine::kir::exchanged;
+use crate::engine::kir::{exchanged, exchanged_control};
 use mtg_contracts::kir::{CounterKind, Fixed, Lasting, Lasts};
 
 impl RulesTxn {
@@ -674,6 +674,11 @@ fn apply_effect_event(
                     } else {
                         false
                     }
+                }
+                (kernel!(ExchangeControl { what } @ source_block), kind) => {
+                    let task = member.ok_or("exchange outside its task")?;
+                    *source_block == effect.origin.source_block
+                        && exchanged_control(txn, task, what)?.as_ref() == Some(kind)
                 }
                 (kernel!(ExchangeLife { player, object, stat } @ source_block), kind) => {
                     *source_block == effect.origin.source_block

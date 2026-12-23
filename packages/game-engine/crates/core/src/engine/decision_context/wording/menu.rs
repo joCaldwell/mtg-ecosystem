@@ -272,6 +272,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::SetLife { .. } => "Set a life total".into(),
         Verb::ExchangeLife { .. } => "Exchange life total".into(),
+        Verb::ExchangeControl { .. } => "Exchange control".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,

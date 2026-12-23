@@ -983,7 +983,9 @@ fn change_direction(change: &ResolvedChange) -> ChangeDir {
         ResolvedChange::RemoveKeywords { .. }
         | ResolvedChange::ForbidKeywords { .. }
         | ResolvedChange::RemoveAllAbilities => ChangeDir::Down,
-        ResolvedChange::Controller { .. } | ResolvedChange::Owners => ChangeDir::Control,
+        ResolvedChange::Controller { .. }
+        | ResolvedChange::Owners
+        | ResolvedChange::Exchange { .. } => ChangeDir::Control,
         _ => ChangeDir::Other,
     }
 }
@@ -1112,6 +1114,7 @@ fn change_text(
         } else {
             format!("controlled by {}", player_name(viewer, *player))
         }),
+        ResolvedChange::Exchange { .. } => Some("controllers exchanged".into()),
         ResolvedChange::Owners => {
             Some(verb("under its owner's control", "under their owners' control").into())
         }

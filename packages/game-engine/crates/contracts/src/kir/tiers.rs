@@ -65,6 +65,7 @@ pub(crate) fn validate_body(
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
+                | Verb::ExchangeControl { .. }
                 | Verb::Move {
                     to: Destination::BattlefieldWithEffects { .. },
                     ..

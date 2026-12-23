@@ -859,7 +859,7 @@ impl Export<'_> {
             };
             let taken = rules.effects.iter().any(|effect| {
                 let change = effect.kind.control_change();
-                change.is_some_and(|(objects, _)| objects.contains(&object.id))
+                change.is_some_and(|change| change.targets.contains(&object.id))
             });
             let then = loaded.current(object.id)?.default_controller;
             if !taken && object.default_controller != then {

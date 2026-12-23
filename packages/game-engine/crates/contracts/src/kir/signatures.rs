@@ -31,6 +31,8 @@ pub enum EvaluatedVerb {
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,
+    /// CR 701.12a-b.
+    ExchangeControl,
     ClearStatus,
     Counter,
     Destroy,
@@ -555,6 +557,11 @@ const PHASE_OUT: VerbSignature = VerbSignature {
     projections: &[],
     ..TAP_STATUS
 };
+/// CR 701.12a: both permanents change controller together, or neither.
+const EXCHANGE_CONTROL: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ExchangeControl,
+    ..PHASE_OUT
+};
 const CLEAR_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ClearStatus,
     ..PHASE_OUT
@@ -815,6 +822,9 @@ pub enum Evaluated<'a> {
     PhaseOut {
         what: &'a SetExpr,
     },
+    ExchangeControl {
+        what: &'a SetExpr,
+    },
     ClearStatus {
         what: &'a SetExpr,
         status: ClearedStatus,
@@ -878,6 +888,7 @@ impl<'a> Evaluated<'a> {
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
+            | Self::ExchangeControl { .. }
             | Self::ClearStatus { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
@@ -924,6 +935,7 @@ impl<'a> Evaluated<'a> {
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
+            | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. } => OperandClass::sets(what)
                 .into_iter()
@@ -1093,6 +1105,9 @@ impl Verb {
                 },
             )),
             Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
+            Self::ExchangeControl { what } => {
+                Some((&EXCHANGE_CONTROL, Evaluated::ExchangeControl { what }))
+            }
             Self::ClearStatus { what, status } => Some((
                 &CLEAR_STATUS,
                 Evaluated::ClearStatus {
@@ -1925,6 +1940,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::Move
                     | V::TapStatus
                     | V::PhaseOut
+                    | V::ExchangeControl
                     | V::ClearStatus
                     | V::Destroy
                     | V::Shuffle

@@ -682,16 +682,16 @@ impl Walk<'_, '_> {
             }
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
-                // the proved recipes have a durable address here.
+                // the proved actions have a durable address here.
                 distributable = self.at_most_one_member(over);
-                let creates = self
+                let once = self
                     .chosen_opponent
                     .is_some_and(|(_, member)| member == var)
-                    && body.creates_chosen_recipes();
+                    && body.durable_for(var);
                 self.nested_with(
                     body,
                     true,
-                    !(creates || node.creates_after_controller_declines()),
+                    !(once || node.creates_after_controller_declines()),
                 )
             }
             // CR 120.3, 608.2f, 608.2h: every member deals its damage,

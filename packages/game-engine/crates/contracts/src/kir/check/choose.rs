@@ -635,7 +635,7 @@ impl Walk<'_, '_> {
                 let result = if !in_control && node.distributes_selection() {
                     self.node(body, false)
                 } else {
-                    self.nested_with(body, true, !node.creates_for_chosen_opponent())
+                    self.nested_with(body, true, !node.acts_once_for_chosen_opponent())
                 };
                 self.chosen_opponent = outer;
                 self.bound.pop();
@@ -762,12 +762,22 @@ impl Node {
     }
 
     /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body
-    /// once, and that body only creates tokens from recipes the choice
-    /// doesn't change ([`Self::creates_chosen_recipes`]), so each creation
-    /// has one durable address ([`Self::performed_once_at`]).
-    pub(in crate::kir) fn creates_for_chosen_opponent(&self) -> bool {
+    /// once. A body that only creates tokens from recipes the choice doesn't
+    /// change ([`Self::creates_chosen_recipes`]), or only gives that player
+    /// control (CR 611.2c: the saved effect names the player), has one
+    /// durable address ([`Self::performed_once_at`]).
+    pub(in crate::kir) fn acts_once_for_chosen_opponent(&self) -> bool {
         self.chosen_opponent_action()
-            .is_some_and(|(_, action)| action.creates_chosen_recipes())
+            .is_some_and(|(member, action)| action.durable_for(member))
+    }
+
+    /// [`Self::acts_once_for_chosen_opponent`]: what is done for `member`.
+    pub(super) fn durable_for(&self, member: u32) -> bool {
+        self.creates_chosen_recipes()
+            || matches!(self, Node::Do(Verb::Continuous(effect))
+                if matches!(effect.changes.as_slice(),
+                    [Change::Controller { player: PlayerExpr::Is { who: Ref::BoundVar { id } } }]
+                        if *id == member))
     }
 
     /// CR 111.1, 608.2h: one token creation, or a sequence of only those,

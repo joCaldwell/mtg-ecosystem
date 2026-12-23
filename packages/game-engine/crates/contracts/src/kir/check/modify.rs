@@ -19,6 +19,7 @@ impl VerbDesc for Modify {
                     .filter(|player| !matches!(player, PlayerExpr::Is { .. }))
                     .try_for_each(|player| walk.player(player))
             }
+            Verb::ExchangeControl { what } => walk.set(what),
             Verb::Attach { what, to } => {
                 walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
@@ -148,6 +149,28 @@ impl VerbDesc for Modify {
             Verb::InstallReplacement { replacement, until } => {
                 return walk.audit_installed_replacement(replacement, until);
             }
+            // CR 701.12a: exactly two permanents, both announced or one of
+            // them the source.
+            Verb::ExchangeControl { what } => match what {
+                SetExpr::Targets { slots } if slots.len() == 2 => {
+                    walk.battlefield_target_set(slots)
+                }
+                SetExpr::Union { parts }
+                    if let [
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    ] = parts.as_slice()
+                        && walk.env.context != Context::Spell
+                        && walk.env.source_zone == FunctioningZone::Battlefield =>
+                {
+                    walk.battlefield_target_set(std::slice::from_ref(slot))
+                }
+                _ => unaudited("an exchange of control needs two permanents"),
+            },
             Verb::Attach { what, to } => {
                 // CR 400.7, 608.2b, 701.3: each operand independently
                 // denotes one permanent, possibly absent at resolution.
@@ -284,6 +307,9 @@ impl VerbDesc for Modify {
             }
             // CR 701.3a: attaching can use a target or a host chosen during
             // resolution.
+            Verb::ExchangeControl { .. } => {
+                out.insert(Capability::ResolvedControlV1);
+            }
             Verb::Attach { .. } => {
                 out.insert(Capability::AttachmentsV1);
             }
@@ -886,6 +912,11 @@ impl Walk<'_, '_> {
             && !(matches!(controller, PlayerExpr::OwnerOf { object: Ref::Recipient })
                 && matches!(what, SetExpr::Matching { zone: ZoneExpr::Battlefield, .. })
                 && *until == Until::Indefinite)
+            // CR 608.2h: one player the event or an object names, as it is
+            // or as it last existed.
+            && !(Self::evaluated_singleton(controller)
+                && !matches!(controller, PlayerExpr::Is { who: Ref::Target { .. } | Ref::BoundVar { .. } })
+                && self.audit_evaluated_player(controller).is_ok())
         {
             return unaudited("gain control recipient");
         }

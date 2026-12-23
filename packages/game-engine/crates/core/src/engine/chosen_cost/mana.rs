@@ -428,7 +428,8 @@ fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) 
         | ResolvedChange::Colors { .. }
         | ResolvedChange::Types { .. }
         | ResolvedChange::Controller { .. }
-        | ResolvedChange::Owners => true,
+        | ResolvedChange::Owners
+        | ResolvedChange::Exchange { .. } => true,
     }
 }
 

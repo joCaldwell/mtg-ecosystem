@@ -1174,8 +1174,8 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d), or the token creations a choice of exactly one opponent binds
-    /// that player for, through the choice and its `ForEach` together
+    /// 608.2d), or the tokens or control a choice of exactly one opponent gives
+    /// that player, through the choice and its `ForEach` together
     /// (CR 608.2d, 104.2a), or the effect one chosen object is saved in
     /// ([`Self::installs_for_chosen_object`]). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
@@ -1198,7 +1198,7 @@ impl Node {
         let mut node = self;
         let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
-            let choice = std::mem::replace(&mut chosen, node.creates_for_chosen_opponent());
+            let choice = std::mem::replace(&mut chosen, node.acts_once_for_chosen_opponent());
             let once = match node {
                 Self::Repeat { .. } => through_repeat,
                 // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
@@ -1343,6 +1343,7 @@ impl Node {
             | Verb::Tap { what }
             | Verb::Untap { what }
             | Verb::PhaseOut { what }
+            | Verb::ExchangeControl { what }
             | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,

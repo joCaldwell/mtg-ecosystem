@@ -14,6 +14,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
     use ast::Effect as E;
     match s {
         E::GainControl(_)
+        | E::ExchangeControl(_)
         | E::LoseAbilities(_)
         | E::CantHaveAbilities(_)
         | E::Become(_)
@@ -174,7 +175,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
-        | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
         | E::ScanLibrary(_)
@@ -352,8 +352,16 @@ fn dispatch_continuous_and_rules(
     let name = s.tag();
     match s {
         E::GainControl(e) => {
-            reads_only(s, &["who", "what", "duration"])?;
-            continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
+            reads_only(s, &["who", "what", "duration", "optional", "decidedBy"])?;
+            let lowered = continuous::control(cx, &e.who, &e.what, e.duration.as_deref());
+            let decided_by = e.decided_by.as_deref();
+            optional_setter(cx, name, e.optional.is_some(), decided_by, lowered)
+        }
+        E::ExchangeControl(e) => {
+            reads_only(s, &["what", "optional", "decidedBy"])?;
+            let lowered = continuous::exchange_control(cx, &e.what);
+            let decided_by = e.decided_by.as_deref();
+            optional_setter(cx, name, e.optional.is_some(), decided_by, lowered)
         }
         E::LoseAbilities(e) => {
             reads_only(s, &["what", "removal", "duration"])?;
