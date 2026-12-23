@@ -13,6 +13,17 @@ pub(super) fn fixed_mana(mana: &ManaCost) -> bool {
     !mana.generic.is_negative() && !mana.colored.contains(&Color::C)
 }
 
+/// CR 118.9, 107.3a, 107.4e-f: the mana of an alternative cost, with the
+/// symbols its caster announces. Other options state fixed mana only.
+pub(super) fn alternative_mana(option: &CastOption) -> bool {
+    option
+        .mana
+        .as_ref()
+        .map_or(!option.announces_mana(), |mana| {
+            !mana.generic.is_negative() && option.hybrid.iter().all(hybrid_symbol)
+        })
+}
+
 /// Fixed mana that isn't {0}.
 fn some_mana(mana: &ManaCost) -> bool {
     fixed_mana(mana) && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
@@ -40,17 +51,22 @@ fn optional_cost_terms(option: &CastOption) -> bool {
         [term] => term.chosen_object().is_some_and(|cost| {
             !cost.random
                 && !cost.announces_x()
-                && !(option.repeats() && (cost.any_number() || option.less.is_some()))
+                && !(option.repeats() && (cost.picked_count() || option.less.is_some()))
                 && cohort(cost)
         }),
         _ => false,
     };
-    objects && option.mana.as_ref().is_none_or(some_mana)
+    objects
+        && matches!(option.less, None | Some(PaidReduction::Each(_)))
+        && option.mana.as_ref().is_none_or(some_mana)
 }
 
 /// CR 118.8-9: what a cast option another permanent gives costs. The spell's
 /// own mana cost stands for the mana `own_mana` leaves out.
 pub(in crate::kir) fn given_cost_admitted(option: &CastOption, own_mana: bool) -> bool {
+    if option.announces_mana() {
+        return false;
+    }
     if own_mana {
         return option.mana.is_none() && option.terms.is_empty();
     }
@@ -99,7 +115,7 @@ fn flash_extra(d: &Definition, option: &CastOption) -> bool {
         && option.keyword.is_none()
         && !option.repeats()
         && option.less.is_none()
-        && !(option.chosen_object()).is_some_and(ChosenObjectCost::any_number)
+        && !option.picks_early()
         && d.hand_exile.is_none()
         && d.cast_options.iter().filter(|o| o.timing.is_some()).count() == 1
         && !d.cast_options.iter().any(|o| o.becomes.is_some())
@@ -130,10 +146,10 @@ fn required_term(term: &SpellCostTerm) -> bool {
     term.life().is_some_and(|life| match life {
         CostQuantity::Fixed(n) => *n > Quantity::zero(),
         CostQuantity::X => true,
-        CostQuantity::AnyNumber => false,
+        CostQuantity::AnyNumber | CostQuantity::UpTo(_) => false,
     }) || term
         .chosen_object()
-        .is_some_and(|cost| !cost.any_number() && cohort(cost))
+        .is_some_and(|cost| !cost.picked_count() && cohort(cost))
 }
 
 /// CR 601.2b, 601.2f-h: an additional cost of every cast: up to two terms
@@ -182,6 +198,7 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
         && optional_cohorts + branch_cohorts.min(1) <= 1
         && extras().enumerate().all(|(n, option)| {
             option.usable_from.is_empty()
+                && !option.announces_mana()
                 && option.when.is_none()
                 && (option.becomes.is_none() || program_extra(d, option))
                 && option.completion.is_none()
@@ -219,10 +236,9 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
             CostTerm::PayLife { amount } => *amount > Quantity::zero(),
             _ => term
                 .chosen_object()
-                .is_some_and(|cost| !cost.random && !cost.any_number() && cohort(cost)),
+                .is_some_and(|cost| !cost.random && !cost.picked_count() && cohort(cost)),
         })
-        && option.mana.as_ref().is_none_or(fixed_mana)
-        && option.less.is_none()
+        && alternative_mana(option)
         && !option.opponent
         && chosen <= 1
         && (chosen == 0

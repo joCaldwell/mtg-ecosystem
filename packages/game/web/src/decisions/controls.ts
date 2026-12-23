@@ -202,6 +202,8 @@ export function candidateOption(
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
+  // CR 601.2b: what picking this object takes off the price.
+  const less = label?.less != null ? ` · {${label.less}} less` : '';
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
@@ -215,7 +217,7 @@ export function candidateOption(
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
   return {
-    id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
+    id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms + less, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
   };

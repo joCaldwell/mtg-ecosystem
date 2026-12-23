@@ -363,10 +363,10 @@ impl RulesTxn {
     /// CR 107.4e-f, 601.2b, 602.2b: the hybrid symbols this entry's spell or
     /// activated ability announces.
     #[inline]
-    pub(crate) fn entry_hybrid_symbols(
-        &self,
-        entry: &StackInstance,
-    ) -> Result<std::borrow::Cow<'_, [ColorHybridSymbol]>, String> {
+    pub(crate) fn entry_hybrid_symbols<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+    ) -> Result<std::borrow::Cow<'a, [ColorHybridSymbol]>, String> {
         entry_hybrid_symbols(self, entry)
     }
 
@@ -552,43 +552,120 @@ fn activation_cost_lock(
 }
 fn entry_hybrid_symbols<'txn>(
     txn: &'txn RulesTxn,
-    entry: &StackInstance,
+    entry: &'txn StackInstance,
 ) -> Result<std::borrow::Cow<'txn, [ColorHybridSymbol]>, String> {
     Ok(match entry.kind {
         StackKind::Spell => {
-            let chosen = entry.declaration.chosen();
-            spell_symbols(
-                txn,
-                txn.stack_definition(entry)?,
-                entry.pays_mana_cost(txn),
-                chosen,
-            )
+            let definition = txn.stack_definition(entry)?;
+            let base = entry_symbols(txn, entry)?;
+            spell_symbols(txn, definition, base, entry.declaration.chosen())
         }
         StackKind::Activated { .. } => (&*txn.entry_activated(entry)?.hybrid_mana).into(),
         _ => std::borrow::Cow::Borrowed(&[]),
     })
 }
 
-/// CR 107.3b, 118.9: the mana cost's hybrid symbols, once if the base price is
-/// the `mana_cost` or repeats it, and once for each payment of an option that
-/// does (CR 601.2b).
+/// CR 107.3a-b, 107.4e-f, 118.9: the symbols of a cast's base price whose
+/// values the caster announces. The mana cost's count only if it is paid.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PriceSymbols<'d> {
+    pub x: u8,
+    pub hybrid: &'d [ColorHybridSymbol],
+}
+
+impl<'d> PriceSymbols<'d> {
+    fn mana_cost(definition: &'d Definition) -> Self {
+        Self {
+            x: definition.characteristics.mana_cost_x,
+            hybrid: &definition.characteristics.hybrid_mana,
+        }
+    }
+
+    fn option(option: &'d CastOption) -> Self {
+        Self {
+            x: option.x,
+            hybrid: &option.hybrid,
+        }
+    }
+}
+
+pub(super) fn base_symbols<'d>(
+    txn: &'d RulesTxn,
+    source: ObjectId,
+    definition: &'d Definition,
+    base: &'d BasePrice,
+    permission: Option<&casting::PlayPermissionId>,
+) -> Result<PriceSymbols<'d>, String> {
+    Ok(match base {
+        BasePrice::Option { face, option } => {
+            PriceSymbols::option(base_option(txn, source, definition, (*face, option))?)
+        }
+        _ if base.is_mana_cost(txn, permission) => PriceSymbols::mana_cost(definition),
+        _ => PriceSymbols::default(),
+    })
+}
+
+/// [`base_symbols`] of a spell on the stack. A copy repeats the choices made
+/// for its original (CR 707.10), so it has those of its announced price.
+pub(super) fn entry_symbols<'d>(
+    txn: &'d RulesTxn,
+    entry: &'d StackInstance,
+) -> Result<PriceSymbols<'d>, String> {
+    let definition = txn.stack_definition(entry)?;
+    let Some(cast) = &entry.cast else {
+        let mut chosen = (entry.declaration.chosen().iter())
+            .filter_map(|row| row.option.resolve(definition))
+            .filter(|option| option.alternative());
+        return Ok(chosen
+            .next()
+            .map_or_else(|| PriceSymbols::mana_cost(definition), PriceSymbols::option));
+    };
+    let (source, permission) = (entry.source_id()?, cast.permission.as_ref());
+    base_symbols(txn, source, definition, &cast.base, permission)
+}
+
+/// CR 707.10: the payments of hybrid symbols a copy of `entry` repeats. One
+/// made for the option that opened the graveyard is not: the copy was not
+/// cast from there.
+pub(super) fn copied_hybrid(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Vec<HybridPayment>, String> {
+    let opened = casting::opened_graveyard(txn, entry);
+    let own = opened.is_none_or(|option| option.role != CastRole::Instead);
+    Ok((own.then_some(&entry.declaration.hybrid)).map_or_else(Vec::new, Clone::clone))
+}
+
+/// The option of `face` that is the base price.
+fn base_option<'d>(
+    txn: &'d RulesTxn,
+    source: ObjectId,
+    definition: &'d Definition,
+    (face, option): (CardFace, &'d cast::OptionRef),
+) -> Result<&'d CastOption, String> {
+    let owner = if face == source.face {
+        definition
+    } else {
+        txn.card_definition(source.card)?
+    };
+    (option.resolve(owner)).ok_or_else(|| "foreign base price option".into())
+}
+
+/// CR 107.3b, 118.9: the hybrid symbols of the `base` price, then the mana
+/// cost's for each payment of an option that repeats it (CR 601.2b).
 fn spell_symbols<'d>(
     txn: &RulesTxn,
     definition: &'d Definition,
-    mana_cost: bool,
+    base: PriceSymbols<'d>,
     chosen: &[cast::ChosenOption],
 ) -> std::borrow::Cow<'d, [ColorHybridSymbol]> {
     let symbols = &definition.characteristics.hybrid_mana;
-    if symbols.is_empty() {
-        return std::borrow::Cow::Borrowed(&[]);
-    }
-    let repeats = chosen
-        .iter()
-        .filter(|row| repeats_mana_cost(txn, &row.option));
-    match u32::from(mana_cost) + repeats.map(|row| row.times).sum::<u32>() {
-        0 => std::borrow::Cow::Borrowed(&[]),
-        1 => symbols.as_slice().into(),
-        times => symbols.repeat(times as usize).into(),
+    let repeats = (chosen.iter())
+        .filter(|row| !symbols.is_empty() && repeats_mana_cost(txn, &row.option))
+        .map(|row| row.times as usize);
+    match repeats.sum() {
+        0 => base.hybrid.into(),
+        times => [base.hybrid, &symbols.repeat(times)].concat().into(),
     }
 }
 
@@ -608,10 +685,10 @@ pub(super) fn most_symbol_payments(
     if definition.characteristics.hybrid_mana.is_empty() || !repeats_mana_cost(txn, option) {
         return Ok(None);
     }
+    let base = entry_symbols(txn, entry)?;
     let mut row = cast::ChosenOption::once(option.clone());
     loop {
-        let chosen = std::slice::from_ref(&row);
-        let symbols = spell_symbols(txn, definition, entry.pays_mana_cost(txn), chosen);
+        let symbols = spell_symbols(txn, definition, base, std::slice::from_ref(&row));
         if mtg_contracts::hybrid_outcomes(&symbols).is_err() {
             return Ok(Some(row.times - 1));
         }
@@ -736,8 +813,8 @@ pub(super) fn opened_or_transformed<'t>(
     })
 }
 
-/// The mana of a cast's base price before its X and hybrid symbols. Only a
-/// price that is the printed mana cost, or repeats it, has those.
+/// The mana of a cast's base price before its X and hybrid symbols
+/// ([`base_symbols`]).
 pub(super) fn base_mana(
     txn: &RulesTxn,
     source: ObjectId,
@@ -745,11 +822,19 @@ pub(super) fn base_mana(
     cast: &cast::CastFacts,
     declared: &cast::Declaration,
 ) -> Result<ManaCost, String> {
-    // CR 107.3b: the mana cost's X is 0 when the mana cost isn't paid. An X
-    // only an additional cost has is announced as usual (CR 107.3a).
-    // The hybrid symbols are checked with the options that can bring them too.
-    let no_mana_x =
-        !(definition.announces_x() && declared.x.as_ref().is_some_and(|x| *x != Quantity::zero()));
+    // CR 107.3b: X is 0 when the price paid has none, unless an additional
+    // cost announces one (CR 107.3a). The hybrid symbols are checked with the
+    // options that can bring them too.
+    let symbols = base_symbols(
+        txn,
+        source,
+        definition,
+        &cast.base,
+        cast.permission.as_ref(),
+    )?;
+    let no_mana_x = symbols.x > 0
+        || definition.required_terms_announce_x()
+        || (declared.x.as_ref()).is_none_or(|x| *x == Quantity::zero());
     let printed = || definition.characteristics.mana_cost.clone();
     Ok(match &cast.base {
         BasePrice::Printed => printed(),
@@ -785,12 +870,7 @@ pub(super) fn base_mana(
             return Err("a stated alternative cost announces no X".into());
         }
         BasePrice::Option { face, option } => {
-            let owner = if *face == source.face {
-                definition
-            } else {
-                txn.card_definition(source.card)?
-            };
-            (option.resolve(owner).ok_or("foreign base price option")?).mana_paid()
+            base_option(txn, source, definition, (*face, option))?.mana_paid()
         }
     })
 }
@@ -812,14 +892,24 @@ fn spell_price(
     let nameable = optional_costs::nameable_options(definition, chosen);
     optional_costs::validate_cost_selections(&nameable, chosen)?;
     let mut price = Price::of(base_mana(txn, source, definition, cast, declared)?);
-    // CR 107.3i, 202.3e: each X in the mana cost adds the announced X.
-    price.base.generic.add(&mtg_contracts::x_part(
-        definition.characteristics.mana_cost_x,
-        declared.x.as_ref(),
-    ));
+    // CR 107.3i, 202.3e: each X in the price adds the announced X.
+    let base = base_symbols(
+        txn,
+        source,
+        definition,
+        &cast.base,
+        cast.permission.as_ref(),
+    )?;
+    let x = mtg_contracts::x_part(base.x, declared.x.as_ref());
+    price.base.generic.add(&x);
+    price.less.add(
+        &cast
+            .picked
+            .as_ref()
+            .map_or_else(Quantity::zero, |pick| pick.less.clone()),
+    );
     if let Some(colors) = declared.hybrid_choice() {
-        let mana_cost = cast.base.is_mana_cost(txn, cast.permission.as_ref());
-        let symbols = spell_symbols(txn, definition, mana_cost, chosen);
+        let symbols = spell_symbols(txn, definition, base, chosen);
         stack_costs::validate_hybrid_choice(&symbols, colors)?;
         for choice in colors {
             choice.add_to(&mut price.base);
@@ -907,8 +997,7 @@ fn quote_declared(txn: &RulesTxn, mut quoted: StackInstance) -> Result<(ManaCost
     cast.base = base;
     let from = cast.from;
     let reducible = txn.cost_reduced_by_targets(quoted.source_id()?, quoted.controller, from)?
-        || optional_costs::open_pick(txn, &quoted)?
-            .is_some_and(|(_, option)| option.less.is_some());
+        || optional_costs::open_pick(txn, &quoted)?.is_some_and(|slot| slot.option.less.is_some());
     Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
 }
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
@@ -973,7 +1062,15 @@ pub(super) fn stack_base_cost(
     let source = entry.source_id()?;
     let face_down = txn.is_face_down(source);
     let definition = txn.proposal_definition(source, face_down)?;
-    let base = base_mana(txn, source, definition, cast, &entry.declaration)?;
+    let mut base = base_mana(txn, source, definition, cast, &entry.declaration)?;
+    if let BasePrice::Option { .. } = &cast.base {
+        let symbols = entry_symbols(txn, entry)?;
+        let x = mtg_contracts::x_part(symbols.x, entry.declaration.x.as_ref());
+        base.generic.add(&x);
+        for choice in entry.declaration.hybrid.iter().take(symbols.hybrid.len()) {
+            choice.add_to(&mut base);
+        }
+    }
     Ok((face_down || base != definition.characteristics.mana_cost).then_some(base))
 }
 

@@ -307,6 +307,7 @@ pub fn freeze_spell_announcement(
             // CR 707.10: a copy refers to the object the original paid.
             paid: txn.copied_payment(entry)?,
             options: options.map(|rows| rows.iter().map(ChosenOption::without_picks).collect()),
+            hybrid: costs::copied_hybrid(txn, entry)?,
             ..entry.declaration.clone()
         },
         targets,

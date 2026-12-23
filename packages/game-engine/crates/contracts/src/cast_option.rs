@@ -2,8 +2,8 @@
 //! cost, and the costs its cast may or must add, as one list.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
-    CardFace, ChosenCostAction, ChosenObjectCost, CostQuantity, CostTerm, ManaCost, SpellCostTerm,
-    SpellProgram, kir,
+    CardFace, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostQuantity, CostTerm,
+    ManaCost, SpellCostTerm, SpellProgram, kir,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ pub enum CastKeyword {
     Sneak,
     Mayhem,
     Gift,
+    Emerge,
+    Harmonize,
 }
 
 impl CastKeyword {
@@ -75,6 +77,8 @@ impl CastKeyword {
             Self::Sneak => ("sneak", "Sneak"),
             Self::Mayhem => ("mayhem", "Mayhem"),
             Self::Gift => ("gift", "Gift"),
+            Self::Emerge => ("emerge", "Emerge"),
+            Self::Harmonize => ("harmonize", "Harmonize"),
         }
     }
 
@@ -218,6 +222,10 @@ pub enum CastTiming {
 pub enum PaidReduction {
     /// This much for each of them.
     Each(u32),
+    /// CR 702.119a: the mana value of the one chosen.
+    ManaValue,
+    /// CR 702.180a: the power of the one chosen.
+    Power,
 }
 
 /// CR 118.8-9, 601.2b: one way to cast the card, or one extra cost of it.
@@ -248,6 +256,12 @@ pub struct CastOption {
     /// CR 118.5: absent for an option that pays no mana, present for {0}.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
+    /// CR 107.3a: the `{X}` symbols beside `mana`.
+    #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+    pub x: u8,
+    /// CR 107.4e-f: the hybrid and Phyrexian symbols beside `mana`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<ColorHybridSymbol>,
     /// CR 601.2h: what it pays beside `mana`; never a mana term.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<SpellCostTerm>,
@@ -279,6 +293,8 @@ impl CastOption {
             when: None,
             timing: None,
             mana: None,
+            x: 0,
+            hybrid: vec![],
             terms: vec![],
             less: None,
             opponent: false,
@@ -355,6 +371,17 @@ impl CastOption {
     /// CR 601.2b: the cohort one payment of this cost chooses.
     pub fn chosen_object(&self) -> Option<&ChosenObjectCost> {
         self.terms.iter().find_map(CostTerm::chosen_object)
+    }
+
+    /// CR 601.2b: its objects are picked while the spell is announced, since
+    /// how many or which they are sets the price.
+    pub fn picks_early(&self) -> bool {
+        (self.chosen_object()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
+    }
+
+    /// CR 601.2b: its mana has a symbol the caster chooses a value for.
+    pub fn announces_mana(&self) -> bool {
+        self.x > 0 || !self.hybrid.is_empty()
     }
 
     /// The nonmana terms of an option that announces no X. An "any number"

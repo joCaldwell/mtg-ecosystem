@@ -113,6 +113,7 @@ impl Definition {
             .characteristics
             .hybrid_mana
             .iter()
+            .chain(self.cast_options.iter().flat_map(|option| &option.hybrid))
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
         let graveyard = self
             .opening(CastZone::Graveyard)

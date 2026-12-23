@@ -110,6 +110,9 @@ pub enum CostQuantity {
     /// the spell is announced: at least one, since choosing none is not
     /// choosing the cost.
     AnyNumber,
+    /// CR 107.1c, 601.2b: "up to" this many, picked while the spell is
+    /// announced; none pays nothing.
+    UpTo(u32),
 }
 
 impl CostQuantity {
@@ -150,7 +153,9 @@ impl SpellCostTerm {
     pub fn locked(&self, x: Option<&Quantity>) -> Result<Option<CostTerm>, String> {
         let term = self.map_life(|amount| match amount {
             CostQuantity::Fixed(n) => n.clone(),
-            CostQuantity::X | CostQuantity::AnyNumber => x.cloned().unwrap_or_else(Quantity::zero),
+            CostQuantity::X | CostQuantity::AnyNumber | CostQuantity::UpTo(_) => {
+                x.cloned().unwrap_or_else(Quantity::zero)
+            }
         });
         match term {
             CostTerm::Object {
@@ -445,7 +450,7 @@ impl<A: LifeAmount> ActivationCost<A> {
                     (if immediate {
                         cost.valid() && !cost.random
                     } else {
-                        cost.valid_counting_x() && !cost.any_number()
+                        cost.valid_counting_x() && !cost.picked_count()
                     }) && (battlefield
                         || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
                             && cost.action.takes_permanents()),
@@ -698,16 +703,17 @@ impl ChosenObjectCost {
         matches!(self.count, CostQuantity::X)
     }
 
-    /// CR 601.2b: the objects are picked as the cost is announced.
-    pub fn any_number(&self) -> bool {
-        matches!(self.count, CostQuantity::AnyNumber)
+    /// CR 107.1c: how many objects there are is picked as the cost is
+    /// announced.
+    pub fn picked_count(&self) -> bool {
+        matches!(self.count, CostQuantity::AnyNumber | CostQuantity::UpTo(_))
     }
 
     /// The printed or locked count; none for an unlocked one.
     pub fn fixed_count(&self) -> Option<u32> {
         match &self.count {
             CostQuantity::Fixed(n) => n.to_u32(),
-            CostQuantity::X | CostQuantity::AnyNumber => None,
+            CostQuantity::X | CostQuantity::AnyNumber | CostQuantity::UpTo(_) => None,
         }
     }
 

@@ -487,9 +487,8 @@ fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, 
     Ok(if stack.kind.is_spell() {
         ManaUse::Spell {
             spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
-            // CR 107.3b: only the printed mana cost carries the spell's {X};
-            // additional and alternative costs with {X} do not compile.
-            x_cost: txn.stack_definition(stack)?.announces_x() && stack.pays_mana_cost(txn),
+            // An additional cost with {X} pays no mana.
+            x_cost: costs::entry_symbols(txn, stack)?.x > 0,
         }
     } else {
         activation_mana_use(
@@ -592,7 +591,7 @@ fn tap_payment_candidates(
     let mut candidates =
         tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)?;
     // CR 601.2h: a creature tapped for another cost can't also tap for this.
-    let taps: Vec<ObjectId> = chosen_cost::early_picks(txn, entry)
+    let taps: Vec<ObjectId> = (chosen_cost::early_picks(txn, entry)?.into_iter())
         .filter_map(|(action, id)| (action == ChosenCostAction::Tap).then_some(id))
         .collect();
     candidates.retain(|(id, _)| !taps.contains(id));

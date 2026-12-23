@@ -342,16 +342,13 @@ pub(super) fn symbol_ways(
     let (cast, source) = (&way.cast, way.cast.source());
     let permission = cast.play_permission.as_ref();
     let definition = txn.proposal_definition(source, cast.face_down)?;
-    let symbols = &definition.characteristics.hybrid_mana;
+    let needs: Vec<_> = (way.needs.iter().cloned())
+        .map(ChosenOption::once)
+        .collect();
     let printed = &PlayCost::Printed;
-    let alternative =
-        |option: &OptionRef| (option.resolve(definition)).is_some_and(CastOption::alternative);
-    let brings = !way.needs.as_ref().is_some_and(alternative)
-        && !cast.face_down
-        && !symbols.is_empty()
-        && costs::base_price(txn, source, cast.cast_from, permission, printed, &[])?
-            .is_mana_cost(txn, permission);
-    mtg_contracts::hybrid_outcomes(if brings { symbols } else { &[] })
+    let base = costs::base_price(txn, source, cast.cast_from, permission, printed, &needs)?;
+    let symbols = costs::base_symbols(txn, source, definition, &base, permission)?;
+    mtg_contracts::hybrid_outcomes(if cast.face_down { &[] } else { symbols.hybrid })
 }
 
 fn can_propose(txn: &RulesTxn, player: PlayerId, action: CastAction) -> Result<bool, RuleError> {

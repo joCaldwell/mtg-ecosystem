@@ -11,8 +11,8 @@ pub struct ChosenOption {
     pub option: OptionRef,
     #[serde(default = "once", skip_serializing_if = "is_once")]
     pub times: u32,
-    /// CR 601.2b: the objects of an "any number" cost. They are picked with
-    /// the option, since how many there are can change the price.
+    /// CR 601.2b: the objects of a cost whose price they set, picked with
+    /// the option ([`CastOption::picks_early`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<EarlyPick>,
 }
@@ -258,6 +258,10 @@ pub struct CastFacts {
     /// as the cast began; later reads use this record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) option_condition: Option<ConditionEvidence>,
+    /// CR 601.2b: the objects picked early for the option that opened its
+    /// zone; none may be one of its answers (CR 702.180a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) picked: Option<EarlyPick>,
     /// CR 601.3b: it was begun at a time only its option with a timing of its
     /// own allows, so it must announce that one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -320,6 +324,7 @@ impl CastFacts {
             permission,
             base,
             option_condition: None,
+            picked: None,
             late: false,
             mana_uncounterable: false,
             mana_entry_counters: vec![],
@@ -328,19 +333,29 @@ impl CastFacts {
 }
 
 impl StackInstance {
+    /// CR 601.2b-d: takes back what was announced after the options and modes.
+    pub(super) fn unannounce_after_options(&mut self) {
+        let declared = &mut self.declaration;
+        declared.x = None;
+        declared.hybrid.clear();
+        declared.divided.clear();
+        declared.target_players.clear();
+        self.targets.clear();
+        self.player_targets.clear();
+        self.stack_targets.clear();
+        self.entity_targets.clear();
+        self.announced_targets.iter_mut().for_each(Vec::clear);
+        self.announced_stack_targets.clear();
+        self.announced_entity_targets.clear();
+        self.target_triggers.clear();
+    }
+
     pub(super) fn declares_nothing(declaration: &Declaration) -> bool {
         declaration.is_default()
     }
 
     pub(super) fn cast_facts(&self) -> Result<&CastFacts, String> {
         (self.cast.as_ref()).ok_or_else(|| "this invocation was not cast".into())
-    }
-
-    /// CR 107.3b: whether the spell's own mana cost is what it pays. A copy
-    /// repeats the choices made for its original (CR 707.10).
-    pub(super) fn pays_mana_cost(&self, txn: &RulesTxn) -> bool {
-        (self.cast.as_ref())
-            .is_none_or(|cast| cast.base.is_mana_cost(txn, cast.permission.as_ref()))
     }
 
     /// CR 601.2a: the zone this spell was cast from.

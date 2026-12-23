@@ -157,6 +157,10 @@ pub struct CandidateLabel {
     /// symbol, or a reduction that counts targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
+    /// CR 601.2f: how much generic mana picking this object takes off the
+    /// spell's cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub less: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

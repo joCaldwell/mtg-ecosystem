@@ -16,7 +16,7 @@ pub use declaration::refusal_reason;
 pub(super) use offers::{
     activation, anchor_word, arranged_card, cast_route, mode, offered_terms, payment_order,
 };
-pub(in crate::engine) use offers::{answer_words, cost_name, option_offer};
+pub(in crate::engine) use offers::{answer_words, cost_name, option_offer, plain_mana};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -911,7 +911,7 @@ pub(super) fn describe(
             commit = Some("Sacrifice");
             name = offers::entering(txn, viewer, frame).or(name);
             let asked = match cost {
-                Some(cost) if cost.any_number() => offers::object_cost_words(cost, None),
+                Some(cost) if cost.picked_count() => offers::object_cost_words(cost, None),
                 _ => offers::sacrifice(n, filter, another),
             };
             ("Sacrifice", asked)

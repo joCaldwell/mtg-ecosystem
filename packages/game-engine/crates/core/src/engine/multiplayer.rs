@@ -783,9 +783,12 @@ fn revalidate_departed_work(
         // CR 800.4a: a departure can change who a rule's players are.
         let cast_prohibited =
             proposing && txn.top()?.kind.is_spell() && !proposals::still_castable(txn, txn.top()?)?;
-        // CR 601.2h, 800.4a: an object picked for a cost can leave with its owner.
-        let picks_bad = !chosen_cost::early_picks_payable(txn, txn.top()?)?;
-        if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited || picks_bad {
+        let lost = if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
+            Some(cast)
+        } else {
+            optional_costs::revise_after_departure(txn, cast)?
+        };
+        if let Some(cast) = lost {
             txn.reverse_departure_cast(cast)?;
         }
     }

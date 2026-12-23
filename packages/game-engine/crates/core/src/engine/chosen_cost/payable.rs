@@ -95,36 +95,41 @@ impl SpellPayer {
         }
     }
 
-    /// CR 601.2b, 601.2h: the objects any number of which can pay `cost`, the
-    /// announced option at `row`, and the rules that leave enough of them for
-    /// the spell's other costs; none when not even one can.
-    pub(in crate::engine) fn any_number(
+    /// CR 601.2b, 601.2h: the objects that can be picked for `slot`, and the
+    /// rules that leave enough of them for the spell's other costs; none when
+    /// not even one can.
+    pub(in crate::engine) fn early(
         &self,
         txn: &RulesTxn,
         entry: &StackInstance,
-        (row, cost): (usize, &ChosenObjectCost),
+        slot: &optional_costs::PickSlot<'_>,
     ) -> Result<Option<(Vec<ObjectId>, Vec<JointRule>)>, String> {
+        let cost = slot.cost;
         let mut own = self.eligible(txn, cost)?;
         let mut beside = vec![];
         for rival in self.owed.iter().filter(|rival| rivals(cost, rival)) {
             beside.push((self.eligible(txn, rival)?, rival.least_count()));
         }
-        let definition = txn.stack_definition(entry)?;
-        for (index, other) in entry.declaration.chosen().iter().enumerate() {
-            let option = (other.option.resolve(definition)).ok_or("foreign additional cost")?;
-            let Some(rival) = option.chosen_object().filter(|rival| rivals(cost, rival)) else {
+        let slots = optional_costs::pick_slots(txn, entry)?;
+        for other in slots.iter().filter(|other| !other.same(slot)) {
+            if !rivals(cost, other.cost) {
                 continue;
-            };
-            if index != row {
-                beside.push(match &other.picked {
-                    Some(picked) => (picked.objects.clone(), picked.objects.len()),
-                    None => {
-                        let count = rival.least_count() * other.times as usize;
-                        (self.eligible(txn, rival)?, count)
-                    }
-                });
+            }
+            beside.push(match other.picked {
+                Some(picked) => (picked.objects.clone(), picked.objects.len()),
+                None => (self.eligible(txn, other.cost)?, other.cost.least_count()),
+            });
+        }
+        let definition = txn.stack_definition(entry)?;
+        for other in entry.declaration.chosen() {
+            let option = (other.option.resolve(definition)).ok_or("foreign additional cost")?;
+            let rival = option.chosen_object().filter(|_| !option.picks_early());
+            if let Some(rival) = rival.filter(|rival| rivals(cost, rival)) {
+                let count = rival.least_count() * other.times as usize;
+                beside.push((self.eligible(txn, rival)?, count));
             }
         }
+        beside.retain(|(_, count)| *count > 0);
         // By Hall's theorem, as in `coverable`: no set of the other costs may
         // be left fewer objects than it needs.
         let mut shared = vec![];

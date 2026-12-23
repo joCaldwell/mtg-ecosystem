@@ -124,7 +124,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;
-            if entry.declaration.options.is_some() {
+            if optional_costs::open_pick(txn, entry)?.is_some() {
                 return optional_costs::open_pick_decision(txn, entry);
             }
             let all = txn.optional_cost_declarations(entry)?;
@@ -138,7 +138,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .unwrap_or_default(),
                     label: decision_context::option_offer(option)
                         .unwrap_or_else(|| "Cast cost".into()),
-                    mana: option.mana.clone(),
+                    mana: decision_context::plain_mana(option),
                     instead: option.alternative(),
                     player: key.opponent(),
                     source: key.given().and_then(|given| given.source()),

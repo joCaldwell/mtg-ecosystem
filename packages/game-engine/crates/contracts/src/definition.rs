@@ -157,10 +157,17 @@ impl Definition {
         self.characteristics.mana_cost_x > 0
     }
 
-    /// CR 107.3a, 601.2b: casting this card announces an X for any of its
-    /// costs: its mana cost or a required additional cost.
+    /// CR 107.3a, 601.2b: casting this card can announce an X for one of its
+    /// costs: its mana cost, an option's or a required additional cost.
     pub fn cost_announces_x(&self) -> bool {
-        self.announces_x() || self.required_terms().any(SpellCostTerm::announces_x)
+        self.announces_x()
+            || self.cast_options.iter().any(|option| option.x > 0)
+            || self.required_terms_announce_x()
+    }
+
+    /// CR 107.3a: every cast announces an X for a required additional cost.
+    pub fn required_terms_announce_x(&self) -> bool {
+        self.required_terms().any(SpellCostTerm::announces_x)
     }
 
     /// CR 107.3a, 107.3e, 601.2b: a cast trigger reads the X announced for

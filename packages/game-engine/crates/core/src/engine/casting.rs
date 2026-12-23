@@ -785,10 +785,11 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     }
     // CR 601.2b: X is announced before the hybrid symbols' payments.
     if definition.cost_announces_x() && stack.declaration.x.is_none() {
-        if stack.pays_mana_cost(txn) || !definition.announces_x() {
+        let x = costs::entry_symbols(txn, stack)?.x;
+        if x > 0 || definition.required_terms_announce_x() {
             return Ok(Frame::AnnounceX { cast });
         }
-        // CR 107.3b: paying neither the mana cost nor an alternative
+        // CR 107.3b: paying neither a mana cost nor an alternative
         // cost that includes X, the only legal choice for X is 0.
         txn.rules_mut()
             .stack
@@ -1548,7 +1549,10 @@ pub(super) fn cast_with_flashback(txn: &RulesTxn, entry: &StackInstance) -> bool
 }
 
 /// CR 601.3b: the spell's own option it was cast from its graveyard with.
-fn opened_graveyard<'d>(txn: &'d RulesTxn, entry: &StackInstance) -> Option<&'d CastOption> {
+pub(super) fn opened_graveyard<'d>(
+    txn: &'d RulesTxn,
+    entry: &StackInstance,
+) -> Option<&'d CastOption> {
     let definition = (graveyard_spell(entry) && entry.permission().is_none())
         .then(|| txn.stack_definition(entry).ok())??;
     Some(definition.opening(CastZone::Graveyard)?.1)

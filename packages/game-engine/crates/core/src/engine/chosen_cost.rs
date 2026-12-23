@@ -535,35 +535,16 @@ pub(super) fn settled_binding(
 }
 
 /// Every object picked while the spell was announced, and what it does.
-pub(super) fn early_picks<'t>(
-    txn: &'t RulesTxn,
-    entry: &'t StackInstance,
-) -> impl Iterator<Item = (ChosenCostAction, ObjectId)> + 't {
-    let definition = txn.stack_definition(entry).ok();
-    (entry.declaration.chosen().iter()).flat_map(move |row| {
-        let option = definition.and_then(|definition| row.option.resolve(definition));
-        let action = option
-            .and_then(CastOption::chosen_object)
-            .map(|cost| cost.action);
-        let picked = row.picked.iter().flat_map(|pick| &pick.objects);
-        (action.into_iter()).flat_map(move |action| picked.clone().map(move |id| (action, *id)))
-    })
-}
-
-/// CR 601.2h, 800.4a: whether each object picked while the spell was
-/// announced can still pay for it.
-pub(super) fn early_picks_payable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    for row in entry.declaration.chosen() {
-        let Some(picked) = &row.picked else { continue };
-        let option = row.option.resolve(txn.stack_definition(entry)?);
-        let cost = (option.and_then(CastOption::chosen_object)).ok_or("missing picked cost")?;
-        let source = entry.source_id()?;
-        let eligible = txn.eligible_cost_objects(entry.controller, source, cost, false, true)?;
-        if !valid_selection(&picked.objects, &eligible) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+pub(super) fn early_picks(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Vec<(ChosenCostAction, ObjectId)>, String> {
+    let slots = optional_costs::pick_slots(txn, entry)?;
+    let picked = slots.iter().flat_map(|slot| {
+        let objects = slot.picked.map_or(&[][..], |pick| &pick.objects);
+        objects.iter().map(|id| (slot.cost.action, *id))
+    });
+    Ok(picked.collect())
 }
 
 /// The question that asks for the objects of a cost.
@@ -584,9 +565,8 @@ fn chosen_term<M, A>(cost: ChosenObjectCost) -> CostTerm<M, A> {
 
 fn asked_term(txn: &RulesTxn) -> Result<CostTerm, String> {
     if let Frame::AdditionalCosts { .. } = &txn.state.rules.frame {
-        let (_, option) = optional_costs::open_pick(txn, txn.top()?)?.ok_or("no open pick")?;
-        let cost = option.chosen_object().ok_or("missing picked cost")?;
-        return Ok(chosen_term(cost.clone()));
+        let slot = optional_costs::open_pick(txn, txn.top()?)?.ok_or("no open pick")?;
+        return Ok(chosen_term(slot.cost.clone()));
     }
     let Frame::ChosenObjectCost { cast, .. } = &txn.state.rules.frame else {
         return Err("no chosen-object cost is being paid".into());
@@ -644,15 +624,9 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
                 continue;
             };
             // CR 601.2f, 702.157a: each announced payment is owed in full.
-            for mut term in cost.fixed_terms() {
-                if let Some(picked) = &row.picked
-                    && let CostTerm::Object {
-                        cost: ObjectCost::Chosen(cost),
-                    } = &mut term
-                {
-                    let count = u32::try_from(picked.objects.len()).map_err(|_| "cost picks")?;
-                    cost.count = CostQuantity::fixed(count);
-                    terms.push((term, Some(picked.objects.clone())));
+            for term in cost.fixed_terms() {
+                if let (Some(picked), Some(cost)) = (&row.picked, term.chosen_object()) {
+                    terms.extend(picked_term(cost, picked)?);
                     continue;
                 }
                 let term = term.times(row.times).ok_or("optional cost payments")?;
@@ -666,9 +640,28 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
     }
     if let Some(from) = entry.cast_zone() {
         let route = txn.route_terms(definition, from, entry.permission());
-        terms.extend(route.iter().map(|term| (term.clone(), None)));
+        let picked = entry.cast.as_ref().and_then(|cast| cast.picked.as_ref());
+        for term in &*route {
+            match (picked, term.chosen_object()) {
+                (Some(picked), Some(cost)) => terms.extend(picked_term(cost, picked)?),
+                _ => terms.push((term.clone(), None)),
+            }
+        }
     }
     Ok(terms)
+}
+
+/// The term `picked` pays; none when the caster picked no object.
+fn picked_term(
+    cost: &ChosenObjectCost,
+    picked: &cast::EarlyPick,
+) -> Result<Option<ChoosingTerm>, String> {
+    let count = u32::try_from(picked.objects.len()).map_err(|_| "cost picks")?;
+    let cost = ChosenObjectCost {
+        count: CostQuantity::fixed(count),
+        ..cost.clone()
+    };
+    Ok((count > 0).then(|| (chosen_term(cost), Some(picked.objects.clone()))))
 }
 fn chosen_tap_reservation(txn: &RulesTxn, entry: &StackInstance) -> bool {
     txn.stack_cost_terms(entry)

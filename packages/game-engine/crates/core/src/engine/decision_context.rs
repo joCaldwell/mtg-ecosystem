@@ -9,7 +9,7 @@ mod wording;
 #[cfg(feature = "testkit")]
 pub use wording::PickRoute;
 pub use wording::refusal_reason;
-pub(in crate::engine) use wording::{answer_words, cost_name, option_offer};
+pub(in crate::engine) use wording::{answer_words, cost_name, option_offer, plain_mana};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -1012,7 +1012,7 @@ pub(super) fn declared_options(
             Ok(DeclaredOption {
                 label: cost_name(option).ok_or("missing announced option label")?,
                 times: row.times,
-                mana: option.mana.clone(),
+                mana: plain_mana(option),
                 instead: option.alternative(),
                 becomes: option.program().is_some(),
                 player: row.option.opponent(),
@@ -1657,10 +1657,30 @@ fn candidate_label(
         source,
         hit,
         mana,
+        less: picked_less(txn, viewer, candidate),
         terms,
         permission_oracle_id,
         ..CandidateLabel::default()
     }
+}
+
+/// CR 601.2f: what picking this object now takes off the spell's price, when
+/// that differs from one object to another.
+fn picked_less(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    candidate: &Candidate<Viewer>,
+) -> Option<Quantity> {
+    use mtg_contracts::PaidReduction::{ManaValue, Power};
+    let (Frame::AdditionalCosts { .. }, Candidate::Object { object }) =
+        (&txn.state.rules.frame, candidate)
+    else {
+        return None;
+    };
+    let slot = optional_costs::open_pick(txn, txn.top().ok()?).ok()??;
+    let object = txn.resolve_handle(viewer, object).ok()?;
+    matches!(slot.option.less?, ManaValue | Power)
+        .then(|| optional_costs::object_reduction(txn, slot.option, object).ok())?
 }
 /// The context of a decision `entry` asks for, named at first by its token
 /// source (CR 111.4) as its stack row names it; `wording::describe` keeps

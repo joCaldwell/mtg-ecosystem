@@ -314,7 +314,7 @@ fn cast_short(
         Ok(payments::ManaUse::Spell {
             spell: casting::proposal_values(txn, object, face.0, face.1, player, printed)?
                 .into_owned(),
-            x_cost: def.announces_x(),
+            x_cost: def.announces_x() || def.cast_options.iter().any(|option| option.x > 0),
         })
     });
     // CR 611.2f, 611.3a: the tap keywords it would have as cast now.

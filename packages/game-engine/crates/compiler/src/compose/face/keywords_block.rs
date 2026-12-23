@@ -93,6 +93,7 @@ pub(super) fn lower_keywords_block(
                     | "web-slinging"
                     | "sneak"
                     | "mayhem"
+                    | "emerge"
             ) =>
         {
             let source = match one.keyword.as_str() {
@@ -410,6 +411,14 @@ fn lower_casting_keyword(
             definition
                 .cast_options
                 .push(keywords::flashback(one, line)?);
+        }
+        "harmonize" => {
+            if !spell_kind || definition.can_cast_from_graveyard() {
+                return Err(unsupported("keyword", "keyword:harmonize:source"));
+            }
+            definition
+                .cast_options
+                .push(keywords::harmonize(one, text)?);
         }
         // CR 702.143a: foretell exiles this card from its
         // owner's hand as a special action, to be cast later.

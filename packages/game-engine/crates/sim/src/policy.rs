@@ -771,7 +771,7 @@ impl Strategy<'_> {
                         .take()
                         .or_else(|| {
                             self.top_program(v)
-                                .and_then(|(d, p)| self.choose_x(v, d, p, None, None))
+                                .and_then(|(d, p)| self.choose_x(v, d, p, None, None, None))
                         })
                         .unwrap_or_default(),
                 };

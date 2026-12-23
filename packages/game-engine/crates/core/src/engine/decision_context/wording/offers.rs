@@ -836,21 +836,47 @@ pub(in crate::engine::decision_context) fn offered_terms(
 /// CR 601.2b: the mana shows beside the label, so name what else it takes.
 pub(in crate::engine) fn cost_name(option: &CastOption) -> Option<String> {
     let mut words = term_words(&option.fixed_terms())?;
+    let symbols = announced_symbols(option).map_or_else(String::new, |mana| format!(" {mana}"));
     if !option.label.is_empty() {
         return Some(if words.is_empty() {
-            option.label.clone()
+            format!("{}{symbols}", option.label)
         } else {
-            format!("{} — {}", option.label, words.join(", "))
+            format!("{}{symbols} — {}", option.label, words.join(", "))
         });
     }
     if words.is_empty() && option.mana_only().is_some() {
-        return Some("Pay".into());
+        return Some(format!("Pay{symbols}"));
+    }
+    if !symbols.is_empty() {
+        words.insert(0, format!("Pay{symbols}"));
     }
     let (_, rest) = words.split_first_mut()?;
     for word in rest {
         word.get_mut(..1)?.make_ascii_lowercase();
     }
     Some(words.join(", "))
+}
+
+/// The whole mana of an option with an X or a hybrid symbol, as printed. Any
+/// other shows its [`plain_mana`] beside its name.
+fn announced_symbols(option: &CastOption) -> Option<String> {
+    let mana = option.mana.as_ref().filter(|_| option.announces_mana())?;
+    let generic = ManaCost {
+        generic: mana.generic.clone(),
+        colored: vec![],
+    };
+    let colored = ManaCost {
+        generic: Quantity::zero(),
+        colored: mana.colored.clone(),
+    };
+    let x = "{X}".repeat(usize::from(option.x));
+    let hybrid = hybrid_symbols(&option.hybrid);
+    Some(x + &mana_symbols(&generic) + &hybrid + &mana_symbols(&colored))
+}
+
+/// The mana of an option that says all of it.
+pub(in crate::engine) fn plain_mana(option: &CastOption) -> Option<ManaCost> {
+    option.mana.clone().filter(|_| !option.announces_mana())
 }
 
 /// CR 601.2b, 601.2f: `cost_name`, with what the option takes off the price.
@@ -865,8 +891,8 @@ pub(in crate::engine) fn option_offer(option: &CastOption) -> Option<String> {
 /// `prompt`, with what the objects it asks for take off the price.
 pub(super) fn with_less(txn: &RulesTxn, prompt: String) -> String {
     let less = || {
-        let (_, option) = optional_costs::open_pick(txn, txn.top().ok()?).ok()??;
-        option.less.map(less_words)
+        let slot = optional_costs::open_pick(txn, txn.top().ok()?).ok()??;
+        slot.option.less.map(less_words)
     };
     match less() {
         Some(less) => format!("{prompt} ({less})"),
@@ -875,8 +901,11 @@ pub(super) fn with_less(txn: &RulesTxn, prompt: String) -> String {
 }
 
 fn less_words(less: mtg_contracts::PaidReduction) -> String {
+    use mtg_contracts::PaidReduction;
     match less {
-        mtg_contracts::PaidReduction::Each(amount) => format!("{{{amount}}} less for each"),
+        PaidReduction::Each(amount) => format!("{{{amount}}} less for each"),
+        PaidReduction::ManaValue => "less its mana value".into(),
+        PaidReduction::Power => "less its power".into(),
     }
 }
 
@@ -1066,10 +1095,13 @@ fn object_cost_detail(cost: &ChosenObjectCost, count: Option<u32>, detail: Detai
     let words = |filter: &Pred, item: &str| {
         let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
         let what = match count {
-            None if cost.any_number() => {
-                let other = if cost.another { "other " } else { "" };
-                format!("any number of {other}{}", noun.plural())
-            }
+            None if cost.picked_count() => match cost.count {
+                CostQuantity::UpTo(most) => noun.between(0, most),
+                _ => {
+                    let other = if cost.another { "other " } else { "" };
+                    format!("any number of {other}{}", noun.plural())
+                }
+            },
             _ => noun.counted(count, cost.another),
         };
         let at_random = if cost.random { " at random" } else { "" };

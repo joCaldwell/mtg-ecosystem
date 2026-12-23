@@ -323,7 +323,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         if let Some(picks) = &cast.tap_payment {
             budget.staged.extend(picks.iter().map(|(id, _)| *id));
         }
-        for (action, id) in chosen_cost::early_picks(txn, entry) {
+        for (action, id) in chosen_cost::early_picks(txn, entry)? {
             match action {
                 ChosenCostAction::Tap => budget.staged.insert(id),
                 _ => budget.kept.insert(id),

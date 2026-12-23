@@ -1459,20 +1459,22 @@ impl Strategy<'_> {
             }
         })
     }
-    /// `quote` is the engine's way to cast it (game, proposal, X); with it, each
-    /// hybrid announcement is quoted in the lock order (CR 601.2f).
+    /// `base` is the option that replaces the mana cost. `quote` is the
+    /// engine's way to cast it (game, proposal, X); with it, each hybrid
+    /// announcement is quoted in the lock order (CR 601.2f).
     fn casting_mana_plan(
         &self,
         view: &PermittedView,
         definition: &Definition,
         card: Option<&ObjectHandle>,
+        base: Option<&CastOption>,
         cost: ManaCost,
         quote: Option<(&mtg_core::Game, &Proposal, &Declaration)>,
     ) -> Option<(
         Vec<mtg_contracts::HybridPayment>,
         std::collections::VecDeque<mana_policy::PlannedMana>,
     )> {
-        let symbols = &definition.characteristics.hybrid_mana;
+        let symbols = base.map_or(&definition.characteristics.hybrid_mana, |o| &o.hybrid);
         let quote = quote.filter(|_| !symbols.is_empty());
         let tap_kind = if definition.convoke {
             Some(CardKind::Creature)
@@ -1617,13 +1619,14 @@ impl Strategy<'_> {
         d: &Definition,
         p: &SpellProgram,
         card: Option<&ObjectHandle>,
+        base: Option<&CastOption>,
         quote: Option<(&mtg_core::Game, &Proposal)>,
     ) -> Option<Quantity> {
         let mana_upper = self.mana_upper(v);
         // CR 107.3a, 119.4, 704.5a: an X paid in life is bounded by life,
         // and never spends all of it. An X of sacrifices is bounded by the
         // permanents (CR 601.2b).
-        let upper = if d.announces_x() || !d.cost_announces_x() {
+        let upper = if d.announces_x() || !d.required_terms_announce_x() {
             mana_upper
         } else if let Some(cost) = spell_sacrifice(d, p).filter(|cost| cost.announces_x()) {
             self.sacrifice_objects(v, &cost.filter).len()
@@ -1685,7 +1688,10 @@ impl Strategy<'_> {
             };
             let declared = Declaration::announcing([], Some(&x), &[]);
             let quote = quote.map(|(game, way)| (game, way, &declared));
-            if self.casting_mana_plan(v, d, card, cost, quote).is_none() {
+            if self
+                .casting_mana_plan(v, d, card, base, cost, quote)
+                .is_none()
+            {
                 break;
             }
             // The best card the announced X admits; the smallest such X wins.
@@ -1769,7 +1775,7 @@ impl Strategy<'_> {
         let x = if let Some(x) = x {
             x.clone()
         } else if p.instructions.iter().any(announced_x) {
-            let Some(x) = self.choose_x(v, d, p, None, None) else {
+            let Some(x) = self.choose_x(v, d, p, None, None, None) else {
                 return false;
             };
             x
@@ -1864,9 +1870,8 @@ impl Strategy<'_> {
         let route = (d.opening(CastZone::Graveyard))
             .filter(|_| graveyard)
             .map(|(_, option)| option);
-        let route_mana = route
-            .filter(|option| option.role == CastRole::Instead)
-            .map(CastOption::mana_paid);
+        let base = route.filter(|option| option.role == CastRole::Instead);
+        let route_mana = base.map(CastOption::mana_paid);
         // CR 601.2a-b: the ways the engine lets it be cast now.
         let ways = game.map(|game| {
             let action = Action::cast(o.handle.clone(), face);
@@ -1885,12 +1890,11 @@ impl Strategy<'_> {
             })
         };
         let x = if let Some(p) = &d.spell
-            && route_mana.is_none()
-            && d.announces_x()
+            && base.map_or(d.announces_x(), |option| option.x > 0)
         {
             let castable = game.is_none() || own.is_some();
             match castable
-                .then(|| self.choose_x(v, d, p, Some(&o.handle), quote))
+                .then(|| self.choose_x(v, d, p, Some(&o.handle), base, quote))
                 .flatten()
             {
                 Some(x) => Some(x),
@@ -1912,7 +1916,7 @@ impl Strategy<'_> {
                 let declared = Declaration::announcing([OptionRef::Printed(*key)], x.as_ref(), &[]);
                 game.quote(way, &declared).is_ok_and(|cost| {
                     let quote = Some((game, way, &declared));
-                    self.casting_mana_plan(v, d, Some(&o.handle), cost, quote)
+                    self.casting_mana_plan(v, d, Some(&o.handle), base, cost, quote)
                         .is_some()
                 })
             })?)
@@ -1941,10 +1945,9 @@ impl Strategy<'_> {
             }
             None => {
                 let mut cost = route_mana.unwrap_or_else(|| d.characteristics.mana_cost.clone());
-                cost.generic.add(&mtg_contracts::x_part(
-                    d.characteristics.mana_cost_x,
-                    x.as_ref(),
-                ));
+                let printed = base.map_or(d.characteristics.mana_cost_x, |option| option.x);
+                cost.generic
+                    .add(&mtg_contracts::x_part(printed, x.as_ref()));
                 if o.zone == (Zone::Command { owner: v.viewer })
                     && let Some(c) = v
                         .commanders
@@ -1956,13 +1959,15 @@ impl Strategy<'_> {
                 Some(cost)
             }
         };
-        let unchanged_cost = d.characteristics.hybrid_mana.is_empty() && !has_required_cost(d);
+        let symbols = base.map_or(&d.characteristics.hybrid_mana, |option| &option.hybrid);
+        let unchanged_cost = symbols.is_empty() && !has_required_cost(d);
         let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(&key));
         let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(
                 v,
                 d,
                 Some(&o.handle),
+                base,
                 cost.clone(),
                 quote.map(|(game, way)| (game, way, &declared)),
             )?;
@@ -1978,16 +1983,22 @@ impl Strategy<'_> {
             // CR 118.9: try the printed alternative if the ordinary cast
             // has no legal, funded plan.
             None => {
-                if !d.characteristics.hybrid_mana.is_empty() || x.is_some() {
+                if x.is_some() {
                     return None;
                 }
                 // Only the engine quote includes the tax, increases and
                 // reductions that lock with the alternative (CR 601.2f); an
                 // observation alone never plans one.
-                let way = (ways.iter().flatten()).find(|way| way.needs.is_some())?;
+                let (way, option) = (ways.iter().flatten()).find_map(|way| {
+                    let option = match way.needs.as_ref()? {
+                        OptionRef::Printed(key) => d.cast_option(*key)?,
+                        _ => return None,
+                    };
+                    (option.x == 0).then_some((way, option))
+                })?;
                 let alt = game?.quote(way, &Declaration::default()).ok()?;
                 let (choices, plan) =
-                    self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
+                    self.casting_mana_plan(v, d, Some(&o.handle), Some(option), alt.clone(), None)?;
                 selected_cost = way.option_id(way.needs.as_ref()?);
                 (alt, choices, plan)
             }
@@ -2007,7 +2018,7 @@ impl Strategy<'_> {
                 &Declaration::announcing([key.clone()], x.as_ref(), &[]),
             )
             && let Some((_, funded)) =
-                self.casting_mana_plan(v, d, Some(&o.handle), with_additional.clone(), None)
+                self.casting_mana_plan(v, d, Some(&o.handle), base, with_additional.clone(), None)
         {
             cost = with_additional;
             plan = funded;
@@ -2053,7 +2064,7 @@ impl Strategy<'_> {
                 continue;
             };
             let Some((choices, plan)) = self
-                .casting_mana_plan(view, definition, Some(card), cost.clone(), None)
+                .casting_mana_plan(view, definition, Some(card), None, cost.clone(), None)
                 .or_else(|| {
                     // CR 601.2c, 601.2f: a bound, not the locked total.
                     game.cast_cost_reduced_by_targets(view.viewer, card, face)

@@ -3329,6 +3329,17 @@
           ],
           "description": "The exact offered effect and damage occurrence, in the deciding seat's space."
         },
+        "less": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 601.2f: how much generic mana picking this object takes off the\nspell's cost."
+        },
         "mana": {
           "anyOf": [
             {
