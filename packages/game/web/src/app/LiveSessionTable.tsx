@@ -1,3 +1,4 @@
+import { nothingToChoose } from '../features/live/live-table-model.ts';
 import { Recording } from '../presentation/replay.ts';
 import { ReplayTable } from '../features/live/ReplayTable.tsx';
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -106,7 +107,17 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const seek = useCallback((position: number) => {
     if (recording) setReview({ recording, position });
   }, [recording]);
-  useLayoutEffect(() => { recording?.append(snapshot.trail); }, [recording, snapshot.trail]);
+  // Commit a submitted human decision to the replay only once the host
+  // consumes it: rejected, cancelled or abandoned moves are never marked.
+  const pendingChoice = useRef<{ recording: Recording; confirm(): void } | null>(null);
+  useLayoutEffect(() => {
+    recording?.append(snapshot.trail);
+    const pending = pendingChoice.current;
+    if (pending && (pending.recording !== recording || snapshot.command.phase === 'ready')) {
+      pendingChoice.current = null;
+      if (pending.recording === recording && snapshot.command.disposition === 'consumed') pending.confirm();
+    }
+  }, [recording, snapshot.trail, snapshot.command]);
   useEffect(() => { if (log?.scope === coinScope) recording?.remember(log); }, [recording, log, coinScope]);
   function openRecap() {
     setReview(null);
@@ -353,7 +364,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   if (past && recording && position !== null && snapshot.read) {
     const { cursor, observation } = past.step;
     const historical = livePlayModel({ ...snapshot.read, next: cursor, outcome: null, state: { status: 'available', observation } }, snapshot.metadata, images, tokens)!;
-    const panel = liveLogPanel(past.log, observation.view, snapshot.metadata, images, tokens);
+    const panel = liveLogPanel(past.log, observation.view, snapshot.metadata, images, tokens, position === recording.steps.length - 1 ? winner : undefined);
     const exit = { label: 'Back to recap', go: openRecap };
     return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
       <ReplayTable {...display} model={historical} view={observation.view} forecast={observation.combat_forecast}
@@ -361,6 +372,15 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         recording={recording} index={position} seek={seek} exit={openRecap} />
     </div></GameSurface></TableMinWidth>;
   }
+  const submitIntent = (intent: Parameters<typeof session.submitIntent>[0]) => {
+    const before = session.getSnapshot().command;
+    void session.submitIntent(intent);
+    const after = session.getSnapshot().command;
+    // Submission synchronously enters sending. Dropped or stale intents leave the command untouched.
+    if (after === before || after.phase !== 'sending') return;
+    pendingChoice.current = recording && observation?.decision?.token === intent.context.token && !nothingToChoose(observation.decision)
+      ? { recording, confirm: () => recording.mark(observation, intent.response, prints) } : null;
+  };
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{shown && displayed && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{(frame ? null : over) ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
         limit={limit && ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
@@ -368,7 +388,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
-        reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { recording?.mark(intent.context.token); void session.submitIntent(intent); }}
+        reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={submitIntent}
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}

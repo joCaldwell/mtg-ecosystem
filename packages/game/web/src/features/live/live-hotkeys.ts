@@ -8,6 +8,11 @@ export const LIVE_HOTKEYS = [
 ] as const;
 
 export const REPLAY_HOTKEYS = [
-  { title: 'Replay', keys: [['Space', 'Play or pause'], ['← →', 'Previous or next action'], ['D', 'Step through your decisions']] },
+  { title: 'Replay', keys: [
+    ['Space', 'Play or pause'],
+    ['← →', 'Previous or next action, or decision when Decisions is on'],
+    ['Shift+← →', 'Step one action while Decisions is on'],
+    ['D', 'Step through your decisions'],
+  ] },
   LIVE_HOTKEYS[3], LIVE_HOTKEYS[5],
 ] as const;

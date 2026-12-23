@@ -501,7 +501,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       onKeys={() => drawers.setKeysOpen(true)}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && drawers.anyEffects) drawers.openEffects(); }}
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
-      menu={menu} menuAt={menuAt} />
+      menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
         <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>}
