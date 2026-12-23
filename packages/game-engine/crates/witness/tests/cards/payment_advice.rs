@@ -963,7 +963,8 @@ fn payment_advice_pays_what_it_names() {
             .map(|n| g.handle_for(PlayerId(0), g.obj(*n)).unwrap())
             .collect();
         let mut sources: Vec<_> = plan.iter().map(|step| step.source.clone()).collect();
-        (lands.sort(), sources.sort());
+        lands.sort();
+        sources.sort();
         assert_eq!(sources, lands, "{board}");
         assert_eq!(staged(&g, &view, &[], &plan, &[]).fill.len(), lands.len());
         let (mut run, mut asked) = (mana_run(&g, &view, &plan, &[]), false);
