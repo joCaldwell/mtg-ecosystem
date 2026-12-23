@@ -726,7 +726,7 @@ fn begin_move(
         if matches!(
             to,
             Destination::Battlefield {
-                face_down: Some(_),
+                face: EntryFace::FaceDown(_),
                 ..
             }
         ) || txn
@@ -958,7 +958,7 @@ fn commit_moves(
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
             controller,
-            face_down: Some(entry),
+            face: EntryFace::FaceDown(entry),
             ..
         } = &to
         {
@@ -1503,7 +1503,7 @@ fn move_performable(
     if matches!(
         to,
         Destination::Battlefield {
-            face_down: Some(_),
+            face: EntryFace::FaceDown(_),
             ..
         }
     ) {

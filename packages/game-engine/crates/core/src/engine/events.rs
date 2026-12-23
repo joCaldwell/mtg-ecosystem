@@ -718,8 +718,7 @@ pub(super) struct EntryOverride<'a> {
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 708.3: apply face-down values before entry.
-    pub(super) face_down: Option<FaceDown>,
+    pub(super) face: faces::EnteringFace,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
 }

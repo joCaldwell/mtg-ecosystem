@@ -113,7 +113,7 @@ pub(super) fn commit_entry(
                 *object,
                 events::EntryOverride {
                     controller: Some(controller).filter(|player| owner != *player),
-                    face_down: Some(origin),
+                    face: faces::EnteringFace::Down(origin),
                     ..Default::default()
                 },
             )
@@ -730,7 +730,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                         proposed: match payment.kind {
                             SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
                                 object: payment.object,
-                                change: mtg_contracts::kir::FaceChange::RevealFront,
+                                change: FaceChange::RevealFront,
                             },
                             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                                 object: payment.object,

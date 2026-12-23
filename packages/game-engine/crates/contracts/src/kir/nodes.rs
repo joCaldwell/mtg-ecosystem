@@ -1343,6 +1343,7 @@ impl Node {
             | Verb::Tap { what }
             | Verb::Untap { what }
             | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
             | Verb::ExchangeControl { what }
             | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,

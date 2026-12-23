@@ -778,7 +778,8 @@ fn entry_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [Obj
         Destination::OneTappedRestOwnerHand => &found[..found.len().min(1)],
         // CR 701.40a, g: a face-down entry reads no front face.
         Destination::Battlefield {
-            face_down: Some(_), ..
+            face: EntryFace::FaceDown(_),
+            ..
         } => &[],
         _ => found,
     }
@@ -849,7 +850,7 @@ fn settle_found_cards(
         &[]
     };
     let face_down = match destination {
-        Destination::Battlefield { face_down, .. } => face_down.as_ref(),
+        Destination::Battlefield { face, .. } => face.face_down(),
         _ => None,
     };
     let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield && face_down.is_none() {
@@ -1009,7 +1010,7 @@ fn settle_group(
         Destination::Battlefield {
             tapped,
             attacking: None,
-            face_down: None,
+            face: EntryFace::Front,
             counters,
             ..
         } if counters.is_empty() => *tapped,

@@ -114,7 +114,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             false,
             vec![],
             None,
-            Some(lower_listing(listing)?),
+            kir::EntryFace::FaceDown(lower_listing(listing)?),
         )?
         .ok_or_else(|| step("move-zone", "entry.faceDown.successor"));
     }
@@ -164,7 +164,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -183,7 +183,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller: PlayerExpr::you(cx.context),
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -198,7 +198,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -238,7 +238,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                     filter: kir::Pred::default(),
                 },
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -262,7 +262,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::Captured {},
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -300,7 +300,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -314,7 +314,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             *tapped == Some(true),
             counters.clone(),
             attacking,
-            None,
+            kir::EntryFace::Front,
         )? {
             return Ok(instruction);
         }
@@ -322,7 +322,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         let entry = Destination::Battlefield {
-            face_down: None,
+            face: kir::EntryFace::Front,
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
@@ -370,7 +370,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         return Ok(Instruction::move_target(
             slot,
             Destination::Battlefield {
-                face_down: None,
+                face: kir::EntryFace::Front,
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
                 counters,
@@ -566,7 +566,7 @@ fn owner_return(
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::Battlefield {
-                    face_down: None,
+                    face: kir::EntryFace::Front,
                     controller: PlayerExpr::OwnerOf { object },
                     tapped,
                     counters: vec![],
@@ -590,7 +590,7 @@ fn own_card_destination(
     if library::zone_is(to, ast::Zone::Battlefield, None, None) {
         let (counters, attacking) = entry_modifiers(cx, entry)?;
         return Ok(Destination::Battlefield {
-            face_down: None,
+            face: kir::EntryFace::Front,
             controller: PlayerExpr::you(cx.context),
             tapped,
             counters,
@@ -798,10 +798,10 @@ fn successor_move(
     tapped: bool,
     counters: Vec<kir::EntryCounter>,
     attacking: Option<kir::AttackEntry>,
-    face_down: Option<kir::FaceDownEntry>,
+    face: kir::EntryFace,
 ) -> Result<Option<Instruction>, Failure> {
     let mut to = Destination::Battlefield {
-        face_down,
+        face,
         controller: PlayerExpr::you(cx.context),
         tapped,
         counters,

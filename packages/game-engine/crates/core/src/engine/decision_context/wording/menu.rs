@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, FaceChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
+    EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
     PlayerResult, Ref, SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
@@ -457,11 +457,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         }
         .into(),
-        Verb::ChangeFace { change, .. } => match change {
-            FaceChange::OtherPrintedFace => "Change face",
-            FaceChange::RevealFront => "Turn face up",
-        }
-        .into(),
+        Verb::ChangeFace { .. } => "Change face".into(),
         Verb::SetClassLevel { level } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         // No short words are true of these yet.

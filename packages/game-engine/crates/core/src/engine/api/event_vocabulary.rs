@@ -39,7 +39,7 @@ pub enum ProposedEvent {
     },
     ChangeFace {
         object: ObjectId,
-        change: mtg_contracts::kir::FaceChange,
+        change: FaceChange,
     },
     /// CR 702.140c, 731.2: the resolving `spell` merges over or under
     /// `object`.

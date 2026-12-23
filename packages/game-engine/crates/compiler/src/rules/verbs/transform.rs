@@ -23,7 +23,8 @@ pub(super) fn lower(
         return Err(step("transform", "optional"));
     }
     Ok(cx.act(Verb::ChangeFace {
-        what: Ref::Source,
-        change: kir::FaceChange::OtherPrintedFace,
+        what: SetExpr::One {
+            object: Ref::Source,
+        },
     }))
 }

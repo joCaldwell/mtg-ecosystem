@@ -1578,7 +1578,7 @@ pub(super) fn created_members_match(
     // with, at its first incarnation.
     created
         .iter()
-        .all(|id| id.incarnation == 0 && txn.token_face_admitted(*id))
+        .all(|id| id.incarnation == 0 && faces::token_admitted(txn, *id))
         && rules
             .tokens
             .iter()

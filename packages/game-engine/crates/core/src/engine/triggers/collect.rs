@@ -512,7 +512,7 @@ fn collect_triggers(
                 .collect::<Result<Vec<_>, String>>()?,
             ProposedEvent::ChangeFace {
                 object,
-                change: mtg_contracts::kir::FaceChange::RevealFront,
+                change: FaceChange::RevealFront,
             } => txn
                 .status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
                 .into_iter()

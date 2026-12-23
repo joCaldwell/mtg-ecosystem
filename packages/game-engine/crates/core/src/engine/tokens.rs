@@ -463,14 +463,6 @@ impl RulesTxn {
         token_copy_view(self, original)
     }
 
-    /// CR 707.8a: a token enters front face up, unless it copies a two-faced
-    /// card whose back face was up. Restore, the state invariants and the
-    /// created-token match all read this one rule.
-    #[inline]
-    pub(super) fn token_face_admitted(&self, id: ObjectId) -> bool {
-        token_face_admitted(self, id)
-    }
-
     #[inline]
     pub fn typed_fault(&self) -> Option<&RuleFault> {
         typed_fault(self)
@@ -715,16 +707,6 @@ fn insert_token_definition(
         txn.card_index.cards = txn.state.rules.cards.clone();
     }
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
-}
-fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
-    id.face == CardFace::Front
-        || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
-            matches!(token.spec, TokenTemplate::TokenCopy { .. })
-                && matches!(
-                    token.definition.as_ref().map(|d| d.layout),
-                    Some(FaceLayout::Transforming | FaceLayout::ModalDoubleFaced)
-                )
-        })
 }
 
 /// CR 303.4f-g, 119.4, 614.12a, 701.20a: the token's own entry questions,
@@ -1601,7 +1583,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                 .rules
                                 .objects
                                 .get(id)
-                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                                .is_none_or(|object| faces::token_admitted(txn, object.id)) =>
                         {
                             copied
                         }

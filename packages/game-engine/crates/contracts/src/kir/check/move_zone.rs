@@ -180,12 +180,15 @@ impl Walk<'_, '_> {
                 tapped,
                 counters,
                 attacking,
-                face_down,
+                face,
             } => {
+                if *face == EntryFace::Transformed {
+                    return unaudited("transformed entry");
+                }
                 // CR 708.2a: only a successor move supplies a listing.
                 // Manifest's audited member, or a card chosen from a hand,
                 // uses the default (CR 701.40a).
-                if let Some(entry) = face_down {
+                if let Some(entry) = face.face_down() {
                     if *tapped || !counters.is_empty() || attacking.is_some() {
                         return unaudited("face-down entry modifiers");
                     }
@@ -305,7 +308,7 @@ impl Walk<'_, '_> {
         // CR 701.40a: a member with no listing must belong to the
         // manifesting player's audited prefix.
         if let Destination::Battlefield {
-            face_down: Some(FaceDownEntry { listing: None, .. }),
+            face: EntryFace::FaceDown(FaceDownEntry { listing: None, .. }),
             controller,
             ..
         } = to
@@ -586,7 +589,7 @@ impl Walk<'_, '_> {
             (
                 SetExpr::Captured {},
                 Destination::Battlefield {
-                    face_down: None,
+                    face: EntryFace::Front,
                     controller,
                     tapped: false,
                     counters,

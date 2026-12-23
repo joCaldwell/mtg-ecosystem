@@ -387,7 +387,6 @@ impl TableEvents {
                 }
             }
             if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
-                use mtg_contracts::kir::FaceChange;
                 push(Beat::Face(
                     object,
                     match change {

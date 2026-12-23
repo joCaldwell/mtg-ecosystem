@@ -17,13 +17,11 @@ impl VerbDesc for Status {
                 union::status_parts(parts)?;
                 parts.iter().try_for_each(|part| walk.set(part))
             }
-            Verb::Tap { what } | Verb::PhaseOut { what } | Verb::ClearStatus { what, .. } => {
-                walk.set(what)
-            }
+            Verb::Tap { what }
+            | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
+            | Verb::ClearStatus { what, .. } => walk.set(what),
             Verb::Untap { what } => walk.battlefield_recipient(what),
-            Verb::ChangeFace { what, .. } => {
-                walk.expect(what, &[RefKind::Object], "object").map(drop)
-            }
             _ => foreign(verb),
         }
     }
@@ -87,8 +85,10 @@ impl VerbDesc for Status {
             }
             // CR 701.27a,g: a permanent's own ability transforms that permanent.
             Evaluated::ChangeFace {
-                what: Ref::Source,
-                change: FaceChange::OtherPrintedFace,
+                what:
+                    SetExpr::One {
+                        object: Ref::Source,
+                    },
             } if matches!(walk.env.context, Context::Activated | Context::Triggered) => {
                 Ok(Tiers::EXECUTES)
             }

@@ -34,6 +34,7 @@ mod batch_settlement;
 pub mod destruction;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
 pub mod declaration_cost;
+mod faces;
 pub mod face_down;
 pub mod face_down_exile;
 pub use casting::ExilePermission;

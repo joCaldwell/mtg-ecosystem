@@ -841,7 +841,7 @@ fn commit_entry_group(
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
                     attacking,
-                    face_down: None,
+                    face: faces::EnteringFace::Front,
                     exiled_face_down: None,
                 },
             ));
