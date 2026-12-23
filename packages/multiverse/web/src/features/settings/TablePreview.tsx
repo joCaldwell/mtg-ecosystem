@@ -9,7 +9,14 @@ const army = ["Llanowar Elves", "Jade Mage", "Qasali Pridemage", "Rhys the Redee
 const lands = ["Sol Ring", "Plains", "Forest", "Command Tower", "Forest", "Arcane Signet"];
 const hand = ["Swords to Plowshares", "Plains", "Swiftfoot Boots", "Selesnya Sanctuary"];
 const zones = { Command: "Emmara, Soul of the Accord", Library: "", Graveyard: "Evolving Wilds", Exile: "Temple Garden" };
-const sampleQuery = [...new Set([...army, ...lands, ...hand, ...Object.values(zones)])].filter(Boolean).map(name => `!"${name}"`).join(" or ");
+const query = (names: string[]) => [...new Set(names)].filter(Boolean).map(name => `!"${name}"`).join(" or ");
+
+// Keep each search under the anonymous query limit and share across deck switches.
+export function usePreviewCards() {
+  const board = useCardSearch(query([...army, ...lands]));
+  const other = useCardSearch(query([...hand, ...Object.values(zones)]));
+  return [...board.results ?? [], ...other.results ?? []];
+}
 
 export function usePreviewDice() {
   const [format, setFormat] = useState<keyof typeof formats>("D20 + D6");
@@ -23,15 +30,14 @@ export function usePreviewDice() {
   return { format, setFormat, result, roll, clear: () => setResult(null), fan, setFan };
 }
 
-export function TablePreview({ preview }: { preview: ReturnType<typeof usePreviewDice> }) {
+export function TablePreview({ preview, cards }: { preview: ReturnType<typeof usePreviewDice>; cards: ReturnType<typeof usePreviewCards> }) {
   const look = useContext(TableLookContext);
   const { format, setFormat, result, roll, clear, fan, setFan } = preview;
   const [stack, setStack] = useState(false);
   const [bare, setBare] = useState(false);
   const [landed, setLanded] = useState<typeof result>(null);
-  const { results } = useCardSearch(sampleQuery);
   const face = (name: string) => {
-    const card = results?.find(c => c.name === name);
+    const card = cards.find(c => c.name === name);
     return card?.image_normal ? <img src={card.image_normal} alt="" /> : <span>{name}</span>;
   };
   const row = (names: string[], tapped: number) => names.map((name, i) =>

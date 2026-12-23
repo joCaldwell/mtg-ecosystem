@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { defaultLook, dieFinishes, DieSample, felts, Playmat, sleeveNames, TableLookContext, TableSleeve, type TableLook } from "@multiverse/game-ui";
-import { api, type DeckSummary } from "../../api/client.ts";
+import type { DeckSummary } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { useFolders } from "../../app/Folders.tsx";
 import { usePreferences } from "../../app/Preferences.tsx";
@@ -9,7 +9,7 @@ import { artCredit, creditedArt, type CreditedArt } from "../../domain/art.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ErrorLine, ErrorPanel, Icon, Loading, Select, TextField } from "../../ui/index.ts";
 import { useSettingsAutosave } from "./useSettingsAutosave.ts";
-import { TablePreview, usePreviewDice } from "./TablePreview.tsx";
+import { TablePreview, usePreviewCards, usePreviewDice } from "./TablePreview.tsx";
 import styles from "./TableSettings.module.css";
 
 const landscapes = ["Study Hall", "Forbidden Orchard", "Dark Depths", "Dreadship Reef", "Thespian's Stage", "The World Tree"];
@@ -38,11 +38,11 @@ export default function TableSettings() {
 }
 
 function useLookField(saved: Partial<TableLook>, deckId?: number) {
-  const { reloadPreferences } = usePreferences();
+  const { reloadPreferences, saveTableLook } = usePreferences();
   return useSettingsAutosave({
     saved, equal: same, label: "Table",
     write: async next => {
-      await api.saveTableLook({ deck_id: deckId, ...next, mat: id(next.mat), sleeve: id(next.sleeve) });
+      await saveTableLook(next, deckId);
       reloadPreferences();
       return next;
     },
@@ -67,7 +67,7 @@ function TableScopes() {
       { value: "", label: "All decks", marker: <Icon name="decks" /> },
       ...rows.map(deck => ({ value: String(deck.id), label: deck.name, marker: <DeckThumbnail cards={deck.commander_art} className={styles.cover} /> })),
     ]} />;
-  const controls = { section, setSection, picker };
+  const controls = { section, setSection, picker, cards: usePreviewCards() };
   // Retain each visited field's draft and write queue across quick switches.
   // Only the selected scope mounts a preview or searches for art.
   return <>
@@ -78,7 +78,7 @@ function TableScopes() {
   </>;
 }
 
-type Controls = { section: Section; setSection: (section: Section) => void; picker: ReactNode };
+type Controls = { section: Section; setSection: (section: Section) => void; picker: ReactNode; cards: ReturnType<typeof usePreviewCards> };
 
 function DeckEditor({ deck, defaults, active, ...controls }: Controls & { deck: DeckSummary; defaults: Field; active: boolean }) {
   const field = useLookField(useTableOverrides(deck.id), deck.id);
@@ -90,7 +90,7 @@ function SaveError({ field, name }: { field: Field; name?: string }) {
   return field.error && <ErrorLine action={{ label: "Try again", onAction: field.flush }}>{name && `${name} — `}{field.error}</ErrorLine>;
 }
 
-function TableEditor({ field, name, inherited, section, setSection, picker }: Controls & {
+function TableEditor({ field, name, inherited, section, setSection, picker, cards: previewCards }: Controls & {
   field: Field; name?: string; inherited?: Partial<TableLook>;
 }) {
   const { value, edit } = field;
@@ -128,7 +128,7 @@ function TableEditor({ field, name, inherited, section, setSection, picker }: Co
         </div>
       </div>
       <SaveError field={field} />
-      <TablePreview preview={preview} />
+      <TablePreview preview={preview} cards={previewCards} />
       <div className={styles.tabs} role="group" aria-label="Customize">
         {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" aria-pressed={section === key} onClick={() => {
           if (section === key) return;
