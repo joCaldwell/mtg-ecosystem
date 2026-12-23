@@ -202,8 +202,8 @@ export function useLiveBar({
 
   // Why the host stopped here, in the slot beside the primary: the safety
   // valve (something targets the viewer or theirs) or the viewer's own stop,
-  // named by its step ("Upkeep stop").
-  const why = verdict?.verdict === 'stop' ? verdict.why : null;
+  // named by its step ("Upkeep stop"). Not while the bots' turns still show.
+  const why = beats?.liveDuringCombat ? null : verdict?.verdict === 'stop' ? verdict.why : null;
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
   // A passed object has usually left the stack: what the host kept with its pass names it then.
   const keptFace = (named: PilotNamed | null | undefined) => (named && passedSource?.(named)) ?? null;
@@ -214,7 +214,7 @@ export function useLiveBar({
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
   const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
-  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
+  const latest = (beats?.recent ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',

@@ -14,7 +14,10 @@ import { pickMarks } from './choosing.ts';
 /** The live stack's resolution beats: the session's committed views with
  * their events, each view's stack zone, and the speed setting. */
 export interface LiveBeats {
+  /** From the last step shown to the one that is: nothing before it plays. */
   readonly trail: readonly TrailStep[];
+  /** The session's own steps, for what the bar says of the open decision. */
+  readonly recent: readonly TrailStep[];
   readonly onStackIdle?: (() => void) | undefined;
   readonly until?: number | undefined;
   readonly liveDuringCombat?: TrailStep['observation'] | null;
