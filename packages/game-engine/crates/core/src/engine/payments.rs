@@ -258,6 +258,17 @@ impl RulesTxn {
     // and keep the locked total intact. Exile only when payment commits.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
+    /// CR 702.66a: how many cards delve could exile for `generic` mana.
+    pub(super) fn delve_cards(
+        &self,
+        entry: &StackInstance,
+        generic: &Quantity,
+    ) -> Result<Option<u32>, String> {
+        let cards = delve_candidates(self, entry)?.len() as u32;
+        let most = cards.min(generic.to_u32().unwrap_or(u32::MAX));
+        Ok((most > 0).then_some(most))
+    }
+
     pub(super) fn delve_decision(&self, cast: &Casting) -> Result<Option<Decision<Rules>>, String> {
         delve_decision(self, cast)
     }

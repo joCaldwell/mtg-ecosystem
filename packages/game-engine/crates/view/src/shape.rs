@@ -411,6 +411,12 @@ pub enum PayStep {
         /// waterbend: the generic mana of its cost that is left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waterbend: Option<u32>,
+        /// CR 601.2h, 702.66a: how many cards in the payer's graveyard could
+        /// pay this spell's generic mana, from the first question on. They
+        /// are chosen after `PayAnswer::Finish`, which asks for them once the
+        /// mana made can pay the rest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delve: Option<u32>,
         equivalent: bool,
     },
     Spend {

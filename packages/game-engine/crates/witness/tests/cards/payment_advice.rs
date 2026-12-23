@@ -255,7 +255,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// CR 302.6: a haste grant changes no land. CR 605.3a: a Signet is paid with
 /// mana the cost's coloured symbols don't need, whichever colour the fixed
 /// rule spends first. CR 601.2h: a plan leaves the other costs payable and
-/// the seat's to choose, and delve, which changes the mana due, gets none.
+/// the seat's to choose, and delve exiles nothing.
 /// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 /// CR 106.12a-b, 702.140e: extra mana is counted only when it is sure, and an
 /// opponent's doubler or a merged creature stops no plan. Creatures are
@@ -351,6 +351,13 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H A Little Chat; 0B Island*2; 0B Llanowar Elves; 0B Grizzly Bears",
             "cast 0; add_cost casualty",
             "pickc 3",
+        ),
+        (
+            // CR 702.66a: lands alone pay; the seat may still exile cards.
+            &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")][..],
+            "any; 0H Treasure Cruise; 0B Island*8; 0G Forest*2; libs Forest*6",
+            "cast 0; req",
+            "pick -; pay",
         ),
         (
             // CR 702.78a: two creatures that share a color with the spell.
@@ -1258,12 +1265,6 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, steps);
         assert_no_advice(&g, PlayerId(0));
     }
-    let mut g = setup(
-        &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
-        "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
-    );
-    exec(&mut g, "cast 0; req");
-    assert_no_advice(&g, PlayerId(0));
 }
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.

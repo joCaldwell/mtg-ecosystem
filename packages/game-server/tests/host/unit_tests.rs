@@ -3118,6 +3118,7 @@ mod worker {
         const SPHERE: &str = "0bd8917c-bec4-4603-bc3f-8e0c2afae56a";
         const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
         const ADEPT: &str = "fd9b5462-6578-4bf6-8026-23eaf5af3eee";
+        const CRUISE: &str = "5b6bdf5a-2742-4851-92cd-a857a3852836";
         type Staged = &'static [(usize, Option<CostPart>)];
         struct Row {
             spell: &'static str,
@@ -3132,7 +3133,7 @@ mod worker {
             left: Option<&'static [Color]>,
         }
         let row = |spell, board, staged, reserve, auto, left: Option<&'static [Color]>| Row {
-            floats: spell != ADEPT,
+            floats: ![ADEPT, CRUISE].contains(&spell),
             spell,
             board,
             staged,
@@ -3158,6 +3159,8 @@ mod worker {
                 Some(&[]),
             ),
             row(SPHERE, &[], &[], Some(None), true, Some(&[])),
+            // CR 702.66a: lands alone pay for a delve spell, so it exiles nothing.
+            row(CRUISE, &[(ISLAND, false); 8], &[], None, true, Some(&[])),
             // The Mountain funds the Signet; the reserve isn't touched.
             row(
                 CROW,
@@ -3228,7 +3231,11 @@ mod worker {
                 0 if row.floats => serde_json::json!({"B": "1"}),
                 _ => serde_json::json!({}),
             };
-            let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let mut seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let seat = seats[0]["playing"].as_object_mut().unwrap();
+            let mut buried = seat["hand"][0].clone();
+            buried["handle"] = "buried".into();
+            seat["graveyard"] = vec![buried].into();
             let handles: Vec<_> = (0..row.board.len()).map(|i| format!("land{i}")).collect();
             let lands: Vec<_> = (row.board.iter().zip(&handles))
                 .map(|((id, _), handle)| {
@@ -3238,7 +3245,7 @@ mod worker {
                 .collect();
             let board = board_start(&seats, &lands);
             let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
-            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT];
+            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT, CRUISE];
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {
                 board: Box::new(board),
@@ -3340,6 +3347,9 @@ mod worker {
                 let object = view.objects.iter().find(|o| o.handle == *handle);
                 object.is_some_and(|o| !o.tapped)
             };
+            let mut graves = view.objects.iter().map(|o| &o.zone);
+            let grave = mtg_core::Zone::Graveyard { owner: PlayerId(0) };
+            assert!(graves.any(|zone| *zone == grave), "row {n}");
             let kept: Vec<_> = taken.iter().map(untapped).collect();
             let expected: Vec<_> = row.board.iter().map(|(_, kept)| *kept).collect();
             assert_eq!(kept, expected, "row {n}");

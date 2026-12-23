@@ -1539,21 +1539,9 @@ fn entry_limit(
     {
         return None;
     }
-    let limit = cost_limit(entry.terms.as_deref()?, counters, taps, work)?;
-    // CR 702.66a: the seat chooses what to exile after the mana window, which
-    // changes the mana due. A sacrificed source would be a card to exile.
-    if !definition.delve {
-        return Some(limit);
-    }
-    work.charge(view.objects.len())?;
-    let graveyard = Zone::Graveyard { owner: view.viewer };
-    Some(
-        limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
-            Limit::Refuse
-        } else {
-            Limit::Plain
-        }),
-    )
+    // CR 702.66a: a plan pays the whole cost with mana. Only the seat exiles
+    // cards for delve.
+    cost_limit(entry.terms.as_deref()?, counters, taps, work)
 }
 
 /// CR 602.2b: a printed ability with no hybrid or mode left to read; any
