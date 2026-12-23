@@ -25,6 +25,7 @@ pub(in super::super) fn keeps_objects(node: &Node) -> bool {
                 | kir::Verb::LoseLife { .. }
                 | kir::Verb::SetLife { .. }
                 | kir::Verb::ExchangeLife { .. }
+                | kir::Verb::ExchangeControl { .. }
                 | kir::Verb::Tap { .. }
                 | kir::Verb::Untap { .. }
                 | kir::Verb::PutCounters { .. }
@@ -100,6 +101,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::LoseLife { .. }
             | V::SetLife { .. }
             | V::ExchangeLife { .. }
+            | V::ExchangeControl { .. }
             | V::Fight { .. }
             | V::Damage { .. }
             | V::Tap { .. }

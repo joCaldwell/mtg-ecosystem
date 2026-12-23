@@ -101,15 +101,25 @@ impl TriggerReads {
         txn: &RulesTxn,
         viewer: PlayerId,
         witness: &TriggerEventWitness,
+        binding: &EventBinding,
     ) -> Vec<TriggerEventRead<H, O>> {
         let mut reads = Vec::new();
         for (&role, members) in &self.objects {
             let mut read: Vec<_> = members
                 .iter()
-                .filter_map(|object| object.project(txn, viewer))
+                .filter_map(|read| {
+                    let (object, gone) = read.project(txn, viewer)?;
+                    // `gone` is this view's test. A permanent still in play
+                    // may be face down, so only a real departure names it.
+                    let was = (txn.current(read.object).is_err())
+                        .then(|| binding.last_facts(role, read.object))
+                        .flatten()
+                        .and_then(|facts| decision_context::departed_object(txn, facts));
+                    Some((object, gone, was))
+                })
                 .collect();
             read.sort_unstable();
-            reads.extend(read.into_iter().map(|(object, gone)| {
+            reads.extend(read.into_iter().map(|(object, gone, was)| {
                 let (role_key, ..) = mtg_view::event_object_role_display(role);
                 let (_, label, saw) = mtg_view::event_object_role_display(told(role, witness));
                 TriggerEventRead::Object {
@@ -118,6 +128,7 @@ impl TriggerReads {
                     saw,
                     object: O::from(object),
                     gone,
+                    was,
                 }
             }));
         }
@@ -333,10 +344,10 @@ impl OrderReads {
         &self,
         txn: &RulesTxn,
         viewer: PlayerId,
-        witness: &TriggerEventWitness,
+        trigger: &PendingTrigger,
         label: &mut CandidateLabel,
     ) {
-        let reads = self.event.project(txn, viewer, witness);
+        let reads = (self.event).project(txn, viewer, &trigger.witness, &trigger.binding);
         label.event_reads.extend(reads);
         label.trigger_source = self.bearer.as_ref().and_then(|object| {
             let (object, gone) = object.project(txn, viewer)?;
@@ -442,6 +453,6 @@ fn trigger_option_label(
     trigger: &PendingTrigger,
 ) -> CandidateLabel {
     let mut label = txn.trigger_order_source_label(viewer, trigger);
-    (trigger.order_reads).project(txn, viewer, &trigger.witness, &mut label);
+    (trigger.order_reads).project(txn, viewer, trigger, &mut label);
     label
 }

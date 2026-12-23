@@ -1,9 +1,8 @@
 use super::*;
 
 impl RulesTxn {
-    /// The once-each-turn key a pending intrinsic trigger would have
-    /// recorded: its source incarnation, the face up as it triggered and its
-    /// ability index. Only a limited ability ever records it.
+    /// The once-each-turn use a pending trigger would have recorded. Only a
+    /// limited ability ever records it.
     #[inline]
     pub(in crate::engine) fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
         trigger_use(trigger)
@@ -258,8 +257,11 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
             // meaning of an index (CR 400.7, 603.3b).
             for read in &mut label.event_reads {
                 match read {
-                    TriggerEventRead::Object { gone, .. }
-                    | TriggerEventRead::Stack { gone, .. } => *gone = false,
+                    TriggerEventRead::Object { gone, was, .. } => {
+                        *gone = false;
+                        *was = None;
+                    }
+                    TriggerEventRead::Stack { gone, .. } => *gone = false,
                     TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
                 }
             }
@@ -288,14 +290,7 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
 }
 
 fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
-    match trigger.ability {
-        EffectiveTriggerAbility::Intrinsic { index } => Some(TriggerUse {
-            source: trigger.source?,
-            key: trigger.source_key?,
-            ability: index,
-        }),
-        _ => None,
-    }
+    TriggerUse::of(trigger.source, trigger.source_key, trigger.ability)
 }
 
 fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
@@ -330,12 +325,11 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
             return Err("snapshot play permission use invariant".into());
         }
     }
-    if txn.state.rules.trigger_uses.iter().any(|key| {
-        txn.effective_trigger(
-            Some(key.key),
-            EffectiveTriggerAbility::Intrinsic { index: key.ability },
-        )
-        .map_or(true, |ability| !ability.condition.once_each_turn())
+    if txn.state.rules.trigger_uses.iter().any(|used| {
+        TriggerUse::of(Some(used.source), used.key, used.ability) != Some(*used)
+            || txn
+                .effective_trigger(used.key, used.ability)
+                .map_or(true, |ability| !ability.condition.once_each_turn())
     }) {
         return Err("snapshot trigger use invariant".into());
     }
@@ -381,9 +375,9 @@ fn action_allowance(
                 player,
             }))
         }
-        // Use rows are keyed by printed index; a granted trigger with a
-        // limit is rejected before it is granted, and the witness refuses
-        // any other limited trigger.
+        // Action rows are keyed by printed index; a granted trigger with
+        // such a limit is rejected before it is granted, and the witness
+        // refuses any other.
         EffectiveTriggerAbility::Gained { .. }
         | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }

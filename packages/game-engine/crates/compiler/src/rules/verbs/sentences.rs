@@ -178,7 +178,7 @@ fn lower_amass(
                         vec![kir::Change::Subtypes {
                             op: kir::ChangeOp::Add,
                             family: kir::SubtypeFamily::Creature,
-                            subtypes: vec![subtype.name().into()],
+                            subtypes: kir::SubtypesValue::list([subtype.name()]),
                         }],
                         kir::Until::Indefinite,
                     )),

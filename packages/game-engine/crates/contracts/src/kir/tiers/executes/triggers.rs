@@ -362,7 +362,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
         .count();
     linked_reads += (d.static_abilities.iter())
         .filter_map(|ability| match &ability.effect {
-            kir::StaticEffect::Continuous { changes, .. } => Some(changes),
+            kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => Some(changes),
             _ => None,
         })
         .flatten()

@@ -5,9 +5,9 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
-    Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation,
-    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb,
-    ZoneExpr,
+    Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node,
+    ObjectDesignation, Open, PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule,
+    Supertype, Verb, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -47,13 +47,15 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         effect,
     };
     let statics = vec![
-        command(StaticEffect::Continuous {
-            affects: affects.clone(),
-            condition: None,
+        command(StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects.clone(),
+                condition: None,
+            },
             changes: vec![Change::AddSupertype {
                 supertype: Supertype::Legendary,
             }],
-        }),
+        })),
         command(StaticEffect::Rule {
             condition: None,
             rule: StaticRule::Combat {

@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Lasting, Open};
 
 impl RulesTxn {
     /// Layer 4 (CR 613.1d). A printed characteristic-defining ability
@@ -316,9 +317,10 @@ fn proposal_characteristics<'a>(
     let setters = txn.land_type_setters(None);
     let mut colors = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        let StaticEffect::Continuous(Lasting {
+            hold: Open { scope: affects, .. },
+            changes,
+        }) = effect
         else {
             continue;
         };

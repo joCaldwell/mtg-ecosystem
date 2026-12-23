@@ -24,6 +24,7 @@ mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
+pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
@@ -309,7 +310,7 @@ fn execute_kernel(
     {
         return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
-    if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
+    if let Node::Do(verb @ Verb::Continuous(_)) = &node {
         return txn.kernel_continuous(frame, verb, source_block);
     }
     let Node::Do(verb) = node else {

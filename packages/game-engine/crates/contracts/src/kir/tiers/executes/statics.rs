@@ -55,7 +55,7 @@ pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {
         // CR 114.4: command-zone type changes and relative restrictions
         // have no card source. Their complete scopes are checked at grant.
         if matches!(&a.effect,
-            kir::StaticEffect::Continuous {changes,..} if changes.iter().any(|c|matches!(c,kir::Change::AddSupertype {..})))
+            kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) if changes.iter().any(|c|matches!(c,kir::Change::AddSupertype {..})))
             || matches!(
                 &a.effect,
                 kir::StaticEffect::Rule {

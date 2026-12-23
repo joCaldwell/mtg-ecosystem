@@ -25,7 +25,7 @@ impl Suppression {
             resolved: txn
                 .resolved_effect_changes(id)
                 .filter_map(|(e, _, c)| {
-                    matches!(c, ResolvedChange::RemoveAllAbilities { .. }).then_some(e.id)
+                    matches!(c, ResolvedChange::RemoveAllAbilities).then_some(e.id)
                 })
                 .collect(),
             statics: txn.removals_on(&txn.alive_removals(None)?, id)?,

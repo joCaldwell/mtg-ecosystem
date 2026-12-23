@@ -11,9 +11,10 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, HeldKeywords, Layer,
+    SubtypeFamily, SubtypesValue, Supertype,
 };
-pub use continuous::{CombatScope, ContinuousKind, Until};
+pub use continuous::{CombatScope, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
     PlayerCounters, SplitHalf, plain_counter_name,
@@ -191,6 +192,12 @@ pub enum Verb {
     /// event, so an attachment whose host is in the set phases out
     /// indirectly with it.
     PhaseOut {
+        what: SetExpr,
+    },
+    /// CR 701.12a-b, 611.2a: the two permanents of `what` each come under
+    /// the control of the other's controller, with one timestamp and no end.
+    /// Nothing happens unless both are there under different controllers.
+    ExchangeControl {
         what: SetExpr,
     },
     /// CR 120.6, 506.4: the permanents lose a status that is no
@@ -381,11 +388,7 @@ pub enum Verb {
     /// CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its
     /// changes apply, each in its own layer, to the set captured as the verb
     /// is performed, for the stated duration.
-    Continuous {
-        what: SetExpr,
-        changes: Vec<Change>,
-        until: Until,
-    },
+    Continuous(Lasting<Fixed>),
     /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
     /// scope is one object (`One`) or every legal member of a variable
     /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
@@ -612,12 +615,21 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
-    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
-    /// 613.4c-d, 514.2).
+    pub fn continuous(what: SetExpr, until: Until, changes: Vec<Change>) -> Self {
+        Self::Continuous(Lasting {
+            hold: Fixed { what, until },
+            changes,
+        })
+    }
+
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for an
+    /// admitted duration (CR 611.2a-c, 613.1f, 613.4c-d, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
-            Self::Continuous { what, changes, .. } => match changes.as_slice() {
+            Self::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                changes,
+            }) => match changes.as_slice() {
                 [change]
                     if change.grants_unquoted()
                         || matches!(
@@ -637,20 +649,21 @@ impl Verb {
     /// no announced target, so it changes every object of its set alike.
     /// Returns that set.
     pub fn uniform_continuous(&self) -> Option<&SetExpr> {
-        let Self::Continuous {
-            what,
+        let Self::Continuous(Lasting {
+            hold: Fixed { what, until },
             changes,
-            until,
-        } = self
+        }) = self
         else {
             return None;
         };
         // The changes alone, on a set that names no target.
-        let changes_only = Node::Do(Self::Continuous {
-            what: SetExpr::source(),
+        let changes_only = Node::Do(Self::Continuous(Lasting {
+            hold: Fixed {
+                what: SetExpr::source(),
+                until: until.clone(),
+            },
             changes: changes.clone(),
-            until: until.clone(),
-        });
+        }));
         target_slots(&changes_only).is_empty().then_some(what)
     }
 
@@ -667,6 +680,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy {
                 what,
@@ -771,19 +785,6 @@ impl Verb {
         }
     }
 
-    /// A continuous effect's duration admitted by its kind; `None` for any
-    /// other verb.
-    pub fn continuous_admits_until(&self) -> Option<bool> {
-        match self {
-            Self::Continuous {
-                what,
-                changes,
-                until,
-            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
-            _ => None,
-        }
-    }
-
     pub(crate) fn family(&self) -> VerbFamily {
         use VerbFamily as F;
         match self {
@@ -829,10 +830,11 @@ impl Verb {
             | Self::Shuffle { .. }
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
-            Self::Continuous { .. }
+            Self::Continuous(_)
             | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
+            | Self::ExchangeControl { .. }
             | Self::Attach { .. } => F::Modify,
         }
     }

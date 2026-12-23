@@ -201,11 +201,13 @@ fn a_layer_four_gate_counts_after_the_effects_it_depends_on() {
         cmp: Cmp::AtLeast,
         right: Amount::fixed(5),
     };
-    let gated = StaticEffect::Continuous {
-        affects: Scope::matching(arts(true)),
+    let gated = StaticEffect::Continuous(kir::Lasting {
+        hold: kir::Open {
+            scope: Scope::matching(arts(true)),
+            condition: Some(cond),
+        },
         changes: vec![add_ty(Creature), set_pt(2, 2)],
-        condition: Some(cond),
-    };
+    });
     let land = cont(
         Scope::Source,
         vec![Change::SetCardTypes { kinds: vec![Land] }],

@@ -79,11 +79,14 @@ pub(super) fn host_filter_fold(
     held.extend(static_filter(filter)?.0);
     let mut abilities = lower_static(effect, site)?;
     for a in &mut abilities {
-        let StaticEffect::Continuous {
-            affects,
-            condition: None,
+        let StaticEffect::Continuous(kir::Lasting {
+            hold:
+                kir::Open {
+                    scope: affects,
+                    condition: None,
+                },
             ..
-        } = &mut a.effect
+        }) = &mut a.effect
         else {
             return Err(gap("conditional:is_filter:effect"));
         };

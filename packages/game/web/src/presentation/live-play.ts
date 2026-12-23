@@ -83,7 +83,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const out = (player: View['players'][number]) => player.status === 'left'
     ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
   const skips = (player: number) => {
-    const words = (view.turn.skips ?? []).filter((skip) => skip.player === player).map(skipWords);
+    // Whole turns lead: a narrow seat folds the last tags.
+    const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)
+      .sort((a, b) => skipRank(a) - skipRank(b)).map(skipWords);
     return words.length ? { skips: words } : {};
   };
   const seats: PlaySeat[] = ordered.map((player, i) => {
@@ -182,6 +184,8 @@ function playerDesignations(player: View['players'][number]) {
 
 type Skip = NonNullable<View['turn']['skips']>[number];
 const SKIPPED: Record<Skip['what'], string> = { turn: 'turn', extra_turn: 'extra turn', combat: 'combat', untap: 'untap', upkeep: 'upkeep', draw: 'draw' };
+
+const skipRank = ({ what }: Skip) => (what === 'turn' ? 0 : what === 'extra_turn' ? 1 : 2);
 
 /** A skip still waiting for its player (CR 614.10): "Skips next 2 turns", or
  * "Skips combat next turn" where only that turn's are skipped. */

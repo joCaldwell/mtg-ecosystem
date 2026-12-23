@@ -182,13 +182,10 @@ impl MergedDefinition {
         if changes.is_empty() {
             return;
         }
-        if changes.iter().any(CopyException::sets_power_toughness) {
-            let kept = self.definition.static_abilities.iter().map(|ability| {
-                !matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
-            });
-            let mut kept = kept.collect::<Vec<_>>().into_iter();
-            self.statics.retain(|_| kept.next().unwrap_or(true));
-        }
+        let kept = (self.definition.static_abilities.iter())
+            .map(|ability| !changes.iter().any(|c| c.replaces(&ability.effect)));
+        let mut kept = kept.collect::<Vec<_>>().into_iter();
+        self.statics.retain(|_| kept.next().unwrap_or(true));
         change_face(&mut self.definition, changes);
     }
 }

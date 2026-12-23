@@ -58,7 +58,8 @@ fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
         && rules.frames.is_empty()
         && rules.pending.is_none()
         && rules.pending_triggers.is_empty()
-        && rules.pending_effects.is_empty()
+        && !(rules.pending_effects.iter())
+            .any(|e| matches!(e.duration.until, Until::AsLongAs { .. }))
         && rules.pending_concessions.is_empty()
         && rules.linked_returns.is_empty()
         && rules.detached.is_empty()
@@ -172,6 +173,7 @@ impl Export<'_> {
             play_permission_uses,
             emblems,
             effects,
+            pending_effects,
             monarch,
             // By `player`.
             citys_blessing: _,
@@ -185,7 +187,6 @@ impl Export<'_> {
             linked_exile: _,
             // Read by `ready`, or empty once it passes.
             typed_fault: _,
-            pending_effects: _,
             pending_triggers: _,
             pending_concessions: _,
             linked_returns: _,
@@ -254,7 +255,8 @@ impl Export<'_> {
             }
         }
 
-        for effect in &**effects {
+        // A pending effect starts in a later turn (CR 611.2a).
+        for effect in effects.iter().chain(&**pending_effects) {
             self.effect(effect)?;
         }
         self.delayed_triggers()?;
@@ -866,7 +868,7 @@ impl Export<'_> {
             };
             let taken = rules.effects.iter().any(|effect| {
                 let change = effect.kind.control_change();
-                change.is_some_and(|(objects, _)| objects.contains(&object.id))
+                change.is_some_and(|change| change.targets.contains(&object.id))
             });
             let then = loaded.current(object.id)?.default_controller;
             if !taken && object.default_controller != then {

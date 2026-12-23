@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
+use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, Stat, SubtypesValue};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -143,9 +143,7 @@ fn fixed_resolved_change(
         Change::ForbidKeywords { keywords } => ResolvedChange::ForbidKeywords {
             keywords: keywords.clone(),
         },
-        Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
-            except_own_grants: *except_own_grants,
-        },
+        Change::RemoveAllAbilities => ResolvedChange::RemoveAllAbilities,
         Change::Colors { op, colors } => match colors.listed() {
             Some(colors) => ResolvedChange::Colors {
                 op: *op,
@@ -154,26 +152,23 @@ fn fixed_resolved_change(
             // CR 608.2d: read only by `nested_continuous_kind`.
             None => return Ok(None),
         },
-        Change::AddTypes { kinds } => ResolvedChange::AddTypes {
-            kinds: kinds.clone(),
-        },
+        // CR 608.2d: read only by `nested_continuous_kind`.
         Change::Subtypes {
-            op,
-            family,
-            subtypes,
-        } => ResolvedChange::Subtypes {
-            op: *op,
-            family: *family,
-            subtypes: subtypes.clone(),
+            subtypes: SubtypesValue::Chosen { .. },
+            ..
+        } => return Ok(None),
+        Change::AddSupertype { .. }
+        | Change::RemoveSupertype { .. }
+        | Change::AddTypes { .. }
+        | Change::Subtypes { .. }
+        | Change::AllCreatureTypes
+        | Change::SetCardTypes { .. }
+        | Change::RemoveCardTypes { .. } => ResolvedChange::Types {
+            types: change.clone(),
         },
-        Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
         Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
-        Change::GrantAbility { .. }
-        | Change::AbilitiesOf { .. }
-        | Change::AddSupertype { .. }
-        | Change::SetCardTypes { .. }
-        | Change::RemoveCardTypes { .. } => {
+        Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
             return Err("resolving continuous change has no audited executor".into());
         }
     }))
@@ -198,6 +193,7 @@ fn reads_announced_x(change: &Change) -> bool {
                 of: Ref::AnnouncedX,
             } => true,
             Amount::Times { of, .. } => reads(of),
+            Amount::Sum { terms } => terms.iter().any(reads),
             _ => false,
         }
     }
@@ -212,7 +208,11 @@ fn continuous_kind(
     frame: &Resolving,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    let Verb::Continuous { what, changes, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { what, .. },
+        changes,
+    }) = verb
+    else {
         return Err("unexpected continuous effect".into());
     };
     let entry = txn.entry(frame.stack_id)?;
@@ -446,16 +446,18 @@ fn continuous_amount(
         return Ok(value.clone());
     }
     let (negated, magnitude) = amount.sign_split();
-    // CR 107.1b: a pump's count is never negative.
-    let mut value = txn.kernel_amount(frame, magnitude)?.max(Quantity::zero());
-    if negated {
-        value = {
-            let mut result = Quantity::zero();
-            result.subtract(&value);
-            result
-        };
+    Ok(signed_delta(negated, txn.kernel_amount(frame, magnitude)?))
+}
+
+/// CR 107.1b: a pump's count is never negative; the delta takes its sign.
+pub(in crate::engine::kir) fn signed_delta(negated: bool, count: Quantity) -> Quantity {
+    let count = count.max(Quantity::zero());
+    if !negated {
+        return count;
     }
-    Ok(value)
+    let mut delta = Quantity::zero();
+    delta.subtract(&count);
+    delta
 }
 fn kernel_continuous(
     txn: &mut RulesTxn,
@@ -463,7 +465,11 @@ fn kernel_continuous(
     verb: &Verb,
     source_block: u32,
 ) -> Result<(), String> {
-    let Verb::Continuous { until, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { until, .. },
+        ..
+    }) = verb
+    else {
         return Err("unexpected continuous effect verb".into());
     };
     let Some(kind) = txn.continuous_kind(&frame, verb)? else {

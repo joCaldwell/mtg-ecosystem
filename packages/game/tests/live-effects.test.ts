@@ -42,6 +42,8 @@ test('liveEffect projects flat engine effects, durations, itself, unmet keywords
   assert.deepEqual([delayed.pending, delayed.ends, delayed.endsLabel, delayed.duration, 'seats' in delayed], [true, 'until', 'When it triggers', 'when it triggers', false]);
 
   assert.equal(liveEffect(base({ duration: { duration: 'until_step_of', player: 1, step: 'upkeep' } }), names).endsLabel, 'Until Seat 2’s next upkeep');
+  const nextTurn = liveEffect(base({ duration: { duration: 'during_next_turn_of', player: 1, pending: true } }), names);
+  assert.deepEqual([nextTurn.pending, nextTurn.endsLabel], [true, 'During Seat 2’s next turn']);
   assert.equal(liveEffect(base({ duration: { duration: 'as_long_as', condition: 'you control Grizzly Bears', pending: true } }), names).endsLabel, 'While you control Grizzly Bears');
   assert.equal(liveEffect(base({ kind: 'untap_skip_next', duration: { duration: 'indefinite' } }), names).endsLabel, 'Through its controller’s next untap step');
   assert.equal(byOther(0, names), null);
