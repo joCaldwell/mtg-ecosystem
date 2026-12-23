@@ -307,12 +307,6 @@ fn live_options<'d>(
     definition: &'d Definition,
 ) -> Result<Vec<KeyedOption<'d>>, String> {
     let permission = cast.play_permission.as_ref();
-    let values = || {
-        let (face, face_down) = (cast.face, cast.face_down);
-        let object = txn.current(cast.original_object)?;
-        let printed = &definition.characteristics;
-        casting::proposal_values(txn, object, face, face_down, cast.player, printed)
-    };
     let place = CastPlace {
         player: cast.player,
         from: cast.cast_from,
@@ -321,25 +315,27 @@ fn live_options<'d>(
         as_printed: cast.as_printed,
     };
     let mut options = options_for(txn, definition, &place, |condition| {
-        let values = values()?;
+        let values = cast_values(txn, cast, definition, false)?;
         let context = modal::announcement_context(cast.player, Some(&*values));
         txn.evaluate_condition(&context, condition)
     })?;
     if spell_gifts::any_static(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
-        let reads = spell_gifts::SpellCast {
-            caster: cast.player,
-            from,
-            characteristics: values()?,
-            entry: None,
+        let reads = |aura| {
+            Ok(Some(spell_gifts::SpellCast {
+                caster: cast.player,
+                from,
+                characteristics: cast_values(txn, cast, definition, aura)?,
+                entry: None,
+            }))
         };
         // CR 118.9a: beside no other alternative.
         let instead = !cast.face_down
             && costs::base_price(txn, source, from, permission, &PlayCost::Printed, &[])?
                 == cast::BasePrice::Printed;
-        options.extend(spell_gifts::given_options(
-            txn, &reads, definition, instead,
-        )?);
+        let forms = spell_gifts::Forms::open(definition, cast.late, &options);
+        let given = spell_gifts::GivenOptions::read(txn, definition, forms, instead, reads)?;
+        options.extend(given.either());
     }
     Ok(options)
 }
@@ -564,7 +560,7 @@ pub(super) fn legal_prices(
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
                 Some(program) => {
-                    let values = option_values(txn, cast, definition, &option)?;
+                    let values = cast_values(txn, cast, definition, option.makes_aura())?;
                     obstacle(program, &values)?.is_some()
                 }
                 None => unaimed,
@@ -605,15 +601,16 @@ pub(super) fn legal_prices(
     Ok(legal)
 }
 
-/// The values the spell would have when it is cast with `option`.
-fn option_values<'d>(
+/// The values the spell would have, cast as its card or as the `aura` an option
+/// makes it.
+fn cast_values<'d>(
     txn: &RulesTxn,
     cast: &SpellAnnouncement,
     definition: &'d Definition,
-    option: &CastOption,
+    aura: bool,
 ) -> Result<std::borrow::Cow<'d, Characteristics>, String> {
     let object = txn.current(cast.original_object)?;
-    let aura = (option.makes_aura())
+    let aura = aura
         .then(|| attachments::as_bestowed(object, definition))
         .flatten();
     let printed = &definition.characteristics;
@@ -820,6 +817,19 @@ fn granted_cast_choices(
     Ok(choices)
 }
 
+/// CR 702.103b: the values of the Aura bestow makes the announced spell.
+pub(super) fn aura_values(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Characteristics, String> {
+    let aura = Object {
+        bestowed: true,
+        ..txn.current(entry.source_id()?)?.clone()
+    };
+    let printed = &txn.stack_definition(entry)?.characteristics;
+    Ok(txn.proposal_characteristics(&aura, printed)?.into_owned())
+}
+
 /// CR 601.2e, 601.6, 800.4a: whether the spell being announced is still one
 /// its caster may cast, read again as a player leaves.
 pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
@@ -827,14 +837,7 @@ pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
     let live = txn.current(source)?;
     // CR 611.3a: the spell's values on the stack.
     let values = match read_as_aura(txn, entry, live)? && !attachments::bestowed(txn, live) {
-        true => {
-            let aura = Object {
-                bestowed: true,
-                ..live.clone()
-            };
-            let printed = &txn.stack_definition(entry)?.characteristics;
-            txn.proposal_characteristics(&aura, printed)?
-        }
+        true => std::borrow::Cow::Owned(aura_values(txn, entry)?),
         false => txn.color_layer(source)?,
     };
     Ok(txn.validate_cast_permission(entry.controller).is_ok()

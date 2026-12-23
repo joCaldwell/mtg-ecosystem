@@ -39,6 +39,15 @@ impl SpellCast<'_> {
         }))
     }
 
+    /// CR 702.103b: [`Self::of`] the Aura an option would make `entry`.
+    pub(super) fn of_aura(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Self>, String> {
+        let characteristics = Cow::Owned(proposals::aura_values(txn, entry)?);
+        Ok(Self::of(txn, entry)?.map(|cast| Self {
+            characteristics,
+            ..cast
+        }))
+    }
+
     pub(super) fn reaches(&self, from: Option<HistoryZone>, spells: &Pred) -> bool {
         from.is_none_or(|zone| history_query::zone_matches(zone, Some(self.from), self.caster))
             && spells.matches_characteristics(&self.characteristics) == Some(true)
@@ -276,6 +285,71 @@ fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
         option.mana = Some(definition.characteristics.mana_cost.clone());
     }
     option
+}
+
+/// CR 702.103b: the spells a cast can still be.
+#[derive(Clone, Copy)]
+pub(super) struct Forms {
+    /// The one its card is.
+    card: bool,
+    /// The Aura an option makes it.
+    aura: bool,
+}
+
+impl Forms {
+    /// Those a cast with these options `own` can be; one begun `late` for the
+    /// Aura has to be it (CR 601.3e, 702.103d).
+    pub(super) fn open(definition: &Definition, late: bool, own: &[KeyedOption<'_>]) -> Self {
+        let aura = own.iter().any(|(_, option)| option.makes_aura());
+        Self {
+            card: !(aura && late && definition.bestows()),
+            aura,
+        }
+    }
+}
+
+/// CR 601.2b, 702.103b: the options permanents give a cast. A spell cast
+/// bestowed is an Aura as it is put on the stack, so its gifts are the ones
+/// for that Aura; the choice and what depends on it are announced together.
+pub(super) struct GivenOptions {
+    card: Vec<KeyedOption<'static>>,
+    /// CR 118.9a: no alternatives, as bestow is one.
+    aura: Vec<KeyedOption<'static>>,
+}
+
+impl GivenOptions {
+    /// `reads` the cast as the Aura or as its card; none for a copy.
+    pub(super) fn read<'a>(
+        txn: &RulesTxn,
+        definition: &Definition,
+        forms: Forms,
+        instead: bool,
+        reads: impl Fn(bool) -> Result<Option<SpellCast<'a>>, String>,
+    ) -> Result<Self, String> {
+        let given = |open: bool, aura: bool| match open && any_static(txn) {
+            true => (reads(aura)?).map_or(Ok(vec![]), |cast| {
+                given_options(txn, &cast, definition, instead && !aura)
+            }),
+            false => Ok(vec![]),
+        };
+        Ok(Self {
+            card: given(forms.card, false)?,
+            aura: given(forms.aura, true)?,
+        })
+    }
+
+    /// Whether the spell its card is, or the Aura, is given `key`.
+    pub(super) fn has(&self, aura: bool, key: &OptionRef) -> bool {
+        let given = if aura { &self.aura } else { &self.card };
+        given.iter().any(|(option, _)| option == key)
+    }
+
+    /// Those either is given, each once.
+    pub(super) fn either<'a>(self) -> impl Iterator<Item = KeyedOption<'a>> {
+        let Self { card, mut aura } = self;
+        aura.retain(|(key, _)| !card.iter().any(|(other, _)| other == key));
+        (card.into_iter().chain(aura)).map(|(key, option)| -> KeyedOption<'a> { (key, option) })
+    }
 }
 
 /// CR 118.8-9, 601.2b: the options permanents give this cast now, the

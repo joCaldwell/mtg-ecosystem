@@ -151,13 +151,14 @@ pub(in crate::engine) fn proposed_tap_keywords(
     player: PlayerId,
     card: ObjectId,
     definition: &Definition,
+    characteristics: &Characteristics,
 ) -> Result<TapKeywords, String> {
     let mut keywords = TapKeywords::printed(definition).before_options(definition);
     if any_gift(txn) {
         let cast = SpellCast {
             caster: player,
             from: txn.current(card)?.zone,
-            characteristics: std::borrow::Cow::Borrowed(&definition.characteristics),
+            characteristics: std::borrow::Cow::Borrowed(characteristics),
             entry: None,
         };
         granted(txn, &cast, &mut keywords)?;

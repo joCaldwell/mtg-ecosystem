@@ -409,9 +409,10 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
-/** The rule asking the picks for a total, such as power (crew), rather than a number of them. */
+/** The rule asking the picks for a total, such as power (crew). One that no pick
+ * at all meets only ties options together (conspire to bestow). */
 function totalRule(shape: PickShape | null): WeightRule | undefined {
-  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && BigInt(rule.min) > 0n);
 }
 
 /** The cards one number can pick from their stack: those of a pick of several
