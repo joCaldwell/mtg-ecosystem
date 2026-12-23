@@ -89,12 +89,8 @@ pub(super) fn target_name(spec: &TargetSpec) -> String {
     role
 }
 
-/// CR 601.2d, 608.2d: "Divide 4 damage", "Divide 4 +1/+1 counters": the total
-/// and the one thing every share in `nodes` is.
-fn divided<'a>(nodes: impl IntoIterator<Item = &'a Node>, shape: &Shape<Viewer>) -> Option<String> {
-    let Shape::Distribute { total, .. } = shape else {
-        return None;
-    };
+/// The one thing every share in `nodes` is, with the word for giving it out.
+fn shared_kind<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Option<(&'static str, String)> {
     let shared = |amount: &Amount| {
         matches!(
             amount,
@@ -108,31 +104,55 @@ fn divided<'a>(nodes: impl IntoIterator<Item = &'a Node>, shape: &Shape<Viewer>)
     for node in nodes {
         mtg_contracts::kir::visit_verbs(node, &mut |verb| match verb {
             Verb::Damage { hits, .. } if hits.iter().any(|hit| shared(&hit.amount)) => {
-                kinds.push(Some("damage".to_owned()));
+                kinds.push(Some(("Deal", "damage".to_owned())));
             }
             Verb::PutCounters { parts } => kinds.extend(
                 (parts.iter().filter(|part| shared(&part.amount)))
-                    .map(|part| Some(counter_name(&part.counter))),
+                    .map(|part| Some(("Put", format!("{} counter", counter_name(&part.counter))))),
             ),
             Verb::TransferCounters {
                 counter, amount, ..
             } if shared(amount) => kinds.push(match counter {
-                CounterSelection::Named(counter) => Some(counter_name(counter)),
+                CounterSelection::Named(counter) => {
+                    Some(("Move", format!("{} counter", counter_name(counter))))
+                }
                 CounterSelection::Chosen { .. } => None,
             }),
             _ => {}
         });
     }
     kinds.dedup();
-    let [Some(kind)] = kinds.as_slice() else {
+    <[_; 1]>::try_from(kinds).ok()?.into_iter().next()?
+}
+
+/// "4 damage", "4 +1/+1 counters".
+fn amount_of(total: &Quantity, kind: &str) -> String {
+    let plural = if kind == "damage" || *total == Quantity::from(1) {
+        ""
+    } else {
+        "s"
+    };
+    format!("{total} {kind}{plural}")
+}
+
+/// CR 601.2d, 608.2d: "Divide 4 damage", "Divide 4 +1/+1 counters": the total
+/// and the one thing every share in `nodes` is.
+fn divided<'a>(nodes: impl IntoIterator<Item = &'a Node>, shape: &Shape<Viewer>) -> Option<String> {
+    let Shape::Distribute { total, .. } = shape else {
         return None;
     };
-    let plural = if *total == Quantity::from(1) { "" } else { "s" };
-    Some(match kind.as_str() {
-        "damage" => format!("Divide {total} damage"),
-        kind => format!("Divide {total} {kind} counter{plural}"),
-    })
-    .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+    let (_, kind) = shared_kind(nodes)?;
+    Some(format!("Divide {}", amount_of(total, &kind)))
+        .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 608.2d: the total named for an "any number" division: "Move 3 +1/+1
+/// counters", or the bare number when its shares have no one name.
+pub(super) fn divided_total(node: &Node, total: &Quantity) -> String {
+    shared_kind([node]).map_or_else(
+        || total.to_string(),
+        |(action, kind)| format!("{action} {}", amount_of(total, &kind)),
+    )
 }
 
 fn describe_divide(
@@ -223,21 +243,11 @@ pub(super) fn describe(
                 .into()
             } else if slots.len() > 1 {
                 "Choose targets".into()
-            } else if min == 0 {
-                counted("Choose up to", n, "target")
-            } else if min != n {
-                format!("Choose {min} to {n} targets")
-            } else if n == 1
-                && specs
-                    .first()
-                    .is_some_and(|s| s.domain == TargetDomain::OpponentPlayer)
-            {
-                "Choose an opponent".into()
-            } else if n == 1 {
-                // CR 115.1: the whole description, else its type with the
-                // whole in the detail, or none; never a candidate.
+            } else {
+                // CR 115.1: the whole description, else as much as fits with
+                // the whole in the detail, or none; never a candidate.
                 let choose = |noun: nouns::Noun| {
-                    Some(format!("Choose {}", noun.one(false)))
+                    Some(format!("Choose {}", noun.between(min, n)))
                         .filter(|prompt| prompt.chars().count() <= PROMPT_LIMIT)
                 };
                 let spec = specs.first();
@@ -247,13 +257,18 @@ pub(super) fn describe(
                     .and_then(choose)
                     .or_else(|| {
                         let label = label?;
-                        let kind = spec.and_then(nouns::target_type).and_then(choose)?;
+                        let part = [nouns::target_short, nouns::target_type]
+                            .into_iter()
+                            .find_map(|noun| choose(noun(spec?)?))?;
                         ctx.detail = Some(label);
-                        Some(kind)
+                        Some(part)
                     })
-                    .unwrap_or_else(|| "Choose a target".into())
-            } else {
-                counted("Choose", n, "target")
+                    .unwrap_or_else(|| match min {
+                        0 => counted("Choose up to", n, "target"),
+                        _ if min != n => format!("Choose {min} to {n} targets"),
+                        1 => "Choose a target".into(),
+                        _ => counted("Choose", n, "target"),
+                    })
             };
             ("Targets", prompt)
         }

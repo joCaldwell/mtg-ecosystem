@@ -1,6 +1,6 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
-import { costText } from './payment.ts';
+import { priceText } from './payment.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
 export type DecisionRequest = Decision;
@@ -214,10 +214,10 @@ export function candidateOption(
   const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
   const gift = promised && (/^Gift (.+)$/.exec(label?.text ?? '')?.[1] ?? label?.text);
   const name = promised ? `Promise ${promised}${gift ? ` ${gift}` : ''}` : seat || label?.text || '';
-  const mana = label?.mana ? ` ${costText(label.mana)}` : '';
+  const price = label && priceText(label), mana = price ? ` ${price}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
   // CR 601.2b: what picking this object takes off the price.
-  const less = label?.less != null ? ` · {${label.less}} less` : '';
+  const less = label?.less != null && !label.x ? ` · {${label.less}} less` : '';
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   // A borrowed ability names the card it is printed on (CR 607.2a); a cast permission, the card that gives it.
   const lenderOf = (i: number) => {
