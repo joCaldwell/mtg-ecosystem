@@ -174,7 +174,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   if (yours !== asked.current) {
     asked.current = yours;
     deadline.current = yours && pending
-      ? performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion()) : null;
+      ? performance.now() + decisionBudget(now.queue, seen.current, speed) : null;
     // A result to come is worth the wait.
     if (deadline.current !== null && now.queue.some((beat) => beat.rollId !== undefined)) deadline.current = Math.max(deadline.current, rollLimit.current);
   }
@@ -199,7 +199,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const reduced = reducedMotion();
     const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
-    if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed, reduced).tag);
+    if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed).tag);
     fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
     if (!rest.length) return toNow(false);
     fx.current!.release(through);
@@ -225,7 +225,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const run = fx.current!.start();
     const show = (shown: Partial<Shown>) => setState((s) => s.queue[0]?.key === beat.key ? { ...s, shown: { ...s.shown ?? opening(beat), ...shown } } : s);
     const reduced = reducedMotion();
-    const phases = beatPhases(beat, latest.current.speed, reduced);
+    const phases = beatPhases(beat, latest.current.speed);
     // Above three resolutions queued, twice as fast; a decision of the
     // viewer's fits what is left in its deadline.
     let spent = 0;
@@ -233,7 +233,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
       const { queue, speed: pace } = latest.current;
       let k = queue.filter((b) => b.departing).length > 3 ? .5 : 1;
       if (deadline.current !== null) {
-        const left = queue.reduce((sum, b) => sum + beatLength(b, pace, reduced), 0) - spent;
+        const left = queue.reduce((sum, b) => sum + beatLength(b, pace), 0) - spent;
         k = Math.min(k, Math.max(0, deadline.current - performance.now()) / Math.max(1, left));
       }
       spent += ms;
@@ -273,10 +273,12 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
       }
       const fly = duration(phases.fly);
       const fading = beat.departing && fly > 1 ? run.depart(root, beat, fly) : null;
-      if (!fading) show({ stack: beat.after, holder: null });
+      // Without motion it stays as long, then goes.
+      const stays = fading || reduced;
+      if (!stays) show({ stack: beat.after, holder: null });
       await wait(fly);
+      if (stays) show({ stack: beat.after, holder: null });
       if (fading) {
-        show({ stack: beat.after, holder: null });
         // Gone with the commit; a row still listed shows again.
         requestAnimationFrame(() => requestAnimationFrame(() => fading.cancel()));
       }

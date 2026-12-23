@@ -311,7 +311,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const description = [warning?.text, warning?.paused, object].filter(Boolean).join('. ');
   const chip = passed && <>
     <TableBarChip {...passedMenu.trigger} aria-label={`Passed for you: ${passed.total}`} title="Passed for you this turn" className={styles.passedChip}>
-      <span aria-hidden="true">↷</span>{passed.total}
+      <span aria-hidden="true">↷</span>{passed.total} passed
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },
