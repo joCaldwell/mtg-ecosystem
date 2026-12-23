@@ -8,7 +8,7 @@ Kind: Contract.
 - `commander-dynamic` admits any Commander deck whose every card executes in the bulk catalog at `catalog/` under the install root (or `MULTIVERSE_CATALOG_DIR`). Its profile identity `catalog_sha256` is that catalog's `manifest.json` digest.
 - A `commander-dynamic` match's catalog is the attached bulk projection of its four admissible decks, or of its board's cards, checked whole at registry creation; the match, worker and seat catalog digests are that projection's.
 - Hands and libraries are private to their permitted viewers.
-- Operational limits pause the game and never decide a rules outcome.
+- Operational limits pause the game and never decide a rules outcome. At a limit on the table's size every seat's lifecycle carries `stop`; where a larger room exists, the game's owner may send `go_on`, and the game plays on from before the move that met the limit. `status.json` says `limit_stop`; the product keeps such a game `active`, with no think time.
 
 ## Read-only product admission
 
@@ -30,7 +30,7 @@ The same command answers `operation: "check_board"` for a hand-built board (Rust
 
 - [`protocol::ROUTES`](../packages/game-server/src/protocol.rs) defines protocol routes.
 - The acting seat receives its `Decision` inside its `Observation`.
-- `GET /v1/matches/{id}/board` answers the operator capability alone, never a seat: it exports a one-person board match whole (Rust `BoardExport`) or says why not now, and changes nothing. A rule fault leaves such a match's last main-phase board in its worker directory as owner-only `kept-board.json`; the coordinator reads that, whether or not the host runs. When any match's worker halts on an error or panic, it appends the reason to owner-only `halt-reason.txt` in that directory; it can show hidden cards and is never logged or served.
+- `GET /v1/matches/{id}/board` answers the operator capability alone, never a seat: it exports a one-person board match whole (Rust `BoardExport`) or says why not now, and changes nothing. A rule fault or a limit leaves such a match's last main-phase board in its worker directory as owner-only `kept-board.json`; the coordinator reads that, whether or not the host runs. When any match's worker halts on an error or panic, it appends the reason to owner-only `halt-reason.txt` in that directory; it can show hidden cards and is never logged or served.
 - Callers never choose a seat; authorization alone binds viewer identity.
 - Transport counters and core quantities encode as exact decimal strings.
 - Each authenticated seat has a private revisioned stream: ≤64 entries per page, ≤20 s long poll.

@@ -949,7 +949,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   bot.library.push({ handle: "dealt:1:9:1:0", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
   played.seats[3] = "unused";
   const lost = (card: string, kind: string, source: string | null = "aura") => ({ at: { card }, kind, source });
-  assert.deepEqual([keep(played, [], null).moment, keep({ ...started, step: "precombat_main" }, [], null).moment], ["your turn, second main phase", `your turn ${f.turn}, first main phase`], "a player who left hides how many turns there were");
+  assert.deepEqual([keep(played, [], null).moment, keep({ ...started, step: "precombat_main" }, [], null).moment], [{ turn: "your turn", phase: "second main phase" }, { turn: `your turn ${f.turn}`, phase: "first main phase" }], "a player who left hides how many turns there were");
   const { action: { frame, made }, rows } = keep(played, [lost("bot", "temporary_effect"), lost("bot", "temporary_effect"), lost("e2", "delayed_trigger"), lost("e3", "delayed_trigger"), lost("deck", "play_permission")], 8);
   assert.deepEqual(rows.map((row) => `${row.count} ${row.title}: ${row.reason} ${row.source}`), ["1 Test Creature: An effect that would end later is lost. It stays under your control. Test Aura",
     "2 Golem: Something due to happen later won't. Test Aura", "1 A card in Opponent 1's library: Permission to play it is lost. null"], "alike rows are one, each card counted once, and a card you can't see stays unnamed");
