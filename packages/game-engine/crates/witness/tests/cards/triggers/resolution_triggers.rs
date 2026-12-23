@@ -163,12 +163,17 @@ fn delayed_and_reflexive_resolution_triggers() {
             super::super::permanent_copies::CLONE,
             super::super::payment_advice::GLORIOUS_ANTHEM,
         ],
-        "any; 1>0B Clone; 0B Glorious Anthem; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; 1B Colossal Dreadmaw; libs Island*6",
+        "any; 1>0B Clone; 0B Glorious Anthem; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; 1B Colossal Dreadmaw; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; libs Island*6",
     );
     exec(
         &mut g,
-        "cast 2; t 0,3; pay 4..=6; settle; to End; to_choice",
+        "cast 2; t 0,3; pay 4..=6; settle; cast 8; t 9; pay 10..=12; settle; to Main2; to_pending; req",
     );
+    // CR 603.3b: the order choice tells the two returns apart by what each exiled.
+    let asked = g.observe_seat(0).decision_context.unwrap();
+    let about = (asked.candidates.iter()).map(|label| label.about.len());
+    assert_eq!(about.collect::<Vec<_>>(), [2, 1]);
+    exec(&mut g, "order 0,1; to_choice");
     assert_eq!(g.req().player, PlayerId(1));
     exec(&mut g, "pickc 7; settle");
     check(&g, "zone 0=B; ctrl 0=1; pt 0=6/6; zone 3=B; ctrl 3=0");

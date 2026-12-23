@@ -333,6 +333,10 @@ pub enum VisibleTableEvent {
     TokenCreated {
         creator: PlayerId,
         object: ObjectHandle,
+        /// Its name as it was created, for a token gone before any view
+        /// shows it; absent when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// CR 723.3c: the controller of a prepared permanent creates its copy in exile.
     PrepareCopyCreated {
