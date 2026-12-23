@@ -142,6 +142,12 @@ export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
   return [...named(runs.slice(0, MAX_NAMES)), ...(hidden.length ? [{ more: named(hidden), count: hidden.reduce((n, r) => n + r.n, 0), rest }] : rest > 0 ? [` and ${rest} more`] : [])];
 };
 
+/** The same list inside a sentence: "A, B and C". */
+export const joined = (objects: readonly Card[]): LogPart[] => {
+  const parts = list(objects), at = parts.lastIndexOf(', ');
+  return at < 0 || parts.some((p) => typeof p === 'object' && 'more' in p) ? parts : parts.with(at, ' and ');
+};
+
 /** In a run of one view's lines by one player that say the same of one card
  * each, copies of a card read as one line with a count whatever their order
  * ("Grizzly Bears ×3 died"); one card twice stays two lines. Only a line

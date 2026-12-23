@@ -45,7 +45,7 @@ export interface StackDecision {
  * table. The table, set aside by View table or Esc, keeps the draft. The
  * answer is the caller's: it maps the shown order, and a chosen card takes
  * its options. */
-export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, passedSource, effectOracle, player, title, source, onTake }: {
+export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, passedSource, effectOracle, player, title, source, rests, onTake }: {
   /** The decision's identity: a new one drops the order and shows the stage. */
   readonly identity: string;
   readonly current: boolean;
@@ -70,6 +70,8 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   readonly player: string;
   readonly title: string;
   readonly source: string | null;
+  /** New targets for what has them already: keeping them is an answer. */
+  readonly rests: boolean;
   /** Takes or gives back a chosen card's options, as a click on it does. */
   readonly onTake: (options: readonly TableOption[]) => void;
 }): StackDecision {
@@ -99,7 +101,10 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).entries.map((pile) => [`order:${pile[0]}`, pile]) : []);
   const stageCard = (id: string): PlayCard => {
     const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
-    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike } } : card;
+    if (!pile || pile.length < 2) return card;
+    // No one trigger's number stands for the pile.
+    const option = ordering!.options.find((o) => o.index === pile[0])!, text = option.detail || unnumbered(option);
+    return { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike, text }, onStack: { ...card.onStack!, lines: [text] } };
   };
   // Every candidate a stack object, or a replacement's source on the table;
   // open until a single pick is made.
@@ -140,7 +145,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
       copies={(id) => piles.get(id)?.length ?? 1} onSplit={(id) => setSplit({ identity, piles: new Set([...apart, piles.get(id)![0]!]) })}
       onChange={(placement) => setTriggerOrder({ identity, order: (placement[ORDER_ROW.id] ?? []).flatMap((id) => piles.get(id) ?? []) })} />
     : <CenterStage key={identity} title={title} source={source} stacked busy={!current} card={(id) => choices.get(id)!.card}
-      choose={{ ids, max: choosing!.single ? 1 : ids.length, chosen,
+      choose={{ ids, rests, max: choosing!.single ? 1 : ids.length, chosen,
         onChoose: (next) => { const id = [...next, ...chosen].find((x) => next.includes(x) !== chosen.includes(x)); if (id) onTake(choices.get(id)!.options); } }} />;
   return { order, shown, stage: { open: !hidden, onToggle, content },
     view: { id: 'view', label: hidden ? 'Show cards' : 'View table', onSelect: onToggle } };

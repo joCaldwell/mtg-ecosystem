@@ -1298,6 +1298,10 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
         record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
         record!("4eafe717-4ba4-4901-8c67-11757230eb54"),
+        record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
+        record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
+        record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
+        GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
         COUNTED_SIZES[2],
@@ -1448,6 +1452,26 @@ fn mana_hints_match_the_payment_that_follows() {
         (
             &format!("{their_ban}; 0B Phyrexian Tower"),
             "",
+            "cast 0",
+            true,
+        ),
+        // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
+        // creature hides no shortage, but may make mana while it is one.
+        (
+            "0H Grizzly Bears; 0B Forest; 1B Heliod, God of the Sun",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Grizzly Bears; 0B Forest; 0B Heliod, God of the Sun; 0B Cryptolith Rite; 0B Glorious Anthem*2",
+            "",
+            "cast 0",
+            false,
+        ),
+        (
+            "0H Grizzly Bears; 0H Overlord of the Mistmoors; 0B Plains*4; 0B Forest",
+            "cast 1; add_cost impending; pay 2..=5; settle_stack; to PostcombatMain",
             "cast 0",
             true,
         ),
