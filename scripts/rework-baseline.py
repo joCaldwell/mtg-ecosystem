@@ -10,10 +10,11 @@ blocker_labels.py), bulk IR artifact and tier scan. Pass its
 paths to rework-sweep.py as --baseline-sim, --baseline-coverage,
 --baseline-bulk and --baseline-source; the printed JSON names each one.
 
-Both commands default to the release profile used by the sweep receipts. On
-0de55a398 the dev profile produced identical coverage, catalog, tier, verify
-output (only producer_build_id differs), but its sweep ran
-142 s against 54 s, more than its cheaper build saves.
+Both commands build the dev profile by default: its compiler output equals the
+release profile's (only producer_build_id differs) and it builds sooner. Pass
+--profile release when the binary plays games. The coverage and bulk passes
+read the archive on a quarter of the CPUs, at most 8 threads;
+MTG_ARCHIVE_THREADS=1..16 overrides that and never changes a byte of output.
 
 Baselines live in the main checkout's generated/sweep-baselines/, one
 directory per commit and archive digest, so every worktree shares them. They
@@ -211,7 +212,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument('--profile', default='release', choices=['release', 'dev'])
+    shared.add_argument('--profile', default='dev', choices=['release', 'dev'])
     built = commands.add_parser('build', parents=[shared], help='build this checkout\'s sweep binaries into OUT')
     built.add_argument('out', type=Path)
     ensured = commands.add_parser('ensure', parents=[shared], help='print (creating if needed) the shared baseline')

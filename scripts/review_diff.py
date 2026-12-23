@@ -455,7 +455,7 @@ def compare_file(base, head, relative):
 def identical(base, built, server):
     """Gates 1-3 of the zero-diff check; returns (lines, failures)."""
     ensured = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('rework-baseline.py')),
-                              'ensure', '--ref', base], capture_output=True, text=True)
+                              'ensure', '--ref', base, '--profile', 'release'], capture_output=True, text=True)
     if ensured.returncode:
         raise Failure(f'rework-baseline.py ensure --ref {base} failed: {ensured.stderr.strip()[-400:]}')
     baseline = json.loads(ensured.stdout)
