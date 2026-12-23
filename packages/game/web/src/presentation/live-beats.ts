@@ -13,7 +13,8 @@ export type BeatLanding =
   | { readonly kind: 'drawn'; readonly player: number; readonly count: number }
   | { readonly kind: 'hand'; readonly player: number; readonly delta: number; readonly id?: string }
   | { readonly kind: 'life'; readonly player: number; readonly delta: number }
-  | { readonly kind: 'left'; readonly id: string; readonly to: Zone };
+  /** `as`: the card it becomes there, in a pile everyone sees. */
+  | { readonly kind: 'left'; readonly id: string; readonly to: Zone; readonly as?: string };
 
 /** One resolution (or a run of passes, or effects with no resolution) as
  * the live stack replays it (design E). The client works out nothing: every
@@ -41,6 +42,8 @@ export interface StackBeat {
   readonly own: boolean;
   /** Only passes: 200ms a dot. */
   readonly passes: boolean;
+  /** A coin or die decided it: nothing lands before the table has told the result. */
+  readonly rolled?: true;
 }
 
 const quantity = (value: string) => Number(value);
@@ -106,7 +109,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
         break;
       case 'moved':
         if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor, ...(e.previous ? { previous: e.previous } : {}) });
-        else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to });
+        else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to, ...(e.successor ? { as: e.successor } : {}) });
         if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
         if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1,
           ...(e.to.owner === viewer && e.successor ? { id: e.successor } : {}) });
@@ -121,6 +124,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   }
   for (const later of deferred.splice(0)) { close(); depart(later); }
   close();
+  if (rolled(before.view, after.view)) beats.forEach((beat, i) => { beats[i] = { ...beat, rolled: true }; });
   // Pass dots only have a home while an object is on the stack.
   const now = after.view.passed ?? [];
   if (before.stack.length && !events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
@@ -130,6 +134,16 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   }
   return beats;
 }
+
+/** A coin was flipped or a die rolled between two views. */
+export const rolled = (before: View, after: View): boolean =>
+  (after.random_outcomes?.at(-1)?.id ?? -1) > (before.random_outcomes?.at(-1)?.id ?? -1);
+/** A throw lasts 1.5 s before its notice says the result (`PlayRollNotice`). */
+export const ROLL_MS = 1550;
+
+/** The cards the queued beats have still to put where the view already has them. */
+export const toLand = (queue: readonly StackBeat[]): ReadonlySet<string> => new Set(queue.flatMap((beat) =>
+  beat.lands.flatMap((land) => land.kind === 'appear' ? [land.id] : land.kind === 'left' && land.as ? [land.as] : [])));
 
 /** The queue with a step's beats after it. A seat whose published hand
  * changed by more or less than the step's beats land (a cast from a hidden

@@ -202,9 +202,12 @@ export function useLiveBar({
 
   // Why the host stopped here, in the slot beside the primary: the safety
   // valve (something targets the viewer or theirs) or the viewer's own stop,
-  // named by its step ("Upkeep stop").
-  const why = verdict?.verdict === 'stop' ? verdict.why : null;
-  const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
+  // named by its step ("Upkeep stop"). Not while the bots' turns still show.
+  const why = beats?.liveDuringCombat ? null : verdict?.verdict === 'stop' ? verdict.why : null;
+  // The host's passes run ahead of the bots' turns still to show: the bar tells the newest once those have.
+  const told = useRef<readonly PilotPass[]>([]);
+  if (!beats?.liveDuringCombat) told.current = pilotStatus?.passed ?? [];
+  const turnPasses = told.current.filter((p) => p.turn === view.turn.number);
   // A passed object has usually left the stack: what the host kept with its pass names it then.
   const keptFace = (named: PilotNamed | null | undefined) => (named && passedSource?.(named)) ?? null;
   const passedName = (object: string, named: PilotNamed | null | undefined) =>
@@ -214,7 +217,7 @@ export function useLiveBar({
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
   const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
-  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
+  const latest = (beats?.recent ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',
@@ -279,7 +282,10 @@ export function useLiveBar({
   // A combat has first-strike damage only once core reaches it (CR 510.4), so this keys by combat.
   const combatKey = `${view.turn.number}:${combats}`;
   const [firstStrike, setFirstStrike] = useState<string | null>(null);
-  if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
+  // The table can pass over that step, so every step up to the one on it counts.
+  const steps = beats?.recent ?? NO_TRAIL, at = beats?.trail.at(-1)?.cursor;
+  if (firstStrike !== combatKey && (view.turn.step === 'first_strike_damage' || steps.slice(0, steps.findIndex((s) => s.cursor === at) + 1).some(({ observation: { view: { turn } } }) =>
+    turn.step === 'first_strike_damage' && `${turn.number}:${turn.schedule.begun.filter((p) => p.phase === 'combat').length}` === combatKey))) setFirstStrike(combatKey);
 
   return {
     primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
