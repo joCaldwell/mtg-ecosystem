@@ -227,6 +227,7 @@ impl Walk<'_, '_> {
                 self.reads_declaration = true;
                 Ok(())
             }
+            Cond::CurrentPhase { .. } => Ok(()),
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},

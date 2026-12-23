@@ -389,6 +389,8 @@ export function useDecisionRow({
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
     const quiet = shortCasts(asked);
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
+    // A chosen X can leave a target nothing to point at: only Cancel cast is left.
+    const untargetable = asked.shape.shape === 'pick' && asked.shape.slots.some((slot) => slot.role.role === 'target' && slot.min > 0 && !slot.allowed.length);
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
@@ -529,7 +531,7 @@ export function useDecisionRow({
     const progress = ballots ?? (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
-      note: offerNote(asked, explanation, !!stage.galleryShown), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
+      note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };

@@ -31,7 +31,8 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
         assert_eq!(
             status(&g, target),
             Some(PhaseReturn::Direct {
-                controller_at_phase_out: PlayerId(1)
+                controller_at_phase_out: PlayerId(1),
+                due: false,
             })
         );
         assert_eq!(g.obj(target), id);
@@ -56,6 +57,7 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
                         player,
                         number,
                         round,
+                        ..
                     } => Some(format!("turn {number}/{round} of {}", player.0)),
                     PhasedIn { .. } => Some("in".into()),
                     Pushed { .. } => Some("pushed".into()),
@@ -150,7 +152,8 @@ fn indirect_aura_restore_and_departed_thief_face_down_phasing() {
     assert_eq!(
         status(&g, 0),
         Some(PhaseReturn::Direct {
-            controller_at_phase_out: PlayerId(3)
+            controller_at_phase_out: PlayerId(3),
+            due: false,
         })
     );
     exec(&mut g, "concede 3; req; recover");

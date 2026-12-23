@@ -204,6 +204,7 @@ pub use untap_step::{UntapChoice, UntapLimit};
 pub mod scenarios;
 pub use combat::*;
 pub mod turns;
+pub use turns::{ExtraTurn, ExtraTurnId, TurnAdvance, TurnOrder, TurnState};
 
 pub mod actuals;
 pub mod events;

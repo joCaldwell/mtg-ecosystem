@@ -70,7 +70,7 @@ impl Walk<'_, '_> {
             }
             return Ok(Some(event.pattern.clone()));
         }
-        if event.this_turn {
+        if event.turn == Some(NamedTurn::This) {
             let mut pattern = event.pattern.clone();
             let EventPattern::Cast {
                 caster,
@@ -81,10 +81,7 @@ impl Walk<'_, '_> {
             else {
                 return unaudited("delayed trigger duration");
             };
-            if event.next_turn_only
-                || !target.is_empty()
-                || (!self.scan && *caster != PlayerExpr::you(self.env.context))
-            {
+            if !target.is_empty() || (!self.scan && *caster != PlayerExpr::you(self.env.context)) {
                 return unaudited("delayed cast trigger");
             }
             // CR 603.7d–e: "you" is the creator's controller at
@@ -110,7 +107,8 @@ impl Walk<'_, '_> {
             BeginningStep::EndOfCombat => everyone,
             _ => false,
         };
-        if !admitted || event.next_turn_only && (!everyone || *step != BeginningStep::Upkeep) {
+        // A named turn has one such step, whoever's turn it is.
+        if !admitted || event.turn.is_some() && !everyone {
             return unaudited("delayed trigger step or player");
         }
         self.player(active)?;
@@ -331,7 +329,7 @@ impl Walk<'_, '_> {
                 // CR 603.7c: restore proves the exiled identities
                 // from recent movement history. The next global end
                 // step keeps that producer within the retained turns.
-                if *event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false) {
+                if *event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, None) {
                     return unaudited("exiled capture needs the next end step");
                 }
                 self.resolution_trigger_child(program, child, Captured::Objects)?;
@@ -371,12 +369,24 @@ impl Walk<'_, '_> {
             {
                 self.resolution_trigger_children(program, &[child], Captured::Nothing, condition)?;
             }
+            // CR 104.3e: the controller loses the game.
+            (
+                None,
+                Node::Do(Verb::GameResult {
+                    player,
+                    result: PlayerResult::Loses,
+                }),
+            ) if player.is_you() => {
+                self.resolution_trigger_child(program, child, Captured::Nothing)?;
+            }
             // CR 106.4, 701.22a: the controller's own mana or scry.
             // The step event is the mana's origin (CR 605.1b).
             (
                 None,
                 Node::Do(Verb::AddMana { player, .. } | Verb::PartitionLibraryTop { player, .. }),
-            ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
+            ) if *player == PlayerExpr::you(Context::Triggered)
+                && event.turn != Some(NamedTurn::This) =>
+            {
                 self.resolution_trigger_children(
                     program,
                     &[child],

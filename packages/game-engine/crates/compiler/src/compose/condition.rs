@@ -211,6 +211,35 @@ fn lower_clause(
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
+        // CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
+        // [of the turn]".
+        C::CurrentPhase(now) => {
+            let ast::ConditionCurrentPhase {
+                phase,
+                whose,
+                ordinal,
+            } = now.as_ref();
+            let ordinal = ordinal
+                .map(|n| u32::try_from(n).ok().and_then(std::num::NonZeroU32::new))
+                .map(|n| n.ok_or_else(|| reject("current_phase:ordinal")))
+                .transpose()?;
+            let phase = Cond::CurrentPhase {
+                phase: crate::operands::phase_kind(*phase),
+                ordinal,
+            };
+            match whose {
+                None => phase,
+                Some(who) => Cond::All {
+                    conditions: vec![
+                        phase,
+                        Cond::Among {
+                            player: PlayerExpr::active(),
+                            players: turn_player(site, &format!("{path}/whose"), who)?,
+                        },
+                    ],
+                },
+            }
+        }
         C::Not(negated) => not(lower_part(
             site,
             &format!("{path}/of"),

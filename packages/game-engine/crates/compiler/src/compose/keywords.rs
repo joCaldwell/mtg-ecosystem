@@ -161,7 +161,7 @@ fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
 fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
-            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, false),
+            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
             capture_from: Some(0),
             capture_event_object: None,
             capture_target: None,
