@@ -10,6 +10,8 @@ const DICTATE: &str = record!("3d960d33-623a-4415-ae00-f8cffbc15f5a");
 const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
 const ANGEL: &str = record!("b148578c-c0bf-4785-b97c-4b6f83028008");
+const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const PATH: &str = record!("d683d985-9888-4d21-8b5f-69e69ce4a03b");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 
 /// `seat`'s rows, each as `player: damage life poison commander totals loss`.
@@ -155,4 +157,15 @@ fn a_forecast_says_what_the_attack_then_does() {
         ["1: 4 36 0 c23 CommanderDamage"; 2],
     );
     foretell(hidden, "cast_down 0; pay 1,2,3; settle_stack; to_turn 0");
+    // CR 704.5d: a token exiled by the spell that still asks ceases to exist first.
+    let mut g = setup(
+        &[ALARM, PATH],
+        "any; 0B Grizzly Bears; 0B Plains*3; 0H Raise the Alarm; 0H Path to Exile; libs Forest*8",
+    );
+    exec(
+        &mut g,
+        "play 4 pay=1,2; atk 0->1; cast 5; t T0; pay 3; choice; opt y; choice; chk reason=0:SearchLibrary; chk zone T0=E",
+    );
+    assert_eq!(told(&g.combat_forecasts()[0]), "1: 2 38 0");
+    exec(&mut g, "pickc -; to Main2; chk life 1=38");
 }
