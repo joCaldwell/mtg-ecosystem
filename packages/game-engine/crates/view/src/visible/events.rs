@@ -265,6 +265,10 @@ pub enum VisibleTableEvent {
         answer: Option<String>,
         player: PlayerId,
         accepted: bool,
+        /// The number the player chose: a payment's X, how many cards to draw
+        /// or how much to divide. `answer` says it too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<Quantity>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<StackHandle>,
     },

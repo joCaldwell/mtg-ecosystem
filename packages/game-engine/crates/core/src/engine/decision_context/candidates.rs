@@ -526,6 +526,7 @@ pub(super) fn candidate_label(
     let mut source = None;
     let mut hit = None;
     let mut mana = None;
+    let (mut x, mut less) = (0, None);
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
     let mut objects = None;
@@ -632,7 +633,9 @@ pub(super) fn candidate_label(
         if let Some(keyword) = offer.keyword {
             text = keyword;
         }
-        mana = offer.mana;
+        if let Some(price) = offer.price {
+            (x, mana, less) = (price.x, Some(price.mana), price.less);
+        }
         terms = offer.terms;
         permission_oracle_id = offer.permission_oracle_id;
     }
@@ -646,7 +649,8 @@ pub(super) fn candidate_label(
         source,
         hit,
         mana,
-        less: wording::picked_less(txn, viewer, candidate),
+        x,
+        less: less.or_else(|| wording::picked_less(txn, viewer, candidate)),
         terms,
         permission_oracle_id,
         ..CandidateLabel::default()

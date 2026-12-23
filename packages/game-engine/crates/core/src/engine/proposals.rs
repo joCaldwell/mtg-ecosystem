@@ -413,12 +413,67 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     Ok(total)
 }
 
-/// CR 107.4e-f, 601.2b: every way to pay the hybrid and Phyrexian symbols this
-/// price brings, with the life each takes.
-pub(super) fn symbol_ways(
+/// CR 601.2f: a cast's cost before its X is announced.
+pub(super) struct OpenPrice {
+    /// How many {X} it has.
+    pub x: u8,
+    pub mana: ManaCost,
+    /// What reductions still take off the X, once `mana` has no generic left.
+    pub less: Option<Quantity>,
+}
+
+/// CR 107.3a, 601.2f: what `way` costs with its {X} left open. None for a
+/// price with hybrid symbols, or one whose changes read the X (its mana value).
+pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPrice>, String> {
+    let (cast, source) = (&way.cast, way.cast.source());
+    let definition = txn.proposal_definition(source, cast.face_down)?;
+    let Some(x) = with_symbols(txn, way, |symbols| {
+        let required = definition.cast_options.iter().filter(|o| o.required());
+        let x = required.fold(symbols.x, |x, o| x.saturating_add(o.x));
+        Ok(symbols.hybrid.is_empty().then_some(x))
+    })?
+    else {
+        return Ok(None);
+    };
+    if x == 0 {
+        let mana = quote(txn, way, &Declaration::default())?;
+        return Ok(Some(OpenPrice {
+            x,
+            mana,
+            less: None,
+        }));
+    }
+    // An X no reduction can use up: what is not X is the rest of the price,
+    // and what is missing from X is what they still take off.
+    let huge = Quantity::from(1_000_000_000);
+    let changes = |x| txn.cost_lock_inputs(source, cast.player, cast.cast_from, 0, &[], Some(x));
+    if changes(&Quantity::zero())? != changes(&huge)? {
+        return Ok(None);
+    }
+    let mut paid = huge.clone();
+    paid.multiply(&Quantity::from(i64::from(x)));
+    let declared = Declaration {
+        x: Some(huge),
+        ..Declaration::default()
+    };
+    let mut mana = quote(txn, way, &declared)?;
+    let mut less = paid.clone();
+    less.subtract(&mana.generic);
+    mana.generic.subtract(&paid);
+    mana.generic = mana.generic.max(Quantity::zero());
+    Ok(Some(OpenPrice {
+        x,
+        mana,
+        less: Some(less).filter(|less| *less > Quantity::zero()),
+    }))
+}
+
+/// The symbols of the base price `way` pays.
+fn with_symbols<T>(
     txn: &RulesTxn,
     way: &Proposal,
-) -> Result<Vec<mtg_contracts::HybridOutcome>, String> {
+    read: impl FnOnce(costs::PriceSymbols<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let (cast, source) = (&way.cast, way.cast.source());
     let permission = cast.play_permission.as_ref();
     let definition = txn.proposal_definition(source, cast.face_down)?;
@@ -427,8 +482,24 @@ pub(super) fn symbol_ways(
         .collect();
     let printed = &PlayCost::Printed;
     let base = costs::base_price(txn, source, cast.cast_from, permission, printed, &needs)?;
-    let symbols = costs::base_symbols(txn, source, definition, &base, permission)?;
-    mtg_contracts::hybrid_outcomes(if cast.face_down { &[] } else { symbols.hybrid })
+    read(costs::base_symbols(
+        txn, source, definition, &base, permission,
+    )?)
+}
+
+/// CR 107.4e-f, 601.2b: every way to pay the hybrid and Phyrexian symbols this
+/// price brings, with the life each takes.
+pub(super) fn symbol_ways(
+    txn: &RulesTxn,
+    way: &Proposal,
+) -> Result<Vec<mtg_contracts::HybridOutcome>, String> {
+    with_symbols(txn, way, |symbols| {
+        mtg_contracts::hybrid_outcomes(if way.cast.face_down {
+            &[]
+        } else {
+            symbols.hybrid
+        })
+    })
 }
 
 fn can_propose(txn: &RulesTxn, player: PlayerId, action: CastAction) -> Result<bool, RuleError> {
