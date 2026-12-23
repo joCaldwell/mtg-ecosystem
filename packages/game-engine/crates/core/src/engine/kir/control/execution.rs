@@ -672,7 +672,7 @@ pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<b
     let Some((player, objects)) = attach::pick(txn, task, node)? else {
         return Ok(false);
     };
-    Ok(player == chooser && ordered(txn, player, objects)? == remaining)
+    Ok(player == chooser && ordered(txn, player, objects) == remaining)
 }
 
 /// A pick of one among exactly one object has one answer, made without
@@ -703,18 +703,20 @@ pub(super) fn capped(n: &Quantity, available: usize) -> usize {
     (n.to_u32().unwrap_or(u32::MAX) as usize).min(available)
 }
 
-/// Public object choices use the viewer's handle order.
+/// Public object choices use the viewer's handle order. An object that came
+/// back while the choice was open has no handle until this step is published;
+/// the question asked then is ordered again.
 pub(super) fn ordered(
     txn: &RulesTxn,
     player: PlayerId,
     objects: Vec<ObjectId>,
-) -> Result<Vec<ObjectId>, String> {
+) -> Vec<ObjectId> {
     let mut candidates = objects
         .into_iter()
-        .map(|object| Ok((txn.handle_for(player, object)?, object)))
-        .collect::<Result<Vec<_>, String>>()?;
+        .map(|object| (txn.object_handle_id(player, object).ok(), object))
+        .collect::<Vec<_>>();
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(candidates.into_iter().map(|(_, object)| object).collect())
+    candidates.into_iter().map(|(_, object)| object).collect()
 }
 
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
@@ -747,7 +749,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         let pending = txn.rules_mut().pending.take();
         if !txn.is_live(chooser) {
-            return txn.return_kernel(task.resume);
+            return skip_pick(txn, task);
         }
         let Node::Choose { var, .. } = &node else {
             return Err("missing choose node".into());
@@ -1478,7 +1480,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 pick
             } else {
                 let Some(player) = txn.chooser(&task, chooser)? else {
-                    return txn.return_kernel(task.resume);
+                    return skip_pick(txn, task);
                 };
                 (player, txn.control_objects(&task, from)?)
             };
@@ -1486,7 +1488,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 return txn.return_kernel(task.resume);
             }
             if !matches!(from, SetExpr::Revealed { .. }) {
-                objects = ordered(txn, player, objects)?;
+                objects = ordered(txn, player, objects);
             }
             let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
                 && maximum.as_fixed() == Some(&Quantity::from_u64(1));
@@ -2242,6 +2244,15 @@ fn decide(
     } else {
         txn.return_kernel(task.resume)
     }
+}
+
+/// CR 118.12, 800.4a: a player who left picks nothing, and "if you do" still
+/// reads that.
+fn skip_pick(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
+    if txn.node_at(&task)?.0.tap_choice().is_some() {
+        txn.record_decision(&task, StepDecision::Declined)?;
+    }
+    txn.return_kernel(task.resume)
 }
 
 fn bind_pick(

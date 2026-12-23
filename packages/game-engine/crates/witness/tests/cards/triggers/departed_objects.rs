@@ -335,8 +335,15 @@ fn an_accepted_answer_stands_when_another_player_leaves() {
             &[BANISHING_LIGHT, TRAGIC_ARROGANCE],
             "any; 3H Banishing Light; 3B Plains*3; 1B Colossal Dreadmaw; 1B Grizzly Bears*2; 2H Tragic Arrogance; 2B Plains*5; libs Island*8",
             "to_main 3; play 0 pay=1,2,3 prio; to_choice; t 4; settle; chk zone 4=E; to_main 2; play 7 pay=8,9,10,11,12 prio; pass 4; req; chk offer_objs=5,6; \
-             pickc 6; concede 3; recover; settle",
-            "zone 4=G1; zone 5=G1; zone 6=B",
+             leaves; pickc 6; leaves; concede 3; recover; settle",
+            "zone 4=B; zone 5=G1; zone 6=B",
+        ),
+        (
+            "the last pass on an Aura spell, as its creature's owner leaves",
+            &[record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")],
+            "any; 0H Pacifism; 1B Grizzly Bears; 0B Plains*2; libs Island*8",
+            "play 0 t=1 pay=2,3 prio; pass 4; concede 1; recover; settle",
+            "live 1=n; zone 0=G0; zone 1=gone",
         ),
     ]);
 }

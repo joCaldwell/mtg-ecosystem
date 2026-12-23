@@ -478,7 +478,15 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && txn.state.rules.original_seating.contains(caster)
                             && e.target_handles.is_empty()
                             && spent_by
-                                .is_none_or(|id| *next && spent_by_caster(txn, id) == Some(*caster))
+                                // CR 800.4a: an unfinished cast leaves no record
+                                // once its caster has left.
+                                .is_none_or(|id| {
+                                    *next
+                                        && spent_by_caster(txn, id).map_or_else(
+                                            || !txn.is_live(*caster),
+                                            |by| by == *caster,
+                                        )
+                                })
                     }
                     // CR 602.5, 701.35a, 400.7: a ban on the announced
                     // incarnation, read at resolution.
@@ -1209,6 +1217,14 @@ fn restricted_twice(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
 
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
     let rules = &txn.state.rules;
+    // CR 800.4a: that effect ends before this one when it gave control to a
+    // player who left, or when none of its permanents remains. Accepted-input
+    // replay proves the set then.
+    if !txn.is_live(effect.origin.controller)
+        || !targets.iter().any(|&target| txn.is_battlefield_object(target))
+    {
+        return true;
+    }
     rules
         .effects
         .iter()

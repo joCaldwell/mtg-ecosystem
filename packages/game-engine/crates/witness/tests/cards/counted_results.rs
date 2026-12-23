@@ -80,7 +80,7 @@ fn counted_results_groups_and_attacked_recipients() {
                 r7!("d071e2fc-3be8-4168-afa9-ba34edad18b9"),
             ],
             "any; 0B Myr Battlesphere; 0B Myr Propagator*2; libs Forest*4",
-            "atk 0->1; choice; recover; chk offer_slot 0=0..2; pickc 1,2; settle_stack",
+            "atk 0->1; choice; recover; leaves; chk offer_slot 0=0..2; pickc 1,2; settle_stack",
             "pt 0=6/7; tap 1=y; tap 2=y; life 1=38",
         ),
         (

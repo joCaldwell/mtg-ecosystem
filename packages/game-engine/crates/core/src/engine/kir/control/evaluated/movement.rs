@@ -642,6 +642,11 @@ fn entry_question(
     revealed: &[(ObjectId, Option<ObjectId>)],
 ) -> Result<Option<(PlayerId, EntryQuestion)>, String> {
     let entrants = txn.present_entrants(objects);
+    // CR 800.4a: what was answered for a card that left goes with it.
+    let enters = |object: &ObjectId| entrants.contains(object);
+    let hosts: Vec<_> = hosts.iter().filter(|(o, _)| enters(o)).copied().collect();
+    let paid: Vec<_> = paid.iter().filter(|(o, _)| enters(o)).copied().collect();
+    let revealed: Vec<_> = (revealed.iter().filter(|(o, _)| enters(o)).copied()).collect();
     let (node, _) = txn.node_at(task)?;
     let (owners, entering) = match node.verb() {
         Some(Verb::Move { what, to }) => {
@@ -657,9 +662,9 @@ fn entry_question(
             .next_entry_question(
                 mover,
                 &entrants,
-                hosts,
-                paid,
-                revealed,
+                &hosts,
+                &paid,
+                &revealed,
                 Some(mover),
                 entering,
             )?
@@ -863,11 +868,21 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if let Some((player, question)) =
         entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?
     {
-        let input = input.ok_or("missing entry answer")?;
-        if input.player != player {
-            return Err("entry answer actor invariant".into());
+        // CR 101.4, 800.4a: once the owner asked has left, the next is asked.
+        if let Some(input) = input {
+            if input.player != player {
+                return Err("entry answer actor invariant".into());
+            }
+            RulesTxn::answer_entry_question(
+                question,
+                &input,
+                &mut hosts,
+                &mut paid,
+                &mut revealed,
+            )?;
+        } else if txn.is_live(controller) {
+            return Err("missing entry answer".into());
         }
-        RulesTxn::answer_entry_question(question, &input, &mut hosts, &mut paid, &mut revealed)?;
     }
     // CR 101.4: an owner return asks the next owner next.
     let next = entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?;
@@ -1653,7 +1668,8 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             Some(mover) => entry_question(txn, task, *mover, objects, hosts, paid, revealed)?,
             None => return Err("missing entry controller".into()),
         };
-        if !orders.is_empty() || asked.is_some_and(|(owner, _)| Some(owner) != *controller) {
+        let stale = |owner| Some(owner) != *controller && controller.is_none_or(|p| txn.is_live(p));
+        if !orders.is_empty() || asked.is_some_and(|(owner, _)| stale(owner)) {
             return Err("invalid owner return progress".into());
         }
         return Ok(());

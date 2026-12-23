@@ -48,7 +48,7 @@ fn a_spell_is_cast_with_what_a_permanent_gives_it() {
             "the giver's owner leaves during payment: the cast stands, uncopied",
             &[WORT, FLAME_JAB, PIKER],
             "any; 0H Flame Jab; 1>0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain",
-            "cast 0; add_cost 0; t p2; pay 4; concede 1; req; pickc 2,3; settle",
+            "cast 0; leaves; add_cost 0; t p2; pay 4; concede 1; req; pickc 2,3; settle",
             "life 2=39; tap 2=y; zone 0=G0",
         ),
         (
@@ -103,7 +103,7 @@ fn a_resolved_effect_changes_the_next_spells() {
             "the next spell costs less, and a reversed cast keeps the discount",
             &[KAZA, BREATH],
             "any; 0H Breath of Darigaaz*2; 0B Kaza, Roil Chaser; 0B Mountain*4",
-            "act 2; settle_stack; cast 0; add_cost -; chk cost=0+R; cancel; cast 0; add_cost -; chk cost=0+R; pay 3; settle; cast 1; add_cost -; chk cost=1+R; pay 4,5; settle",
+            "act 2; settle_stack; cast 0; leaves; add_cost -; chk cost=0+R; cancel; cast 0; add_cost -; chk cost=0+R; pay 3; settle; cast 1; add_cost -; chk cost=1+R; pay 4,5; settle",
             "life 1=38",
         ),
         (

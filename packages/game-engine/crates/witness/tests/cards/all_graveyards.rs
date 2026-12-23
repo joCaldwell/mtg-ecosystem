@@ -28,8 +28,8 @@ fn every_graveyard_moves_in_one_event() {
             &[OPEN_THE_VAULTS, PACIFISM, ENSOUL_ARTIFACT],
             "any; 0H Open the Vaults; 1G Pacifism; 0G Pacifism; 1G Ensoul Artifact; 1G Sol Ring; 0B Grizzly Bears; \
              1B Llanowar Elves; 0B Plains*6",
-            "play 0 pay=7..=12 prio; to_choice; chk reason=0:EntryAttachment; chk zone 4=G1; pickc 6; \
-             chk reason=1:EntryAttachment; recover; pickc 5; settle; recover",
+            "play 0 pay=7..=12 prio; to_choice; chk reason=0:EntryAttachment; chk zone 4=G1; leaves; pickc 6; \
+             leaves; chk reason=1:EntryAttachment; leaves; recover; pickc 5; settle; recover",
             "attach 2=6; ctrl 2=0; attach 1=5; ctrl 1=1; zone 3=G1; zone 4=B; ctrl 4=1",
         ),
         (

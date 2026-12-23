@@ -121,7 +121,7 @@ fn parts(
     }
     parts.retain(|part| !part.candidates.is_empty());
     for part in &mut parts {
-        part.candidates = ordered(txn, asked, std::mem::take(&mut part.candidates))?;
+        part.candidates = ordered(txn, asked, std::mem::take(&mut part.candidates));
     }
     Ok(parts)
 }
@@ -356,7 +356,7 @@ fn each_request(
     // CR 205.2b: a permanent of several types is one candidate, allowed in
     // each of their slots.
     let offered: BTreeSet<_> = parts.iter().flat_map(|part| &part.candidates).collect();
-    let offered = ordered(txn, player, offered.into_iter().copied().collect())?;
+    let offered = ordered(txn, player, offered.into_iter().copied().collect());
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
     let slots = parts
         .iter()
