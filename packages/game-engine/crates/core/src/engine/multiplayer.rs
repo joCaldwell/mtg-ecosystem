@@ -317,6 +317,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
             cursor: 0,
             legal_targets,
             outcomes: vec![],
+            kept: kir::KeptSteps::default(),
         },
     };
     Ok(())

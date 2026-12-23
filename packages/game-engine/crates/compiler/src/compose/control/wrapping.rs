@@ -7,9 +7,8 @@ impl Site<'_> {
         &self,
         kind: &Kind,
         body: Node,
-        siblings: &[Node],
+        siblings: &Siblings<'_>,
         (moved_before, source_moved): (bool, bool),
-        uses_result: &mut bool,
         targets: &[TargetSpec],
     ) -> Result<Node, Failure> {
         if let Kind::Instead {
@@ -24,9 +23,10 @@ impl Site<'_> {
             let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
                 return reject("self_replacement_instructions");
             };
+            let action = |node: &Node| matches!(node.unnamed(), Node::Do(_));
             let actions = |node: &Node| match node {
-                Node::Seq(nodes) => nodes.iter().all(|node| matches!(node, Node::Do(_))),
-                node => matches!(node, Node::Do(_)),
+                Node::Seq(nodes) => nodes.iter().all(action),
+                node => action(node),
             };
             if !actions(&original) || !actions(&replacement) {
                 return reject("self_replacement_instructions");
@@ -39,7 +39,7 @@ impl Site<'_> {
                 .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
             // Unknown reads are not proof of none.
             let reads_no_step =
-                |half: &Node| kir::step_reads(half).is_some_and(|reads| reads.is_empty());
+                |half: &Node| kir::past_reads(half).is_some_and(|reads| reads.is_empty());
             let refs = self.resolution.block_refs(self.index)?;
             let first = format!("{base}/original/");
             if !names_only_the_originals(refs, base, reads_no_step(&replacement))
@@ -102,9 +102,13 @@ impl Site<'_> {
             // and `self_replacement_read` keeps any later step from reading
             // either.
             // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+            if gives_name(&original) {
+                return reject("self_replacement_binding");
+            }
             return Ok(Node::If {
                 condition,
                 then: Box::new(optional_or(
+                    self.vars.names.next(),
                     PlayerExpr::you(self.context),
                     replacement,
                     original.clone(),
@@ -130,12 +134,30 @@ impl Site<'_> {
                 };
                 return optional(chooser, node);
             }
+            // CR 118.12: the action's own subject takes it, or else "you".
+            Kind::Attempt { path } => {
+                if kir::records_decision(&node) {
+                    return Ok(*node);
+                }
+                let who = format!("{path}/who");
+                let printed = crate::resolution::AbilityPaths::operands(self.typed)
+                    .player(&who)
+                    .is_some();
+                Node::Attempt {
+                    actor: match printed {
+                        true => self.player(&who)?,
+                        false => PlayerExpr::you(self.context),
+                    },
+                    node,
+                }
+            }
             Kind::Pays {
                 path,
                 step,
                 outcome,
                 reader,
                 who,
+                otherwise,
             } => {
                 // CR 608.2d, 118.12: the payer decides; a separately printed
                 // chooser, and the reading sentence's decider, name the same
@@ -219,43 +241,68 @@ impl Site<'_> {
                 {
                     return reject("reflexive:object_payment");
                 }
-                if *outcome == Outcome::NotPerformed {
-                    return Ok(Node::UnlessPays {
+                let (node, fallback) = match otherwise {
+                    Some(on) => {
+                        let (first, fallback) = self.branches(reader, *on, *node)?;
+                        (Box::new(first), Some(fallback))
+                    }
+                    None => (node, None),
+                };
+                let pay = |node| match outcome {
+                    Outcome::NotPerformed => Node::UnlessPays {
                         payer,
                         payment,
                         node,
-                    });
-                }
-                let pay = |node| Node::IfPays {
-                    payer,
-                    payment,
-                    required: step.required(),
-                    x,
-                    node,
+                    },
+                    Outcome::Performed | Outcome::Unable => Node::IfPays {
+                        payer,
+                        payment,
+                        required: step.required(),
+                        x,
+                        node,
+                    },
                 };
+                if let Some(fallback) = fallback {
+                    if *outcome == Outcome::Unable {
+                        return reject("otherwise:sentence_shape");
+                    }
+                    // CR 608.2c: "otherwise" is the outcome the sentence
+                    // didn't name, read once its own part is done.
+                    let mut steps = vec![pay(node)];
+                    let paid = Siblings::new(&steps, self.vars);
+                    let read = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
+                    let condition = match read {
+                        Cond::Not { condition } => *condition,
+                        read => Cond::Not {
+                            condition: Box::new(read),
+                        },
+                    };
+                    let named = paid.named();
+                    give(&mut steps, named);
+                    steps.push(Node::If {
+                        condition,
+                        then: Box::new(fallback),
+                        otherwise: None,
+                    });
+                    return Ok(Node::Seq(steps));
+                }
                 if *outcome == Outcome::Unable {
                     // CR 608.2c, 609.3: "can't" reads the required payment as
                     // a preceding sibling. It is not its on-success body.
-                    // A new local sequence must not redirect existing reads.
-                    if kir::step_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+                    if kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
                         return reject("wrap_renumbers_reads");
                     }
-                    let paid = pay(Box::new(Node::Seq(vec![])));
-                    let condition = self.decision(
-                        reader,
-                        reader,
-                        (*who, *outcome),
-                        Some(std::slice::from_ref(&paid)),
-                        &std::cell::Cell::new(false),
-                    )?;
-                    Node::Seq(vec![
-                        paid,
-                        Node::If {
-                            condition,
-                            then: node,
-                            otherwise: None,
-                        },
-                    ])
+                    let mut steps = vec![pay(Box::new(Node::Seq(vec![])))];
+                    let paid = Siblings::new(&steps, self.vars);
+                    let condition = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
+                    let named = paid.named();
+                    give(&mut steps, named);
+                    steps.push(Node::If {
+                        condition,
+                        then: node,
+                        otherwise: None,
+                    });
+                    Node::Seq(steps)
                 } else {
                     pay(node)
                 }
@@ -263,6 +310,24 @@ impl Site<'_> {
             // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => {
                 let payer = self.payer(path, &condition.who, &node, targets)?;
+                if let Some(action) = self.condition_action(condition, &payer)? {
+                    let mut steps = vec![optional(payer, Box::new(action))?];
+                    let asked = Siblings::new(&steps, self.vars);
+                    let done = Cond::Past {
+                        of: asked.past(0),
+                        is: kir::StepDecision::Accepted,
+                    };
+                    let named = asked.named();
+                    give(&mut steps, named);
+                    steps.push(Node::If {
+                        condition: Cond::Not {
+                            condition: Box::new(done),
+                        },
+                        then: node,
+                        otherwise: None,
+                    });
+                    return Ok(Node::Seq(steps));
+                }
                 let payment = self.condition_payment(
                     condition,
                     path.strip_suffix("/condition")
@@ -293,7 +358,7 @@ impl Site<'_> {
                 let condition = self.condition(
                     path,
                     condition,
-                    Some((siblings, uses_result)),
+                    Some(siblings),
                     own.as_ref(),
                     (source_moved, !moved_before, *unless),
                 )?;
@@ -366,17 +431,23 @@ impl Site<'_> {
         };
         if on == ast::SentenceOtherwiseOn::ActionNotPerformed {
             // C false never offers the action. C true reads its decision
-            // locally. The new Seq must not readdress an existing step read.
+            // locally.
             if !matches!(first, Node::Optional { .. })
                 || !kir::records_decision(&first)
                 || [&first, &fallback]
                     .iter()
-                    .any(|n| kir::step_reads(n).is_none_or(|reads| !reads.is_empty()))
+                    .any(|n| kir::past_reads(n).is_none_or(|reads| !reads.is_empty()))
+                || gives_name(&fallback)
             {
                 return reject("otherwise:action_decision");
             }
-            first = on_decline(first, fallback.clone());
+            first = on_decline(self.vars.names.next(), first, fallback.clone());
         }
         Ok((first, fallback))
     }
+}
+
+/// Whether `node` holds a name, which only one copy of it could give.
+fn gives_name(node: &Node) -> bool {
+    node.any_node(&mut |node| node.kept().is_some())
 }

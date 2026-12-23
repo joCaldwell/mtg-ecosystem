@@ -995,7 +995,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
         } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
-        VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Emblem { .. } => None,
+        VisibleTriggerAbility::Followup { .. } | VisibleTriggerAbility::Emblem { .. } => None,
     }
 }
 fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Option<&'a PassRule> {

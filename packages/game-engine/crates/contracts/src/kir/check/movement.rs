@@ -65,21 +65,15 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         SetExpr::Revealed { filter, .. } | SetExpr::DamageSources { filter } => {
             pred_names(filter, named)
         }
-        SetExpr::Result {
-            filter,
-            destination,
-            ..
+        SetExpr::Past {
+            filter, reached, ..
         } => {
             pred_names(filter, named)
-                || destination
-                    .as_ref()
-                    .is_some_and(|zone| zone_names(zone, named))
+                || reached.as_ref().is_some_and(|zone| zone_names(zone, named))
         }
         SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.
         SetExpr::Targets { .. }
-        | SetExpr::LiveResult { .. }
-        | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. } => false,

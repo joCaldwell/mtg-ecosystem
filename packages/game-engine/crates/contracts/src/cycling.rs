@@ -20,7 +20,7 @@ fn cycling_cost(a: &ActivatedAbility) -> bool {
 
 pub(crate) fn hand_discard_draw_activation(a: &ActivatedAbility) -> bool {
     cycling_cost(a)
-        && matches!(a.program.instructions.as_slice(), [kernel!(Draw { player: you!(), amount: fixed!(count) })] if *count == Quantity::from(1))
+        && matches!(a.program.instructions.as_slice(), [draw] if matches!(draw.verb(), kernel!(Draw { player: you!(), amount: fixed!(count) }) if *count == Quantity::from(1)))
 }
 
 pub(crate) fn typecycling_activation(a: &ActivatedAbility) -> bool {

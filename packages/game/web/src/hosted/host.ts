@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
-export type { GameOpening };
+import type { ReplayLink } from "../app/session.ts";
+export type { GameOpening, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
 export interface StashedLaunch {
   readonly game?: GameRecord | undefined;
@@ -29,7 +30,8 @@ export interface GameBrowserHost {
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
-  onRecap?: (board: boolean) => void;
+  /** The final table's result, or null when opened from game details. */
+  onRecap?: (finalBoard: GameRecord["outcome"], replay?: ReplayLink) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */

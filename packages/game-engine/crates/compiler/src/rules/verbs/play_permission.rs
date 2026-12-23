@@ -121,9 +121,9 @@ pub(super) fn lower(
     };
     let result = match from {
         Some(_) => None,
-        None => card_result::step_result(cx, subject)?,
+        None => named::live(cx, subject)?,
     };
-    let Some((set, _)) = result else {
+    let Some(set) = result else {
         if cost.is_some() {
             return Err(operand("play_permission", "alternative_cost"));
         }
@@ -134,24 +134,18 @@ pub(super) fn lower(
     };
     // CR 406.3: each of these exiles face up, or face down only cards you
     // looked at, which you may go on looking at.
-    let known = cx.result_from.is_some_and(|index| {
-        matches!(
-            cx.program.instructions[index].verb(),
-            Some(
-                Verb::ExileLibraryTop { .. }
-                    | Verb::Move {
-                        to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
-                        ..
-                    }
-            )
-        )
-    });
-    if !known {
+    if !matches!(
+        &set,
+        SetExpr::Past {
+            reached: Some(kir::ZoneExpr::Exile),
+            ..
+        }
+    ) {
         return Err(operand("play_permission_subject", "not_exiled_in_view"));
     }
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
         && let ast::Condition::Remains(remains) = &*bound.condition
-        && card_result::movement_mention(&remains.what, kir::ResultZone::Exile).is_none()
+        && card_result::movement_mention(&remains.what, &kir::ZoneExpr::Exile).is_none()
     {
         return Err(operand("play_permission_duration", "remains_subject"));
     }

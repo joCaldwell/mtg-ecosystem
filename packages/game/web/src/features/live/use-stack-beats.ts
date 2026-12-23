@@ -46,7 +46,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, board, manualRevision, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
+export function useStackBeats({ scope, board, manualRevision, trail, stackAt, view, tones, speed, finished, atOnce, onStackIdle, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
   readonly board: string | null;
   /** Only explicit layout or seat changes retire old departure copies. */
@@ -58,7 +58,8 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly tones: ReadonlyMap<number, number>;
   readonly speed: BeatSpeed;
   readonly finished: boolean;
-  readonly combat: boolean;
+  /** What the steps did lands in one go: combat, or bots' casts the row shows. */
+  readonly atOnce: boolean;
   /** Release the next combat view once the displayed prefix has played. */
   readonly onStackIdle: (() => void) | undefined;
   readonly until: number | undefined;
@@ -73,6 +74,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[];
   /** A decision of the viewer's waits for the beats: its controls hold. */
   readonly hurried: boolean;
+  readonly resultReady: boolean;
   /** The objects whose beats are still to play or playing. */
   readonly pending: ReadonlySet<string>;
   /** Cards on their way to where the view has them, such as a graveyard. */
@@ -197,7 +199,8 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const through = queue.slice(0, count), rest = queue.slice(count);
     const lands = remainingLandings(through, landed);
     const reduced = reducedMotion();
-    const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
+    // The row marks its own.
+    const tagged = through.findLast(({ departing, own }, i) => (i > 0 || !landed) && (own || !atOnce)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
     if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed).tag);
     fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
@@ -211,7 +214,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const behind = !!yours && !!topId && !!first && ![first.stack, first.after, first.settled].some((cards) => cards.some((card) => card.id === topId));
   // Damage replaces its forecast in the same paint. Keep any later
   // spells queued unless a decision or the end needs the whole board.
-  const settle = combat && (!onStackIdle || !now.queue.some(b => b.departing || b.top));
+  const settle = atOnce && (!onStackIdle || !now.queue.some(b => b.departing || b.top));
   const immediate = finished || behind || settle ? pending : now.combatThrough ?? 0;
   useLayoutEffect(() => {
     if (!playing || !immediate || speed === 'instant') return;
@@ -299,7 +302,14 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     return () => run.stop();
   }, [playing]);
   const skip = () => toNow(true);
-  useSkipBeats(!!playing, skip);
+  // Catch-up empties the queue as the last damage starts to show.
+  // Keep the board visible until those effects finish or the player skips.
+  const [resultReady, setResultReady] = useState(false);
+  useLayoutEffect(() => {
+    if (!finished || pending) { setResultReady(false); return; }
+    return fx.current!.whenIdle(() => setResultReady(true));
+  }, [finished, pending]);
+  useSkipBeats(!!playing || (finished && !resultReady), skip);
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
   const owed = useMemo(() => owedBy(now.queue, !!shown?.landed), [now.queue, shown?.landed]);
@@ -315,7 +325,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const playingView = at > 0 ? trail[shown?.landed ? at : at - 1]?.observation : undefined;
   return {
     skipRollThrough: speed === 'instant' ? Infinity : skipRollThrough.current,
-    playingView, owed, skip, onRollLand: id => fx.current!.tell(id), pending: pendingIds, landing,
+    resultReady, playingView, owed, skip, onRollLand: id => fx.current!.tell(id), pending: pendingIds, landing,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),
     hurried: !!playing && deadline.current !== null,
@@ -354,6 +364,12 @@ class Effects {
   private arrived = new Map<string, HTMLElement>();
   constructor(flight: Effects['flight']) { this.flight = flight; }
   private animations = new Set<Animation>();
+  private idle: (() => void) | null = null;
+  whenIdle(done: () => void) {
+    if (!this.animations.size) return done();
+    this.idle = done;
+    return () => { this.idle = null; };
+  }
   private life = new Set<Animation>();
   clearLife() { for (const animation of this.life) animation.finish(); }
   private hidden = new Map<string, { animations: Animation[]; elements: HTMLElement[] }>();
@@ -471,7 +487,11 @@ class Effects {
   /** An animation a skip finishes. */
   private track(animation: Animation, then?: () => void) {
     this.animations.add(animation);
-    const end = () => { this.animations.delete(animation); then?.(); };
+    const end = () => {
+      this.animations.delete(animation);
+      then?.();
+      if (!this.animations.size) this.idle?.();
+    };
     animation.onfinish = end;
     animation.oncancel = end;
     return animation;

@@ -94,6 +94,11 @@ pub struct ResolvedRefSpellTarget {
 #[serde(deny_unknown_fields)]
 pub struct ResolvedRefAttachedTo {}
 
+/// CR 702.21a: the spell or ability whose targeting the trigger saw.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedRefEventStackObject {}
+
 /// CR 400.7f, 603.6e: the card an Aura became in its owner's graveyard
 /// after its host left, as the Aura's host-departure trigger finds it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -172,6 +177,7 @@ pub enum ResolvedRef {
     AttachedTo(Box<ResolvedRefAttachedTo>),
     SourceSuccessor(Box<ResolvedRefSourceSuccessor>),
     EventObject(Box<ResolvedRefEventObject>),
+    EventStackObject(Box<ResolvedRefEventStackObject>),
     EventMembers(Box<ResolvedRefEventMembers>),
     EventPlayer(Box<ResolvedRefEventPlayer>),
     StepResult(Box<ResolvedRefStepResult>),
@@ -198,6 +204,9 @@ impl Serialize for ResolvedRef {
             }
             ResolvedRef::EventObject(member) => {
                 tagged(member, &[("ref", "\"event-object\"")], serializer)
+            }
+            ResolvedRef::EventStackObject(member) => {
+                tagged(member, &[("ref", "\"event-stack-object\"")], serializer)
             }
             ResolvedRef::EventMembers(member) => {
                 tagged(member, &[("ref", "\"event-members\"")], serializer)
@@ -266,6 +275,12 @@ impl<'de> Deserialize<'de> for ResolvedRef {
                     strict(Value::Object(object))
                         .map(ResolvedRef::EventObject)
                         .map_err(|e| format!("ResolvedRef::EventObject: {e}"))
+                }
+                Some("\"event-stack-object\"") => {
+                    object.remove("ref");
+                    strict(Value::Object(object))
+                        .map(ResolvedRef::EventStackObject)
+                        .map_err(|e| format!("ResolvedRef::EventStackObject: {e}"))
                 }
                 Some("\"event-members\"") => {
                     object.remove("ref");

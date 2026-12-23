@@ -109,12 +109,15 @@ pub(super) fn as_long_as(
             }])),
         });
     }
+    use crate::compose::condition::Read;
+
     let reject = || step("duration", "as_long_as");
     let cx = std::cell::RefCell::new(cx);
-    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
-        (!previous && recipient.is_some_and(|r| names_recipient(&mut cx.borrow_mut(), what, r)))
-            .then_some(Ref::Recipient)
-            .ok_or_else(reject)
+    let object = |_: &str, what: &ast::ObjectRef, read: Read| {
+        (read != Read::Was
+            && recipient.is_some_and(|r| names_recipient(&mut cx.borrow_mut(), what, r)))
+        .then_some(Ref::Recipient)
+        .ok_or_else(reject)
     };
     let site = crate::compose::condition::Site {
         you: PlayerExpr::you(context),
@@ -140,8 +143,9 @@ fn names_recipient(cx: &mut StepCx<'_>, mention: &ast::ObjectRef, recipient: &Se
             pool: Ref::BoundVar { .. },
         } => crate::operands::names_chosen(mention),
         SetExpr::One { object } => referent::permanent(cx, mention).is_ok_and(|o| o == *object),
-        SetExpr::LiveResult { .. } => card_result::battlefield_result(cx, mention)
-            .is_ok_and(|set| set.as_ref() == Some(recipient)),
+        SetExpr::Past { .. } => {
+            named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient))
+        }
         _ => false,
     }
 }
@@ -155,12 +159,6 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(SetExpr::One { object });
-    }
-    if let Some(set) = card_result::battlefield_result(cx, what)? {
-        return Ok(set);
-    }
-    if let Some(set) = card_result::acted_selection(cx, what)? {
-        return Ok(set);
     }
     if let Some(set) = referent::pronoun(cx, what)? {
         return Ok(set);
@@ -366,7 +364,15 @@ pub(super) fn lower_become(
                 }
             }
         }
-        let of = super::tokens::copied_permanent(cx, original, "become", false)?;
+        // CR 115.3: "becomes a copy of another target" names the target
+        // printed before it.
+        if let (ast::ObjectRef::Target(_), ast::ObjectRef::Target(copied)) =
+            (what, original.as_ref())
+            && copied.filter.other.is_some()
+        {
+            printed_target(cx, what, TargetRequirement::Permanent)?;
+        }
+        let of = super::tokens::copied_object(cx, original, "become")?;
         return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }
     let ast::BecomeSpec {
@@ -535,9 +541,10 @@ pub(super) fn modify(
     changes.extend(quoted);
     changes.extend(base);
     let instruction = cx.act(effect(what_set, changes, until));
+    let Instruction::Kernel { node, .. } = &instruction;
     if stated_as.is_some()
         && crate::references::objects_step(what).is_some()
-        && (cx.result_from.is_none() || chosen.is_some() || duration.is_some())
+        && (!kir::reads_past(node) || chosen.is_some() || duration.is_some())
     {
         return Err(step("modify-characteristics", "entry_timing"));
     }
@@ -560,7 +567,6 @@ pub(super) fn modify(
 /// successor. Keep its instruction address and produce no later setter.
 pub(super) fn on_entry(
     program: &mut SpellProgram,
-    from: usize,
     instruction: Instruction,
     context: Context,
 ) -> Result<(), Failure> {
@@ -571,9 +577,9 @@ pub(super) fn on_entry(
                 hold:
                     kir::Fixed {
                         what:
-                            SetExpr::LiveResult {
-                                step: 0,
-                                zone: kir::ResultZone::Battlefield,
+                            SetExpr::Past {
+                                of: kir::Past::Kept { id },
+                                reached: Some(kir::ZoneExpr::Battlefield),
                                 ..
                             },
                         until: Until::Indefinite,
@@ -585,16 +591,22 @@ pub(super) fn on_entry(
     else {
         return Err(gap());
     };
-    let [
-        Instruction::Kernel {
-            node:
-                kir::Node::Do(Verb::Move {
-                    what: SetExpr::One { object },
-                    to,
-                }),
-            source_block: block,
-        },
-    ] = &mut program.instructions[from..]
+    let Some(Instruction::Kernel {
+        node: moved,
+        source_block: block,
+    }) = (program.instructions.last_mut())
+        .filter(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+    else {
+        return Err(gap());
+    };
+    // This one reader becomes part of the Move, so its name goes.
+    if let kir::Node::Keep { node, .. } = moved {
+        *moved = std::mem::replace(&mut **node, kir::Node::Seq(Vec::new()));
+    }
+    let kir::Node::Do(Verb::Move {
+        what: SetExpr::One { object },
+        to,
+    }) = moved
     else {
         return Err(gap());
     };

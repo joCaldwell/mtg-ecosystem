@@ -248,7 +248,10 @@ fn publish_target_drafts(
     txn.preflight_trigger_emission(drafts.iter().filter(|d| txn.is_live(d.controller)).count())?;
     for draft in drafts {
         if txn.is_live(draft.controller) {
-            let binding = txn.followup_event_binding(&draft.witness)?;
+            let mut binding = txn.followup_event_binding(&draft.witness)?;
+            let roles =
+                event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
+            binding.capture_handles(txn, roles)?;
             txn.enqueue_trigger(
                 (draft.ability, draft.key),
                 draft.controller.into(),
@@ -388,13 +391,15 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             }
             txn.validate_fact_identity(last_known)?;
         }
+        // The draft's handles are captured with its binding, on publication.
+        let roles = event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
         txn.validate_trigger_witness(
             draft.source.object,
             draft.key,
             draft.ability,
             draft.controller.into(),
             None,
-            (&draft.witness, &BTreeSet::new(), Some(&draft.source)),
+            (&draft.witness, &roles, Some(&draft.source)),
         )?;
     }
     Ok(())

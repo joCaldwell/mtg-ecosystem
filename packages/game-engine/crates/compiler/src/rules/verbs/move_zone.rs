@@ -9,7 +9,7 @@ pub(super) fn lower(
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
     if let Some(Instruction::Kernel { node, source_block }) =
-        super::selection::milled(cx, movement)?
+        super::selection::earlier_move(cx, movement)?
     {
         // CR 608.2d: a "may" the sentence control doesn't peel (a mode, a
         // for-each body) takes the same one fold a peeled one does.
@@ -222,91 +222,25 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 },
             }));
         }
-        // CR 607.2a, 110.2a: the cards linked to the source enter under
-        // your control, or each under its owner's control.
         if crate::compose::linked_exile::read(what) {
-            // A tapped entry from exile is not executed (exec/library.rs).
-            if *tapped == Some(true) || attacking.is_some() {
-                return Err(step("move-zone", "battlefield_entry_modifier"));
-            }
-            unmodified()?;
             // CR 603.6c: once the source has left, its leaves trigger returns
-            // the cards as their links are released; a source still in play
-            // (a chapter, CR 715.2) returns them as one owner return.
-            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                if cx
+            // the cards as their links are released.
+            if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
+                && !(*tapped == Some(true) || attacking.is_some())
+                && cx
                     .event
                     .source_object(kir::EventObjectRole::LeftBattlefield)
-                {
-                    return Ok(cx.act(Verb::ReturnFromLinkedExile));
-                }
-                return Ok(owner_return(
-                    cx,
-                    SetExpr::LinkedExile {
-                        filter: kir::Pred::default(),
-                    },
-                    false,
-                    None,
-                    face,
-                ));
-            }
-            return Ok(cx.act(Verb::Move {
-                what: SetExpr::LinkedExile {
-                    filter: kir::Pred::default(),
-                },
-                to: Destination::Battlefield {
-                    face: kir::EntryFace::Front,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: false,
-                    counters: vec![],
-                    attacking: None,
-                },
-            }));
-        }
-        // CR 400.7e, 603.7c: the delayed return of the card a died
-        // permanent became, as its creating trigger captured it, under you
-        // or (one member) under its owner.
-        if cx.captured_event_object == Some(kir::EventObjectRole::ZoneChangeSuccessor)
-            && referent::captured_event_object(cx, what)
-        {
-            if *tapped == Some(true) || attacking.is_some() {
-                return Err(step("move-zone", "battlefield_entry_modifier"));
-            }
-            uncountered()?;
-            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                return Ok(owner_return(cx, SetExpr::Captured {}, false, None, face));
-            }
-            return Ok(cx.act(Verb::Move {
-                what: SetExpr::Captured {},
-                to: Destination::Battlefield {
-                    face,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: false,
-                    counters: vec![],
-                    attacking: None,
-                },
-            }));
-        }
-        if let Some(producer) = cx.captured_result {
-            if *controller != Some(ast::EffectMoveZoneController::Owner)
-                || !references::moved_result_owner(what)
-                || references::objects_result_instruction(what) != Some(producer as usize)
-                || card_result::movement_mention(what, kir::ResultZone::Exile).is_none()
+                && !cx.event.source_object(kir::EventObjectRole::Died)
             {
-                return Err(step("move-zone", "captured_entry_operand"));
+                uncountered()?;
+                return Ok(cx.act(Verb::ReturnFromLinkedExile));
             }
-            unmodified()?;
-            return Ok(owner_return(
-                cx,
-                SetExpr::Captured {},
-                *tapped == Some(true),
-                attacking,
-                face,
-            ));
         }
-        if let Some((what, moved)) = card_result::step_result(cx, what)? {
+        if let Some(what) = named::live(cx, what)? {
             uncountered()?;
-            let controller = match (controller, moved) {
+            let acted = what.kept_id().and_then(|id| named::acted_object(cx, id));
+            let controller = match (controller, acted) {
+                // CR 110.2a: the owner of the one object is known already.
                 (Some(ast::EffectMoveZoneController::Owner), Some(object)) => {
                     PlayerExpr::OwnerOf { object }
                 }
@@ -755,7 +689,7 @@ pub(super) fn chosen(
 /// CR 122.6, 614.1c, 712.11: the counters a battlefield move gives its
 /// entrant and the face it enters with.
 /// CR 508.4: the controller chooses freely unless the effect names a defender.
-fn entry_modifiers(
+pub(super) fn entry_modifiers(
     cx: &mut StepCx<'_>,
     entry: Option<&ast::BattlefieldEntryModifiers>,
 ) -> Result<

@@ -6,3 +6,13 @@ export const LIVE_HOTKEYS = [
   { title: 'Cards', keys: [['Click', 'Choose what core offers'], ['Right-click', "The card's choices"], ['Drag', 'Attack a seat, block an attacker, play from hand'], ['Esc', 'Take back the last pick']] },
   { title: 'Help', keys: [['?', 'This list']] },
 ] as const;
+
+export const REPLAY_HOTKEYS = [
+  { title: 'Replay', keys: [
+    ['Space', 'Play or pause'],
+    ['← →', 'Previous or next action, or decision when Decisions is on'],
+    ['Shift+← →', 'Step one action while Decisions is on'],
+    ['D', 'Step through your decisions'],
+  ] },
+  LIVE_HOTKEYS[3], LIVE_HOTKEYS[5],
+] as const;

@@ -2,6 +2,7 @@
 //! transaction (CR 120), counter placement (CR 122.6) and the graveyard group
 //! that performs a sacrifice (CR 701.21a). Each transaction resumes the saved
 //! task with its actual result.
+use super::hidden::any_number;
 use super::*;
 use mtg_contracts::kir::VerbSignature;
 
@@ -420,6 +421,7 @@ fn perform_step(
                 amount,
                 random,
                 what: Some(what),
+                ..
             },
         ) => {
             if amount.is_some() || random {
@@ -450,6 +452,7 @@ fn perform_step(
             Evaluated::Discard {
                 player,
                 amount: mode,
+                up_to,
                 random,
                 what: None,
             },
@@ -461,16 +464,24 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            txn.begin_discard(task, players, mode.map(|_| amount), random, block)
+            let most = match mode {
+                None if up_to => Some(any_number()),
+                mode => mode.map(|_| amount),
+            };
+            txn.begin_discard(task, players, most, random, block)
         }
-        (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, .. }) => {
+        (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, up_to, .. }) => {
             let recipient = &signature.slots[0];
             let Some(players) =
                 RulesTxn::present_operand(recipient, txn.evaluated_players(&task, player)?)?
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            if operands.amount().is_none() {
+            let amount = match operands.amount() {
+                None if up_to => any_number(),
+                _ => amount,
+            };
+            if operands.amount().is_none() && !up_to {
                 // CR 701.21a: "sacrifices all ... they control": every
                 // qualifying permanent each player controls, without a
                 // choice, in one event.
@@ -660,51 +671,28 @@ fn token_spec(
     task: &Task,
     token: &kir::TokenSpec,
 ) -> Result<Option<TokenCreationSpec>, String> {
-    // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
-    // performed; a target or chosen original that left, or a target that
-    // became illegal, is not copied. CR 608.2h, 400.7: an original a
-    // reference names (the source, its host, the trigger event's object) is
-    // copied as it last existed on the battlefield once it has left, even if
-    // it returned as a new object (`token_copy_view`); with no such facts
-    // nothing is copied. The checker admits a copy for its one controller
-    // only.
+    // CR 111.1, 707.2: a copy reads its original as the step is performed
+    // (`RulesTxn::copied_original`). The checker admits a copy for its one
+    // controller only.
     let spec = match token {
         mtg_contracts::kir::TokenSpec::Copy {
             original,
             exceptions,
         } => {
-            use mtg_contracts::kir::Ref;
-            let object = match original {
-                // CR 113.7a, 608.2h: an activation that exiled its source
-                // still copies the card as it last existed in its graveyard.
-                Ref::Source => Some(
-                    txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?
-                        .object,
-                ),
-                Ref::EventObject { role } => txn
-                    .entry(txn.kernel_root()?.stack_id)?
-                    .kind
-                    .event_binding()?
-                    .captured_object_at_match(*role)?,
-                _ => match txn.evaluated_object(task, original)? {
-                    Resolved::Present(object) => Some(object),
-                    Resolved::Absent(_) => None,
-                },
+            let original = txn.copied_original(txn.kernel_root()?, Some(task), original)?;
+            let Some(original) = original else {
+                return Ok(None);
             };
-            match object {
-                Some(object)
-                    if txn.is_battlefield_object(object)
-                        || matches!(
-                            original,
-                            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. }
-                        ) && txn.token_copy_view(object).is_ok() =>
-                {
-                    TokenCreationSpec::Copy {
-                        original: object,
-                        exceptions: exceptions.clone(),
-                    }
-                }
-                _ => return Ok(None),
+            // CR 111.5: no token is a copy of an instant or sorcery card.
+            let view = txn.token_copy_view(original)?;
+            let face = (view.definition.face(view.face)).ok_or("card has no selected face")?;
+            let kinds = [CardKind::Instant, CardKind::Sorcery];
+            if (kinds.iter()).any(|kind| face.characteristics.has_type(*kind)) {
+                return Ok(None);
+            }
+            TokenCreationSpec::Copy {
+                original,
+                exceptions: exceptions.clone(),
             }
         }
         // CR 608.2h: a computed power or toughness is determined once, as
@@ -789,7 +777,7 @@ pub(super) fn perform_tokens(
             let ordinal = *members.get(index).ok_or("missing creation member")?;
             let mut member = task.clone();
             member.iterations.push(ordinal);
-            super::operands::record_evaluated_result(txn, &member, result)?;
+            txn.record_result(&member, result)?;
             result = StepResult {
                 amount: Some(Quantity::zero()),
                 ..StepResult::default()
@@ -944,6 +932,19 @@ fn damage_source_facts(
                 };
                 last.clone()
             } else {
+                return Ok(None);
+            };
+            let controller = facts.controller;
+            (facts, controller)
+        }
+        // CR 608.2h: the permanent an earlier step left, or as it last was.
+        Ref::Past {
+            of: Past::Kept { .. },
+            role: StepRole::Objects,
+            ..
+        } => {
+            let Some(facts) = super::operands::measured_object(txn, frame, Some(task), source)?
+            else {
                 return Ok(None);
             };
             let controller = facts.controller;
@@ -1126,12 +1127,9 @@ fn collect_recipients(
             who:
                 who @ (Ref::Controller { .. }
                 | Ref::EventPlayer { .. }
-                | Ref::StepResult {
+                | Ref::Past {
                     role: StepRole::Player,
                     ..
-                }
-                | Ref::CostResult {
-                    role: StepRole::Player,
                 }),
         } => {
             if let Resolved::Present(players) =
@@ -1411,12 +1409,9 @@ fn validate_evaluated_damage(
         Ref::Source => (invocation.source, Some(invocation.controller)),
         // CR 608.2h: a departed participant can still deal the damage.
         // Check its original identity through the same read used to deal it.
-        Ref::EventObject { role } => (
-            invocation
-                .kind
-                .event_binding()?
-                .measured_object(txn, *role)?
-                .map(|facts| facts.object),
+        Ref::EventObject { .. } | Ref::Past { .. } => (
+            txn.damage_source_facts(task, source)?
+                .map(|(facts, _)| facts.object),
             None,
         ),
         _ => (
@@ -1927,6 +1922,14 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
     };
     // CR 608.2d: a player with exactly as many legal objects as the count
     // has no choice to make; `step_collect` takes them all.
+    if operands.up_to() {
+        return Ok((count != 0).then(|| {
+            let candidates = options
+                .into_iter()
+                .map(|object| Candidate::Object { object });
+            txn.pick(player, reason, candidates.collect(), 0, count as u32)
+        }));
+    }
     Ok((count != 0 && count < options.len())
         .then(|| txn.pick_objects(player, reason, options, count)))
 }
@@ -1977,10 +1980,11 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if !options.is_empty() {
         let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
         let objects = match input {
-            None if wanted == options.len() => options.clone(),
+            None if wanted == options.len() && !operands.up_to() => options.clone(),
             input => input.ok_or("missing object choice")?.objects()?,
         };
-        if objects.len() != wanted
+        if objects.len() > wanted
+            || objects.len() != wanted && !operands.up_to()
             || objects.iter().any(|o| !options.contains(o))
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
         {
@@ -2101,7 +2105,7 @@ fn finish_moves(
     }
     if let Some(members) = members {
         for (_, (task, result)) in members {
-            super::operands::record_evaluated_result(txn, &task, result)?;
+            txn.record_result(&task, result)?;
         }
         return txn.complete_evaluated(task, None, [InstructionOutcome::Effect { actual: None }]);
     }
@@ -2143,11 +2147,13 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         }
         Evaluated::Discard {
             player,
-            amount: Some(amount),
+            amount,
+            up_to,
             random: false,
             what: None,
-        } if shown.is_none() => {
-            return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
+        } if shown.is_none() && (amount.is_some() || up_to) => {
+            let bound = (amount, up_to);
+            return txn.validate_private_choices(task, player, remaining, chosen, count, bound);
         }
         _ => return Err("invalid object collection mode".into()),
     };

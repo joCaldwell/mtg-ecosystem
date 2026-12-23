@@ -45,6 +45,7 @@ pub(super) fn counted_set(
     if !matches!(zone, ZoneExpr::Battlefield) && terms.cls == Some(ast::ObjectFilterCls::Card) {
         terms.cls = None;
     }
+    let terms = crate::references::copied(filter, terms);
     let mut filter = static_filter(&terms)?;
     if let Some(player) = controller {
         if !matches!(zone, ZoneExpr::Battlefield) {

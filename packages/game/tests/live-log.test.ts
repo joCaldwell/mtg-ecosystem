@@ -1,14 +1,16 @@
 import { foldLines } from '../../game-ui/src/log-fold.ts';
-import { ownOriginImages, seatHandle, type View } from '../web/src/presentation/live-printings.ts';
+import { ownOriginImages, printedCards, seatHandle, type View } from '../web/src/presentation/live-printings.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, toLand, withArrivals } from '../web/src/presentation/live-beats.ts';
-import { advance, live, next, pace, type Playback } from '../web/src/presentation/live-playback.ts';
+import { castsAt, clearCasts, observeCasts } from '../web/src/presentation/live-casts.ts';
+import { advance, live, next, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
+import { Recording } from '../web/src/presentation/replay.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
@@ -322,25 +324,37 @@ const shows = (from: Playback) => {
   }
   return seen;
 };
-test('the bots\' turns show once and in order, down to the attack that puts you out, still at the table until it is over', () => {
-  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3);
-  const trail = story([view()], [view(theirs)], [view(theirs), ended()], [view({ ...theirs, step: 'declare_attackers', combat }), attacks],
-    [view({ ...theirs, step: 'combat_damage', players: [seat(0, { life: '-4', status: 'left' }), seat(1)] })], [view({ ...theirs, turn: 6 }), ended()]);
+/** What the table lists as cast once it is up to date. */
+const listed = (trail: LogStep[], feed = observeCasts(null, 'match', trail)) => castsAt(feed, null, null, ({ observation: { view: { stack } } }) =>
+  stack.map((e) => ({ id: e.handle, face: { name: e.handle } }) as PlayCard)).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
+test('the bots\' turns show once and in order: their casts in a row, then the attack that puts you out, still at the table until it is over', () => {
+  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3), out = [seat(0, { life: '-4', status: 'left' }), seat(1)], on = (handle: string, more: object = {}) => view({ ...theirs, stack: [spell(handle, 1, { handle, ...more })] });
+  const failed = (result: string) => ({ outcome: { result } });
+  const trail = story([view()], [on('one')], [view(theirs), ended('one')], [on('back', { cast_complete: false })], [view(theirs), ended('back', failed('withdrawn'))],
+    [on('two')], [view(theirs), ended('two', failed('countered'))], [view({ ...theirs, step: 'declare_attackers', combat }), attacks],
+    [view({ ...theirs, step: 'combat_damage', players: out })], [view({ ...theirs, turn: 6, players: out }), ended()]);
   const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' }));
-  assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]), [['stack', 2], ['art', 2], ['attack', 3], ['damage', 4]]);
+  assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]),
+    [['cast', 1], ['cast', 5], ['stand', 6], ['fly', 6], ['art', 6], ['attack', 7], ['damage', 8]]);
   assert.deepEqual(shown.at(-1)!.view.players[0], seat(0, { life: '-4' }));
-  assert.equal(shown[2]!.ms, 1300);
+  assert.equal(shown.find(({ kind }) => kind === 'attack')!.ms, 1300);
+  assert.deepEqual(listed(trail.slice(0, 8)), [['Seat 2', 'one 1 resolved', 'two 1 countered']]);
+  // Put away while a round plays, the list still gets what is yet to show; once you are out, the next turn puts it away.
+  assert.deepEqual(listed(trail.slice(0, 8), clearCasts(observeCasts(null, 'match', trail.slice(0, 8)), trail[2]!.cursor, undefined)), [['Seat 2', 'two 1 countered']]);
+  assert.deepEqual(listed(trail), []);
   // Once the latest view is on the table, nothing before it shows again.
-  assert.deepEqual(shows(advance(live(trail[4]), trail, { now: 0, speed: 'normal' })), []);
+  assert.deepEqual(shows(advance(live(trail[8]), trail, { now: 0, speed: 'normal' })), []);
 });
-test('more bot turns than fit are shortened, the oldest spells first, and never the attack on you', () => {
+test('a round with more than fits is shortened evenly: every cast still shows and is listed, and the attack on you keeps its time', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => `s${i}`);
   const turn = (n: number, defender: number) => { const at = { turn: n, turn_owner: 1, active: 1 };
-    return [[view(at), ended()], [view(at), ended()], [view({ ...at, step: 'declare_attackers', combat: attack(defender) }), attacks]] as [View, ...Event[]][]; };
+    return [...cards.flatMap((c) => [[view({ ...at, stack: [spell(c, 1, { handle: `${c}-${n}` })] })], [view(at), ended(`${c}-${n}`)]]),
+      [view({ ...at, step: 'declare_attackers', combat: attack(defender) }), attacks]] as [View, ...Event[]][]; };
   const trail = story([view()], ...turn(4, 2), ...turn(5, 2), ...turn(6, 0));
-  const { moments } = advance(live(trail[0]), trail, { now: 0, speed: 'normal' }), times = pace(moments, 3000);
-  const of = (kind: string) => times.filter((_, i) => moments[i]!.kind === kind);
-  assert.equal(Math.round(moments.reduce((sum, m, i) => sum + (m.kept ? 0 : times[i]!), 0)), 3000);
-  assert.deepEqual([of('attack').at(-1), of('stack').toSorted((a, b) => a - b)], [1000, of('stack')]);
+  const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' })), casts = shown.filter(({ kind }) => kind === 'cast');
+  assert.equal(Math.round(shown.reduce((sum, { kind, view: { turn, combat }, ms }) => sum + (kind === 'attack' && turn.number === 6 && combat.length ? 0 : ms), 0)), 3000);
+  assert.deepEqual([casts.length, shown.at(-1)!.kind, shown.at(-1)!.ms, listed(trail)[0]!.length], [36, 'attack', 1000, 37]);
+  assert.ok(Math.max(...casts.map(({ ms }) => ms)) - Math.min(...casts.map(({ ms }) => ms)) < 1);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;
@@ -598,7 +612,14 @@ test('a gap (a resume or a skipped stretch: no events) names no move, says once 
   const players = (cards: number, life = '40') => [seat(0), seat(1, { hand_count: cards, life })];
   const [a, b] = steps(view({ active: 1, players: players(3) }), view({ active: 1, players: players(2, '37'), objects: [card('g1', 'bear', yard(1), 1)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { cursor: b!.cursor, observation: b!.observation }])), ['Seat 2: Some plays aren\'t listed', 'Seat 2: Lost 3 life (37)']);
-  assert.deepEqual(lines(observeLog(null, 'match', [a!, b!])), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
+  const replay = new Recording();
+  replay.append([a!]);
+  replay.remember(observeLog(null, 'match', [a!]));
+  replay.append([a!, b!]);
+  assert.deepEqual(lines(replay.at(1).log), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
+  // Rewinding must also remove the later card identity and damage from the log.
+  assert.deepEqual(lines(replay.at(0).log), []);
+  assert.equal(replay.at(0).step.observation.view.players[1]!.life, '40');
 });
 
 test('a resolution says the library end core proves, the cards put there it names, and what it tapped', () => {
@@ -811,4 +832,18 @@ test('a card shuffled away and drawn again is drawn, not returned to hand', () =
   const out = lines(observeLog(null, 'match', [was!, { ...now!, events: [by('resolution'), { kind: 'moved', previous: 'g', from: yard(), to: { zone: 'library', owner: 0 } }, { kind: 'shuffled', player: 0 }, { kind: 'drawn', player: 0, count: '1' }] }])).join('\n');
   assert.match(out, /Drew \[Plain Land\]/);
   assert.doesNotMatch(out, /to hand/);
+});
+
+test('replay marks confirmed choices once and skips cancelled answers', () => {
+  const [a, b, c] = steps(view(), view(), view());
+  const decision = a!.observation.decision!;
+  const cancelled = { ...c!.observation, decision: { ...decision, token: 'cancelled', cancel: true } };
+  const replay = new Recording();
+  replay.append([a!, b!, { ...c!, observation: cancelled }]);
+  const prints = printedCards(metadata);
+  replay.mark(a!.observation, { answer: 'pick', picks: [[0]] }, prints);
+  replay.mark(cancelled, { answer: 'cancel' }, prints);
+  const { decisions, summaries } = replay.timeline();
+  assert.deepEqual(decisions, [1]);
+  assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);
 });

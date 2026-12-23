@@ -3,7 +3,7 @@ import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound, 
 import { useQuery } from "../../api/useQuery.ts";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useFolders } from "../../app/Folders.tsx";
-import { gameBrowserHost } from "../../app/game-host.ts";
+import { gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
@@ -135,8 +135,24 @@ function finish(rounds: GameRound[]) {
   }).filter(Boolean).join(" ");
 }
 
-export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: boolean; beforeLoad?: () => Promise<void>;
+function replayCoverage(rounds: readonly number[]) {
+  const sorted = Array.from(new Set(rounds)).sort((a, b) => a - b);
+  if (!sorted.length) return "";
+  const parts: string[] = [];
+  let i = 0;
+  if (sorted[0] === 0) { parts.push("opening"); i = 1; }
+  while (i < sorted.length) {
+    const start = sorted[i]!;
+    let end = start;
+    while (i + 1 < sorted.length && sorted[i + 1] === end + 1) { end = sorted[++i]!; }
+    parts.push(start === end ? `round ${start}` : `rounds ${start}–${end}`);
+    i++;
+  }
+  return parts.join(", ");
+}
+
+export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad }: {
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; beforeLoad?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
@@ -145,22 +161,32 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<string | null>(null);
-  const data = recap.data;
-  const pending = data && !["completed", "interrupted"].includes(data.game.state);
+  const saved = recap.data;
+  const pending = saved && !["completed", "interrupted"].includes(saved.game.state);
   useEffect(() => {
     if (!pending || recap.error) return;
     const timer = setTimeout(recap.reload, 2500);
     return () => clearTimeout(timer);
-  }, [pending, data, recap.error, recap.reload]);
+  }, [pending, saved, recap.error, recap.reload]);
+  // The seat sees the result before the host saves it. Preview it only
+  // in this recap while the saved game still controls rematch eligibility.
+  const data = saved && pending && finalBoard && !saved.item.outcome
+    ? { ...saved, item: { ...saved.item, outcome: finalBoard } } : saved;
   if (!data) return <Dialog title="Game recap" onClose={onClose}>{recap.error ?
     <ErrorPanel title="Couldn't open this recap" onRetry={recap.reload}>{recap.error}</ErrorPanel> : <Loading />}</Dialog>;
   const { game, item, rounds } = data;
   const deck = decks.data?.find(d => d.id === item.deckId);
   const title = item.title || deck?.name || item.seats[0]?.commanders.join(" + ") || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
+  const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
   const lineup = game.bots ? [game.deck, ...game.bots] : [];
   const same = !!lineup.length && lineup.every(s => "precon" in s || decks.data?.some(d => d.id === s.deck_id && d.revision === s.revision));
   const exchange = item.outcome && finish(rounds);
+  const coverage = replay?.partial ? replayCoverage(replay.rounds) : "";
+  function watch(round?: number) {
+    onClose();
+    replay?.watch(round);
+  }
   async function rematch() {
     setBusy(true); setError("");
     request.current ??= crypto.randomUUID();
@@ -178,24 +204,28 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
     <DeckArt cards={item.seats[winner]?.art} variant="banner" named priority="high">
       <div className={styles.hero}>
         <div className={styles.back}><Button variant="glass" disabled={busy} onClick={onClose}><Icon name="back" />{finalBoard ? "Final board" : "Back"}</Button></div>
-        <div className={styles.verdict}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
+        <div className={styles.verdict} data-won={youWon || undefined}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
-        {deck && <Toolbar label="Play again" className={styles.play}>
-          {same && <Button variant="primary" disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
-          <Button variant="ghost" disabled={busy} onClick={() => {
+        {(deck || replay) && <Toolbar label="Game actions" className={styles.play}>
+          {replay && <Button variant="primary" disabled={busy} onClick={() => watch()}><Icon name="play" />{replay.partial ? "Watch partial replay" : "Watch replay"}</Button>}
+          {deck && same && <Button variant={replay ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
+          {deck && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
             setBots(["self", "self", "self"]);
             chooseSeat(1);
             navigate({ page: "play", deckId: deck.id, server: game.server });
-          }}>{same ? "New opponents" : "Set up new game"}</Button>
+          }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}
+        {replay && <small className={styles.replayNote}>
+          {coverage && `Recorded ${coverage}. `}Replay expires when you leave or reload the table.
+        </small>}
       </div>
     </DeckArt>
     <div className={styles.inside}>
       {(error || recap.error) && <ErrorLine>{error || recap.error}</ErrorLine>}
       {!!lineup.length && !same && deck && <small>The original lineup changed. Set up a new game with your current decks.</small>}
-      {rounds.length > 1 && <RecapGraph rounds={rounds} />}
+      {rounds.length > 1 && <RecapGraph rounds={rounds} seats={item.seats} replay={busy || !replay ? undefined : { ...replay, watch }} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={deck?.name} />
       {finalBoard === undefined && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}

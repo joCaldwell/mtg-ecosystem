@@ -431,6 +431,11 @@ impl RulesTxn {
         live_quantity_rules(self)
     }
 
+    /// Whether anything live replaces life gain.
+    pub(super) fn life_gain_replaced(&self) -> Result<bool, String> {
+        Ok(!active_replacements(self, &[ReplacedKind::GainLife])?.is_empty())
+    }
+
     /// Whether a static replaces the placing of counters.
     #[inline]
     pub(super) fn has_counter_rules(&self) -> Result<bool, String> {

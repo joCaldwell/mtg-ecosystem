@@ -289,8 +289,6 @@ fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), Stri
         bindings: BTreeMap::new(),
         stage: Stage::Complete {
             outcomes: Vec::new(),
-            results: StepResults::default(),
-            decisions: StepDecisions::default(),
             first_batch,
         },
     };
@@ -423,6 +421,7 @@ fn validate_procedure_owner(txn: &RulesTxn, frame: &Resolving) -> Result<(), Str
         || frame.legal_targets != root.legal_targets
         || frame.outcomes != root.outcomes
         || frame.condition_check != root.condition_check
+        || !frame.kept.is_empty()
     {
         return Err("snapshot procedure invocation invariant".into());
     }
@@ -531,14 +530,11 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     Ok(match set {
-        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
         SetExpr::DamageSources { filter } => {
             let sources = txn.damage_sources(filter, entry.controller)?;
             sources.into_keys().collect()
         }
-        // CR 607.2a: the cards this object's linked ability exiled.
-        SetExpr::LinkedExile { .. } => txn.linked_cards(entry.source_id()?),
         // The checker proves that each part names a distinct public zone.
         SetExpr::Union { parts } => {
             let mut objects = vec![];
@@ -552,31 +548,6 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             filter,
             except,
         } => txn.revealed_objects(task, *var, filter, *except)?,
-        SetExpr::Result {
-            step,
-            filter,
-            destination,
-        } => match txn.result_cards(task, *step, filter, destination.as_ref())? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => vec![],
-        },
-        SetExpr::LiveResult { step, zone, filter } => {
-            match txn.live_result(task, *step, *zone, filter)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            }
-        }
-        // CR 608.2c: what an earlier step of the same sequence acted on.
-        SetExpr::Pool {
-            pool:
-                Ref::StepResult {
-                    role: mtg_contracts::kir::StepRole::Objects,
-                    ..
-                },
-        } => match txn.evaluated_objects(task, set)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => vec![],
-        },
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],
@@ -620,6 +591,15 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
                     .collect());
             }
             objects
+        }
+        // CR 608.2c: what an earlier step of the same resolution acted on,
+        // the cards this object's linked abilities exiled (CR 607.2a), or
+        // one object the event or an earlier choice names.
+        SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::One { .. } => {
+            match txn.evaluated_objects(task, set)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            }
         }
         _ => return Err("unsupported kernel object expression".into()),
     })
@@ -781,21 +761,23 @@ fn saved_member_tasks(
 
 /// CR 120.3, 608.2h: the task for an object-distributed action has the
 /// leaf's address and no member; its members each deal their own damage
-/// in the one event. A direct sequence's step may be the owner return
+/// in the one event. An owner return may stand inside other instructions
 /// (CR 608.2c, 110.2a); every other such action is the whole instruction.
 fn object_action_scope<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
 ) -> Result<Option<(u32, &'txn SetExpr)>, String> {
     let mut root = task.clone();
+    // An owner return moves its whole set at once wherever it stands (CR
+    // 110.2a, 608.2f): in a sequence, or under an "if you do".
+    if task.path.len() > 1
+        && root.path.pop() == Some(0)
+        && let Some(scope) = txn.node_at(&root)?.0.returned_to_owners()
+    {
+        return Ok(Some(scope));
+    }
     root.path.clear();
     Ok(match txn.node_at(&root)?.0 {
-        Node::Seq(steps) => match task.path.as_slice() {
-            [index, 0] => steps
-                .get(*index as usize)
-                .and_then(Node::returned_to_owners),
-            _ => None,
-        },
         _ if task.path.first() != Some(&0) => None,
         Node::ForEach {
             var,
@@ -919,7 +901,7 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         | Amount::Var {
             of:
                 Ref::EventAmount
-                | Ref::StepResult {
+                | Ref::Past {
                     role: mtg_contracts::kir::StepRole::Amount,
                     ..
                 },
@@ -941,7 +923,10 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         Amount::Var {
             of: Ref::BoundVar { id },
         } => bound_number(task, *id),
-        Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
+        Amount::Count { set } => Ok(match txn.counted_objects(task, set)? {
+            Resolved::Present(objects) => Quantity::from(objects.len() as i64),
+            Resolved::Absent(_) => Quantity::zero(),
+        }),
         // CR 608.2h: a player filter's member reads its own history.
         Amount::History { query } => {
             use mtg_contracts::kir::HistoryPlayer as P;

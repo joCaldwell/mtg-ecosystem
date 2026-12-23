@@ -56,6 +56,22 @@ pub(super) fn lower(
     }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
+    if to == "your"
+        && from.is_none()
+        && let Some(Instruction::Kernel { node, source_block }) =
+            selection::earlier_cards(cx, what, |_, yours| {
+                (yours.then_some(Destination::OwnerHand))
+                    .ok_or_else(|| step("return-to-hand", "earlier_cards"))
+            })?
+    {
+        let node = match optional {
+            Some(_) => {
+                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
+            }
+            None => node,
+        };
+        return Ok(Instruction::Kernel { node, source_block });
+    }
     if let Some(from) = from {
         if to != "your" {
             return Err(step("return-to-hand", "from"));
@@ -111,8 +127,16 @@ pub(super) fn lower(
                 _ => Err(step("return-to-hand", "optional")),
             };
         }
+        // CR 400.3: from the battlefield, the hand is its owner's too.
+        if optional.is_none()
+            && let Some(what) = referent::pronoun(cx, what)?
+        {
+            return Ok(cx.act(Verb::Move {
+                what,
+                to: Destination::OwnerHand,
+            }));
+        }
         let slot = match what {
-            // CR 400.3: from the battlefield, the hand is its owner's too.
             ast::ObjectRef::Target(target)
                 if target
                     .filter
@@ -151,11 +175,10 @@ pub(super) fn lower(
     }
     let what = what.as_ref();
     // CR 607.2a, 400.3: the cards linked to the source.
-    if crate::compose::linked_exile::read(what) {
+    if let Some(cards) = crate::compose::linked_exile::cards(what) {
+        let what = named::linked(cx, cards)?;
         return Ok(cx.act(Verb::Move {
-            what: SetExpr::LinkedExile {
-                filter: kir::Pred::default(),
-            },
+            what,
             to: Destination::OwnerHand,
         }));
     }

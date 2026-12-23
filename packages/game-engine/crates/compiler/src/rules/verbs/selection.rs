@@ -211,12 +211,49 @@ fn revealed_group(
     let ast::ObjectRef::All(all) = what else {
         return Ok(None);
     };
-    let Some(pool) = prefix_pool(what, false)? else {
+    // "All [X] cards from among them" names the pool in its filter.
+    let named = all.filter.from_among.as_deref().unwrap_or(what);
+    let Some(pool) = prefix_pool(named, false)? else {
         return Ok(None);
     };
     let mut filter = (*all.filter).clone();
-    filter.relation = None;
+    if filter.from_among.take().is_none() {
+        filter.relation = None;
+    }
     Ok(Some((pool, picked_filter(cx, &filter)?)))
+}
+
+/// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
+/// them": the filter of each slot, which a different card fills or none
+/// does. `None` for any other object.
+fn slots(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<(u32, Vec<kir::Pred>)>, Failure> {
+    let ast::ObjectRef::CardExtractionGroup(group) = what else {
+        return Ok(None);
+    };
+    let Some(ast::ObjectRefCardExtractionGroupSource::Pool(source)) = group.source.as_deref()
+    else {
+        return Ok(None);
+    };
+    let Some(pool) = prefix_pool(&source.pool, false)? else {
+        return Ok(None);
+    };
+    if group.combine != ast::ObjectRefCardExtractionGroupCombine::AnyNonempty {
+        return Err(reject("selection"));
+    }
+    let slots = (group.members.iter())
+        .map(|slot| match slot {
+            ast::CardExtractionSlot {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
+                picked_filter(cx, filter)
+            }
+            _ => Err(reject("selection")),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some((pool, slots)))
 }
 
 /// The pick among `pool` whose cards go `to` a destination, or, with none,
@@ -289,6 +326,27 @@ fn lower_at(
                 reads_only(s, &["what", "to", "order", "tapped", "controller"])?;
                 let to = destination(cx, movement)?;
                 let left = except(pool, &crate::references::prefix_picks())?;
+                // A card that may stay behind is not one of the rest, so
+                // they are chosen, every one of them.
+                if !leaves_library(&to)
+                    && let Some(all) = crate::references::prefix_count(pool)
+                {
+                    let chosen = cx.vars.bind().hold();
+                    let every = Selection {
+                        pool,
+                        filter,
+                        minimum: all,
+                        maximum: all,
+                        except: left,
+                    };
+                    return Ok(Some(vec![
+                        choose(cx, chosen, every, Some(&to)),
+                        cx.act(Verb::Move {
+                            what: revealed(chosen),
+                            to,
+                        }),
+                    ]));
+                }
                 crate::references::picked_from_prefix(pick(pool, None, Some(&to)));
                 return Ok(Some(vec![cx.act(Verb::Move {
                     what: SetExpr::Revealed {
@@ -298,6 +356,33 @@ fn lower_at(
                     },
                     to,
                 })]));
+            }
+            if movement.optional.is_some()
+                && let Some((pool, slots)) = slots(cx, &movement.what)?
+            {
+                reads_only(s, &["what", "to", "optional"])?;
+                let to = destination(cx, movement)?;
+                // Each pick leaves out only the one before it.
+                if !leaves_library(&to) {
+                    return Err(reject("selection"));
+                }
+                let mut instructions = vec![];
+                for filter in slots {
+                    let chosen = cx.vars.bind().hold();
+                    let selection = Selection {
+                        pool,
+                        filter,
+                        minimum: 0,
+                        maximum: 1,
+                        except: except(pool, &crate::references::prefix_picks())?,
+                    };
+                    instructions.push(choose(cx, chosen, selection, Some(&to)));
+                    instructions.push(cx.act(Verb::Move {
+                        what: revealed(chosen),
+                        to: to.clone(),
+                    }));
+                }
+                return Ok(Some(instructions));
             }
             let Some(selection) =
                 selection(cx, &movement.what, movement.optional.is_some(), false)?
@@ -322,6 +407,16 @@ fn lower_at(
         // CR 406.3: "exile one of them" exiles the chosen cards face up
         // unless it says face down.
         ast::Effect::Exile(exile) => {
+            if let Some((what, owner)) = rest(&exile.what)? {
+                reads_only(s, &["what"])?;
+                if !owner.is_you() {
+                    return Err(reject("library_owner"));
+                }
+                return Ok(Some(vec![cx.act(Verb::Move {
+                    what,
+                    to: Destination::exile(),
+                })]));
+            }
             let face_down = exile.face_down.is_some();
             let Some(selection) = selection(cx, &exile.what, exile.optional.is_some(), face_down)?
             else {
@@ -579,48 +674,23 @@ pub(super) fn shuffle_rest(
     Ok(Some(cx.act(Verb::Shuffle { player: owner })))
 }
 
-/// CR 701.17c, 400.7, 608.2c-d: "put a [filter] card from among the milled
-/// cards into your hand" chooses among the cards your earlier mill moved,
-/// each still in the public zone it reached, and moves the choice.
-pub(super) fn milled(
+/// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into
+/// your hand" chooses among the cards an earlier step put in a public zone,
+/// each still there, and moves the choice where `to` says, given whether the
+/// cards are all yours. `None` when `what` picks from no such step.
+pub(super) fn earlier_cards(
     cx: &mut StepCx<'_>,
-    movement: &ast::EffectMoveZone,
+    what: &ast::ObjectRef,
+    to: impl FnOnce(&StepCx<'_>, bool) -> Result<Destination, Failure>,
 ) -> Result<Option<Instruction>, Failure> {
-    let ast::ObjectRef::Filter(selected) = movement.what.as_ref() else {
+    let ast::ObjectRef::Filter(selected) = what else {
         return Ok(None);
     };
-    let Some(ast::ObjectRef::Related(related)) = selected.filter.from_among.as_deref() else {
+    let Some((set, filter, yours)) = super::card_result::public_cards(cx, &selected.filter)? else {
         return Ok(None);
-    };
-    if !matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-        if event.event == ast::ObjectRelationEventResultEvent::Mill
-            && event.period.is_none() && event.who.is_none())
-    {
-        return Ok(None);
-    }
-    let ast::EffectMoveZone {
-        // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
-        optional: _,
-        decided_by: None,
-        starting_with: None,
-        for_each: None,
-        for_each_beyond: None,
-        for_each_vote: None,
-        duration: None,
-        to,
-        from: None,
-        tapped: None,
-        controller: None,
-        order: None,
-        who: None,
-        entry: None,
-        ..
-    } = movement
-    else {
-        return Err(step("move-zone", "milled_modifier"));
     };
     let ast::ObjectRefFilter {
-        filter,
+        filter: _,
         count,
         up_to,
         group_constraints: None,
@@ -629,30 +699,25 @@ pub(super) fn milled(
     else {
         return Err(reject("selection"));
     };
-    let you = PlayerExpr::you(cx.context);
-    let to = inspected_destination(to, None, &you, false)?;
-    if to != Destination::OwnerHand {
-        return Err(step("move-zone", "milled_destination"));
-    }
-    let mut filter = (**filter).clone();
-    filter.from_among = None;
-    let mut pred = crate::operands::lower_card_filter(&filter)?;
-    pred.0
-        .extend(crate::operands::lower_card_filter(&related.filter)?.0);
+    let to = to(cx, yours)?;
+    let picked = crate::operands::lower_card_filter(&filter)?;
+    let set = match set {
+        SetExpr::Past { of, reached, .. } => SetExpr::Past {
+            of,
+            reached,
+            filter: picked,
+        },
+        linked => linked,
+    };
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
-    super::card_result::milled(cx)?;
     let var = cx.vars.bind().hold();
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::decision(you),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::LiveResult {
-                    step: 0,
-                    zone: kir::ResultZone::MillDestination,
-                    filter: pred,
-                },
+                set,
                 minimum: kir::Amount::fixed(i64::from(minimum)),
                 maximum: kir::Amount::fixed(i64::from(maximum)),
             },
@@ -665,4 +730,64 @@ pub(super) fn milled(
         },
         source_block: cx.source_block,
     }))
+}
+
+/// [`earlier_cards`] for a zone move: onto the battlefield under your
+/// control (CR 110.2a), or into your hand.
+pub(super) fn earlier_move(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+) -> Result<Option<Instruction>, Failure> {
+    let modifiers = super::move_zone::entry_modifiers(cx, movement.entry.as_deref());
+    earlier_cards(cx, &movement.what, |cx, yours| {
+        let ast::EffectMoveZone {
+            // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
+            optional: _,
+            decided_by: None,
+            starting_with: None,
+            for_each: None,
+            for_each_beyond: None,
+            for_each_vote: None,
+            duration: None,
+            from: None,
+            order: None,
+            who: None,
+            entry: _,
+            to,
+            ..
+        } = movement
+        else {
+            return Err(step("move-zone", "milled_modifier"));
+        };
+        let hand = matches!(to.zone, ast::Zone::Hand);
+        if hand && !yours {
+            return Err(step("move-zone", "milled_player"));
+        }
+        if !hand && to.zone != ast::Zone::Battlefield {
+            return Err(step("move-zone", "milled_destination"));
+        }
+        // CR 122.6, 508.4: the counters the chosen card enters with, and
+        // whether it enters attacking.
+        let (entered, attacks, face) = modifiers?;
+        // CR 712.11: a text says "transformed" of its own card.
+        if face != kir::EntryFace::Front {
+            return Err(step("move-zone", "entry_modifier"));
+        }
+        match destination(cx, movement)? {
+            Destination::Battlefield {
+                face,
+                controller,
+                tapped,
+                ..
+            } => Ok(Destination::Battlefield {
+                face,
+                controller,
+                tapped,
+                counters: entered,
+                attacking: attacks,
+            }),
+            to if entered.is_empty() && attacks.is_none() => Ok(to),
+            _ => Err(step("move-zone", "entry_modifier")),
+        }
+    })
 }

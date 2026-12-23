@@ -596,21 +596,21 @@ fn has_distinct_targets(
     let Some(spec) = specs.get(selected.len()) else {
         return Ok(true);
     };
-    // The checker pairs distinct slots of one route: objects ("another
-    // target") or players ("each mode must target a different player").
-    let candidates: Vec<TargetEntity> = if spec.route() == Some(TargetRoute::Player) {
-        txn.eligible_players(&spec.domain, player)?
-            .into_iter()
-            .map(|player| TargetEntity::Player { player })
-            .collect()
-    } else {
-        txn.state
-            .rules
-            .objects
-            .values()
-            .map(|object| TargetEntity::Object { object: object.id })
-            .collect()
+    // Distinct slots compare objects ("another target"), players ("each
+    // mode must target a different player") or both ("any other target").
+    let players = match spec.route() {
+        Some(TargetRoute::Player) => txn.eligible_players(&spec.domain, player)?,
+        Some(TargetRoute::Entity) => txn.targetable_players(player)?,
+        _ => vec![],
     };
+    let mut candidates: Vec<TargetEntity> = players
+        .into_iter()
+        .map(|player| TargetEntity::Player { player })
+        .collect();
+    if spec.route() != Some(TargetRoute::Player) {
+        let objects = txn.state.rules.objects.values();
+        candidates.extend(objects.map(|object| TargetEntity::Object { object: object.id }));
+    }
     for candidate in candidates {
         if spec
             .announcement
@@ -754,7 +754,7 @@ fn validate_activation(
     {
         return Err("activation restriction is not met".into());
     }
-    txn.check_activation_source_terms(player, object, &ability.cost)?;
+    activation_life::check_offered_terms(txn, player, object, ability)?;
     if let Some(cost) = ability.cost.chosen() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
@@ -980,7 +980,10 @@ fn validate_resolving_children(
     txn.validate_additional_cost_entry(txn.entry(frame.stack_id)?)?;
     txn.validate_condition_cache(frame)?;
     txn.validate_target_facts(frame)?;
-    txn.validate_departed_captures(frame)?;
+    // The step being performed proves its own resolution's entries.
+    if !(txn.kernel_root()).is_ok_and(|root| root.stack_id == frame.stack_id) {
+        txn.validate_kept(frame)?;
+    }
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
     if frame.entrant_draw.is_some() {

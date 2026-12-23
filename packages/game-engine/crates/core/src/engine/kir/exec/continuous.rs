@@ -250,8 +250,15 @@ fn continuous_kind(
             object: Ref::AttachedTo,
         } => txn.source_host(entry)?.into_iter().collect(),
         // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
-        // invocation's live captured incarnation as the effect begins.
-        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
+        // invocation's live taken incarnation as the effect begins.
+        SetExpr::Past {
+            of: Past::Kept { id },
+            reached: None,
+            ..
+        } => match txn.taken_entry(frame, *id)? {
+            Some(taken) => taken.live(txn).collect(),
+            None => return Err("continuous effect over an untaken entry".into()),
+        },
         SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
@@ -277,23 +284,8 @@ fn continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
-    // CR 608.2b, 400.7: an announced original still legal, or the source,
-    // still on the battlefield, is copied.
     if let [Change::Copy { of, exceptions }] = changes.as_slice() {
-        let original = match of {
-            Ref::Target { slot } => {
-                let slot = *slot as usize;
-                if frame.legal_targets.get(slot) != Some(&true) {
-                    return Ok(None);
-                }
-                Some(
-                    *txn.bound_object_target(entry, slot)
-                        .ok_or("missing copy original")?,
-                )
-            }
-            Ref::Source => Some(entry.source_id()?),
-            _ => return Err("unaudited copy original".into()),
-        };
+        let original = txn.copied_original(frame, None, of)?;
         return txn.copy_effect(&targets, original, exceptions, entry);
     }
     let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
@@ -401,10 +393,10 @@ fn copy_effect(
     let [target] = targets else {
         return Err("copy effect names one recipient".into());
     };
-    let Some(original) = original.filter(|&o| txn.is_battlefield_object(o)) else {
+    let Some(original) = original else {
         return Ok(None);
     };
-    let mut values = CopiedValues::of(txn, original)?;
+    let mut values = CopiedValues::known(txn, original)?;
     for exception in exceptions {
         match exception {
             // CR 707.9a, 113.7a: the printed activated ability resolving,

@@ -1157,6 +1157,12 @@ fn payment_advice_pays_what_it_names() {
             "mana 1; req; cast 0; req",
         ),
         (
+            // The enchanted Forest hurts whoever controls it.
+            &[record!(witness_only "a60422e8-f2f4-4c37-a0f4-eedad27eb08c")][..],
+            "any; life 0=2; 0H Psychic Venom; 0H Grizzly Bears; 0B Island*2; 0B Forest*2",
+            "play 0 t=4 pay=2,3; chk attach 0=4; cast 1; req",
+        ),
+        (
             // CR 707.2: a Clone of the merged Vorinclex shows only the Heron
             // on top, but taps lands for more all the same.
             &[

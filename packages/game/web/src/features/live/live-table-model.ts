@@ -20,6 +20,8 @@ export interface LiveBeats {
   readonly recent: readonly TrailStep[];
   readonly onStackIdle?: (() => void) | undefined;
   readonly until?: number | undefined;
+  /** What the live view's last steps did lands in one go (`live-playback.ts`). */
+  readonly brief?: boolean | undefined;
   readonly liveDuringCombat?: TrailStep['observation'] | null;
   readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
   readonly speed: BeatSpeed;

@@ -371,6 +371,7 @@ fn resolve(body: StackId) -> Frame {
             cursor: 0,
             legal_targets: vec![],
             outcomes: vec![],
+            kept: kir::KeptSteps::default(),
         },
     }
 }
