@@ -1911,7 +1911,7 @@ impl StoredPermittedView {
         }
         put(writer, &mut meta_len, b"]")?;
         // VisibleTurn fields in exact lexical order: coming, extra, lands_played, number, round,
-        // schedule, step.
+        // schedule, skips, step, without.
         let VisibleTurn {
             number,
             round,
@@ -1920,6 +1920,8 @@ impl StoredPermittedView {
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
             coming,
+            skips,
+            without,
         } = &**turn;
         put(writer, &mut meta_len, b",\"turn\":{")?;
         if !coming.is_empty() {
@@ -1960,8 +1962,17 @@ impl StoredPermittedView {
                 put(writer, &mut meta_len, b"}")?;
             }
         }
-        put(writer, &mut meta_len, b"]},\"step\":")?;
+        put(writer, &mut meta_len, b"]}")?;
+        if !skips.is_empty() {
+            put(writer, &mut meta_len, b",\"skips\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, skips)?;
+        }
+        put(writer, &mut meta_len, b",\"step\":")?;
         put(writer, &mut meta_len, step_json(*step))?;
+        if !without.is_empty() {
+            put(writer, &mut meta_len, b",\"without\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, without)?;
+        }
         put(writer, &mut meta_len, b"},\"turn_owner\":")?;
         put_u64(writer, &mut meta_len, u64::from(turn_owner.0))?;
         put(writer, &mut meta_len, b",\"viewer\":")?;
@@ -2151,6 +2162,8 @@ impl StoredPermittedView {
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
             coming,
+            skips,
+            without,
         } = &**turn;
         len = len
             .saturating_add(u64_len(u64::from(*lands_played)))
@@ -2163,6 +2176,16 @@ impl StoredPermittedView {
         }
         if *extra {
             len = len.saturating_add(13); // `"extra":true,`
+        }
+        if !skips.is_empty() {
+            len = len
+                .saturating_add(9) // `,"skips":`
+                .saturating_add(payload_charge(skips));
+        }
+        if !without.is_empty() {
+            len = len
+                .saturating_add(11) // `,"without":`
+                .saturating_add(payload_charge(without));
         }
         for entries in [begun, to_come] {
             for (i, entry) in entries.iter().enumerate() {
@@ -3242,26 +3265,33 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
 }
 
 fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
+    let VisibleTurn {
+        number,
+        round,
+        step,
+        lands_played,
+        schedule: mtg_view::PhaseSchedule { begun, to_come },
+        extra,
+        coming,
+        skips,
+        without,
+    } = turn;
     out.write_all(b"{").map_err(|e| e.to_string())?;
-    if !turn.coming.is_empty() {
+    if !coming.is_empty() {
         out.write_all(b"\"coming\":").map_err(|e| e.to_string())?;
-        write_canonical_field(out, &turn.coming)?;
+        write_canonical_field(out, coming)?;
         out.write_all(b",").map_err(|e| e.to_string())?;
     }
-    if turn.extra {
+    if *extra {
         out.write_all(b"\"extra\":true,")
             .map_err(|e| e.to_string())?;
     }
     write!(
         out,
-        "\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":",
-        turn.lands_played, turn.number, turn.round
+        "\"lands_played\":{lands_played},\"number\":{number},\"round\":{round},\"schedule\":"
     )
     .map_err(|e| e.to_string())?;
-    for (key, entries) in [
-        ("{\"begun\":[", &turn.schedule.begun),
-        ("],\"to_come\":[", &turn.schedule.to_come),
-    ] {
+    for (key, entries) in [("{\"begun\":[", begun), ("],\"to_come\":[", to_come)] {
         out.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
         for (i, tp) in entries.iter().enumerate() {
             if i != 0 {
@@ -3272,8 +3302,17 @@ fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
             out.write_all(b"}").map_err(|e| e.to_string())?;
         }
     }
-    out.write_all(b"]},\"step\":").map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut *out, &turn.step).map_err(|e| e.to_string())?;
+    out.write_all(b"]}").map_err(|e| e.to_string())?;
+    if !skips.is_empty() {
+        out.write_all(b",\"skips\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, skips)?;
+    }
+    out.write_all(b",\"step\":").map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut *out, step).map_err(|e| e.to_string())?;
+    if !without.is_empty() {
+        out.write_all(b",\"without\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, without)?;
+    }
     out.write_all(b"}").map_err(|e| e.to_string())
 }
 

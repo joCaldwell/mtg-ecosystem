@@ -1,5 +1,5 @@
 //! CR 500.7, 603.7b, 614.10, 800.4a: extra turns, skipped turns and steps, and what waits for them.
-use mtg_contracts::kir::TurnPart;
+use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -140,11 +140,19 @@ fn a_skipped_next_turn_may_be_an_extra_one_and_ends_no_goad() {
     };
     exec(&mut g, "play 2 check; play 0 check");
     assert_eq!(coming(&g), "1 2 3");
+    let next = Skip {
+        player: PlayerId(0),
+        what: TurnPart::Turn,
+        times: SkipTimes::Next { count: 1 },
+        during: SkipDuring::Any,
+    };
+    assert_eq!(g.observe_seat(1).view.turn.skips, [next]);
     exec(&mut g, "play 1 check");
     assert_eq!(coming(&g), "");
     let mut order = String::new();
     let parts = skipped(&mut g, |g| order = turns(g, 3));
     assert_eq!((order.as_str(), goaded(&g)), ("1 2 3", true));
+    assert_eq!(g.observe_seat(1).view.turn.skips, []);
     assert_eq!(parts, [(0, TurnPart::ExtraTurn)]);
     assert_eq!((turns(&mut g, 1).as_str(), goaded(&g)), ("0", false));
     check(&g, "live 0=y");
@@ -163,12 +171,27 @@ fn all_combat_phases_of_a_turn_are_skipped_and_an_added_main_phase_is_not() {
     };
     exec(&mut g, "play 0 t=p0 check");
     assert!(to_come(&g).contains(&Phase::Combat));
+    let turn = g.observe_seat(2).view.turn;
+    let next_turn = Skip {
+        player: PlayerId(0),
+        what: TurnPart::Combat,
+        times: SkipTimes::All,
+        during: SkipDuring::NextTurn,
+    };
+    assert_eq!((turn.skips, turn.without), (vec![next_turn], vec![]));
     assert_eq!(turns(&mut g, 4), "1 2 3 0");
     exec(&mut g, "to PrecombatMain; play 1 check; restore");
     let main = Phase::PostcombatMain;
     assert_eq!(to_come(&g), [main, main, Phase::Ending]);
+    let no_combat = |g: &Game| {
+        let turn = g.observe_seat(2).view.turn;
+        assert_eq!((turn.skips, turn.without), (vec![], vec![TurnPart::Combat]));
+    };
+    no_combat(&g);
     let parts = skipped(&mut g, |g| {
-        exec(g, "to PostcombatMain; restore; to End; restore")
+        exec(g, "to PostcombatMain; restore");
+        no_combat(g);
+        exec(g, "to End; restore")
     });
     assert_eq!(parts, [(0, TurnPart::Combat); 2]);
     exec(&mut g, "to_turn 1; to DeclareAttackers");
@@ -183,13 +206,20 @@ fn a_permanent_stays_phased_out_while_its_controllers_untap_step_is_skipped() {
         "0H Reality Ripple; 0B Stasis; 0B Island*2; 1B Fog Bank; libs Island*9",
     );
     exec(&mut g, "play 0 t=4 check; chk phased 4=y");
-    let mut order = String::new();
-    let parts = skipped(&mut g, |g| order = turns(g, 4));
-    assert_eq!(order, "1 2 3 0");
+    let without = |g: &Game| g.observe_seat(2).view.turn.without;
+    // The untap step before Stasis came did happen.
+    assert_eq!(without(&g), []);
+    let parts = skipped(&mut g, |g| {
+        for seat in ["1", "2", "3", "0"] {
+            assert_eq!(turns(g, 1), seat);
+            assert_eq!(without(g), [TurnPart::Untap]);
+        }
+    });
     assert_eq!(parts, [1, 2, 3, 0].map(|seat| (seat, TurnPart::Untap)));
     exec(
         &mut g,
-        "chk step=Upkeep; chk phased 4=y; settle; chk zone 1=G0",
+        "chk step=Upkeep; chk phased 4=y; settle; chk zone 1=G0; restore",
     );
+    assert_eq!(without(&g), [TurnPart::Untap]);
     exec(&mut g, "to_turn 1; restore; chk phased 4=n");
 }

@@ -1,4 +1,5 @@
 //! CR 500.8, 501.1, 505.1a–b, 603.7b, 614.10: added beginning, combat and main phases, second-main triggers, end-of-combat sacrifice, and skipped draw steps.
+use mtg_contracts::kir::TurnPart;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -168,7 +169,10 @@ fn added_phases_are_whole_phases() {
 
     // CR 500.11, 614.10: Damia's upkeep refills the hand, then no draw step adds an eighth card.
     let mut g = setup(&CARDS, "0B Damia, Sage of Stone; libs Island*12");
-    exec(&mut g, "to_main 0; chk hand 0=7");
+    for run in ["to_turn 0", "to_main 0; chk hand 0=7"] {
+        exec(&mut g, run);
+        assert_eq!(g.observe_seat(1).view.turn.without, [TurnPart::Draw]);
+    }
 }
 
 /// CR 501.1, 502.1–3, 602.5b, 603.7b, 614.10: an added beginning phase has all
@@ -184,9 +188,17 @@ fn an_added_beginning_phase_untaps_and_draws_again_in_the_same_turn() {
         exec(&mut g, "play 9 check; play 10 t=3 check; land 11");
         if skip {
             exec(&mut g, "use 1; settle");
+            let skips = g.observe_seat(1).view.turn.skips;
+            assert_eq!(
+                skips.iter().map(|s| s.what).collect::<Vec<_>>(),
+                [TurnPart::Untap]
+            );
         }
         exec(&mut g, "to PostcombatMain; settle; chk hand 0=0; to Upkeep");
         assert_eq!(g.state.rules.turn.lands_played, 1);
+        // The turn's own untap step did happen.
+        let turn = g.observe_seat(1).view.turn;
+        assert_eq!((turn.skips, turn.without), (vec![], vec![]));
         let (yes, no) = if skip { ("n", "y") } else { ("y", "n") };
         exec(
             &mut g,
