@@ -402,8 +402,10 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::SetCardTypes { .. }
                 | Change::RemoveCardTypes { .. }
                 | Change::AllCreatureTypes
+                // What goes back can also raise its owner's devotion or
+                // come under their statics.
+                | Change::Controller { .. }
                 | Change::Copy { .. } => true,
-                Change::Controller { player } => !player.is_you(),
                 Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
                     keywords.contains(&KeywordAbility::Haste)
                 }
