@@ -210,7 +210,11 @@ impl SpellPayer {
 
     /// CR 601.2a: the spell is on the stack as it is paid for, so it is never
     /// its own chosen object.
-    fn eligible(&self, txn: &RulesTxn, cost: &ChosenObjectCost) -> Result<Vec<ObjectId>, String> {
+    pub(in crate::engine) fn eligible(
+        &self,
+        txn: &RulesTxn,
+        cost: &ChosenObjectCost,
+    ) -> Result<Vec<ObjectId>, String> {
         let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false, true)?;
         eligible.retain(|object| object.card != self.spell.card);
         Ok(eligible)
