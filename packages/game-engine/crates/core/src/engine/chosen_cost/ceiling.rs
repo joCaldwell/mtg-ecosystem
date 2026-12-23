@@ -287,8 +287,9 @@ fn rule_index(rules: &mut Vec<ManaUnitRule>, rule: ManaUnitRule) -> usize {
 /// Restricted pool units and abilities (CR 106.6) stay apart by rule for
 /// [`ManaCeiling::for_use`]; every purchase shares this one production
 /// scan. A cost that moves counters (CR 122.1) is counted too, at its best
-/// output; then no count or static that reads counters is trusted. `None`
-/// (no hint) when production could rise during the payment or isn't bounded.
+/// output; then no count or static that reads counters is trusted. An amount
+/// that could rise is unlimited ([`UNSETTLED`]). `None` (no hint) when an
+/// effect could change production during the payment in another way.
 pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
     let mut sources = vec![];
     for object in txn
@@ -635,9 +636,8 @@ fn production_bound(
             Bound::any_of(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
         }
         // One mana of each colour in the set (CAP-272 resolves it from the
-        // full state); an unreadable set gives no hint.
-        // A placed counter or a size could add a member, so only a set read
-        // the same either way stands.
+        // full state). A placed counter or a size could add a member, so a
+        // set that isn't read the same either way counts as every colour.
         ManaProduction::EachColorAmong { set } => {
             let steady =
                 matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true));

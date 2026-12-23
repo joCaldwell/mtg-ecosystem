@@ -383,7 +383,7 @@ pub(super) fn board_interference(
             || txn
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
-                    if !proof && holds_mana_back(effect, board.reads_pt) {
+                    if !proof && holds_mana_back(effect) {
                         holding.push(object);
                     }
                     // Every source may be a producer in the unbounded ceiling.

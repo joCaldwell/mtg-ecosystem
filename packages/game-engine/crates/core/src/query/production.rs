@@ -278,8 +278,9 @@ pub(crate) fn static_interference(
 /// CR 602.5, 611.3a: whether the holder's controller could make more mana
 /// once this static has ended with its holder. A change of types, colors or
 /// copiable values counts whatever it sets, since a ban, a count or
-/// summoning sickness (CR 302.6) may read them; a grant only adds.
-pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
+/// summoning sickness (CR 302.6) may read them; a grant only adds, and the
+/// caller trusts no amount that reads power.
+pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
     match effect {
         StaticEffect::Continuous(Lasting { changes, .. }) => {
             changes.iter().any(|change| match change {
@@ -294,13 +295,13 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
                 | Change::AllCreatureTypes
                 | Change::Copy { .. } => true,
                 Change::Controller { player } => !player.is_you(),
-                Change::PowerToughness { .. }
-                | Change::SwitchPowerToughness
-                | Change::SetPowerToughness { .. } => reads_pt,
                 Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
                     keywords.contains(&KeywordAbility::Haste)
                 }
-                Change::GrantAbility { .. }
+                Change::PowerToughness { .. }
+                | Change::SwitchPowerToughness
+                | Change::SetPowerToughness { .. }
+                | Change::GrantAbility { .. }
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
                 | Change::ColorProtection { .. }
