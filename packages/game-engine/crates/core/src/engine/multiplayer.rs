@@ -840,10 +840,9 @@ fn revalidate_departed_work(
         };
         if let Some(cast) = lost {
             txn.reverse_departure_cast(cast)?;
-        } else {
-            payments::revise_taps_after_departure(txn)?;
         }
     }
+    payments::revise_taps_after_departure(txn)?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
     txn.revalidate_special_action_departure()?;

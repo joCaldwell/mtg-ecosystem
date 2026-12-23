@@ -1,7 +1,11 @@
 //! CR 109.2, 205: an object filter in words. Every condition is said, or the
 //! filter has no words and the caller keeps its plain noun.
-use super::*;
-use mtg_contracts::kir::{Amount, AttackPlayerTest, Cmp, PlayerExpr, Ref, subtype_plural};
+
+use super::{colour, keyword_name, kind_name, title};
+use crate::engine::{CardKind, CreaturePowerFilter, StackTargetClass, TargetDomain, TargetSpec};
+use mtg_contracts::kir::{
+    Amount, Atom, AttackPlayerTest, Cmp, PlayerExpr, Pred, Ref, subtype_plural,
+};
 
 /// A filter's noun with all its qualifiers ("nontoken creature you control"),
 /// and whether it excludes its own source (CR 109.4: "another").
