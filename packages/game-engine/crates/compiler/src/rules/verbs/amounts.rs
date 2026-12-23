@@ -280,6 +280,23 @@ pub(super) fn pilot_amount_relative(
         }
         ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
+        // CR 608.2h: "the greatest power among creatures sacrificed this
+        // way", each read as it last was.
+        ast::Amount::AttributeExtremum(extremum)
+            if extremum.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                && extremum.among.relation.is_some()
+                && let Some(Amount::Count { set }) =
+                    card_result::linked_count(cx, &extremum.among)? =>
+        {
+            let member = cx.vars.bind();
+            let stat = crate::operands::attribute_stat(extremum.attribute);
+            Ok(Amount::greatest_stat_of(member.id(), set, stat))
+        }
+        ast::Amount::AttributeSum(sum) => Ok(Amount::Total {
+            set: among(cx, &sum.among, subject)?
+                .ok_or_else(|| operand("amount", "attribute_sum:among"))?,
+            stat: crate::operands::attribute_stat(sum.attribute),
+        }),
         ast::Amount::AttributeExtremum(extremum) => {
             let member = cx.vars.bind();
             crate::operands::lower_greatest(extremum, cx.context, member.id(), "amount", |filter| {
@@ -362,35 +379,59 @@ fn fraction(
     })
 }
 
+/// The set "among [objects]" reads: those a filter would count, or those of
+/// an earlier step ("the creatures sacrificed this way").
+fn among(
+    cx: &mut StepCx<'_>,
+    among: &ast::ObjectRef,
+    subject: Option<&PlayerExpr>,
+) -> Result<Option<SetExpr>, Failure> {
+    let count = match among {
+        ast::ObjectRef::Each(each) => pilot_count(cx, &each.filter, subject)?,
+        ast::ObjectRef::Related(related) if related.filter.relation.is_none() => {
+            let mut filter = (*related.filter).clone();
+            filter.relation = Some(related.relation.clone());
+            match card_result::linked_count(cx, &filter)? {
+                Some(count) => count,
+                None => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(match count {
+        Amount::Count { set } => Some(set),
+        _ => None,
+    })
+}
+
 /// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the
 /// objects of a set have among them, read as the effect is applied ("for
 /// each of that spell's colors", "for each color among permanents you
 /// control"). One object is a set of one; a set is the one the same filter
-/// would count. Other characteristics stay rejected here.
+/// would count, or an earlier step's, whose card types also count
+/// (CR 205.2a). Other characteristics stay rejected here.
 fn pilot_distinct(
     cx: &mut StepCx<'_>,
     distinct: &ast::AmountDistinctCount,
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
     use ast::AmountDistinctCountCharacteristic as C;
-    let ast::AmountDistinctCount {
-        characteristic,
-        among,
-    } = distinct;
-    let characteristic = match characteristic {
+    let characteristic = match distinct.characteristic {
         C::Color => kir::DistinctCharacteristic::Color,
+        C::CardType => kir::DistinctCharacteristic::CardType,
         _ => return Err(operand("amount", "distinct_count:characteristic")),
     };
-    let set = match among.as_ref() {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One {
-            object: pilot_object(cx, among)?,
+    let set = match distinct.among.as_ref() {
+        one @ (ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) => SetExpr::One {
+            object: pilot_object(cx, one)?,
         },
-        ast::ObjectRef::Each(each) => match pilot_count(cx, &each.filter, subject)? {
-            Amount::Count { set } => set,
-            _ => return Err(operand("amount", "distinct_count:among")),
-        },
-        _ => return Err(operand("amount", "distinct_count:among")),
+        several => {
+            among(cx, several, subject)?.ok_or_else(|| operand("amount", "distinct_count:among"))?
+        }
     };
+    if characteristic == kir::DistinctCharacteristic::CardType && set.kept_id().is_none() {
+        return Err(operand("amount", "distinct_count:characteristic"));
+    }
     Ok(Amount::Distinct {
         set,
         characteristic,

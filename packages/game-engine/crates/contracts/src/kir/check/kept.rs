@@ -223,6 +223,13 @@ impl StepProducer {
         })
     }
 
+    /// CR 608.2h: whether each of the step's objects keeps characteristics
+    /// a reader sees, now or as last known.
+    pub(super) fn shows_objects(&self) -> bool {
+        self.signature
+            .is_some_and(|s| s.object_result_read == ObjectUse::ReadCurrentOrLastKnown)
+    }
+
     pub(super) fn verb(&self) -> Option<EvaluatedVerb> {
         self.signature.map(|signature| signature.verb)
     }

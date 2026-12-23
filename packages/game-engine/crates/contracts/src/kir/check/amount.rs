@@ -176,7 +176,7 @@ impl Walk<'_, '_> {
             Amount::Greatest { var, over, of } | Amount::Least { var, over, of } => {
                 let kind = match over {
                     Domain::Objects { set } => {
-                        self.set(set)?;
+                        self.measured_set(set)?;
                         RefKind::Object
                     }
                     Domain::Players { players } => {
@@ -240,6 +240,16 @@ impl Walk<'_, '_> {
             // CR 404.2: card types are read only across all graveyards or
             // in your graveyard.
             Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
+            // CR 205.2a, 608.2h: the colours or card types among an earlier
+            // step's objects, each read as a count's filter reads it.
+            Amount::Distinct {
+                set:
+                    set @ SetExpr::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
+                characteristic: DistinctCharacteristic::Color | DistinctCharacteristic::CardType,
+            } => self.measured_set(set),
             Amount::Distinct {
                 set,
                 characteristic,
@@ -288,6 +298,16 @@ impl Walk<'_, '_> {
                 set: set @ SetExpr::LinkedExile { .. },
                 ..
             } => self.set(set),
+            // CR 608.2h: the total over an earlier step's objects, each as it
+            // last was, or as the public card it became.
+            Amount::Total {
+                set:
+                    set @ SetExpr::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
+                ..
+            } => self.measured_set(set),
             Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }

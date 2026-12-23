@@ -1455,6 +1455,22 @@ fn evaluated_set(
     Ok(Resolved::Present(objects))
 }
 
+/// The earlier step whose objects `amount` measures one by one.
+fn measured_past(amount: &Amount) -> Option<(u32, Option<&ZoneExpr>, &Pred)> {
+    let set = match amount {
+        Amount::Total { set, .. } | Amount::Distinct { set, .. } => set,
+        amount => amount.greatest_stat()?.0,
+    };
+    match set {
+        SetExpr::Past {
+            of: Past::Kept { id },
+            reached,
+            filter,
+        } => Some((*id, reached.as_ref(), filter)),
+        _ => None,
+    }
+}
+
 fn evaluated_amount(
     txn: &RulesTxn,
     task: &Task,
@@ -1636,6 +1652,34 @@ fn evaluated_amount(
                 return Ok(Resolved::Absent(AbsentReason::NotPerformed));
             };
             amount
+        }
+        // CR 202.3, 208.1, 608.2h: the total or greatest value, or the
+        // distinct ones, among an earlier step's objects.
+        amount if let Some((id, reached, filter)) = measured_past(amount) => {
+            let members = match txn.result_facts(task, id, filter, reached)? {
+                Resolved::Present(members) => members,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+            match amount {
+                Amount::Total { stat, .. } => {
+                    let mut total = Quantity::zero();
+                    for facts in &members {
+                        total.add(&stat_of(txn, facts, *stat));
+                    }
+                    total
+                }
+                Amount::Distinct { characteristic, .. } => crate::engine::effects::distinct_values(
+                    *characteristic,
+                    members.iter().map(|facts| &facts.characteristics),
+                )?,
+                greatest => {
+                    let (_, stat) = greatest.greatest_stat().ok_or("no greatest value")?;
+                    (members.iter())
+                        .map(|facts| stat_of(txn, facts, stat))
+                        .max()
+                        .unwrap_or_default()
+                }
+            }
         }
         Amount::StatOf {
             object: Ref::Target { slot },

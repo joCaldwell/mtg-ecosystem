@@ -38,8 +38,14 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             _ => {}
         });
         // CR 118.8: an activated ability's exile cost is its own result.
-        let cost_exiles = matches!(block, ast::Ability::Activated(ability)
-            if ability.costs.iter().any(|cost| matches!(cost, ast::Cost::Exile(_))));
+        // CR 601.2f: a spell's additional cost is its own as well.
+        let cost_exiles = match block {
+            ast::Ability::Activated(ability) => exile_cost(&ability.costs),
+            ast::Ability::Spell(_) => blocks.iter().any(
+                |block| matches!(block, ast::Ability::AdditionalCost(cost) if exile_cost(&cost.costs)),
+            ),
+            _ => false,
+        };
         let mut reads = false;
         block.visit_operands(|_, node| match node {
             // CR 608.2c: an ability's own "the exiled card" is its own
@@ -97,6 +103,10 @@ pub(crate) fn reader(blocks: &[ast::Ability], index: usize) -> Result<bool, Fail
 /// Whether block `index` is the one exiling ability the face's readers read.
 pub(crate) fn producer(blocks: &[ast::Ability], index: usize) -> bool {
     matches!(links(blocks), Ok(Some(links)) if links.producer == index)
+}
+
+fn exile_cost(costs: &[ast::Cost]) -> bool {
+    costs.iter().any(|cost| matches!(cost, ast::Cost::Exile(_)))
 }
 
 fn reads(blocks: &[ast::Ability], index: usize) -> bool {

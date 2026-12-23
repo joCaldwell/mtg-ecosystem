@@ -77,6 +77,7 @@ impl RulesTxn {
     }
 
     #[inline]
+    #[inline]
     pub(in crate::engine::kir::control) fn result_cards(
         &self,
         task: &Task,
@@ -85,6 +86,20 @@ impl RulesTxn {
         destination: Option<&ZoneExpr>,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
         result_cards(self, task, step, filter, destination)
+    }
+
+    /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
+    /// permanent as it last was, a card as it is, or as it was seen.
+    #[inline]
+    #[inline]
+    pub(super) fn result_facts(
+        &self,
+        task: &Task,
+        step: u32,
+        filter: &Pred,
+        destination: Option<&ZoneExpr>,
+    ) -> Result<Resolved<Vec<ObjectBefore>>, String> {
+        result_facts(self, task, step, filter, destination)
     }
 
     #[inline]
@@ -172,6 +187,41 @@ impl RulesTxn {
     }
 }
 
+#[inline]
+fn result_cards(
+    txn: &RulesTxn,
+    task: &Task,
+    step: u32,
+    filter: &Pred,
+    destination: Option<&ZoneExpr>,
+) -> Result<Resolved<Vec<ObjectId>>, String> {
+    Ok(
+        match result_members(txn, task, step, filter, destination, false)? {
+            Resolved::Present(found) => {
+                Resolved::Present(found.into_iter().map(|(id, _)| id).collect())
+            }
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        },
+    )
+}
+#[inline]
+fn result_facts(
+    txn: &RulesTxn,
+    task: &Task,
+    step: u32,
+    filter: &Pred,
+    destination: Option<&ZoneExpr>,
+) -> Result<Resolved<Vec<ObjectBefore>>, String> {
+    Ok(
+        match result_members(txn, task, step, filter, destination, true)? {
+            Resolved::Present(found) => {
+                Resolved::Present(found.into_iter().filter_map(|(_, facts)| facts).collect())
+            }
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        },
+    )
+}
+
 fn public_move_characteristics(
     txn: &RulesTxn,
     movement: &MoveOutcome,
@@ -234,13 +284,17 @@ fn finish_destruction(
     txn.finish_evaluated_procedure(frame, InstructionOutcome::SetMoved { movements })
 }
 
-fn result_cards(
+/// The members of the step `id` that `filter` and `destination` admit, with
+/// their facts when `measured`.
+#[allow(clippy::type_complexity)]
+fn result_members(
     txn: &RulesTxn,
     task: &Task,
     id: u32,
     filter: &Pred,
     destination: Option<&ZoneExpr>,
-) -> Result<Resolved<Vec<ObjectId>>, String> {
+    measured: bool,
+) -> Result<Resolved<Vec<(ObjectId, Option<ObjectBefore>)>>, String> {
     let Some(result) = txn.kept_result(task, id)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
@@ -311,8 +365,9 @@ fn result_cards(
         {
             continue;
         }
-        if filter.0.is_empty() {
-            matching.push(prior);
+        let known = |facts: &ObjectBefore| measured.then(|| facts.clone());
+        if filter.0.is_empty() && !measured {
+            matching.push((prior, None));
         } else if let Some(facts) = permanent {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as
@@ -322,7 +377,8 @@ fn result_cards(
                 .is_none_or(|players| players.contains(&facts.controller))
                 && txn.damage_fact_matches(&printed, you, None, facts)
             {
-                matching.push(successor.ok_or("missing result card successor")?);
+                let successor = successor.ok_or("missing result card successor")?;
+                matching.push((successor, known(facts)));
             }
         } else if let Some(facts) = &member.public_card {
             let object = successor.ok_or("missing result card successor")?;
@@ -346,7 +402,7 @@ fn result_cards(
                 .is_none_or(|players| players.contains(&facts.controller))
                 && txn.damage_fact_matches(&printed, you, None, facts)
             {
-                matching.push(object);
+                matching.push((object, known(facts)));
             }
         }
     }

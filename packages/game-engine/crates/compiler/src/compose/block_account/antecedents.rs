@@ -695,16 +695,20 @@ impl Walker<'_> {
         })
     }
 
-    /// The one copy-card step of `path`'s mode before `path`.
     /// The one top-level step of `path`'s mode before it whose effect
-    /// `matches`.
+    /// `matches`. CR 608.2c, 608.2h: a sentence's "where X is ..." is read by
+    /// its first instruction that prints X.
     pub(super) fn earlier_step(
         &self,
         path: &str,
         reason: &str,
         matches: impl Fn(&ast::Effect) -> bool,
     ) -> Proof<String> {
-        let (mode, _) = mode_split(path);
+        let (mode, local) = mode_split(path);
+        let reader = (local.split('/').nth(3) == Some("bindings"))
+            .then(|| self.x_reader(path))
+            .flatten();
+        let path = reader.as_deref().unwrap_or(path);
         let mut copies = vec![];
         for sentence in (0..)
             .map(|s| format!("{mode}/effects/{s}"))
@@ -724,6 +728,16 @@ impl Walker<'_> {
         }
         let [step] = <[String; 1]>::try_from(copies).map_err(|_| no(reason))?;
         Ok(step)
+    }
+
+    /// The amount of the first step in `path`'s sentence that prints X.
+    fn x_reader(&self, path: &str) -> Option<String> {
+        let sentence = super::discourse::sentence_of(path);
+        (0..)
+            .map(|k| format!("{sentence}/steps/{k}"))
+            .map_while(|step| Some((self.paths.effect(&step)?, step)))
+            .find(|(effect, _)| crate::step_shape::reads_x(effect))
+            .map(|(_, step)| format!("{step}/x"))
     }
 
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,

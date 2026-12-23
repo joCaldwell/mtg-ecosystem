@@ -37,6 +37,17 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 608.2h: [`Self::tested_set`], for a value read of each member.
+    pub(super) fn measured_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
+        if !self.scan
+            && let Some(id) = set.kept_id()
+            && !self.producer(id).is_some_and(StepProducer::shows_objects)
+        {
+            return unaudited("result without public card characteristics");
+        }
+        self.tested_set(set)
+    }
+
     pub(super) fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         if matches!(set, SetExpr::Union { .. } | SetExpr::Matching { .. })
             || matches!(set, SetExpr::Targets { slots } if slots.len() > 1)
@@ -226,9 +237,7 @@ impl Walk<'_, '_> {
         // How many there were needs no characteristic.
         if !self.scan
             && (reached.is_some() || !filter.is_empty())
-            && !producer
-                .and_then(|producer| producer.signature)
-                .is_some_and(|s| s.object_result_read == ObjectUse::ReadCurrentOrLastKnown)
+            && !producer.is_some_and(StepProducer::shows_objects)
         {
             return unaudited("result without public card characteristics");
         }

@@ -67,7 +67,8 @@ mod position;
 
 use super::*;
 pub(super) use position::mode_step;
-use position::{acts_on, instruction, next_sentence, order, sentence_of};
+pub(super) use position::sentence_of;
+use position::{acts_on, instruction, next_sentence, order};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Named {
@@ -892,6 +893,11 @@ impl Walker<'_> {
         if matches!(named, Named::Produced { .. }) && !after(at, path) {
             return Ok(false);
         }
+        if matches!(named, Named::Produced { .. } | Named::Selection)
+            && self.gone_from_play(at.strip_suffix("/what").unwrap_or(at), path)
+        {
+            return Ok(false);
+        }
         // CR 608.2c: objects an instruction inside a step introduces exist
         // only for the instructions after it, not for its own instruction.
         if self.introduced.iter().any(|introduced| introduced == at) {
@@ -1091,7 +1097,7 @@ impl Walker<'_> {
                     .is_none_or(|filter| match filter.cls {
                         Some(cls) => cls == ast::ObjectFilterCls::Spell,
                         // CR 109.2: "a creature you control" is a permanent.
-                        None => !matches!(named, Named::UnprovedTriggerObject),
+                        None => matches!(named, Named::Target(_)),
                     }),
                 Named::Produced { .. } | Named::Attached | Named::Player => false,
             };
@@ -1459,7 +1465,7 @@ impl Walker<'_> {
                 _ if self.exiled_read(at, path) => {
                     referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted)
                 }
-                _ => referent(Err("ref:moved"), Tier::Acted),
+                _ => referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted),
             },
             Named::Produced {
                 onto_battlefield, ..

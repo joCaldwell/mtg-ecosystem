@@ -31,6 +31,21 @@ impl Walk<'_, '_> {
             } => Ok(()),
             Amount::Count { set } if self.audit_control_set(set).is_ok() => Ok(()),
             Amount::Count { set } => self.audit_counted_set(set),
+            Amount::Total {
+                set: SetExpr::Past { .. },
+                ..
+            }
+            | Amount::Distinct {
+                set: SetExpr::Past { .. },
+                ..
+            }
+            | Amount::Greatest {
+                over:
+                    Domain::Objects {
+                        set: SetExpr::Past { .. },
+                    },
+                ..
+            } => Ok(()),
             greatest @ Amount::Greatest { .. }
                 if let Some((
                     SetExpr::Matching {

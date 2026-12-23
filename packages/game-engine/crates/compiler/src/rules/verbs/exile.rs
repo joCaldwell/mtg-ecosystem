@@ -468,7 +468,7 @@ pub(super) fn uncast_cards(what: &ast::ObjectRef) -> bool {
         }
         _ => return false,
     };
-    crate::resolution::exile_event_result(related)
+    crate::resolution::event_result(related) == Some(ast::ObjectRelationEventResultEvent::Exile)
         && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
             if event.scope == ast::ObjectRelationEventResultScope::Contextual)
         && related.number == ast::ObjectRefCopyResultNumber::Plural

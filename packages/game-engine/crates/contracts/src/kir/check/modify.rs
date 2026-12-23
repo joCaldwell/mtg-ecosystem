@@ -1832,7 +1832,15 @@ impl Walk<'_, '_> {
                 ..
             } if self.target_has_facts(*slot) => {}
             Amount::Distinct { .. } if x.counts_graveyard_types() => {}
-            Amount::Var {
+            Amount::StatOf {
+                object:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
+                ..
+            }
+            | Amount::Var {
                 of:
                     Ref::Past {
                         of: Past::Kept { .. },
@@ -1840,6 +1848,8 @@ impl Walk<'_, '_> {
                         ..
                     },
             } => {}
+            Amount::Total { set, .. } | Amount::Distinct { set, .. } if set.kept_id().is_some() => {
+            }
             _ => self.audit_verb_amount(x)?,
         }
         self.counted_pump_recipient(what)

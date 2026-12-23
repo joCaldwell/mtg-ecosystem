@@ -59,7 +59,7 @@ pub(super) fn acts_on(p: &str) -> bool {
 }
 
 /// CR 700.2: a path's sentence, within its mode.
-pub(super) fn sentence_of(p: &str) -> String {
+pub(in super::super) fn sentence_of(p: &str) -> String {
     let (option, rest) = mode_split(p);
     option.to_owned() + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
 }

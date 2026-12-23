@@ -25,9 +25,10 @@ pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
     });
     let (block, index, cost, optional) = terms.next()?;
     let event = match cost {
-        ast::Cost::Sacrifice(_) | ast::Cost::Reveal(_) | ast::Cost::Discard(_) => {
-            object_evidence::selected_event(Some(cost), None)?
-        }
+        ast::Cost::Sacrifice(_)
+        | ast::Cost::Reveal(_)
+        | ast::Cost::Discard(_)
+        | ast::Cost::Exile(_) => object_evidence::selected_event(Some(cost), None)?,
         _ => return None,
     };
     if terms.next().is_some() || optional {
@@ -62,12 +63,12 @@ impl Walker<'_> {
             // CR 601.2b, 601.2h, 701.20a: in a spell, it may instead be
             // the one object the spell's additional cost recorded, an
             // earlier block of the face.
-            _ if let Some(event) = resolution::contextual_result(related)
-                && (event == ast::ObjectRelationEventResultEvent::Sacrifice
-                    || self
-                        .selections
-                        .iter()
-                        .any(|(_, selected)| *selected == event)
+            _ if let Some(event) = resolution::event_result(related)
+                && related.number == ast::ObjectRefCopyResultNumber::Singular
+                && (self
+                    .selections
+                    .iter()
+                    .any(|(_, selected)| *selected == event)
                     || self.cost_object.is_some_and(|(_, cost)| *cost == event)) =>
             {
                 let cost = self
@@ -117,32 +118,6 @@ impl Walker<'_> {
                 };
                 self.refer(path.to_owned(), reference);
             }
-            // CR 406.2, 608.2c: "the cards exiled this way" and "the
-            // exiled card" are the objects of the one earlier exile of
-            // this mode.
-            _ if resolution::exile_event_result(related) => {
-                let exile = self.earlier_step(path, "ref:related", |effect| match effect {
-                    ast::Effect::Exile(_) => true,
-                    ast::Effect::ScanLibrary(scan) => {
-                        scan.operation == ast::EffectScanLibraryOperation::Exile
-                    }
-                    ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
-                    _ => false,
-                })?;
-                self.refer(
-                    path.to_owned(),
-                    step_result(&exile, StepResultRole::Objects),
-                );
-            }
-            _ if matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-                            if event.event == ast::ObjectRelationEventResultEvent::Mill
-                                && event.period.is_none() && event.who.is_none()) =>
-            {
-                let mill = self.earlier_step(path, "ref:related", |effect| {
-                    matches!(effect, ast::Effect::Mill(_))
-                })?;
-                self.refer(path.to_owned(), step_result(&mill, StepResultRole::Objects));
-            }
             // CR 608.2c, 701.20a: "the revealed cards" are those the one
             // earlier library reveal showed.
             _ if reveal_result(&related.relation)
@@ -154,6 +129,15 @@ impl Walker<'_> {
                     path.to_owned(),
                     step_result(reveal, StepResultRole::Objects),
                 );
+            }
+            // CR 406.2, 608.2c: "the cards exiled this way", "the milled
+            // card" and "the card returned this way" are the objects of the
+            // one earlier instruction of this mode that did so.
+            _ if let Some(event) = resolution::event_result(related) => {
+                let step = self.earlier_step(path, "ref:related", |effect| {
+                    object_evidence::performed(effect) == Some(event)
+                })?;
+                self.refer(path.to_owned(), step_result(&step, StepResultRole::Objects));
             }
             _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
         }

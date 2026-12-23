@@ -82,6 +82,22 @@ impl Walker<'_> {
             })
     }
 
+    /// CR 400.7, 701.21a: whether `path` is what an instruction pumps or
+    /// gives abilities to, and the instruction at `step` took its objects off
+    /// the battlefield: an object that is gone gains nothing, so the words
+    /// name another one.
+    pub(super) fn gone_from_play(&self, step: &str, path: &str) -> bool {
+        path.strip_suffix("/what").is_some_and(|reader| {
+            matches!(
+                self.paths.effect(reader),
+                Some(ast::Effect::Pump(_) | ast::Effect::GainAbilities(_))
+            )
+        }) && matches!(
+            self.paths.effect(step),
+            Some(ast::Effect::Sacrifice(_) | ast::Effect::ReturnToHand(_))
+        )
+    }
+
     /// CR 608.2h: the damage source, for "its" in the amount its own
     /// instruction prints before the recipient ("This creature deals damage
     /// equal to its power to that creature").

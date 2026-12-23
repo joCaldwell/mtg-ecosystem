@@ -894,30 +894,19 @@ pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
         .find(|&role| object_role_label(role) == label)
 }
 
-/// CR 608.2c: "the sacrificed creature", "the revealed card": one object
-/// a contextual event acted on, with no player or period of its own.
-pub(crate) fn contextual_result(
+/// CR 608.2c: the event of "the cards exiled this way" or "the exiled
+/// card", with no player or period of its own.
+pub(crate) fn event_result(
     related: &ast::ObjectRefRelated,
 ) -> Option<ast::ObjectRelationEventResultEvent> {
     match related.relation.as_ref() {
         ast::ObjectRelation::EventResult(event)
-            if related.number == ast::ObjectRefCopyResultNumber::Singular
-                && event.scope == ast::ObjectRelationEventResultScope::Contextual
-                && event.period.is_none()
-                && event.who.is_none() =>
+            if event.period.is_none() && event.who.is_none() =>
         {
             Some(event.event)
         }
         _ => None,
     }
-}
-
-/// CR 406.2, 608.2c: "the cards exiled this way" or "the exiled card",
-/// with no player or period of its own.
-pub(crate) fn exile_event_result(related: &ast::ObjectRefRelated) -> bool {
-    matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-        if event.event == ast::ObjectRelationEventResultEvent::Exile
-            && event.period.is_none() && event.who.is_none())
 }
 
 pub(crate) fn entry_path(entry: &RefEntry) -> &str {
