@@ -93,8 +93,9 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
       if (name === "../../../shared/open-game.ts") return { opened, openGame, starting };
+      if (name === "../../../shared/report.ts") return { reportable: () => true, REPORT_NOTE_MAX: 2_000 };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", FinalGameTable: "FinalGameTable",
+      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
       if (name === "../../api/client.ts") return { ApiError, api: {
         getGame() { const d = deferred(); reads.push(d); return d.promise; },

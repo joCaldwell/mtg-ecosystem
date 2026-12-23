@@ -210,6 +210,9 @@ export interface NativeGameAdapter {
    * own capability; stopped by a rules error, as its host last kept it. Only
    * the coordinator may ask; never a seat. */
   board(game: GameRecord, signal: AbortSignal): Promise<NativeBoard>;
+  /** The number of the newest answer the host saved for this game, running or
+   * not, on any build: what a report keeps so the game can be replayed to it. */
+  lastAnswer(game: GameRecord, signal: AbortSignal): Promise<number>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the
    * match in the host's bounded speculative slot (with a host safety TTL) so it

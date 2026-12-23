@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { timingSafeEqual } from "node:crypto";
+import * as sqlite from "node:sqlite";
 import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
 import { parseSeatBootstrap, type BoardAnswer, type BoardExport, type BoardStart } from "@multiverse/game-server-sdk";
 import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
@@ -37,6 +39,26 @@ const MAX_START_BYTES = 1024 * 1024;
 const MAX_KEPT_BYTES = 8 * MAX_START_BYTES;
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
+// Node 26.11 renamed the class (DEP0210).
+const Database = (sqlite as { Database?: typeof sqlite.DatabaseSync }).Database ?? sqlite.DatabaseSync;
+/** The newest record's number (`game-server` storage `head.sequence`), read
+ * beside the game's own writer, leaving its file and log as they are: through
+ * the shared log index while there is one, else from the file at rest, which
+ * has no log (https://sqlite.org/uri.html: `immutable`;
+ * https://sqlite.org/wal.html#read_only_databases). */
+function lastAnswer(path: string): number {
+  const logged = () => existsSync(`${path}-shm`);
+  const read = (access: string): number => {
+    const url = pathToFileURL(path); url.search = access;
+    const db = new Database(url, { readOnly: true, timeout: 1000 });
+    try { return (db.prepare("SELECT sequence FROM head WHERE singleton=1").get() as { sequence: number }).sequence; }
+    finally { db.close(); }
+  };
+  let answer = logged() ? undefined : read("mode=ro&immutable=1");
+  // Its writer may have opened it meanwhile.
+  if (answer === undefined || logged()) answer = read("mode=ro&readonly_shm=1");
+  return answer;
+}
 /** Keeps the last 40 lines / 8 KB of a child's stderr in memory, nowhere else. */
 function stderrTail(child: ChildProcess): () => string[] {
   const lines: string[] = [];
@@ -283,6 +305,10 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
       return { started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+    },
+    async lastAnswer(game, signal) {
+      signal.throwIfAborted();
+      return lastAnswer(join(root(game), "registry", "matches", game.id, "worker", "match.sqlite3"));
     },
     async stop(game, reason, signal) {
       let cause: NativeDiagnosticCause = "private_file";

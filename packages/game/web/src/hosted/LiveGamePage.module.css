@@ -29,4 +29,5 @@
 .summary p { margin: var(--s-2) 0 0; color: var(--text-soft); }
 .stateDetail:empty { margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-block-start: var(--s-3); }
+.report { inline-size: min(22rem, 100%); margin-block-start: var(--s-3); }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

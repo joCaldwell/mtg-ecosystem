@@ -44,6 +44,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
     async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
+    async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
     async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.opponents])}`); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -307,6 +308,9 @@ test("the owner ends a game with no result and removes it, an away server catchi
     await f.online(f.server.id);
     // Online: the seats stop now; a live game cannot be removed, an ended one cannot end again.
     const first = await launch("self_hosted_end_01");
+    // A report opened but never sent does not keep the game.
+    assert.deepEqual(await f.api(`/api/games/${first}/report`, { method: "POST", body: JSON.stringify({ request_id: "report_request_0001" }) }).then(r => r.json()), { sent: false });
+    assert.ok(f.calls.includes(`answer:${first}`));
     assert.equal((await remove(first)).status, 409);
     assert.equal((await end(first)).status, 200);
     let game = f.record(first);

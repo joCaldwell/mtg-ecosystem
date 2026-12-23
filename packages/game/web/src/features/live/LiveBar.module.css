@@ -37,3 +37,8 @@
 .flash { position: absolute; inset: 0; border-radius: inherit; background: var(--game-accent); opacity: 0; pointer-events: none; animation: flash .9s ease-out; }
 @keyframes flash { 15% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .flash { animation-duration: .4s; animation-timing-function: steps(1, end); } }
+
+/* The report's form hangs from the bar's end, over the board, its drawers and
+   its card preview. It takes no room, so nothing on the table moves. */
+.corner { position: relative; z-index: 34; flex: none; block-size: 0; }
+.corner > * { position: absolute; inset-block-start: -.375rem; inset-inline-end: 1rem; }

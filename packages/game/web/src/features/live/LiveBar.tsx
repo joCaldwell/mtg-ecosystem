@@ -8,6 +8,7 @@ import {
   type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
 import { passParts } from '../../presentation/your-move.ts';
+import { ReportForm, type LiveReport } from './ReportForm.tsx';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
@@ -17,7 +18,7 @@ import type { BeatSpeed } from '../../presentation/live-beats.ts';
  * game begun from a playtest also has the way back there: `rulesOff` asks
  * first, as it ends the game; `keepBoard` asks too, and takes this board
  * along, unless `notNow` has a reason against it; `playtest` goes once the
- * game is over. */
+ * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
   readonly label: string;
   readonly href?: string | undefined;
@@ -26,6 +27,7 @@ export interface LiveBack {
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
+  readonly report?: LiveReport | undefined;
 }
 
 /** One row of Pass ▾: a yield, Always pass for the top trigger, or Full
@@ -243,6 +245,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   // The dialog stays open while the game goes on: it reads the round when it reads the board.
   const roundNow = useRef(round);
   roundNow.current = round;
+  // The ⋯ menu opening again takes the thanks away.
+  const report = back?.report, thanked = report?.form?.state === 'sent' && more.trigger['aria-expanded'];
+  useEffect(() => { if (thanked) report!.close(); }, [thanked]); // eslint-disable-line react-hooks/exhaustive-deps
   const keepBoard = back?.keepBoard, asksKeep = !!keepBoard && more.trigger['aria-expanded'], notNow = useRef(keepBoard?.notNow);
   notNow.current = keepBoard?.notNow;
   // The engine says each time the menu opens; undefined until it has.
@@ -416,6 +421,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       ...(onKeys ? [{ kind: 'separator', id: 'keys-rule' } as const, { kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
     ]} />
     <TableMenu label="Game" {...more.menu} note={menuNote} items={[
+      ...(report ? [{ kind: 'action', id: 'report', label: 'Report a problem…', onSelect: report.open } as const, { kind: 'separator', id: 'report-rule' } as const] : []),
       ...menu,
       ...(back ? [{ kind: 'action', id: 'leave', label: 'Leave game', onSelect: back.go } as const] : []),
       ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End game…', onSelect: back.end } as const] : []),
@@ -425,6 +431,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         { kind: 'action', id: 'rules-off', label: 'Switch rules off, go back',
         sub: 'Returns to the board you started from.', onSelect: back.rulesOff } as const] : []),
     ]} />
+    {report && <div className={styles.corner}><ReportForm report={report} /></div>}
     {editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
       onClose={() => setEditing(false)} />}
   </>;

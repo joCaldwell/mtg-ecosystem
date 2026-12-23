@@ -1,8 +1,9 @@
-import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell } from "../app/session.ts";
+import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, ReportForm, useReport } from "../app/session.ts";
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, starting } from "../../../shared/open-game.ts";
+import { REPORT_NOTE_MAX, reportable } from "../../../shared/report.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
@@ -236,9 +237,11 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       setEnding({ busy: false, rulesOff: !!leave, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." });
     }
   }
+  const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
+  const report = game && !denied && reportable(game) ? reporting : undefined;
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest };
+    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest, report };
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
   const final = kept && !current?.file && game?.state === "completed";
@@ -247,13 +250,15 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
     {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
-      {(game.state === "paused" || !current?.file && (endable || playtest && !final)) && <div className={styles.actions}>
+      {(game.state === "paused" || !current?.file && !final && (endable || playtest || report)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask(() => null)}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
+        {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
+      {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {/* An open table says itself that it is reconnecting. */}
     {record?.error && (denied ? current?.file || inactive : !current?.file) && <div className={styles.notice}>
