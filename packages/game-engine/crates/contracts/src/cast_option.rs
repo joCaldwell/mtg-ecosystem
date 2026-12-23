@@ -45,6 +45,7 @@ pub enum CastKeyword {
     Gift,
     Emerge,
     Harmonize,
+    Warp,
 }
 
 impl CastKeyword {
@@ -79,6 +80,7 @@ impl CastKeyword {
             Self::Gift => ("gift", "Gift"),
             Self::Emerge => ("emerge", "Emerge"),
             Self::Harmonize => ("harmonize", "Harmonize"),
+            Self::Warp => ("warp", "Warp"),
         }
     }
 

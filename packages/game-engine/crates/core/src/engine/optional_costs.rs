@@ -71,10 +71,10 @@ pub(super) fn alternative_cost_in_zone<'d>(
     let own = (permission.and_then(|id| txn.permission_cost(id)))
         .is_some_and(|cost| cost.alternative.is_some());
     definition.alternative().filter(|(_, cost)| {
-        matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
-            || ((zone == Zone::Exile || permission.is_some())
-                && !own
-                && cost.usable_from.is_empty())
+        matches!(zone, Zone::Hand { .. })
+            || cost.usable_from.is_empty()
+                && (matches!(zone, Zone::Command { .. })
+                    || (zone == Zone::Exile || permission.is_some()) && !own)
     })
 }
 

@@ -95,6 +95,14 @@ pub enum BoardExile {
     Foretold {
         this_turn: bool,
     },
+    /// CR 702.170a.
+    Plotted {
+        this_turn: bool,
+    },
+    /// CR 702.185b.
+    Warped {
+        this_turn: bool,
+    },
     FaceDown,
 }
 

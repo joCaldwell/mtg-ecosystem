@@ -880,6 +880,9 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
             Monstrous | Prepared | Unlocked { .. } => self.target.designations.has(designation),
             RingBearer => self.target.ring_bearer(),
             Goaded => self.txn.object_designations(self.target)?.has(designation),
+            Exiled { designation } => {
+                ExilePermission::has(self.target.exile_permission, designation)
+            }
         }
         .into())
     }

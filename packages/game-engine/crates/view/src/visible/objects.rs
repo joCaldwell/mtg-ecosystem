@@ -49,6 +49,8 @@ impl ObjectDesignations {
             RingBearer => self.ring_bearer,
             Goaded => !self.goaders.is_empty(),
             Unlocked { half } => self.unlocked.contains(&DoorHalf::from(half)),
+            // A permanent is not in exile.
+            Exiled { .. } => false,
         }
     }
     pub fn valid(&self, zone: Zone, seats: usize) -> bool {

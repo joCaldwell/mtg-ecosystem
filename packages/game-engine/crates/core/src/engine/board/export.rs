@@ -966,6 +966,22 @@ fn exile_status(txn: &RulesTxn, object: &Object, owner: PlayerId) -> Option<Boar
         }) if *player == owner => BoardExile::Foretold {
             this_turn: *after_turn == Some(turn),
         },
+        Some(ExilePermission {
+            player,
+            designation: ExileDesignation::Plotted,
+            after_turn,
+            action: _,
+        }) if *player == owner => BoardExile::Plotted {
+            this_turn: *after_turn == Some(turn),
+        },
+        Some(ExilePermission {
+            player,
+            designation: ExileDesignation::Warped,
+            after_turn,
+            action: _,
+        }) if *player == owner => BoardExile::Warped {
+            this_turn: *after_turn == Some(turn),
+        },
         _ if object.exiled_face_down.is_some() => BoardExile::FaceDown,
         Some(ExilePermission {
             player,

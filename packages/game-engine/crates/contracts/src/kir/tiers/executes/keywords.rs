@@ -357,7 +357,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     // CR 702.143a, 118.9, 702.62a: a one-face spell card exiled from hand
     // for fixed mana, foretold to be cast from exile for fixed mana or
     // exiled with time counters, with no X or hybrid choice and no other
-    // alternative cost to announce with it.
+    // alternative cost to announce with it. CR 702.170d: a plotted card's
+    // later cast is any free cast.
     let foretell: Vec<_> = d
         .cast_options
         .iter()
@@ -366,7 +367,7 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     let foretold = d
         .hand_exile
         .as_ref()
-        .is_some_and(|action| action.designation().is_some());
+        .is_some_and(|action| action.designation() == Some(ExileDesignation::Foretold));
     if foretell.len() != usize::from(foretold)
         || foretell.iter().any(|option| {
             option.keyword != Some(CastKeyword::Foretell)
@@ -383,21 +384,24 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     }
     if let Some(action) = &d.hand_exile
         && (d.spell.is_none()
-            || d.back_face.is_some()
-            || d.cost_announces_x()
-            || !c.hybrid_mana.is_empty()
-            || replaces_mana
-            || d.cast_options.iter().any(|option| option.timing.is_some())
+            || !matches!(action.exiled, HandExiled::Plotted {})
+                && (d.back_face.is_some()
+                    || d.cost_announces_x()
+                    || !c.hybrid_mana.is_empty()
+                    || replaces_mana
+                    || d.cast_options.iter().any(|option| option.timing.is_some()))
+            || (action.timing == HandExileTiming::OwnersMainPhase)
+                != matches!(action.exiled, HandExiled::Plotted {})
             || matches!(&action.exiled, HandExiled::WithCounters { counter, amount }
                 if *counter != kir::CounterKind::Time || *amount == 0)
             || !fixed_mana(&action.cost))
     {
         return cell(
             "keyword",
-            if foretold {
-                "foretell"
-            } else {
-                "hand_exile:counters"
+            match action.exiled {
+                HandExiled::Foretold {} => "foretell",
+                HandExiled::Plotted {} => "plot",
+                HandExiled::WithCounters { .. } => "hand_exile:counters",
             },
         );
     }
@@ -457,7 +461,7 @@ fn alternative(
 ) -> bool {
     use CastKeyword::{
         Blitz, Dash, Disturb, Emerge, Evoke, Freerunning, Mutate, Overload, Prowl, Sneak,
-        Spectacle, Surge, WebSlinging,
+        Spectacle, Surge, Warp, WebSlinging,
     };
     let c = &d.characteristics;
     let mana = || option.mana_only().is_some() && alternative_mana(option);
@@ -468,6 +472,7 @@ fn alternative(
     // under any permission without an alternative cost of its own.
     let from: &[CastZone] = match option.keyword {
         Some(Disturb) => &[CastZone::Graveyard],
+        Some(Warp) => &[CastZone::Hand],
         _ => &[],
     };
     // A changed program, what the permanent does and an offer condition each
@@ -484,7 +489,7 @@ fn alternative(
         && (option.opens.is_empty() || option.keyword == Some(Disturb))
         && (option.becomes.is_none()
             || matches!(option.keyword, Some(Disturb | Mutate | Overload)))
-        && (option.completion.is_none() || matches!(option.keyword, Some(Dash | Blitz | Sneak)))
+        && (option.completion.is_none() || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
         && read
         && (option.timing == Some(CastTiming::DeclareBlockers)) == (option.keyword == Some(Sneak))
         && option.timing != Some(CastTiming::Flash)
@@ -522,6 +527,13 @@ fn alternative(
                     && mana()
                     && completes(option, PermanentCompletion::blitz)
                     && draws.count() == 1
+            }
+            // CR 702.185a.
+            Some(Warp) => {
+                !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                    && d.spell.is_some()
+                    && printed_alternative_terms(d, option)
+                    && completes(option, PermanentCompletion::warp)
             }
             // CR 702.190a-b: only a permanent has anything to enter.
             Some(Sneak) => {

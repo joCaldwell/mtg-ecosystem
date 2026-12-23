@@ -340,14 +340,14 @@ impl kir::Node {
         to: kir::Destination,
     ) -> Self {
         let what = kir::SetExpr::Captured {};
-        Self::delayed_act(block, event, kir::Verb::Move { what, to })
+        Self::delayed_act(block, event, kir::Node::Do(kir::Verb::Move { what, to }))
     }
 
-    fn delayed_act(block: u32, event: kir::DelayedEvent, verb: kir::Verb) -> Self {
+    fn delayed_act(block: u32, event: kir::DelayedEvent, node: kir::Node) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(verb),
+            node,
         });
         kir::Node::Delayed {
             capture_target: event.watched_target(),
@@ -394,7 +394,7 @@ impl crate::PermanentCompletion {
     pub fn dash(block: u32) -> Self {
         let to = kir::Destination::OwnerHand;
         let what = kir::SetExpr::Captured {};
-        Self::hasty(block, kir::Verb::Move { what, to })
+        Self::until_end_step(block, true, kir::Node::Do(kir::Verb::Move { what, to }))
     }
 
     /// CR 702.152a: haste, and sacrificed at the beginning of the next end
@@ -405,19 +405,42 @@ impl crate::PermanentCompletion {
             count: None,
             what: kir::SetExpr::Captured {},
         };
-        Self::hasty(block, sacrifice)
+        Self::until_end_step(block, true, kir::Node::Do(sacrifice))
     }
 
-    fn hasty(block: u32, verb: kir::Verb) -> Self {
+    /// CR 702.185a: exiled at the beginning of the next end step, and warped
+    /// from then on.
+    pub fn warp(block: u32) -> Self {
+        let exile = kir::Verb::Move {
+            what: kir::SetExpr::Captured {},
+            to: kir::Destination::exile(),
+        };
+        let warped = kir::Verb::DesignateObjects {
+            on: kir::SetExpr::LiveResult {
+                step: 0,
+                zone: kir::ResultZone::Exile,
+                filter: kir::Pred::default(),
+            },
+            designation: kir::ObjectDesignation::Exiled {
+                designation: crate::ExileDesignation::Warped,
+            },
+        };
+        let body = kir::Node::Seq(vec![kir::Node::Do(exile), kir::Node::Do(warped)]);
+        Self::until_end_step(block, false, body)
+    }
+
+    /// What `body` does to the permanent at the beginning of the next end
+    /// step.
+    fn until_end_step(block: u32, grant_haste: bool, body: kir::Node) -> Self {
         let end = kir::DelayedEvent::step(
             crate::BeginningStep::End,
             kir::PlayerExpr::EachPlayer,
             false,
         );
         Self {
-            grant_haste: true,
+            grant_haste,
             attacking: false,
-            delayed: Some(kir::Node::delayed_act(block, end, verb)),
+            delayed: Some(kir::Node::delayed_act(block, end, body)),
         }
     }
 

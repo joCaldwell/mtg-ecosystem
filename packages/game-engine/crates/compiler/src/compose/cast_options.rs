@@ -66,6 +66,7 @@ fn keyword_place(name: &str) -> Option<Place> {
         "surge" => (3, K::Surge),
         "freerunning" => (3, K::Freerunning),
         "blitz" => (3, K::Blitz),
+        "warp" => (3, K::Warp),
         "web-slinging" => (3, K::WebSlinging),
         "sneak" => (3, K::Sneak),
         "emerge" => (3, K::Emerge),

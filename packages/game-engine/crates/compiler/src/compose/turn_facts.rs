@@ -759,6 +759,14 @@ pub(super) fn resolving(
         }
         C::Attacked(_) if controller()? => return Ok(other(condition)),
         C::DamageHistory(_) => return Ok(other(condition)),
+        C::CastCount(clause)
+            if matches!(
+                clause.who.as_ref(),
+                ast::AmountPlayerActionCountWho::AllPlayersCombined
+            ) =>
+        {
+            return Ok(other(condition));
+        }
         _ => return Ok(None),
     };
     let (cmp, value) = super::control::compare_fixed(comparison)?;
@@ -903,6 +911,18 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 spell: Pred(vec![kir::Atom::AnyType {
                     kinds: vec![CardKind::Instant, CardKind::Sorcery],
                 }]),
+                ..HistoryCast::default()
+            }
+        }
+        // CR 702.185c: "a spell was warped" was cast for its warp cost.
+        None if what.cls == Some(Spell)
+            && present_fields(what) == ["cls", "cast_for_keyword_cost"] =>
+        {
+            let Some(ast::LitWarp::Warp) = what.cast_for_keyword_cost else {
+                return None;
+            };
+            HistoryCast {
+                paid_cost: Some(PaidOptions::Keyword(CastKeyword::Warp)),
                 ..HistoryCast::default()
             }
         }

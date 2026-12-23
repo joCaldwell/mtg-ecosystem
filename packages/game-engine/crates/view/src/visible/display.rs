@@ -97,11 +97,27 @@ impl From<mtg_contracts::kir::ActivationBan> for VisibleActivationBan {
 }
 
 /// CR 702.143c, 716.3d: public exile play-permission designation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleExileDesignation {
     Adventure,
     Foretold,
+    /// CR 702.170c.
+    Plotted,
+    /// CR 702.185b.
+    Warped,
 }
 
 impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
@@ -109,6 +125,8 @@ impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
         match d {
             mtg_contracts::ExileDesignation::Adventure => Self::Adventure,
             mtg_contracts::ExileDesignation::Foretold => Self::Foretold,
+            mtg_contracts::ExileDesignation::Plotted => Self::Plotted,
+            mtg_contracts::ExileDesignation::Warped => Self::Warped,
         }
     }
 }
@@ -937,6 +955,8 @@ pub enum VisibleObjectDesignation {
     Goaded,
     RingBearer,
     Unlocked { half: DoorHalf },
+    /// CR 702.170c: an exiled card.
+    Exiled { designation: VisibleExileDesignation },
 }
 
 impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
@@ -948,6 +968,9 @@ impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
             D::Goaded => Self::Goaded,
             D::RingBearer => Self::RingBearer,
             D::Unlocked { half } => Self::Unlocked { half: half.into() },
+            D::Exiled { designation } => Self::Exiled {
+                designation: designation.into(),
+            },
         }
     }
 }

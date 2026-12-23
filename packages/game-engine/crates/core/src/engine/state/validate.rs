@@ -265,19 +265,18 @@ pub(in crate::engine) fn validate_object_row(
                     grant.action == mtg_contracts::kir::PlayAction::Play
                         && grant.after_turn.is_none()
                         && object.exiled_face_down.is_none()
-                        && physical.layout == FaceLayout::Adventurer
                 }
-                ExileDesignation::Foretold => {
+                ExileDesignation::Foretold
+                | ExileDesignation::Plotted
+                | ExileDesignation::Warped => {
                     grant.action == mtg_contracts::kir::PlayAction::Cast
                         && grant.after_turn.is_some()
                         && object.exiled_face_down.is_some()
+                            == (grant.designation == ExileDesignation::Foretold)
                         && object.controller == grant.player
-                        && physical
-                            .hand_exile
-                            .as_ref()
-                            .is_some_and(|action| action.designation() == Some(grant.designation))
                 }
-            })
+            }
+            || !casting::designates(physical, grant.designation))
     {
         return Err("snapshot has an impossible exile permission".into());
     }

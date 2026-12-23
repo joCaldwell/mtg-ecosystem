@@ -329,6 +329,11 @@ impl TableEvents {
                     Unlocked { .. } | Goaded | Monstrous => {
                         push(Beat::Designated(controller, object, designation));
                     }
+                    // CR 702.170c. A warped card's exile is told already.
+                    Exiled {
+                        designation: mtg_contracts::ExileDesignation::Plotted,
+                    } => push(Beat::Designated(controller, object, designation)),
+                    Exiled { .. } => {}
                     // CR 701.54a: Tempt names the chosen creature.
                     RingBearer => {}
                     // CR 723.3c: PrepareCopyCreated names the prepared permanent.

@@ -150,6 +150,19 @@ pub(in crate::compose) fn foretell(
     ))
 }
 
+/// CR 702.170a: "Plot [cost]" exiles this card from its owner's hand face up
+/// and plotted.
+pub(in crate::compose) fn plot(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<HandExileAction, Failure> {
+    Ok(HandExileAction {
+        cost: keyword_mana(keyword, "Plot", text)?,
+        timing: HandExileTiming::OwnersMainPhase,
+        exiled: HandExiled::Plotted {},
+    })
+}
+
 /// CR 702.62a: "Suspend N—[cost]" exiles this card from its owner's hand
 /// face up with N time counters ([`HandExileTiming::CouldBeginToCast`]),
 /// and is the two exile triggers counting them down to a free play.
@@ -208,7 +221,7 @@ fn instead(
     Ok(option)
 }
 
-/// CR 702.74a, 702.109a, 702.152a: evoke, dash and blitz, alternative costs
+/// CR 702.74a, 702.109a, 702.152a, 702.185a: evoke, dash, blitz and warp, alternative costs
 /// of a permanent spell with what follows from paying them. The keyword's own
 /// triggered ability reads the option at `key`.
 pub(in crate::compose) fn permanent_cost(
@@ -226,6 +239,12 @@ pub(in crate::compose) fn permanent_cost(
                 key(CastKeyword::Evoke)?,
             )),
         ),
+        "warp" => {
+            let mut option = instead(keyword, CastKeyword::Warp, line, None)?;
+            option.usable_from = vec![CastZone::Hand];
+            option.completion = Some(PermanentCompletion::warp(block));
+            (option, None)
+        }
         "dash" => {
             let mut option = instead(keyword, CastKeyword::Dash, line, None)?;
             option.completion = Some(PermanentCompletion::dash(block));

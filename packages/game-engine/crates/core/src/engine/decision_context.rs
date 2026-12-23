@@ -1310,6 +1310,9 @@ fn candidate_label(
                     Some(HandExiled::Foretold { .. }) => {
                         keyword_text(txn, viewer, "Foretell", card, false)
                     }
+                    Some(HandExiled::Plotted {}) => {
+                        keyword_text(txn, viewer, "Plot", card, false)
+                    }
                     Some(HandExiled::WithCounters { .. }) => {
                         keyword_text(txn, viewer, "Suspend", card, false)
                     }

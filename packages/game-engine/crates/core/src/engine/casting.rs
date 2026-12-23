@@ -5,7 +5,7 @@ use mtg_contracts::kir::{
 };
 use proposals::Prices;
 
-/// CR 716.3d, 702.143a: a rule's permission to play an exiled card, stored
+/// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored
 /// on that exact exile object, so leaving exile ends it (CR 400.7). What it
 /// allows is `action`; with `after_turn`, only on a later turn. The cost of
 /// a cast under it is the definition's for `designation`, or else the mana
@@ -46,6 +46,13 @@ pub(crate) enum PlayPermissionId {
     Resolution(StackId),
 }
 
+impl ExilePermission {
+    /// Whether an exiled card carries `designation`.
+    pub(super) fn has(grant: Option<Self>, designation: ExileDesignation) -> bool {
+        grant.is_some_and(|grant| grant.designation == designation)
+    }
+}
+
 impl PlayPermissionId {
     /// CR 108.3, 611.2a, 716.3d: a resolved effect and an exiled card's own
     /// permission name exact cards and their player, whoever owns the cards.
@@ -84,6 +91,9 @@ struct PlayPermission<'a> {
     use_limit: Option<TurnUseLimit>,
     /// CR 702.143a: the permission applies only after this turn.
     after_turn: Option<u64>,
+    /// CR 702.170d: only during its player's main phase while the stack is
+    /// empty, whatever the card's own timing.
+    main_phase: bool,
 }
 
 /// The words of a cast offer.
@@ -523,6 +533,7 @@ fn resolution_spell_announcement(
         }),
         use_limit: None,
         after_turn: None,
+        main_phase: false,
     };
     let root = txn.card_definition(object.card)?;
     // CR 709.3, 712.8b, 716.3: the caster chooses a split half, a modal
@@ -863,7 +874,10 @@ fn play_permission_matches(
             .is_some_and(|face_down| !face_down.may_look(player))
         || (land && permission.action != PlayAction::Play)
         // CR 716.3d: never as the Adventure; a foretold card has one face.
-        || (matches!(permission.id, PlayPermissionId::Exile(_)) && face != CardFace::Front)
+        || (matches!(
+            permission.id,
+            PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Foretold)
+        ) && face != CardFace::Front)
         || permission
             .after_turn
             .is_some_and(|turn| txn.state.rules.turn.number <= turn)
@@ -950,6 +964,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
         },
         use_limit: None,
         after_turn: None,
+        main_phase: false,
     })
 }
 fn static_play_permission<'a>(
@@ -981,6 +996,7 @@ fn static_play_permission<'a>(
         scope,
         use_limit: *use_limit,
         after_turn: None,
+        main_phase: false,
     })
 }
 fn exile_permission(object: &Object, grant: ExilePermission) -> PlayPermission<'_> {
@@ -991,6 +1007,7 @@ fn exile_permission(object: &Object, grant: ExilePermission) -> PlayPermission<'
         scope: PlayScope::Exact(std::slice::from_ref(&object.id)),
         use_limit: None,
         after_turn: grant.after_turn,
+        main_phase: grant.designation == ExileDesignation::Plotted,
     }
 }
 fn play_permissions(
@@ -1030,7 +1047,8 @@ fn play_permissions(
         return Ok(matches);
     }
     let mut add = |permission: PlayPermission| -> Result<(), String> {
-        if txn.play_permission_matches(&permission, player, object, face, land)?
+        if (!permission.main_phase || txn.main_phase_action(player))
+            && txn.play_permission_matches(&permission, player, object, face, land)?
             && cast_uses::StaticPlace::of_permission(&permission.id)
                 .is_none_or(|ability| ability.open(txn, player))
         {
@@ -1171,6 +1189,12 @@ fn permission_cost<'a>(
                 return None;
             };
             cost.as_ref()
+        }
+        // CR 702.170d.
+        PlayPermissionId::Exile(ExileDesignation::Plotted) => {
+            static FREE: std::sync::LazyLock<PermissionCost> =
+                std::sync::LazyLock::new(PermissionCost::free);
+            Some(&FREE)
         }
         _ => None,
     }
@@ -1323,6 +1347,18 @@ fn valid_play_scope(
                 && owner.is_some_and(|owner| exile || owner == player)
         })
 }
+/// Whether a card with this definition can carry `designation` in exile.
+pub(super) fn designates(definition: &Definition, designation: ExileDesignation) -> bool {
+    match designation {
+        ExileDesignation::Adventure => definition.layout == FaceLayout::Adventurer,
+        ExileDesignation::Foretold => (definition.hand_exile.as_ref())
+            .is_some_and(|action| action.designation() == Some(designation)),
+        // CR 702.170c-d: any card can be plotted.
+        ExileDesignation::Plotted => true,
+        ExileDesignation::Warped => (definition.cast_options.iter())
+            .any(|option| option.keyword == Some(CastKeyword::Warp)),
+    }
+}
 fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     let (Some(source), Some(from), Some(id)) =
         (entry.source, entry.cast_zone(), entry.permission().cloned())
@@ -1411,13 +1447,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         &PlayPermissionId::Exile(designation) => txn
             .physical_definition(source.card)
             .ok()
-            .filter(|def| match designation {
-                ExileDesignation::Adventure => def.layout == FaceLayout::Adventurer,
-                _ => def
-                    .hand_exile
-                    .as_ref()
-                    .is_some_and(|action| action.designation() == Some(designation)),
-            })
+            .filter(|def| designates(def, designation))
             .map(|_| {
                 RulesTxn::exile_permission(
                     &prior,
@@ -1450,6 +1480,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
                 use_limit: None,
                 after_turn: None,
+                main_phase: false,
             })
         }
     };
@@ -1481,7 +1512,7 @@ pub(super) fn grant_routes(
     for (id, limit) in grants {
         let source = match &id {
             PlayPermissionId::Static { source, .. } if limit.is_some() || mixed => Some(*source),
-            PlayPermissionId::Resolved(_)
+            PlayPermissionId::Resolved(_) | PlayPermissionId::Exile(_)
                 if has_unnamed_printed && txn.permission_cost(&id).is_some() =>
             {
                 Some(object.id)

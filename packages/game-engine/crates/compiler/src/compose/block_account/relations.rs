@@ -113,12 +113,13 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
         | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate"
         | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
-        | "surge" | "freerunning" | "blitz" | "web-slinging" | "sneak" | "mayhem" | "emerge"
+        | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem" | "emerge"
         | "harmonize" => KeywordCost::Payer(ControllerRole::ProspectiveCaster),
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
         // CR 702.62a: suspend's exile cost too.
-        "disguise" | "megamorph" | "morph" | "suspend" => {
+        // CR 116.2k, 702.170a: and plot's.
+        "disguise" | "megamorph" | "morph" | "plot" | "suspend" => {
             KeywordCost::Payer(ControllerRole::SpecialActionPlayer)
         }
         // CR 702.21a: ward's cost is paid by the player whose spell or

@@ -539,6 +539,7 @@ fn special_action_cost(
         }
         // CR 702.143a: foretell, from its owner's hand during their turn.
         // CR 702.62a: suspend, any time its owner could begin to cast it.
+        // CR 702.170a: plot, in their main phase while the stack is empty.
         SpecialActionKind::ExileFromHand => {
             let action = definition
                 .hand_exile
@@ -555,6 +556,11 @@ fn special_action_cost(
                         return Err("exile action requires its owner's turn".into());
                     }
                     HandExileTiming::OwnersTurn => {}
+                    HandExileTiming::OwnersMainPhase => {
+                        if !txn.main_phase_action(player) {
+                            return Err(casting::OUT_OF_TIME.into());
+                        }
+                    }
                     HandExileTiming::CouldBeginToCast => {
                         txn.validate_cast_permission(player)?;
                         let face = (CardFace::Front, false);

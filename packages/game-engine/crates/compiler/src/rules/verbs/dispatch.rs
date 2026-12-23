@@ -87,6 +87,9 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Regenerate(_)
         | E::PreventDamage(_)
         | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
+        E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
+            Some(EffectFamily::CombatAndCounters)
+        }
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
@@ -609,6 +612,18 @@ fn dispatch_combat_and_counters(
             Ok(cx.act(Verb::DesignateObjects {
                 on,
                 designation: kir::ObjectDesignation::Prepared,
+            }))
+        }
+        // CR 702.170c: "it becomes plotted", the card just exiled.
+        E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
+            reads_only(s, &["what", "status"])?;
+            let on = card_result::exiled_card(cx, &e.what)?
+                .ok_or_else(|| operand("become_status_subject", variant(&*e.what)))?;
+            Ok(cx.act(Verb::DesignateObjects {
+                on,
+                designation: kir::ObjectDesignation::Exiled {
+                    designation: mtg_contracts::ExileDesignation::Plotted,
+                },
             }))
         }
         E::Goad(e) => {

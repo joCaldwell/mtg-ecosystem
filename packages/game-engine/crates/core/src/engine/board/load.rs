@@ -131,13 +131,15 @@ fn load_player(
     for facts in &facts.exile {
         let card = loaded.card(&facts.handle)?;
         load_counters(txn, card, &facts.counters)?;
-        // The permissions a resolving Adventure and foretelling give.
+        // The permissions a designation gives; most start once the turn it
+        // was given is over (CR 702.143a, 702.170d, 702.185a).
         let permission = |designation, action, after_turn| ExilePermission {
             player: seat,
             designation,
             action,
             after_turn,
         };
+        let since = |this_turn: bool| Some(turn - u64::from(!this_turn));
         let object = object_mut(txn, card)?;
         match facts.exiled {
             Some(BoardExile::OnAdventure { by }) => {
@@ -146,14 +148,26 @@ fn load_player(
                     ..permission(ExileDesignation::Adventure, PlayAction::Play, None)
                 });
             }
-            // CR 702.143a: castable once the turn it was foretold is over.
             Some(BoardExile::Foretold { this_turn }) => {
-                let foretold = turn - u64::from(!this_turn);
                 object.exiled_face_down = Some(FaceDownExile::seen_by(seat));
                 object.exile_permission = Some(permission(
                     ExileDesignation::Foretold,
                     PlayAction::Cast,
-                    Some(foretold),
+                    since(this_turn),
+                ));
+            }
+            Some(BoardExile::Plotted { this_turn }) => {
+                object.exile_permission = Some(permission(
+                    ExileDesignation::Plotted,
+                    PlayAction::Cast,
+                    since(this_turn),
+                ));
+            }
+            Some(BoardExile::Warped { this_turn }) => {
+                object.exile_permission = Some(permission(
+                    ExileDesignation::Warped,
+                    PlayAction::Cast,
+                    since(this_turn),
                 ));
             }
             Some(BoardExile::FaceUp | BoardExile::FaceDown) | None => {}

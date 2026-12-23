@@ -27,7 +27,7 @@ pub(super) fn lower_keywords_block(
     // CR 116.2f, 116.2h: this definition has one hand action.
     if keywords
         .iter()
-        .filter(|k| matches!(k.keyword.as_str(), "foretell" | "suspend"))
+        .filter(|k| matches!(k.keyword.as_str(), "foretell" | "plot" | "suspend"))
         .count()
         + usize::from(definition.hand_exile.is_some())
         > 1
@@ -300,15 +300,16 @@ fn lower_casting_keyword(
                 _ => return Err(unsupported("keyword", "keyword:gift:source")),
             }
         }
-        // CR 702.74a, 702.109a, 702.152a: an alternative cost of a
+        // CR 702.74a, 702.109a, 702.152a, 702.185a: an alternative cost of a
         // permanent spell and what the permanent does if it was paid.
-        "evoke" | "dash" | "blitz" => {
+        "evoke" | "dash" | "blitz" | "warp" => {
             let name = one.keyword.as_str();
             let refuse = || unsupported("keyword", format!("keyword:{name}:source"));
             if spell_kind
                 || definition.spell.is_none()
                 || cast_options::has_alternative(definition)
-                || name != "evoke" && definition.characteristics.kind != CardKind::Creature
+                || matches!(name, "dash" | "blitz")
+                    && definition.characteristics.kind != CardKind::Creature
             {
                 return Err(refuse());
             }
@@ -429,6 +430,13 @@ fn lower_casting_keyword(
             let (action, option) = keywords::foretell(one, text)?;
             definition.hand_exile = Some(action);
             definition.cast_options.push(option);
+        }
+        // CR 702.170a: plot exiles this card from its owner's hand.
+        "plot" => {
+            if definition.spell.is_none() {
+                return Err(unsupported("keyword", "keyword:plot:source"));
+            }
+            definition.hand_exile = Some(keywords::plot(one, text)?);
         }
         // CR 702.62a: suspend exiles this card from its
         // owner's hand; its triggers function in exile.

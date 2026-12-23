@@ -155,6 +155,9 @@ impl ObjectFacts for DerivedObject<'_> {
                 .game
                 .object_designations(self.object)
                 .map_or(Tri::Unknown, |d| d.has(designation).into()),
+            Exiled { designation } => {
+                ExilePermission::has(self.object.exile_permission, designation).into()
+            }
         }
     }
     fn face_down(&self) -> Tri {
@@ -275,7 +278,13 @@ impl ObjectFacts for BeforeFacts<'_> {
         self.fact.designations.level_matches(cmp, level).into()
     }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        self.fact.effective_designations.has(designation).into()
+        match designation {
+            mtg_contracts::kir::ObjectDesignation::Exiled { designation } => {
+                ExilePermission::has(self.fact.exile_permission, designation)
+            }
+            _ => self.fact.effective_designations.has(designation),
+        }
+        .into()
     }
     fn face_down(&self) -> Tri {
         self.fact.face_down.is_some().into()

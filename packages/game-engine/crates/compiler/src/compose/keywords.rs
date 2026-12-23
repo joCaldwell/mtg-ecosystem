@@ -54,7 +54,7 @@ pub(super) use affinity::{affinity, affinity_atoms, undaunted};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
     harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, optional_cost,
-    permanent_cost, suspend,
+    permanent_cost, plot, suspend,
 };
 use cast_costs::{casualty, single_mana, spelled_keyword_mana};
 pub(crate) use cast_costs::{given_option, printed_mana};

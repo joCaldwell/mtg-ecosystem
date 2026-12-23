@@ -122,7 +122,7 @@ pub enum CounterSelection {
     Chosen { var: u32 },
 }
 
-/// CR 701.15b, 701.37b: public facts of one incarnation, never abilities.
+/// CR 701.15b, 701.37b, 702.170c: public facts of one incarnation, never abilities.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -137,6 +137,11 @@ pub enum ObjectDesignation {
     /// CR 709.5c: an unlocked door of a Room.
     Unlocked {
         half: SplitHalf,
+    },
+    /// CR 702.170c, 702.185b: an exiled card gets this designation, and with
+    /// it the permission it stands for.
+    Exiled {
+        designation: crate::ExileDesignation,
     },
 }
 
