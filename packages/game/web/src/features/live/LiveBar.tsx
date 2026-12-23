@@ -483,8 +483,8 @@ function StopTrack({ own, stops, onChange, options }: {
         };
       }) });
     }
-    items.push({ kind: 'text', id: 'others-combat', label: 'Combat on others’ turns',
-      sub: stops.attacked ? 'Blocks and damage stop only if you’re attacked' : 'Steps after its beginning stop only if someone attacks' });
+    items.push({ kind: 'text', id: 'others-combat', label: 'Others’ combat stops need an attack',
+      ...(stops.attacked ? { sub: 'Blocks and damage stop only if you’re attacked' } : {}) });
   } else {
     for (const side of SIDES) {
       const condition = stopConditionOf(side, key, stops);
