@@ -15,8 +15,8 @@ use declaration::declaration_labels;
 pub use declaration::refusal_reason;
 pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_word, arranged_card, cast_route, cost_name, mode, offered_terms,
-    payment_order,
+    activation, anchor_source, anchor_word, arranged_card, cast_route, cost_name, mode,
+    offered_terms, payment_order,
 };
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
