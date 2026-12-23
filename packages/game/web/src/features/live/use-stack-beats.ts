@@ -106,7 +106,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   }, [now.seen]);
   const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] })); }).current;
   // Instant chosen mid-queue: to now.
-  useEffect(() => { if (speed === 'instant' && state.queue.length) toNow(true); }, [speed]);
+  useEffect(() => { if (speed === 'instant') toNow(true); }, [speed]);
   // Objects on top while the viewer had a decision: they saw those arrive.
   const seen = useRef(new Set<string>());
   const onTop = view.stack.at(-1), topId = onTop?.handle ?? onTop?.spell;
@@ -131,7 +131,11 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     const { queue, landed, view, objects } = latest.current;
     const through = queue.slice(0, count), rest = queue.slice(count);
     const lands = remainingLandings(through, landed);
-    fx.current!.land(root, lands, view.viewer, objects, 310, reducedMotion(), true);
+    const reduced = reducedMotion();
+    const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
+      && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
+    if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed, reduced).tag);
+    fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
     if (!rest.length) return toNow(false);
     fx.current!.release(through);
     setState(s => s.queue === queue ? { seen: s.seen, queue: rest, shown: opening(rest[0]!), fresh: [] } : s);
@@ -183,7 +187,21 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
         filled.push(player);
         show({ passed: [...filled] });
       }
-      if (phases.tag) { show({ stack: beat.stack }); await wait(duration(phases.tag)); }
+      if (phases.tag) {
+        const hold = duration(phases.tag);
+        // Only the drawer can label its top card. A result that would
+        // flash by gets its own lifetime, independent of the next input.
+        const inline = hold === phases.tag && beat.top === beat.departing?.id && root.querySelector('[data-play-stack]');
+        const decision = asked.current;
+        if (inline) show({ stack: beat.stack });
+        else fx.current!.outcome(root, beat, phases.tag);
+        await wait(hold);
+        // A decision can also hurry a tag already on screen.
+        if (inline && asked.current && asked.current !== decision) {
+          show({ stack: untagged(beat.stack) });
+          fx.current!.outcome(root, beat, phases.tag);
+        }
+      }
       const fly = duration(phases.fly);
       const fading = beat.departing && fly > 1 ? run.depart(root, beat, fly) : null;
       if (!fading) show({ stack: beat.after, holder: null });
@@ -266,6 +284,7 @@ class Effects {
   private captured = new Map<string, { node: HTMLElement; box: DOMRect }>();
   private hand = new Set<string>();
   private runs = new Set<Run>();
+  private result: { key: string; animation: Animation } | null = null;
 
   /** Copies of what leaves the board and the hand's cards, before the view commits. */
   capture(scope: HTMLElement, beats: readonly StackBeat[]) {
@@ -342,6 +361,33 @@ class Effects {
       { transform: `translate(${dx * .76}px, ${dy * .76 - 9}px) rotate(2deg) scale(${scale + .12})`, opacity: .94, offset: .72 },
       { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: to ? .35 : 0 },
     ], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }, () => node.remove());
+  }
+
+  /** Hold the latest exception below the stack button even when a new decision replaces the stack. */
+  outcome(root: HTMLElement, beat: StackBeat, ms: number) {
+    const leaving = beat.departing;
+    if (!leaving || this.result?.key === beat.key) return;
+    const card = beat.stack.find(c => c.id === leaving.id);
+    const button = visible(root.ownerDocument.querySelector('[data-play-stack-button]'));
+    if (!card || !button) return;
+    this.result?.animation.finish();
+    const frame = root.getBoundingClientRect(), node = root.ownerDocument.createElement('span');
+    const field = visible(root.querySelector('[data-play-field]')) ?? frame;
+    const right = Math.min(button.right, field.right - 6);
+    const label = leaving.outcome === 'countered' ? 'Countered' : 'Fizzled';
+    node.className = styles.float!;
+    node.textContent = `${label} · ${card.onStack?.name ?? card.face.name}`;
+    Object.assign(node.style, {
+      top: `${Math.max(button.bottom, field.top) - frame.top + 6}px`, right: `${frame.right - right}px`,
+      maxWidth: `${right - frame.left}px`, transform: 'none', overflow: 'hidden', textOverflow: 'ellipsis',
+    });
+    this.layer(root).append(node);
+    const animation = this.play(node, [{ opacity: 1 }, { opacity: 1, offset: ms / (ms + 150) }, { opacity: 0 }],
+      { duration: ms + 150, fill: 'forwards' }, () => {
+        node.remove();
+        if (this.result?.key === beat.key) this.result = null;
+      });
+    this.result = { key: beat.key, animation };
   }
 
   /** A short line that rises from a seat chip's foot, as the bar covers what is
