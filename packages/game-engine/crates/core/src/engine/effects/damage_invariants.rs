@@ -481,8 +481,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             && (txn.static_change_vocabulary().any(|c| {
                 matches!(
                     c,
-                    Change::RemoveAllAbilities { .. }
-                        | Change::RemoveKeywords { .. }
+                    Change::RemoveKeywords { .. }
                         | Change::ForbidKeywords { .. }
                         | Change::Subtypes {
                             op: ChangeOp::Set,

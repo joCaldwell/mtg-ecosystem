@@ -6,7 +6,7 @@
 pub use crate::engine::costs::total_cost;
 pub use crate::engine::events::{FactKey, independent_footprints};
 pub use crate::engine::history_query::HistoryContext;
-pub use crate::engine::layers::types::{apply_type_change, change_takes_effect};
+pub use crate::engine::layers::types::apply_type_change;
 pub use crate::engine::match_admission::BANNED_LISTS;
 pub use crate::engine::publish::handles::{HYPOTHESIS, HandleId};
 pub use crate::engine::search::projection::CopyOrigins;

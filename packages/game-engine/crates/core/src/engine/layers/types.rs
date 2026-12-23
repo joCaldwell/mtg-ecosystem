@@ -194,7 +194,7 @@ pub(in crate::engine) fn members(application: &Application) -> Vec<ObjectId> {
 
 /// Whether a layer-4 change does anything to `facts` (CR 205.3d: only a
 /// creature or a land can have that kind of subtype).
-pub fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
+fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
     match change {
         Change::Subtypes {
             family: SubtypeFamily::Creature,
