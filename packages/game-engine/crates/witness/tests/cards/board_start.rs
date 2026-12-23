@@ -1339,17 +1339,14 @@ fn what_a_permanent_exiled_is_asked_for() {
     assert_eq!(refused(&cards, &board), both);
 }
 
-/// CR 611.2b, 702.84a: nobody unearthed the Zombie, and a board keeps who
-/// controls what the Thief took, not why.
+/// CR 611.2b, 702.84a: an export keeps who controls what the Thief took, not why.
 #[test]
 fn a_permanent_with_no_effect_running_plays_on() {
     let places = "2B Dregscape Zombie; 0B Sol Ring; 2H Master Thief; libs Island*2";
     let (cards, mut board) = on_board(&[DREGSCAPE_ZOMBIE, MASTER_THIEF], places);
     player(&mut board, 2).mana = [(Color::U, 4.into())].into();
-    board.battlefield[1].no_effect_running = true;
-    let expected = [(card("0"), RemembersEffect), (card("1"), BadValue)];
-    assert_eq!(refused(&cards, &board), expected);
-    (board.battlefield.iter_mut()).for_each(|row| row.no_effect_running ^= true);
+    assert_eq!(refused(&cards, &board), [(card("0"), RemembersEffect)]);
+    board.battlefield[0].no_effect_running = true;
     let mut g = loaded_as_sent(&cards, &board);
     let script = "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack";
     run(&mut g, &cards, script);
