@@ -95,3 +95,59 @@ export function errorWords(error: unknown): string {
   if (error instanceof ApiError) { error.shown = true; return error.message; }
   return "Something went wrong. Try again.";
 }
+
+async function gzipBytes(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (typeof CompressionStream !== "function") return null;
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** Upload a replay payload within both wire and expanded limits, trimming
+ * oldest steps if needed. Quiet: failures degrade gracefully without toasts. */
+export async function postGzipReplay<T>(
+  path: string,
+  pack: (startIndex?: number) => { readonly steps: readonly unknown[]; readonly pool: readonly unknown[] } | null,
+  limits: { compressed: number; expanded: number; pool: number },
+): Promise<{ status: number; data: T | null }> {
+  const first = pack(0);
+  if (!first || first.steps.length < 2) return { status: 0, data: null };
+  const total = first.steps.length;
+  const encoder = new TextEncoder();
+  let start = 0;
+  let body: Uint8Array<ArrayBuffer> | null = null;
+  let compressed = false;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = attempt === 0 ? first : pack(start);
+    if (!candidate || candidate.steps.length < 2) return { status: 0, data: null };
+    const raw = encoder.encode(JSON.stringify(candidate));
+    let ratio = Math.min(limits.expanded / raw.length, limits.pool / candidate.pool.length);
+    if (ratio >= 1) {
+      const gz = await gzipBytes(raw);
+      const chosen = gz ?? raw;
+      if (chosen.length <= limits.compressed) {
+        body = chosen;
+        compressed = gz !== null;
+        break;
+      }
+      ratio = limits.compressed / chosen.length;
+    }
+    if (start >= total - 2) return { status: 413, data: null };
+    const keep = Math.max(2, Math.floor((total - start) * ratio * .88));
+    start = Math.min(total - 2, Math.max(start + 1, total - keep));
+  }
+  if (!body) return { status: 413, data: null };
+  try {
+    const res = await dispatch(path, {
+      method: "POST",
+      signal: AbortSignal.timeout(15_000),
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...(compressed ? { "Content-Encoding": "gzip" } : {}) },
+      body,
+    });
+    const isJson = res.headers.get("content-type")?.split(";")[0].trim() === "application/json";
+    const data = res.ok && isJson ? await res.json().catch(() => null) as T | null : null;
+    return { status: res.status, data };
+  } catch {
+    return { status: 0, data: null };
+  }
+}

@@ -15,7 +15,7 @@ export type Route =
   | { page: "playtest"; deckId: number }
   /** `server` is the picked host: one of the owner's servers, or "site". */
   | { page: "play"; deckId?: number; server?: string }
-  | { page: "live-game"; gameId: string }
+  | { page: "live-game"; gameId: string; replay?: "start" | number }
   | { page: "servers"; deckId?: number; server?: string }
   | { page: "server-connect"; deckId?: number; server?: string }
   | { page: "playgroup"; id: number }
@@ -43,7 +43,13 @@ export function parseRoute(pathname: string, search = ""): Route {
     return { page, ...(selected === null ? {} : { deckId: Number(selected) }), ...(server === null ? {} : { server }) };
   }
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
-  if (liveGame) return { page: "live-game", gameId: liveGame[1] };
+  if (liveGame) {
+    const replayParam = new URLSearchParams(search).get("replay");
+    if (replayParam === null) return { page: "live-game", gameId: liveGame[1] };
+    if (replayParam === "start") return { page: "live-game", gameId: liveGame[1], replay: "start" };
+    if (/^(?:0|[1-9]\d{0,4})$/.test(replayParam) && Number(replayParam) <= 10_000) return { page: "live-game", gameId: liveGame[1], replay: Number(replayParam) };
+    return { page: "missing" };
+  }
   const playtest = path.match(/^\/deck\/(-?[1-9]\d*)\/playtest$/);
   if (playtest) return { page: "playtest", deckId: Number(playtest[1]) };
   const group = path.match(/^\/playgroups\/([1-9]\d{0,14})$/);
@@ -83,7 +89,7 @@ export function href(route: Route): string {
     case "deck": return `/deck/${route.deckId}${route.importing ? "?import=1" : ""}`;
     case "review": return `/deck/${route.deckId}/review`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;
-    case "live-game": return `/play/games/${route.gameId}`;
+    case "live-game": return `/play/games/${route.gameId}${route.replay !== undefined ? `?replay=${route.replay}` : ""}`;
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "playgroup": return `/playgroups/${route.id}`;
     case "join": return `/join/${route.code}`;

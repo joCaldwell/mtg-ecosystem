@@ -46,8 +46,8 @@ export declare function loadFinalGame(gameId: string): FinalGame | null;
 export declare function forgetFinalGame(gameId: string): void;
 /** Keeps `gameId`'s final table for this tab; full or unavailable storage keeps none. */
 export declare function keepFinal(gameId: string, final: FinalGame): void;
-/** A kept final table, read-only: input is off and the bar names the winner. */
-export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame }): ReactElement;
+/** A kept final table or archived replay, read-only: input is off and the bar names the winner. */
+export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | 'start' | undefined }): ReactElement;
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
 export declare function LiveTableShell(props: {
   readonly account?: string | undefined;

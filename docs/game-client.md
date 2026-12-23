@@ -11,6 +11,7 @@ Browser client contract for authorized game sessions, command journaling and nat
 - Observed characteristics win over static metadata; never apply heuristics or turn-time external fetches.
 - Card images load only through the own-origin image route.
 - No service worker, no private cache, no URL secrets and no telemetry of private observations.
+- Archived replays of completed games are stored only on the product server (`game_replays`, owner/UI-only `no-store` routes, bounded compressed/expanded sizes, own-origin art paths only, never in browser caches); they are read-only viewer recordings and never confer a seat or rules outcome.
 
 ## Authorization, reads and ownership
 

@@ -1,11 +1,14 @@
 import { gameApplication } from "../server/index.ts";
 import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
+import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
@@ -433,5 +436,85 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
     assert.equal(f.stops.filter(r => r === "owner_deleted").length, 1);
     await new Promise(r => setTimeout(r, 100));
     assert.equal(f.stops.filter(r => r === "owner_deleted").length, 2);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+
+test("archived replay: owner/UI boundary, late completion, untrusted rejection, non-lossy update, reopen and cascade", async () => {
+  const f = fixture(), foreign = { ...OWNER, user_id: 2 };
+  try {
+    f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
+    const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
+    const pres = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/presentation.json", import.meta.url), "utf8"));
+    const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const obs0 = opening.state.observation;
+    const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
+    const obs2 = { ...obs1, view: { ...obs1.view, turn: { ...obs1.view.turn, number: 5, round: 2 } }, decision: null, decision_context: null };
+    const pool = obs0.view.objects;
+    const idx = pool.map((_: unknown, i: number) => i);
+    const meta = { ...pres, catalog_sha256: "c".repeat(64), cards: pres.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) })) };
+    const packed: StoredReplay = {
+      schema_version: REPLAY_SCHEMA_VERSION,
+      read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
+      partial: false,
+      metadata: meta,
+      pool,
+      steps: [
+        { cursor: "1", observation: { ...obs0, view: { ...obs0.view, objects: idx } }, events: [] },
+        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, objects: idx } }, events: [] },
+        { cursor: "3", observation: { ...obs2, view: { ...obs2.view, objects: idx } }, events: [] },
+      ],
+      choices: [],
+    };
+    const gz = (p: unknown) => gzipSync(Buffer.from(JSON.stringify(p), "utf8"));
+    // Active game refuses save until host confirms completion.
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(packed), true), { status: 409 });
+    // Host completes -> saveReplay reconciles late completion without trusting upload.
+    f.setStatus({ outcome: { kind: "win", winner: 0 } });
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
+    // Owner recap gets lightweight summary; foreign and agent calls are refused.
+    assert.deepEqual((await f.coordinator.recap(OWNER, id)).replay, { rounds: [0, 1, 2], partial: false });
+    await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
+    await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
+    await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });
+    // Reject external art URL, other-seat observation, and mismatched outcome.
+    const extArt = structuredClone(packed); (extArt.metadata!.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(extArt), true), { status: 400 });
+    const otherSeat = structuredClone(packed); (otherSeat.steps[0]!.observation.view as any).viewer = 1;
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(otherSeat), true), { status: 400 });
+    const wrongWin = structuredClone(packed); (wrongWin.read as any).outcome = { outcome: "draw" };
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(wrongWin), true), { status: 400 });
+    // Late final decision updates cleanly; a partial upload cannot overwrite full replay.
+    const withChoice: StoredReplay = { ...packed, choices: [["tok-final", "Pass"]] };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(withChoice), true), { saved: true, kept: false });
+    const partialUpload: StoredReplay = { ...packed, partial: true, steps: packed.steps.slice(1) };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(partialUpload), true), { saved: false, kept: true });
+    // Verified read preserves cursors, decision token, and choices; export encodes blob cleanly.
+    const stored = JSON.parse((await f.coordinator.getReplay(OWNER, id)).json) as StoredReplay;
+    assert.deepEqual(stored.steps.map(s => s.cursor), ["1", "2", "3"]);
+    assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
+    assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
+    assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
+    // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.
+    const { createApp } = await import("../../deck-builder/src/app.ts");
+    let actor: typeof OWNER | null = OWNER;
+    const app = createApp(f.db, { mode: "local", resolveUiActor: () => actor, application: gameApplication({ native: f.adapter, browser_session_qualified: false }) });
+    await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = app.server.address(); assert.ok(addr && typeof addr !== "string");
+      const base = `http://127.0.0.1:${addr.port}`;
+      const got = await fetch(`${base}/api/games/${id}/replay`);
+      assert.equal(got.status, 200); assert.equal(got.headers.get("cache-control"), "no-store");
+      assert.deepEqual(((await got.json()) as StoredReplay).choices, [["tok-final", "Pass"]]);
+      actor = foreign; assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 404);
+      actor = agent("a"); assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 403);
+      actor = null; assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 401);
+      actor = OWNER;
+      const put = await fetch(`${base}/api/games/${id}/replay`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: gz(withChoice) });
+      assert.equal(put.status, 200); assert.equal(put.headers.get("cache-control"), "no-store");
+    } finally { await app.close(); }
+    // Deleting the game cascades game_replays cleanly.
+    f.advance(40_000); await f.coordinator.tick();
+    await f.coordinator.removeGame(OWNER, id);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM game_replays").get()!.n, 0);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
