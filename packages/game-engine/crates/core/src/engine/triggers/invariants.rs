@@ -400,7 +400,7 @@ fn validate_trigger_source(
         || fact.controller.0 >= 4
         || fact.default_controller.0 >= 4
         || intrinsic.is_some_and(|definition| {
-            // CR 702.29c: a discard of this card triggers where it went, under
+            // CR 113.6k: a discard of this card triggers where it went, under
             // its owner's control (CR 108.4a, 603.3a).
             let discarded = super::discards_source(&definition);
             // CR 113.6m: an effect moving this card out of its graveyard

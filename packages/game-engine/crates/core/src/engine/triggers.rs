@@ -48,7 +48,7 @@ use matching::{
 };
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 
-/// CR 113.6, 702.29c: whether a card in `zone` can trigger `ability`. "When
+/// CR 113.6k, 702.29c: whether a card in `zone` can trigger `ability`. "When
 /// you discard (or cycle) this card" triggers from whatever public zone a
 /// replacement sent the card to (CR 603.2f); any other from its own zone.
 fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
