@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
-    PlayerResult, Ref, SearchSpec, SelectionZone, TurnPart, ZoneExpr,
+    EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
+    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".

@@ -85,10 +85,9 @@ impl VerbDesc for Status {
             }
             // CR 701.27a,g: a permanent's own ability transforms that permanent.
             Evaluated::ChangeFace {
-                what:
-                    SetExpr::One {
-                        object: Ref::Source,
-                    },
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
             } if matches!(walk.env.context, Context::Activated | Context::Triggered) => {
                 Ok(Tiers::EXECUTES)
             }

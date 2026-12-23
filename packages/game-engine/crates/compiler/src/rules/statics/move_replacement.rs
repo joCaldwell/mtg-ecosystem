@@ -238,7 +238,7 @@ pub(super) fn discard_replacement(
             blocking: None,
             attached_to: None,
             face: None,
-            face: kir::EntryFace::Front,
+            face_down: None,
         }) => crate::rules::verbs::fixed_entry_counters(counters)?,
         Some(_) => return Err(reject("result")),
     };
@@ -319,7 +319,7 @@ fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChan
                 duration: None,
                 from: None,
                 who: None,
-                face: kir::EntryFace::Front,
+                face_down: None,
                 counters: None,
                 pile: None,
             } = exile.as_ref()

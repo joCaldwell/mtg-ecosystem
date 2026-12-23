@@ -1,66 +1,72 @@
-//! CR 701.27, 712.7, 712.15: a permanent's own ability transforms it.
+//! CR 701.27, 712.7, 712.15: permanents turn their other printed face up.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
+use mtg_contracts::kir::SetExpr;
 
 impl RulesTxn {
-    /// Whether the invocation's source can transform now: it is still the
-    /// same permanent on the battlefield, a transforming double-faced card,
-    /// has not transformed since this ability was put onto the stack
-    /// (CR 701.27g), and would not turn an instant or sorcery face up
-    /// (CR 701.27d-e, 712.7).
+    /// The members of `what` that turn over now, each once. One that can't
+    /// (`faces::turned`) is skipped. CR 701.27g: a permanent's own ability
+    /// does nothing to it once it has turned since the ability was put onto
+    /// the stack.
     #[inline]
-    pub(in crate::engine) fn source_transformable(
+    pub(in crate::engine) fn turning_members(
         &self,
-        entry: &StackInstance,
-    ) -> Result<bool, String> {
-        source_transformable(self, entry)
+        task: &Task,
+        what: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
+        turning_members(self, task, what)
     }
 
     #[inline]
-    pub(in crate::engine) fn kernel_change_source_face(
+    pub(in crate::engine) fn kernel_change_faces(
         &mut self,
         frame: Resolving,
+        objects: Vec<ObjectId>,
         source_block: u32,
     ) -> Result<(), String> {
-        kernel_change_source_face(self, frame, source_block)
+        kernel_change_faces(self, frame, objects, source_block)
     }
 }
 
-fn source_transformable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    if entry.kind.is_spell() {
-        return Err("a spell has no transforming source".into());
-    }
-    let Ok(object) = txn.current(entry.source_id()?) else {
-        return Ok(false);
+fn turning_members(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Vec<ObjectId>, String> {
+    let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
+        return Ok(vec![]);
     };
-    let definition = txn.physical_definition(entry.source_id()?.card)?;
-    Ok(object.present_on_battlefield()
-        && object.face_down.is_none()
-        && definition.supports_permanent_face_change()
-        && object.transforms == entry.source_transforms
-        && definition.face(object.face().other()).is_some_and(|face| {
-            !matches!(
-                face.characteristics.kind,
-                CardKind::Instant | CardKind::Sorcery
-            )
-        }))
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    let mut members = BTreeSet::new();
+    for id in objects {
+        let Ok(object) = txn.current(id) else {
+            continue;
+        };
+        let own = !entry.kind.is_spell() && entry.source == Some(id);
+        if own && object.transforms != entry.source_transforms {
+            continue;
+        }
+        if faces::turned(txn, object)?.is_some() {
+            members.insert(id);
+        }
+    }
+    Ok(members.into_iter().collect())
 }
-fn kernel_change_source_face(
+
+/// CR 701.27a: the members turn over in one event.
+fn kernel_change_faces(
     txn: &mut RulesTxn,
     frame: Resolving,
+    objects: Vec<ObjectId>,
     source_block: u32,
 ) -> Result<(), String> {
-    let entry = txn.entry(frame.stack_id)?;
-    if txn.source_transformable(entry)? {
-        let object = entry.source_id()?;
+    if !objects.is_empty() {
+        let occurrences = objects
+            .into_iter()
+            .map(|object| ProposedEvent::ChangeFace {
+                object,
+                change: FaceChange::OtherPrintedFace,
+            })
+            .collect();
         txn.commit_batch(
             txn.instruction_cause(&frame, source_block)?,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::ChangeFace {
-                    object,
-                    change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
-                },
-            },
+            EventGroup::Simultaneous { occurrences },
         )?;
     }
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })

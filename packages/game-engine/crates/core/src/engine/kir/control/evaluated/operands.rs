@@ -2196,10 +2196,8 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| combat::in_combat(txn, id)))
         }
-        // CR 701.27d-g: the source can still turn over.
-        Evaluated::ChangeFace { .. } => {
-            txn.source_transformable(txn.entry(txn.kernel_root()?.stack_id)?)?
-        }
+        // CR 701.27d-g: a member can still turn over.
+        Evaluated::ChangeFace { what } => !txn.turning_members(task, what)?.is_empty(),
         Evaluated::Destroy { what, .. } => {
             let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
                 return Ok(false);

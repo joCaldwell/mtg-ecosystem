@@ -799,7 +799,7 @@ impl ActivatedAbility {
                             tapped: false,
                             counters: vec![],
                             attacking: None,
-                            face: EntryFace::Front,
+                            face: kir::EntryFace::Front,
                         },
                     }),
                     kir::Node::Do(kir::Verb::continuous(

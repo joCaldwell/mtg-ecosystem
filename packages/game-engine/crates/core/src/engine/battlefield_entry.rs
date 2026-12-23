@@ -1389,9 +1389,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     if let Ok(object) = txn.current(entry.object) {
         if object.zone == Zone::Battlefield
             || entry.land_player().unwrap_or(object.controller) != entry.controller
-            || txn
-                .entry_choice(entry.entrant())?
-                .is_none()
+            || txn.entry_choice(entry.entrant())?.is_none()
         {
             return Err("invalid suspended battlefield entry".into());
         }

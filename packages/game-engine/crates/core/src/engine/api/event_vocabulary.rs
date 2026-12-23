@@ -20,6 +20,15 @@ pub enum TokenCreationSpec {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceChange {
+    /// CR 701.27, 712.15: expose the other printed face on the same object.
+    OtherPrintedFace,
+    /// CR 708.8: reveal the front face of a face-down permanent.
+    RevealFront,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]

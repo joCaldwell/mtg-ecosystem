@@ -21,7 +21,7 @@ static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
 // in this game. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
 fn listings(txn: &RulesTxn) -> &[Definition] {
-    use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
+    use mtg_contracts::kir::{Destination, EntryFace, FaceDownEntry, Node, Verb};
     txn.prepared.listings.get_or_init(|| {
         let programs = (txn.prepared.cards_with_text().into_iter())
             .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
@@ -33,8 +33,8 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
                 if let Node::Do(Verb::Move {
                     to:
                         Destination::Battlefield {
-                            face_down:
-                                Some(FaceDownEntry {
+                            face:
+                                EntryFace::FaceDown(FaceDownEntry {
                                     listing: Some(listing),
                                     ward: false,
                                 }),

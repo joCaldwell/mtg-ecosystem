@@ -8,7 +8,7 @@
 use super::*;
 use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals, SearchBounds};
 use crate::engine::replacement::ReplacementChoice;
-use mtg_contracts::kir::{SearchSpec, SelectionZone};
+use mtg_contracts::kir::{EntryFace, SearchSpec, SelectionZone};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

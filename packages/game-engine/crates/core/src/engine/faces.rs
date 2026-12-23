@@ -4,6 +4,7 @@
 //! (turns since), joined by `Object::face`.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use tokens::TokenTemplate;
 
 /// How an entry asks for its face (`mtg_contracts::kir::EntryFace`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

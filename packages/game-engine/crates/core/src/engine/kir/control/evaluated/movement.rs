@@ -5,7 +5,7 @@
 //! destinations together, including a commander's owner choice.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::Destination;
+use mtg_contracts::kir::{Destination, EntryFace};
 
 impl RulesTxn {
     /// CR 400.7, 608.2b: the live spell an announced stack slot names.
