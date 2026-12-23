@@ -1221,7 +1221,9 @@ fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[Objec
     // player who left, or when none of its permanents remains. Accepted-input
     // replay proves the set then.
     if !txn.is_live(effect.origin.controller)
-        || !targets.iter().any(|&target| txn.is_battlefield_object(target))
+        || !targets
+            .iter()
+            .any(|&target| txn.is_battlefield_object(target))
     {
         return true;
     }

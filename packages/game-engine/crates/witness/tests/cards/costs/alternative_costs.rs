@@ -125,7 +125,7 @@ fn alternative_cost_and_graveyard_scenarios() {
                 record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7"), // Thought Scour
             ],
             "0H Past in Flames; 0G Act of Treason; 0H Thought Scour; 0B Mountain*7; 0B Island; 1B Grizzly Bears; 0L Act of Treason*3",
-            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; chk can_cast 1=Flashback Act of Treason=2+R@Past in Flames; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; chk stack_cast 1=flashback@Past in Flames; settle",
+            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; chk can_cast 1=Flashback Act of Treason=2+R@Past in Flames; leaves; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; chk stack_cast 1=flashback@Past in Flames; settle",
             "zone 1=E; ctrl 11=0",
         ),
         (

@@ -1543,29 +1543,29 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // manifest, CR 701.40a, 708.2), and its copy is face up
                     // (CR 707.2, 708.2). Host replay proves the face-down
                     // origin at copy time.
-                    let provenance =
-                        match txn.state.rules.tokens.get(&original.card) {
-                            Some(prior) => {
-                                original.card.0 < id.0
-                                    && original.incarnation == u32::from(prior.is_copy())
-                                    && original_face_down.is_none()
-                            }
-                            None => {
-                                txn.prepared
-                                    .config
-                                    .cards
-                                    .iter()
-                                    .any(|c| c.id == original.card)
-                                    && resolution_triggers::valid_capture_incarnation(
-                                        txn, *original,
-                                    )
-                                    && (original_face_down.is_none()
-                                        || original.face == CardFace::Front
-                                            && txn.state.rules.objects.get(id).is_none_or(
-                                                |token| token.id.face == CardFace::Front,
-                                            ))
-                            }
-                        };
+                    let provenance = match txn.state.rules.tokens.get(&original.card) {
+                        Some(prior) => {
+                            original.card.0 < id.0
+                                && original.incarnation == u32::from(prior.is_copy())
+                                && original_face_down.is_none()
+                        }
+                        None => {
+                            txn.prepared
+                                .config
+                                .cards
+                                .iter()
+                                .any(|c| c.id == original.card)
+                                && resolution_triggers::valid_capture_incarnation(txn, *original)
+                                && (original_face_down.is_none()
+                                    || original.face == CardFace::Front
+                                        && txn
+                                            .state
+                                            .rules
+                                            .objects
+                                            .get(id)
+                                            .is_none_or(|token| token.id.face == CardFace::Front))
+                        }
+                    };
                     if !provenance
                         || txn.state.rules.tokens.contains_key(&t.source.card)
                             && t.source.card.0 >= id.0

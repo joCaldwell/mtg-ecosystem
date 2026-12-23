@@ -706,11 +706,7 @@ pub(super) fn capped(n: &Quantity, available: usize) -> usize {
 /// Public object choices use the viewer's handle order. An object that came
 /// back while the choice was open has no handle until this step is published;
 /// the question asked then is ordered again.
-pub(super) fn ordered(
-    txn: &RulesTxn,
-    player: PlayerId,
-    objects: Vec<ObjectId>,
-) -> Vec<ObjectId> {
+pub(super) fn ordered(txn: &RulesTxn, player: PlayerId, objects: Vec<ObjectId>) -> Vec<ObjectId> {
     let mut candidates = objects
         .into_iter()
         .map(|object| (txn.object_handle_id(player, object).ok(), object))
