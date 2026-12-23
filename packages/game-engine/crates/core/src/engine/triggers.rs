@@ -28,7 +28,7 @@ pub(super) mod targeting;
 pub(super) use targeting::TargetTriggerDraft;
 pub(super) mod witness;
 
-use crate::query::{self, ObjectFacts, PlayerView, Tri, player_in};
+use crate::query::{PlayerView, player_in};
 use binding::EventObjectEvidence;
 pub use binding::{EventBinding, PaidResolutionCost};
 use events::AttackDefenderKey;
