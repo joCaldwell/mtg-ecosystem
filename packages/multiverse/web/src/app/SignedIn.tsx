@@ -133,5 +133,5 @@ export function SignedIn({ route }: { route: Route }) {
     ? LoadedStarting ? <LoadedStarting launch={starting} /> : <LazyLiveGameStarting launch={starting} />
     : screen(route);
   const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route} startingGame={showStarting}>{content}</AppShell>;
-  return route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
+  return route.page === "live-game" || route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
 }

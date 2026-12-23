@@ -72,7 +72,7 @@ test("a version 21 file takes steps 22 to 30 to a new file's exact shape and kee
     INSERT INTO ownership_evidence(oracle_id,status,basis,author,author_label) VALUES ('id-forest','owned','Have tag','migration','migration');`);
   const record = { id: "kept-match", identity, consumers_stopped: false };
   old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify(record));
-  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards"), launches: rows(old, "game_launches") };
+  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards"), launches: rows(old, "game_launches").map(row => ({ ...row, title: null })) };
   old.close();
 
   const upgraded = openDb(path), fresh = openDb(":memory:");

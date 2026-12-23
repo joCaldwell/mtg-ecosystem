@@ -51,7 +51,7 @@ export function waitingMessage({ connection, httpStatus, retry }: ReadSnapshot):
     case 'invalid-file': return failure('Your seat details couldn’t be verified', 'Try again to request a fresh seat for this game.');
     case 'unauthorized': return failure('The server refused access to your seat', 'Check that you’re signed in to the account that started this game, then try again.');
     case 'incompatible':
-      if (httpStatus === 404 || httpStatus === 410) return failure('The server couldn’t find this game', 'Go back to Play and check whether the game is still listed under Saved games.');
+      if (httpStatus === 404 || httpStatus === 410) return failure('The server couldn’t find this game', 'Go back to Play and check whether the game is still listed in Game history.');
       if (httpStatus) return failure('The server couldn’t open the table', 'Try again. If this keeps happening, check the game server’s status on Play.');
       return failure('The game data doesn’t match this session', 'Refresh the page to load the latest client. If this continues, check that the game server is up to date.');
     case 'rate-limited': return failure('Too many requests to the game server', 'Wait a minute, then try again.');

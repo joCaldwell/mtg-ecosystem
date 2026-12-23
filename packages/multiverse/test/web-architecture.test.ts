@@ -57,7 +57,7 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
     if (imp.spec.startsWith("@multiverse/game/") && !(
       (imp.typeOnly && imp.spec === "@multiverse/game/contracts" && layerOf(imp.file) === "api") ||
       (imp.typeOnly && imp.spec === "@multiverse/game/browser-host" && imp.file === "app/game-host.ts") ||
-      ({ "@multiverse/game/live-page": "features/live-game/LiveGamePage.tsx", "@multiverse/game/launch": "features/play/GameLaunch.tsx", "@multiverse/game/saved-games": "features/play/SavedGames.tsx" } as Record<string, string>)[imp.spec] === imp.file
+      ({ "@multiverse/game/live-page": "features/live-game/LiveGamePage.tsx", "@multiverse/game/launch": "features/play/GameLaunch.tsx" } as Record<string, string>)[imp.spec] === imp.file
     )) {
       problems.push(`${desc(imp)} bypasses hosted game surface`);
     }

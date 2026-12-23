@@ -6,7 +6,7 @@ import { useGameServers } from "../../api/useGameServers.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { cancelDeckImagePrefetch, prefetchDeckImages } from "../../app/deck-image-cache.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
-import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
+import { DeckArt } from "../../mtg/index.ts";
 import { ButtonLink, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Icon, Segmented, Select, useLocalStorage, type SelectOption } from "../../ui/index.ts";
 import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
@@ -31,9 +31,6 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   const { decks } = useFolders();
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
-  const display = useMemo(() => decks.data && new Map(decks.data.map(deck => [deck.id, {
-    name: deck.name, thumbnail: <DeckThumbnail cards={deck.commander_art} className={styles.savedArt} />,
-  }] as const)), [decks.data]);
   // Keep setup accessible while an open game blocks launching another.
   const open = games.data ? openGame(games.data.games) : undefined;
   const [launching, setLaunching] = useState<string | null>(null);
@@ -114,7 +111,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
             }}
             onDeck={id => navigate({ page: "play", deckId: id, ...(server ? { server } : {}) })} />
         </>)}
-      <SavedGames query={games} decks={display} loading={decks.loading} />
+      <SavedGames query={games} />
     </div>
   </Page>;
 }
