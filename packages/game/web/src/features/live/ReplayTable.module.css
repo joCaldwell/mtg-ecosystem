@@ -53,6 +53,26 @@
   font-weight: 600;
 }
 .controls .practice { color: var(--brand, var(--game-warn)); min-width: 7.25rem; }
+.starting {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 1.75rem;
+  color: var(--brand, var(--game-warn));
+  font-size: var(--game-text-small);
+  font-weight: 600;
+}
+.starting::before {
+  content: '';
+  width: .8rem;
+  height: .8rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: practice-spin .85s linear infinite;
+}
+@keyframes practice-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .starting::before { animation: none; } }
 .controls .exit svg { width: .875rem; height: .875rem; }
 .rail {
   display: grid;
@@ -169,6 +189,7 @@
 @media (pointer: coarse) {
   .controls { --thumb: 1.125rem; }
   .controls button { min-height: 2.75rem; min-width: 2.75rem; }
+  .starting { min-height: 2.75rem; }
   .controls .exit, .controls .practice { min-height: 2.75rem; padding-inline: .75rem; }
   .scrubber input { height: 2.75rem; min-height: 2.75rem; }
   .rounds { height: 2.75rem; }
