@@ -194,10 +194,12 @@ export function oncePerMove(reads: EventReads | undefined, named: (handle: strin
 /** CR 608.2h: an object that has left, by its last name and, if a creature, its last size: "Grizzly Bears (3/3)". */
 const wasNamed = ({ name, power, toughness }: Departed): string => power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
 
-/** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
+/** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat;
+ * `own` of the trigger's own source. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
-  stackRead: (stack: string) => string | null, name: (seat: number) => string): string[] {
-  return oncePerMove(entry.event_reads, (handle) => objectName(handle) !== null).map((read) => {
+  stackRead: (stack: string) => string | null, name: (seat: number) => string): { line: string; own: boolean }[] {
+  const source = entry.triggered?.source;
+  const words = (read: EventReads[number]) => {
     switch (read.kind) {
       case 'object': return `${read.label}: ${read.was ? wasNamed(read.was) : read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
       case 'player': return `${read.label}: ${name(read.player)}`;
@@ -205,7 +207,17 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
       case 'stack': return (read.gone ? null : stackRead(read.stack)) ?? 'Spell or ability that left the stack';
       default: return read satisfies never;
     }
-  });
+  };
+  return oncePerMove(entry.event_reads, (handle) => objectName(handle) !== null)
+    .map((read) => ({ line: words(read), own: read.kind === 'object' && (read.object === source?.announced || read.object === source?.current) }));
+}
+
+/** The asking trigger's name with what its event named, as its stack row says
+ * it: "Stalking Vengeance · Died: Runeclaw Bear (2/2)". The topmost entry of
+ * its line asks: it is being put on the stack or resolving (CR 603.3d, 608.2). */
+export function askedBy(name: string, source: { kind: string; oracle_id?: string | null; text: string } | null | undefined, view: Pick<View, 'stack'>, cards: readonly PlayCard[]): string {
+  const entry = source?.kind === 'triggered' && view.stack.findLast(({ triggered }) => triggered?.text === source.text && (triggered.oracle_id ?? null) === (source.oracle_id ?? null));
+  return [name, ...entry && cards.find((card) => card.id === entry.handle)?.onStack?.saw || []].join(' · ');
 }
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
@@ -251,7 +263,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // Only a paid object binds here, a copy's being the original's (CR 707.10);
     // the paid line already names it.
     boundText,
-    ...events,
+    ...events.map(({ line }) => line),
     enchanted != null && !entry.event_reads?.some((read) => read.kind === 'player' && read.player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
@@ -262,7 +274,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   // extra, and convoke or improvise only pays its mana.
   const extra = entry.spell ? [...did.filter((line) => !line.startsWith(paidVerb.convoke[0]) && !line.startsWith(paidVerb.improvise[0])), boundText] : [];
   const paid = [xLine, ...costs, ...extra].flatMap((line) => line !== null && lines.includes(line) ? [lines.indexOf(line)] : []);
-  const said = { lines, ...(paid.length ? { paid } : {}) };
+  const saw = events.flatMap(({ line, own }) => own ? [] : [line]);
+  const said = { lines, ...(paid.length ? { paid } : {}), ...(saw.length ? { saw } : {}) };
   const paired = info.modes?.map((mode) => `${mode.text} → ${mode.targets.map((i) => targetNames[i]).join(', ')}`);
   const facts = [
     ...paired ?? [],

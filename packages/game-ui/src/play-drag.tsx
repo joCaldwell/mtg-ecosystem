@@ -57,8 +57,8 @@ export const LONG_PRESS_MS = 500;
 const SETTLE_MS = 260, RETURN_MS = 300, LIFT_MS = 150, EASE = 'cubic-bezier(.2, .8, .25, 1)';
 /** How long a drop keeps its preview for a host that has not yet moved the card; then it goes home. */
 const WAIT_MS = 1200;
-/** Pointer travel after a release that wakes hover again (the card under a still pointer stays put). */
-const QUIET_FROM = 6;
+/** Pointer travel that wakes hover again after a release or a change under a still pointer (the card under it stays put). */
+export const QUIET_FROM = 6;
 /** The id of a lane's slides (PlayTable's useSlide), which a landing reads to their end. */
 export const SLIDE = 'play-slide';
 /** What the copy leaves behind: identity, focus, and the table's rings (it wears the lift's). */

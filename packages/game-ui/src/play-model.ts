@@ -196,6 +196,8 @@ export interface PlayStackInfo {
   /** Positions in `lines` of X and the extra costs paid, in the order to say
    * them: a short line says them first, and a stack row never cuts them. */
   readonly paid?: readonly number[];
+  /** The `lines` a trigger's event gave it, but those of its own source: a question it asks says them too. */
+  readonly saw?: readonly string[];
   /** Not yet fully announced, in the host's words for its kind, such as
    * "Being cast" (CR 601.2): a dashed ghost with the words beside it. */
   readonly casting?: string | undefined;
