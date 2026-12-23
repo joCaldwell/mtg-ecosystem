@@ -47,7 +47,7 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
     load(4);
     return () => { open = false; clearTimeout(again); };
   }, [stop, running, !read]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rulesOff = keep && back?.rulesOff && <TableAction className={styles.twoLines} tone={offer ? 'quiet' : 'go'} disabled={going || kept === 'reading'}
+  const rulesOff = keep && back?.rulesOff && <TableAction className={`${styles.twoLines} ${styles.ivory}`} tone={offer ? 'quiet' : 'go'} disabled={going || kept === 'reading'}
     onClick={() => kept ? keep.ask(() => null) : back.rulesOff!()}>
     <span>Switch rules off</span>
     <small>{kept === 'reading' ? 'Reading the kept board' : kept === 'unread' ? 'Couldn’t read the kept board' : kept ? `Keeps ${kept.turn} board, ${kept.phase}` : 'No board kept. Goes back to the one you started from'}</small>
@@ -57,8 +57,8 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
     name={<Held text={words.label} over={held('label')} />} prompt={<Held text={words.prompt} over={held('prompt')} />}
     note={<span role="status"><Held text={note} over={owner ? held('note') : undefined} /></span>}
     commits={owner ? <>
-      {back?.end && <TableAction tone={offer || rulesOff ? 'quiet' : 'go'} disabled={going} onClick={back.end}>End game</TableAction>}
+      {back?.end && <TableAction className={styles.ivory} tone={offer || rulesOff ? 'quiet' : 'go'} disabled={going} onClick={back.end}>End game</TableAction>}
       {rulesOff}
-      {offer && <TableAction tone="go" busy={going} disabled={going} onClick={goOn}>Go on</TableAction>}
+      {offer && <TableAction className={styles.ivory} tone="go" busy={going} disabled={going} onClick={goOn}>Go on</TableAction>}
     </> : null} stack />;
 }
