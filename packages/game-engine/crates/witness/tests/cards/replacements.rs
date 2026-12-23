@@ -96,6 +96,8 @@ fn replacements_that_do_something_else_instead() {
     const TAKER: &str = record!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
     const ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
     const HEART: &str = record!("21d700e8-0255-418e-96a0-6fe05b3f836d");
+    const FLING: &str = record!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
+    const WAND: &str = record!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e");
     mtg_witness::run_cases(&[
         (
             "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
@@ -152,6 +154,13 @@ fn replacements_that_do_something_else_instead() {
             "any; 1>0B Apprentice Necromancer; 0B Swamp; 0G Grizzly Bears; 2B Kalitas, Traitor of Ghet; 2B Rest in Peace; libs Island*4",
             "act 0; t 2; mana 1; pay -; pick 0; req; chk reason=0:Replacement; concede 1; req; recover; settle",
             "stack=0; tap 1=n; zone 2=G0; tok 2=0",
+        ),
+        (
+            "a creature tapped for convoke leaves with its owner as a sacrifice asks, and the payment starts over",
+            &[FLING, WAND, KALITAS, REST],
+            "any; 0H Fling; 2>0B Grizzly Bears; 0B Wand of the Worldsoul; 0B Mountain; 0B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
+            "act 2; settle; cast 0; t p1; reserve 1; mana 3; finish; pickc 4; req; chk reason=0:Replacement; concede 2; recover; reserve 4; finish; pickc 4; pick 0; settle",
+            "zone 0=E; zone 4=E; life 1=38",
         ),
         (
             "a permanent returned during a payment still enters when the payer leaves",
