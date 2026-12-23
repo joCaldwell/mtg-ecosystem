@@ -163,6 +163,13 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
             "atk 0->1,1->1; blk 2->0,2->1; to_choice; div =; req; recover; dmg_dist 0=1,1=0; req",
             "life 1=36; zone 2=G1; dmg 0=1; dmg 1=0",
         ),
+        (
+            "a trampler that can't trample over its one blocker isn't asked",
+            &[],
+            "any; unstarted; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; libs Island*8",
+            "atk 0->1; blk 1->0; req; chk reason=0:Priority",
+            "life 1=40; zone 0=G0; zone 1=G1",
+        ),
     ]);
 
     // Palace Guard unlimited blocking + joint trample CombatDistribute.
