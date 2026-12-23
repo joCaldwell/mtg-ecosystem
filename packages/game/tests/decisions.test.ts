@@ -72,10 +72,11 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // Twin triggers that saw different defenders each name theirs.
   const twin = (player: number) => ({ text: 'Twin', source: { kind: 'triggered' as const, ability: 0, oracle_id: 'synthetic', object: 'copy-a', text: 'Trigger' }, event_reads: [{ kind: 'player' as const, label: 'Defending player', player, role: 'defending_player' as const }] });
   assert.deepEqual([0, 1].map((i) => candidateOption(replacement, labels, { ...words, candidates: [twin(1), twin(2)] }, i).detail), ['Defending player: Seat 2 · Trigger', 'Defending player: Seat 3 · Trigger']);
-  // What a trigger saw starts its line with a capital.
-  assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }] }] } as never, 0).detail, 'Saw Same label enter: Trigger');
+  // What a trigger saw starts its line with a capital; its own source, named already, is left out, and an amount is said.
+  const saw = (object: string) => ({ ...twin(1), source: { ...twin(1).source, object }, event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }, { kind: 'amount', amount: '3' }] });
+  assert.deepEqual(['src', 'copy-a'].map((object) => candidateOption(replacement, labels, { ...words, candidates: [saw(object)] } as never, 0).detail), ['Amount: 3 · Saw Same label enter: Trigger', 'Amount: 3 · Trigger']);
   const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['died', 'zone_change_successor'][i] }));
-  const diedWas = (...was: (object | null)[]) => candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: died.map((read, i) => ({ ...read, was: was[i] })) }] } as never, 0).detail;
+  const diedWas = (...was: (object | null)[]) => candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), source: { ...twin(1).source, object: 'src' }, event_reads: died.map((read, i) => ({ ...read, was: was[i] })) }] } as never, 0).detail;
   // CR 608.2h: a creature that left goes by its last name and size, once, though the card it became is named or left too.
   const bear = (size: string) => ({ name: 'Bear', power: size, toughness: size });
   assert.deepEqual([diedWas(), diedWas(bear('2')), diedWas(bear('5'), { name: 'Card' }), diedWas(null, { name: 'Card' })], ['Saw Same label die: Trigger', 'Saw Bear (2/2) die: Trigger', 'Saw Bear (5/5) die: Trigger', 'Saw Card die: Trigger']);
@@ -142,7 +143,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   ] };
   const offers = decisionSurface(graveyard, [{ oracle_id: 'self', name: 'Aura' }, { oracle_id: 'grant', name: 'Wizard' }], { ...words, candidates: [
     { text: 'Cast Aura', source: { kind: 'spell', oracle_id: 'self', text: '' }, permission_oracle_id: 'self', mana: { generic: '1', colored: ['B'] }, terms: ['Pay 3 life', 'Discard a card'] },
-    { text: 'Flashback', permission_oracle_id: 'grant', mana: { generic: '1', colored: ['U'] } },
+    { text: 'Flashback', ordinal: 1, permission_oracle_id: 'grant', mana: { generic: '1', colored: ['U'] } },
   ] });
   assert.ok(offers.status === 'supported' && offers.control.kind === 'choice');
   assert.deepEqual(offers.control.options.map((o) => o.label), ['Cast Aura {1}{B} · Pay 3 life, Discard a card', 'Flashback (Wizard) {1}{U}']);

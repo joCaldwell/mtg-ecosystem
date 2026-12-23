@@ -356,11 +356,16 @@ fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option
         if !option.alternative() && alternatives || option.mana.is_none() {
             continue;
         }
-        let least = least_declared(txn, entry, |declared| {
-            declared.options = Some(vec![ChosenOption::once(key.clone())]);
-        });
+        let mut declared = entry.declaration.clone();
+        declared.options = Some(vec![ChosenOption::once(key.clone())]);
+        // CR 702.103b: the Aura has its own mana and tap keywords.
+        let aura = match optional_costs::as_announced(txn, entry, &declared).ok()? {
+            Some(aura) => Some(Purse::announced(&aura, aura.top().ok()?)?),
+            None => None,
+        };
+        let least = least_declared(txn, entry, |own| *own = declared);
         if let Some(least) = least
-            && purse.short(&least)?
+            && aura.as_ref().unwrap_or(purse).short(&least)?
         {
             short.push(i);
         }
@@ -419,29 +424,22 @@ fn cast_short(
     if (def.keyed_cast_options()).any(|(_, option)| option.less.is_some()) {
         open = open.max(costs::OpenCut::Generic);
     }
-    // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
-    let keywords = payments::proposed_tap_keywords(txn, player, cast.original_object, def).ok()?;
     let permission = cast.play_permission.as_ref();
-    let supply = |object: &Object| {
-        ceiling.for_use(|| {
-            let printed = &def.characteristics;
-            let face = (cast.face, cast.face_down);
+    let purse = |object: &Object| {
+        let (face, card) = ((cast.face, cast.face_down), cast.original_object);
+        let printed = &def.characteristics;
+        let values = casting::proposal_values(txn, object, face.0, face.1, player, printed);
+        let spell = values.ok()?.into_owned();
+        // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
+        let keywords = payments::proposed_tap_keywords(txn, player, card, def, &spell).ok()?;
+        let supply = ceiling.for_use(|| {
             Ok(payments::ManaUse::Spell {
-                spell: casting::proposal_values(txn, object, face.0, face.1, player, printed)?
-                    .into_owned(),
+                spell,
                 x_cost: def.announces_x() || def.cast_options.iter().any(|option| option.x > 0),
             })
-        })
-    };
-    let purse = |object: &Object| {
-        Purse::new(
-            txn,
-            player,
-            (def.delve, keywords),
-            permission,
-            None,
-            supply(object).all,
-        )
+        });
+        let keywords = (def.delve, keywords);
+        Purse::new(txn, player, keywords, permission, None, supply.all)
     };
     let object = txn.current(cast.original_object).ok()?;
     let plain = purse(object)?;

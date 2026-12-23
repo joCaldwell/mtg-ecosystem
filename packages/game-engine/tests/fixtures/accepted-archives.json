@@ -1,28 +1,28 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-99430bf7f2c7188b559a290c0aaed917990f3c75cecf58502ea763a031ab9c7d.json",
-    "manifest_sha256": "99430bf7f2c7188b559a290c0aaed917990f3c75cecf58502ea763a031ab9c7d",
-    "file_sha256": "eb3a4dad4030618525c9dca14513aa5d3972879c39e53d5ae9850996a6b98f36",
-    "parser_revision": "55a8745d551f5c03b3e5899c598ca39c97f45cab",
-    "parser_source_sha256": "10a78df0462d9da73cf74b27aab1af4adc72ce03c89fee8b8d2deecc94abac76",
+    "manifest_file": "archive-manifest-r7-candidate-c322132e0d03f5fd1701c49bf5023fa30d24c69a69ce213f592a04f4d11f5339.json",
+    "manifest_sha256": "c322132e0d03f5fd1701c49bf5023fa30d24c69a69ce213f592a04f4d11f5339",
+    "file_sha256": "48f009d6a9e47ce6ff4da2fa7086c85b9565cbed6425a1d67198b14b0dbe88fc",
+    "parser_revision": "d414b74a684d2412f9a4d4e1f4e0067e073072dd",
+    "parser_source_sha256": "75342897acf531a0bf114e919ce82c046197952b3db8be3b4511bf07482c4ddc",
     "corpus_sha256": "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4",
     "r6": {
-      "file_bytes": 435160279,
+      "file_bytes": 435160239,
       "max_line_bytes": 96190,
       "input_records": 39412,
       "canonical_records_sha256": "b1782c85d8e00f4ca518671fc6767d5618db6f3e8468dfbf9bae37ea7cb7f1c3",
       "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
       "printed_vocabulary_sha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
       "printed_generator_sha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
-      "printed_records_sha256": "1ca666acfd2d4af1f82b2a9722cb57c53d1b96b3664105e37dc4b83f7ee84ca1",
+      "printed_records_sha256": "110ab6fd51e09f59ed14bdc0665831635b53584ee5c272dadc47cfb338192e1f",
       "name_catalog_sha256": "0230b777080c7f7b07ce063bd939888cf54e8782b76972540d1e51e0a70cd173",
       "name_catalog_names": 40753
     },
     "baseline": {
       "cut": "r7",
-      "manifestSha256": "5c1e9124e2f76cc7ab70d6254e4ecbaa9e303255f66a3698d160a05045a86664",
-      "fileSha256": "d77e63fd316c8aae8048d4b895d7a604d56b5f65f455c54125723757eb024fc4"
+      "manifestSha256": "99430bf7f2c7188b559a290c0aaed917990f3c75cecf58502ea763a031ab9c7d",
+      "fileSha256": "eb3a4dad4030618525c9dca14513aa5d3972879c39e53d5ae9850996a6b98f36"
     }
   }
 ]

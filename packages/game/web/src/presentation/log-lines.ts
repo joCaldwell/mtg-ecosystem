@@ -8,8 +8,8 @@ import type { View } from './live-printings.ts';
 export type VisibleObject = View['objects'][number];
 /** A card on a line: an object, or one core named as it went out of sight, by Oracle identity alone. */
 export type Card = VisibleObject | { readonly oracle_id: string; readonly shows?: Shows };
-/** Which face of a two-faced card named by Oracle identity alone: its front, or the ones with these names. All are named without it. */
-export type Shows = 'front' | readonly string[];
+/** Which face of a two-faced card named by Oracle identity alone: its front, the ones with these names, or the one that prints this line. All are named without it. */
+export type Shows = 'front' | readonly string[] | { readonly says: string };
 export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
 /** Words, a card as the line's view showed it (a Room's door by its printed
@@ -70,7 +70,7 @@ export interface LogEntry {
 }
 
 /** Cards a line names before "and N more". */
-const MAX_NAMES = 5;
+export const MAX_NAMES = 5;
 
 export const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 export const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);

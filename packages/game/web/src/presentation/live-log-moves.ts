@@ -405,6 +405,26 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     lines.at = eventAt(events, (e) => e.kind === 'token_created' && e.object === token.handle);
     lines.group(token.controller, 'Created', token, { what: 'created' });
   }
+  // One made and gone again between two views was never shown, so core's events alone say what became of it.
+  const brief = new Map<string, { readonly at: number; readonly player: number; readonly gone?: Moved; n: number }>();
+  const count = (at: number, player: number, gone?: Moved) => {
+    const key = [player, lines.part(at), gone && [gone.to.zone, !!gone.sacrificed]].join('|'), found = brief.get(key);
+    if (found) found.n++; else brief.set(key, { at, player, ...(gone ? { gone } : {}), n: 1 });
+  };
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'token_created' || was.has(e.object) || now.has(e.object)) continue;
+    count(i, e.creator);
+    const at = events.findIndex((m) => m.kind === 'moved' && m.previous === e.object && m.from.zone === 'battlefield');
+    if (at >= 0) count(at, e.creator, events[at] as Moved);
+  }
+  for (const { at, player, gone, n } of brief.values()) {
+    const some = n === 1 ? 'a token' : `${n} tokens`;
+    lines.at = at;
+    if (!gone) lines.add(player, [`Created ${some}`], { did: { what: 'created', n } });
+    else if (gone.sacrificed) lines.add(player, [`Sacrificed ${some}`]);
+    // Its player acts here: a digest and another player's detail put their name before it.
+    else lines.add(player, [`Lost ${some} to ${ZONE_WORDS[gone.to.zone]}`]);
+  }
   // A spell whose casting finished in this view; one pushed in an earlier view comes before this one's events.
   for (const entry of view.stack) {
     if (!entry.spell || entry.copy || !entry.cast_complete || !(entry.spell in casting)) continue;

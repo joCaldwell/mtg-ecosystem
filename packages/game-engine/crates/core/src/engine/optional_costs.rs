@@ -4,6 +4,7 @@
 use super::*;
 use cast::OptionRef;
 use chosen_cost::SpellPayer;
+use spell_gifts::GivenOptions;
 use std::borrow::Cow;
 
 mod picks;
@@ -221,6 +222,90 @@ impl RulesTxn {
     }
 }
 
+/// CR 601.2b, 702.103b: what permanents give the spell being announced, read
+/// for each spell its options can still make it. None once they are announced.
+fn open_gifts(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    own: &[KeyedOption<'_>],
+) -> Result<Option<GivenOptions>, String> {
+    let Some(cast) = (entry.cast.as_ref()).filter(|_| spell_gifts::options_ahead(txn, entry))
+    else {
+        return Ok(None);
+    };
+    let definition = txn.stack_definition(entry)?;
+    let forms = spell_gifts::Forms::open(definition, cast.late, own);
+    // CR 118.9a: beside no other alternative.
+    let instead = cast.base == cast::BasePrice::Printed && !txn.is_face_down(entry.source_id()?);
+    let reads = |aura| match aura {
+        true => spell_gifts::SpellCast::of_aura(txn, entry),
+        false => spell_gifts::SpellCast::of(txn, entry),
+    };
+    GivenOptions::read(txn, definition, forms, instead, reads).map(Some)
+}
+
+/// [`open_gifts`] with no list of its own options at hand.
+fn gifts(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<GivenOptions>, String> {
+    open_gifts(txn, entry, &own_options(txn, entry)?)
+}
+
+/// CR 601.2b, 702.103b: what only the bestowed Aura is given goes with the
+/// option that makes it one, and what only the creature is given goes without
+/// it: a rule for each such option in `offered`.
+pub(super) fn aura_rules(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    offered: &[KeyedOption<'_>],
+) -> Result<Vec<JointRule>, String> {
+    let (Some(bestow), Some(gifts)) = (
+        offered.iter().position(|(_, option)| option.makes_aura()),
+        gifts(txn, entry)?,
+    ) else {
+        return Ok(vec![]);
+    };
+    let rule = |(at, (key, option)): (usize, &KeyedOption<'_>)| {
+        let (card, aura) = (gifts.has(false, key), gifts.has(true, key));
+        // CR 118.9a: an alternative is apart from it already.
+        if card == aura || option.alternative() {
+            return None;
+        }
+        // Each payment takes one away from what bestow makes room for.
+        let most = if option.repeats() {
+            i64::from(u32::MAX)
+        } else {
+            1
+        };
+        let mut weights = vec![Quantity::zero(); offered.len()];
+        weights[at] = (-1).into();
+        weights[bestow] = if aura { most } else { -most }.into();
+        let min = if aura { 0 } else { -most }.into();
+        Some(JointRule::WeightAtLeast { weights, min })
+    };
+    Ok(offered.iter().enumerate().filter_map(rule).collect())
+}
+
+/// CR 601.2f, 702.103b: the game with `declared` announced for `entry`, when
+/// that makes the spell an Aura, which changes what else applies to it.
+pub(super) fn as_announced(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    declared: &cast::Declaration,
+) -> Result<Option<RulesTxn>, String> {
+    if entry.declaration.options.is_some()
+        || !entry.kind.is_spell()
+        || !attachments::chooses_aura(txn.stack_definition(entry)?, declared.chosen())
+    {
+        return Ok(None);
+    }
+    let mut fork = txn.fork();
+    let spell = (fork.rules_mut().stack.iter_mut())
+        .find(|other| other.id == entry.id)
+        .ok_or("missing announced spell")?;
+    spell.declaration.options.clone_from(&declared.options);
+    casting::respend_next_spell_rules(&mut fork, entry.id)?;
+    Ok(Some(fork))
+}
+
 fn offered_optional_costs<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
@@ -258,6 +343,13 @@ fn offered_optional_costs<'a>(
     // the payment then reverses the cast.
     if !offered.iter().any(|(_, cost)| cost.branch()) {
         offered.extend(declarations.into_iter().filter(|(_, cost)| cost.branch()));
+    }
+    // CR 702.103b: what only the Aura is given needs a way to be one.
+    if let Some(gifts) = gifts(txn, entry)? {
+        let aura = offered.iter().any(|(_, cost)| cost.makes_aura());
+        offered.retain(|(key, _)| {
+            key.given().is_none() || gifts.has(false, key) || aura && gifts.has(true, key)
+        });
     }
     Ok(offered)
 }
@@ -452,6 +544,20 @@ fn optional_cost_declarations<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
 ) -> Result<Vec<KeyedOption<'a>>, String> {
+    let mut options = own_options(txn, entry)?;
+    if entry.kind.is_spell() && entry.cast.is_some() {
+        match open_gifts(txn, entry, &options)? {
+            Some(gifts) => options.extend(gifts.either()),
+            None => options.extend(taken_gifts(entry.declaration.chosen())),
+        }
+    }
+    Ok(options)
+}
+/// [`optional_cost_declarations`] without what permanents give the spell.
+fn own_options<'a>(
+    txn: &'a RulesTxn,
+    entry: &'a StackInstance,
+) -> Result<Vec<KeyedOption<'a>>, String> {
     if !entry.kind.is_spell() {
         return Ok(vec![]);
     }
@@ -461,7 +567,7 @@ fn optional_cost_declarations<'a>(
         return Ok(nameable_options(definition, chosen));
     };
     let effect = matches!(cast.base, cast::BasePrice::Effect(_));
-    let mut options = if effect {
+    Ok(if effect {
         // CR 118.9a: the resolving effect's cost is already this
         // spell's one alternative cost.
         (definition.keyed_cast_options())
@@ -483,20 +589,7 @@ fn optional_cost_declarations<'a>(
             as_printed: cast.as_printed,
         };
         proposals::options_for(txn, definition, &place, holds)?
-    };
-    if !spell_gifts::options_ahead(txn, entry) {
-        options.extend(taken_gifts(chosen));
-    } else if spell_gifts::any_static(txn)
-        && let Some(reads) = spell_gifts::SpellCast::of(txn, entry)?
-    {
-        // CR 118.9a: beside no other alternative.
-        let instead =
-            cast.base == cast::BasePrice::Printed && !txn.is_face_down(entry.source_id()?);
-        options.extend(spell_gifts::given_options(
-            txn, &reads, definition, instead,
-        )?);
-    }
-    Ok(options)
+    })
 }
 fn validate_additional_cost_selection(
     txn: &RulesTxn,
@@ -518,6 +611,15 @@ fn validate_additional_cost_selection(
         let (key, _) = &offered[index as usize];
         if (selected.iter()).any(|row| row.option == *key && row.times > limit) {
             return Err("optional cost announced more often than it can be paid".into());
+        }
+    }
+    // CR 702.103b: each gift is one to the spell these options make it.
+    if let Some(gifts) = gifts(txn, top)? {
+        let aura = attachments::chooses_aura(txn.stack_definition(top)?, selected);
+        let stray =
+            |row: &ChosenOption| row.option.given().is_some() && !gifts.has(aura, &row.option);
+        if selected.iter().any(stray) {
+            return Err("an option another form of this spell is given".into());
         }
     }
     validate_announced_options(&offered, selected)
@@ -552,7 +654,11 @@ pub(super) fn declare_options(
 ) -> Result<(), String> {
     let entry = (txn.rules_mut().stack.last_mut()).ok_or("missing optional cost invocation")?;
     entry.declaration.options = Some(selected);
-    let base = announced_base(txn, txn.top()?)?;
+    let entry = txn.top()?;
+    let (id, base) = (entry.id, announced_base(txn, entry)?);
+    if attachments::chooses_aura(txn.stack_definition(entry)?, entry.declaration.chosen()) {
+        casting::respend_next_spell_rules(txn, id)?;
+    }
     (txn.rules_mut().stack.last_mut())
         .and_then(|entry| entry.cast.as_mut())
         .ok_or("missing optional cost invocation")?
