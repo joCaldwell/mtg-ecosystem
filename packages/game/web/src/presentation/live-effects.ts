@@ -125,7 +125,7 @@ export function protectionText(qualities: readonly string[]): string {
   return `protection ${list(qualities.map((part) => `from ${part}`))}`;
 }
 
-function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
+export function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
   const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
   if (effect.kind === 'delayed_trigger') return at('until', 'When it triggers');
   const d = effect.duration;

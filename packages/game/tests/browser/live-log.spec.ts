@@ -218,7 +218,7 @@ test('waiting skips tag their seat, a turn says what it goes without, and Next s
   };
   const seat = (name: string) => page.getByRole('group', { name: `${name}: counters` }), chip = page.getByText(/^Next: /);
   show({
-    skips: [{ player: 1, what: 'turn', times: { kind: 'next', count: 2 }, during: 'any' }, { player: 0, what: 'combat', times: { kind: 'all' }, during: 'next_turn' }],
+    skips: [...(['combat', 'draw'] as const).map((what) => ({ player: 1, what, times: { kind: 'next' as const, count: 1 }, during: 'any' as const })), { player: 1, what: 'turn', times: { kind: 'next', count: 2 }, during: 'any' }, { player: 0, what: 'combat', times: { kind: 'all' }, during: 'next_turn' }],
     without: ['untap', 'draw'], coming: [{ player: 2 }, { player: 3 }, { player: 0 }],
   });
   await expect(seat('Seat 2').getByText('Skips next 2 turns', { exact: true })).toBeVisible();
