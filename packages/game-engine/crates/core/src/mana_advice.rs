@@ -867,8 +867,8 @@ impl Planner<'_> {
                     || found.contains_key(&from)
                     || !colors.contains(&to)
                     || !source.switchable()
-                    || (old.taps, old.sacrifices, old.harm, old.last)
-                        != (source.taps, source.sacrifices, source.harm, source.last)
+                    || (old.taps, old.sacrifices, old.harm)
+                        != (source.taps, source.sacrifices, source.harm)
                     || !(picked == index || !read && self.can_use(source))
                 {
                     continue;
