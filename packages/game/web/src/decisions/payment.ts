@@ -1,4 +1,4 @@
-import type { Answer, AutopilotRequest, AutopilotResult, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+import type { Answer, AutopilotRequest, AutopilotResult, Decision, DecisionContext, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** Reserve mana the player picked for one part of the payment. */
 export type ReservePick = NonNullable<NonNullable<AutopilotRequest['pay']>['reserve']>[number];
@@ -111,6 +111,12 @@ export function anyManaText({ any_mana, cost }: PayShape): string | null {
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
+}
+/** What an option costs now, as core labels it: "{X}{R}" keeps each {X} still to
+ * choose (CR 107.3a), and says what reductions take off it. Empty when core names no price. */
+export function priceText({ x = 0, mana, less }: Pick<NonNullable<DecisionContext['candidates']>[number], 'x' | 'mana' | 'less'>): string {
+  const rest = mana && (!x || mana.generic !== '0' || mana.colored.length) ? costText(mana) : '';
+  return `${'{X}'.repeat(x)}${rest}${x && less != null ? ` · {${less}} less` : ''}`;
 }
 type HybridSymbol = NonNullable<ManaOption['hybrid']>[number];
 /** A hybrid or Phyrexian symbol's token as printed: `B/G`, `2/W`, `B/P` (CR 107.4e-f). */

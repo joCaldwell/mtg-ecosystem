@@ -121,6 +121,7 @@ fn token_controllers_lki_damage_theft_and_batches() {
                 }
                 .into(),
             ),
+            number: None,
             source: Some(handle.clone()),
         };
         assert_eq!(events[1][0], answer);
