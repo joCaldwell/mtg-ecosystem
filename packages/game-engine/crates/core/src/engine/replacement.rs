@@ -261,6 +261,40 @@ pub struct OrderAnswer {
     pub chosen: ReplacementAnswer,
 }
 
+impl OrderRequest {
+    /// Its possible answers, in the order offered. None are listed for the
+    /// choices made as a permanent enters, which no payment waits for.
+    pub(super) fn answers(&self) -> Vec<ReplacementAnswer> {
+        match &self.choice {
+            ReplacementChoice::Order {
+                offered, optional, ..
+            } => (offered.iter().copied().map(Some))
+                .chain(optional.then_some(None))
+                .map(|key| ReplacementAnswer::Order { key })
+                .collect(),
+            ReplacementChoice::Move { offer } if offer.commander_consent => {
+                [Some(movement::COMMANDER), None]
+                    .map(|key| ReplacementAnswer::Move { key })
+                    .into()
+            }
+            ReplacementChoice::Move { offer } => (offer.candidates.iter())
+                .map(|candidate| ReplacementAnswer::Move {
+                    key: Some(candidate.key),
+                })
+                .collect(),
+            ReplacementChoice::Destroy { offered } => (offered.iter())
+                .map(|&effect| ReplacementAnswer::Destroy { effect })
+                .collect(),
+            ReplacementChoice::Arrange { cards, .. } => vec![ReplacementAnswer::Arrange {
+                order: cards.clone(),
+            }],
+            ReplacementChoice::Entry { .. }
+            | ReplacementChoice::EntryCopy { .. }
+            | ReplacementChoice::EntryQuestion { .. } => vec![],
+        }
+    }
+}
+
 /// The suspended choice and the step it replays. `deferred` is the
 /// authorized input that step had consumed; it is journaled already and is
 /// handed back to the replayed step unchanged.
@@ -278,10 +312,9 @@ pub struct PendingOrder {
 }
 
 impl PendingOrder {
-    /// The objects its questions are about, answered ones included.
-    pub(super) fn objects(&self) -> impl Iterator<Item = ObjectId> {
-        let answered = self.answers.iter().map(|answer| &answer.request);
-        (self.request.iter().chain(answered)).filter_map(OrderRequest::object)
+    /// The input the step it replays had taken.
+    pub(super) fn input(&self) -> Option<&PendingInput> {
+        self.deferred.as_ref().map(|deferred| &deferred.input)
     }
 }
 
