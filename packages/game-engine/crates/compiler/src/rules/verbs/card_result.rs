@@ -75,16 +75,6 @@ pub(super) fn reached(id: u32, zone: kir::ZoneExpr) -> SetExpr {
     }
 }
 
-/// The objects of the entry `id` that match `filter`, as they were (CR
-/// 608.2i), and reached `destination`.
-fn matching(id: u32, filter: Pred, destination: Option<kir::ZoneExpr>) -> SetExpr {
-    SetExpr::Past {
-        of: kir::Past::Kept { id },
-        reached: destination,
-        filter,
-    }
-}
-
 /// The step result the block account resolved `object` to.
 pub(super) fn account_step_result(
     object: &ast::ObjectRef,
@@ -320,6 +310,12 @@ pub(crate) enum ResultFamily {
     Sacrifice,
     /// CR 122.1, 609.3.
     RemoveCounters,
+    /// CR 701.26a.
+    Tap,
+    /// CR 122.6.
+    PutCounters,
+    /// CR 400.3, 614.6: any action that puts its objects into a graveyard.
+    ToGraveyard,
 }
 
 impl ResultFamily {
@@ -341,7 +337,20 @@ impl ResultFamily {
             (Self::Exile, Verb::ExileLibraryTop { .. })
             | (Self::Destroy, Verb::Destroy { .. })
             | (Self::Sacrifice, Verb::Sacrifice { .. })
-            | (Self::RemoveCounters, Verb::RemoveCounters { .. }) => true,
+            | (Self::RemoveCounters, Verb::RemoveCounters { .. })
+            | (Self::Tap, Verb::Tap { .. })
+            | (Self::PutCounters, Verb::PutCounters { .. })
+            | (
+                Self::ToGraveyard,
+                Verb::Mill { .. }
+                | Verb::Destroy { .. }
+                | Verb::Sacrifice { .. }
+                | Verb::Discard { .. }
+                | Verb::Move {
+                    to: Destination::OwnerGraveyard,
+                    ..
+                },
+            ) => true,
             (
                 Self::Return,
                 Verb::Move {
@@ -354,60 +363,177 @@ impl ResultFamily {
     }
 }
 
-/// The action a printed "this way" names, and the filter without it. A
-/// different relation is handled by its own operand lowerer.
-fn this_way(
-    filter: &ast::ObjectFilter,
-) -> Result<Option<(ResultFamily, ast::ObjectFilter)>, Failure> {
-    use ast::ObjectRelationEventResultEvent as Event;
-    let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
-        return Ok(None);
-    };
-    let family = match relation.event {
-        Event::Discard => ResultFamily::Discard,
-        Event::Mill => ResultFamily::Mill,
-        // Another exile or return relation ("the exiled card", "cards
-        // exiled with") belongs to its own lowerer.
-        Event::Exile | Event::Return
-            if relation.scope != ast::ObjectRelationEventResultScope::ThisWay =>
-        {
-            return Ok(None);
-        }
-        Event::Exile => ResultFamily::Exile,
-        Event::Return => ResultFamily::Return,
-        Event::Destroy => ResultFamily::Destroy,
-        Event::Sacrifice => ResultFamily::Sacrifice,
-        _ => return Ok(None),
-    };
-    if relation.scope != ast::ObjectRelationEventResultScope::ThisWay
-        || relation.who.is_some()
-        || relation.period.is_some()
-    {
-        return Err(operand("result", "qualified_event_result"));
-    }
-    let mut filter = filter.clone();
-    filter.relation = None;
-    Ok(Some((family, filter)))
+/// What a printed "this way" names: the action, the filter without it, the
+/// graveyard the objects must have reached, and the player who acted.
+pub(crate) struct ThisWay<'a> {
+    pub(crate) family: ResultFamily,
+    filter: ast::ObjectFilter,
+    reached: Option<&'a ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+    pub(crate) who: Option<&'a ast::PlayerRef>,
 }
 
-/// Read the printed relation, leaving the same card predicate shared by
-/// library and other public result reads.
-pub(crate) fn card_result(
-    filter: &ast::ObjectFilter,
-    context: Context,
-) -> Result<Option<(ResultFamily, Pred)>, Failure> {
-    let Some((family, filter)) = this_way(filter)? else {
-        return Ok(None);
-    };
-    // CR 608.2h: a permanent that left the battlefield is read as it last
-    // existed there, so its filter is a permanent's.
-    let filter = match family {
-        ResultFamily::Destroy | ResultFamily::Sacrifice => {
-            crate::operands::lower_permanent_filter(&filter, &PlayerExpr::you(context))?
+/// The "this way" `filter` prints. A different relation is handled by its
+/// own operand lowerer.
+pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
+    use ast::ObjectRelationEventResultEvent as Event;
+    let (family, reached, who) = match filter.relation.as_deref() {
+        Some(ast::ObjectRelation::EventResult(relation)) => {
+            let family = match relation.event {
+                Event::Discard => ResultFamily::Discard,
+                Event::Mill => ResultFamily::Mill,
+                // Another exile or return relation ("the exiled card", "cards
+                // exiled with") belongs to its own lowerer.
+                Event::Exile | Event::Return
+                    if relation.scope != ast::ObjectRelationEventResultScope::ThisWay =>
+                {
+                    return Ok(None);
+                }
+                Event::Exile => ResultFamily::Exile,
+                Event::Return => ResultFamily::Return,
+                // CR 700.4: "died" is put into a graveyard from the battlefield.
+                Event::Destroy | Event::Die => ResultFamily::Destroy,
+                Event::Sacrifice => ResultFamily::Sacrifice,
+                Event::Tap => ResultFamily::Tap,
+                _ => return Ok(None),
+            };
+            if relation.scope != ast::ObjectRelationEventResultScope::ThisWay
+                || relation.period.is_some()
+            {
+                return Err(operand("result", "qualified_event_result"));
+            }
+            let reached = (relation.event == Event::Die).then_some(&Any);
+            (family, reached, relation.who.as_deref())
         }
-        _ => crate::operands::lower_card_filter(&filter)?,
+        Some(ast::ObjectRelation::ZoneChange(change)) if change.scope.is_some() => {
+            let ast::ZoneRef {
+                zone: ast::Zone::Graveyard,
+                owner: Some(owner),
+                depth: None,
+                position: None,
+            } = &*change.to
+            else {
+                return Err(operand("result", "destination"));
+            };
+            if change.period.is_some() || change.who.is_some() || change.from.is_some() {
+                return Err(operand("result", "qualified_zone_change"));
+            }
+            (ResultFamily::ToGraveyard, Some(&**owner), None)
+        }
+        _ => return Ok(None),
     };
-    Ok(Some((family, filter)))
+    let mut filter = filter.clone();
+    filter.relation = None;
+    Ok(Some(ThisWay {
+        family,
+        filter,
+        reached,
+        who,
+    }))
+}
+
+impl ThisWay<'_> {
+    /// The objects of the step `node`, named `of`, that this names, with
+    /// `who` the lowered player who acted; `milled` when an announced
+    /// player's mill is the step just before (CR 608.2c, "their graveyard").
+    pub(crate) fn members(
+        &self,
+        node: &kir::Node,
+        of: kir::Past,
+        who: Option<PlayerExpr>,
+        context: Context,
+        milled: bool,
+    ) -> Result<SetExpr, Failure> {
+        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+
+        let step = kir::step_producer_verb(node).expect("a checked producer");
+        let you = PlayerExpr::you(context);
+        let acting = match step.verb {
+            Verb::Discard { player, .. }
+            | Verb::Sacrifice { player, .. }
+            | Verb::Mill { player, .. }
+            | Verb::ExileLibraryTop { player, .. } => Some(player),
+            _ => None,
+        };
+        let by = match (who, acting) {
+            (None, _) => None,
+            (Some(who), Some(player)) if who == *player => None,
+            // CR 108.4a, 701.9a, 701.21a: what each player discarded or
+            // sacrificed was theirs.
+            (Some(who), Some(PlayerExpr::EachPlayer))
+                if !who.is_group()
+                    && matches!(self.family, ResultFamily::Discard | ResultFamily::Sacrifice) =>
+            {
+                Some(who)
+            }
+            // CR 608.2: the resolving effect's own controller acts.
+            (Some(who), None) if who.is_you() => None,
+            _ => return Err(operand("result", "qualified_event_result")),
+        };
+        let reached = match self.reached {
+            None => None,
+            // CR 400.3, 701.17a: "a graveyard" is any player's.
+            Some(Owner::Any) => Some(kir::ZoneExpr::Graveyards),
+            Some(Owner::Your) => Some(kir::ZoneExpr::Graveyard { of: you.clone() }),
+            // CR 400.3, 701.17a: milled cards go to their owner's graveyard,
+            // the milling player's; "their" names that player when an
+            // announced target player milled in the step just before.
+            Some(Owner::Their | Owner::ThatPlayer) if milled => Some(kir::ZoneExpr::Graveyard {
+                of: acting.expect("a mill's player").clone(),
+            }),
+            Some(_) => return Err(operand("result", "unbound_destination_owner")),
+        };
+        // CR 608.2h: a permanent that left the battlefield is read as it last
+        // existed there, so its filter is a permanent's.
+        let permanents = matches!(step.verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
+            || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+                && matches!(
+                    step.out_of(),
+                    Some(SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    })
+                );
+        let mut filter = if permanents {
+            crate::operands::lower_permanent_filter(&self.filter, &you)?
+        } else {
+            crate::operands::lower_card_filter(&self.filter)?
+        };
+        filter
+            .0
+            .extend(by.map(|player| Atom::ControlledBy { player }));
+        Ok(SetExpr::Past {
+            of,
+            reached,
+            filter,
+        })
+    }
+}
+
+/// CR 701.26a, 608.2h: how many permanents the step `node`, named `id`,
+/// tapped, for a filter every permanent it was picked from passed.
+fn tapped(
+    way: &ThisWay<'_>,
+    node: &kir::Node,
+    id: u32,
+    you: &PlayerExpr,
+) -> Result<Amount, Failure> {
+    let refused = || operand("result", "tapped_filter");
+    let from = kir::step_producer_verb(node).and_then(|step| step.out_of().cloned());
+    let Some(SetExpr::Matching {
+        zone: kir::ZoneExpr::Battlefield,
+        filter,
+    }) = from
+    else {
+        return Err(refused());
+    };
+    let printed = crate::operands::lower_permanent_filter(&way.filter, you)?;
+    if way.who.is_some() || !printed.0.iter().all(|atom| filter.0.contains(atom)) {
+        return Err(refused());
+    }
+    Ok(Amount::Var {
+        of: Ref::kept(id, kir::StepRole::Amount),
+    })
 }
 
 /// Select one direct producer in the same written sequence. Where any
@@ -422,14 +548,10 @@ pub(crate) fn producer<'a>(
     for (index, node) in nodes.into_iter().enumerate() {
         let mut count = 0;
         kir::visit_verbs(node, &mut |verb| count += usize::from(is_family(verb)));
-        // CR 608.2d: declining a direct destruction leaves no result.
-        let action = match (family, node.unnamed()) {
-            (ResultFamily::Destroy, kir::Node::Optional { node, .. }) => node.as_ref(),
-            (_, node) => node,
-        };
+        // CR 608.2d: an action that was declined or not reached has no result.
         if count > 0
             && (count != 1
-                || !action.verb().is_some_and(is_family)
+                || !kir::step_producer_verb(node).is_some_and(|step| is_family(step.verb))
                 || producer.replace(index).is_some())
         {
             return Err(operand("result", "ambiguous_event_result"));
@@ -448,47 +570,49 @@ pub(super) fn last_controlled_count(
     filter: &ast::ObjectFilter,
     player: PlayerExpr,
 ) -> Result<Amount, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
-    let (family, subject, destination) = match filter.relation.as_deref() {
-        Some(ast::ObjectRelation::ZoneChange(change))
-            if change.scope.is_some()
-                && change.period.is_none()
-                && change.who.is_none()
-                && change.from.is_none()
-                && change.to.zone == ast::Zone::Graveyard
-                && matches!(change.to.owner.as_deref(), Some(Any))
-                && change.to.depth.is_none()
-                && change.to.position.is_none() =>
-        {
-            let mut subject = filter.clone();
-            subject.relation = None;
-            (
-                ResultFamily::Destroy,
-                subject,
-                Some(kir::ZoneExpr::Graveyards),
-            )
-        }
-        _ => match this_way(filter)? {
-            Some((family @ (ResultFamily::Destroy | ResultFamily::Exile), subject)) => {
-                (family, subject, None)
-            }
-            _ => return Err(operand("result", "last_controller")),
-        },
-    };
+    let way = this_way(filter)?
+        .filter(|way| {
+            way.who.is_none()
+                && matches!(
+                    way.family,
+                    ResultFamily::Destroy | ResultFamily::Exile | ResultFamily::ToGraveyard
+                )
+        })
+        .ok_or_else(|| operand("result", "last_controller"))?;
     let mut filter =
-        crate::operands::lower_permanent_filter(&subject, &PlayerExpr::you(cx.context))?;
+        crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
     filter.0.push(Atom::ControlledBy { player });
-    let (_, id) = link(cx, family)?;
+    let (index, id) = link(cx, way.family)?;
+    let destination = match way.reached {
+        None => None,
+        Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any)
+            if ResultFamily::Destroy.produces(produced(cx, index)) =>
+        {
+            Some(kir::ZoneExpr::Graveyards)
+        }
+        Some(_) => return Err(operand("result", "last_controller")),
+    };
     Ok(Amount::Count {
-        set: matching(id, filter, destination),
+        set: SetExpr::Past {
+            of: kir::Past::Kept { id },
+            reached: destination,
+            filter,
+        },
     })
+}
+
+/// The one action of the linked instruction at `index`.
+fn produced<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    kir::step_producer_verb(node)
+        .expect("a checked producer")
+        .verb
 }
 
 pub(super) fn linked_count(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<Amount>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
 
     if let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref()
@@ -509,69 +633,21 @@ pub(super) fn linked_count(
         }));
     }
 
-    if let Some(ast::ObjectRelation::ZoneChange(relation)) = filter.relation.as_deref()
-        && relation.scope.is_some()
-    {
-        let ast::ZoneRef {
-            zone: ast::Zone::Graveyard,
-            owner: Some(owner),
-            depth: None,
-            position: None,
-        } = &*relation.to
-        else {
-            return Err(operand("result", "destination"));
-        };
-        if relation.period.is_some() || relation.who.is_some() || relation.from.is_some() {
-            return Err(operand("result", "qualified_zone_change"));
-        }
-        let (index, id) = link(cx, ResultFamily::Mill)?;
-        let Some(Verb::Mill { player, .. }) = cx.program.instructions[index].verb() else {
-            unreachable!("checked mill producer");
-        };
-        let owner_matches = match &**owner {
-            Owner::Your => player.is_you(),
-            // CR 400.3, 701.17a: milled cards go to their owner's graveyard,
-            // the milling player's; "their" names that player when an
-            // announced target player milled in the step just before.
-            Owner::Their | Owner::ThatPlayer => {
-                index + 1 == cx.program.instructions.len()
-                    && cx
-                        .program
-                        .targets
-                        .get(cx.floor.targets..)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|target| *player == PlayerExpr::target(target.slot))
-            }
-            // CR 400.3, 701.17a: "a graveyard" is any milling player's.
-            Owner::Any => player.is_group(),
-            _ => false,
-        };
-        if !owner_matches {
-            return Err(operand("result", "unbound_destination_owner"));
-        }
-        let destination = match &**owner {
-            Owner::Any => kir::ZoneExpr::Graveyards,
-            _ => kir::ZoneExpr::Graveyard { of: player.clone() },
-        };
-        let mut filter = filter.clone();
-        filter.relation = None;
-        return Ok(Some(Amount::Count {
-            set: matching(
-                id,
-                crate::operands::lower_card_filter(&filter)?,
-                Some(destination),
-            ),
-        }));
-    }
-
-    let Some((family, filter)) = card_result(filter, cx.context)? else {
+    let Some(way) = this_way(filter)? else {
         return Ok(None);
     };
-    let (_, id) = link(cx, family)?;
-    Ok(Some(Amount::Count {
-        set: matching(id, filter, None),
-    }))
+    let who = way.who.map(|who| pilot_player(cx, who)).transpose()?;
+    let (index, id) = link(cx, way.family)?;
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    if way.family == ResultFamily::Tap {
+        return tapped(&way, node, id, &PlayerExpr::you(cx.context)).map(Some);
+    }
+    let milled = index + 1 == cx.program.instructions.len()
+        && matches!(produced(cx, index), Verb::Mill { player, .. }
+            if (cx.program.targets.get(cx.floor.targets..).unwrap_or_default().iter())
+                .any(|target| *player == PlayerExpr::target(target.slot)));
+    let set = way.members(node, kir::Past::Kept { id }, who, cx.context, milled)?;
+    Ok(Some(Amount::Count { set }))
 }
 
 /// CR 608.2h, 701.9a: "the greatest number of cards a player discarded this
@@ -762,15 +838,78 @@ pub(super) fn member_quantity_sequence(
     sequence
 }
 
-/// CR 701.17c: link the block's one mill as this step's result. Only
-/// the chooser's own mill is read: the pick moves cards to the chooser's
-/// hand, and another player's milled cards are not that player's to take.
-pub(super) fn milled(cx: &mut StepCx<'_>) -> Result<u32, Failure> {
-    let (index, id) = link(cx, ResultFamily::Mill)?;
-    match cx.program.instructions[index].verb() {
-        Some(Verb::Mill { player, .. }) if player.is_you() => Ok(id),
-        _ => Err(step("move-zone", "milled_player")),
-    }
+/// CR 400.7j, 608.2c, 701.17c: the cards an earlier step of the block put in
+/// a public zone, which "from among them" or "this way" in `filter` names,
+/// each still there, and the filter without that mention; `true` when they
+/// are all yours. `None` when it names no such step.
+pub(super) fn public_cards(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<(SetExpr, ast::ObjectFilter, bool)>, Failure> {
+    let mut rest = filter.clone();
+    let (index, id, supply) = if let Some(among) = rest.from_among.take() {
+        match *among {
+            ast::ObjectRef::Related(related) => {
+                let mut printed = (*related.filter).clone();
+                printed.relation = Some(related.relation.clone());
+                // "The milled cards" are those milled this way.
+                if let Some(ast::ObjectRelation::EventResult(event)) =
+                    printed.relation.as_deref_mut()
+                {
+                    event.scope = ast::ObjectRelationEventResultScope::ThisWay;
+                }
+                let Some(way) = this_way(&printed)?.filter(|way| way.who.is_none()) else {
+                    return Ok(None);
+                };
+                if !bare_card_filter(&way.filter) || way.reached.is_some() {
+                    return Err(reject_pool());
+                }
+                let (index, id) = link(cx, way.family)?;
+                (index, id, named::supply(&cx.program.instructions, index))
+            }
+            _ => {
+                let among = filter.from_among.as_deref().expect("taken above");
+                let Some(found) = named::earlier(cx, among)? else {
+                    return Ok(None);
+                };
+                let id = found.name(cx);
+                let Some(index) = (cx.program.instructions.iter())
+                    .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+                else {
+                    return Err(reject_pool());
+                };
+                (index, id, named::supply(&cx.program.instructions, index))
+            }
+        }
+    } else {
+        let Some(way) = this_way(filter)?.filter(|way| way.who.is_none() && way.reached.is_none())
+        else {
+            return Ok(None);
+        };
+        let (index, id) = link(cx, way.family)?;
+        rest = way.filter;
+        (index, id, named::supply(&cx.program.instructions, index))
+    };
+    let supply = supply
+        .filter(|supply| {
+            matches!(
+                supply.home,
+                kir::Home::Public | kir::Home::Reached(kir::ZoneExpr::Exile)
+            )
+        })
+        .ok_or_else(reject_pool)?;
+    let set = supply.live(id).ok_or_else(reject_pool)?;
+    let yours = match produced(cx, index) {
+        Verb::Mill { player, .. }
+        | Verb::Discard { player, .. }
+        | Verb::ExileLibraryTop { player, .. } => player.is_you(),
+        _ => false,
+    };
+    Ok(Some((set, rest, yours)))
+}
+
+fn reject_pool() -> Failure {
+    operand("result", "from_among")
 }
 
 /// CR 608.2c, 608.2h: "for each [kind] counter removed this way" is the
@@ -797,6 +936,50 @@ pub(super) fn counters_removed(
             })
         }
         _ => Err(operand("result", "removed_counters")),
+    }
+}
+
+/// CR 122.6, 608.2c: "each creature that had a [kind] counter put on it this
+/// way": the permanents the block's one placement of that kind put any on.
+/// `None` for any other set.
+pub(super) fn given_counters(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let ast::ObjectRef::Each(set) = what else {
+        return Ok(None);
+    };
+    let Some(ast::ObjectRelation::CountersPut(relation)) = set.filter.relation.as_deref() else {
+        return Ok(None);
+    };
+    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = &*relation.counter
+    else {
+        return Ok(None);
+    };
+    let refused = || operand("filter", "relation:counters-put");
+    if relation.period.is_some()
+        || relation.who.is_some()
+        || present_fields(&set.filter) != ["types", "relation"]
+        || set.filter.types.as_deref() != Some(&["creature".to_owned()])
+    {
+        return Err(refused());
+    }
+    let kind = crate::operands::object_counter_kind(&counter.r#type)?;
+    let (index, id) = link(cx, ResultFamily::PutCounters)?;
+    let Verb::PutCounters { parts } = produced(cx, index) else {
+        return Err(refused());
+    };
+    let creatures = |set: &SetExpr| match set {
+        SetExpr::One {
+            object: Ref::Target { slot },
+        } => (cx.program.targets[*slot as usize].filter.as_ref())
+            .is_some_and(|filter| filter.requires_creature()),
+        SetExpr::Matching { filter, .. } => filter.only_creatures(),
+        _ => false,
+    };
+    match parts.as_slice() {
+        [part] if part.counter == kind && creatures(&part.on) => Ok(Some(SetExpr::kept(id))),
+        _ => Err(refused()),
     }
 }
 

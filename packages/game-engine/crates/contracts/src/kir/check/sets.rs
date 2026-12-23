@@ -141,12 +141,15 @@ impl Walk<'_, '_> {
                     return Ok(());
                 }
                 let producer = self.kept_projection(*id, StepRole::Objects)?;
-                // CR 701.17c: where they went or were milled from tells what
-                // kind of card the filter reads.
-                let told_apart =
-                    filter.is_empty() || reached.is_some() || producer.miller.is_some();
+                // CR 400.7j, 701.17c: where they went tells what kind of
+                // object the filter reads.
+                let cards = producer.left_cards();
+                let told_apart = filter.is_empty() || reached.is_some() || cards;
                 if !told_apart || !producer.finds(reached.as_ref()) {
                     return unaudited("live result destination");
+                }
+                if cards {
+                    return Self::library_card_filter(filter);
                 }
                 Ok(())
             }
@@ -219,6 +222,7 @@ impl Walk<'_, '_> {
         let producer = self.producer(id);
         let verb = producer.and_then(StepProducer::verb);
         let to = producer.and_then(|producer| producer.reaches().cloned());
+        let left = producer.is_some_and(StepProducer::left_battlefield);
         // How many there were needs no characteristic.
         if !self.scan
             && (reached.is_some() || !filter.is_empty())
@@ -238,7 +242,16 @@ impl Walk<'_, '_> {
             }
             Some(ZoneExpr::Graveyards)
                 if self.scan
-                    || matches!(verb, Some(EvaluatedVerb::Destroy | EvaluatedVerb::Mill)) => {}
+                    || matches!(
+                        verb,
+                        Some(
+                            EvaluatedVerb::Destroy
+                                | EvaluatedVerb::Mill
+                                | EvaluatedVerb::Move
+                                | EvaluatedVerb::Sacrifice
+                                | EvaluatedVerb::Discard
+                        )
+                    ) => {}
             // CR 608.2h: the members a face-up exile put into exile, only
             // after a step that reaches exile, as an acting read asks. A
             // member a replacement put elsewhere is not one (CR 614.6).
@@ -255,7 +268,7 @@ impl Walk<'_, '_> {
                 verb,
                 Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
             )
-            || verb == Some(EvaluatedVerb::Move) && to == Some(ZoneExpr::Exile);
+            || verb == Some(EvaluatedVerb::Move) && (to == Some(ZoneExpr::Exile) || left);
         let controlled = permanents || verb == Some(EvaluatedVerb::Discard);
         let mut printed = vec![];
         for atom in &filter.0 {

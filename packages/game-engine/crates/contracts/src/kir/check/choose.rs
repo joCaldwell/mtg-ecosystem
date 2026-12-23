@@ -434,21 +434,9 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("damage source choice");
                     }
-                } else if let SetExpr::Past { of, .. } = from {
+                } else if let SetExpr::Past { .. } = from {
                     self.set(from)?;
-                    // CR 701.17c: only the milling player picks among the
-                    // cards their mill moved.
-                    let miller = of
-                        .kept_id()
-                        .and_then(|id| self.producer(id)?.miller.as_ref());
-                    if !self.scan && miller.is_some_and(|miller| miller != chooser) {
-                        return unaudited("mill result chooser");
-                    }
-                    if !self.scan
-                        && miller.is_none()
-                        && !self.earlier_permanents(from)
-                        && !self.earlier_cards(from)
-                    {
+                    if !self.scan && !self.earlier_permanents(from) && !self.earlier_cards(from) {
                         return unaudited("live result choice");
                     }
                 } else if let SetExpr::Union { parts } = from {
@@ -540,7 +528,7 @@ impl Walk<'_, '_> {
                     self.permanent_choices.push((*var, from.clone(), single));
                 }
                 // `audit_control_set` admits graveyard cards alone.
-                let graveyard = matches!(from, SetExpr::Targets { .. });
+                let graveyard = matches!(from, SetExpr::Targets { .. }) || self.earlier_cards(from);
                 if graveyard {
                     self.graveyard_pools.push(*var);
                 }
@@ -906,7 +894,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     ..
                 }
-                | SetExpr::Past { reached: None, .. }
+                | SetExpr::Past { .. }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
@@ -923,13 +911,8 @@ impl Walk<'_, '_> {
             return unaudited("choice needs a current public object set");
         }
         // CR 608.2d: choose one member, or as many as remain if none do.
-        if matches!(
-            from,
-            SetExpr::Past {
-                reached: Some(ZoneExpr::Battlefield),
-                ..
-            } | SetExpr::DamageSources { .. }
-        ) && minimum == maximum
+        if matches!(from, SetExpr::DamageSources { .. })
+            && minimum == maximum
             && minimum.as_fixed() == Some(&Quantity::from(1))
         {
             return Ok(());

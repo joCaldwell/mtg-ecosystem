@@ -249,12 +249,14 @@ fn result_cards(
         .ok_or("numeric step has no result set")?;
     // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
     // they last existed, and so does a move's whose filter names their
-    // controller, which a card in its new zone no longer has. Any other
+    // controller or tokens, which a card in its new zone no longer tells. Any other
     // reader counts the card in its new zone (CR 400.7).
-    let names_controller = filter
-        .0
-        .iter()
-        .any(|atom| matches!(atom, Atom::ControlledBy { .. }));
+    let names_controller = filter.0.iter().any(|atom| {
+        matches!(
+            atom,
+            Atom::ControlledBy { .. } | Atom::Token | Atom::NotToken
+        )
+    });
     let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
         || matches!(verb, Verb::Move { .. }) && names_controller;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));

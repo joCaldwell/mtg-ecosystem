@@ -368,6 +368,13 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
     let Some(ast::ObjectRelation::CountersPut(relation)) = filter.relation.as_deref() else {
         return None;
     };
+    // A named kind belongs to a step before the choice, if any.
+    if matches!(
+        &*relation.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(_)
+    ) {
+        return None;
+    }
     let reject = || Some(Err(operand("filter", "relation:counters-put")));
     // The body's placement is on creatures, as the checker proves.
     if relation.period.is_some()

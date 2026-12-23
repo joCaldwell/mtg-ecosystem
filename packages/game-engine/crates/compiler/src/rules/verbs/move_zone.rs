@@ -9,7 +9,7 @@ pub(super) fn lower(
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
     if let Some(Instruction::Kernel { node, source_block }) =
-        super::selection::milled(cx, movement)?
+        super::selection::earlier_move(cx, movement)?
     {
         // CR 608.2d: a "may" the sentence control doesn't peel (a mode, a
         // for-each body) takes the same one fold a peeled one does.

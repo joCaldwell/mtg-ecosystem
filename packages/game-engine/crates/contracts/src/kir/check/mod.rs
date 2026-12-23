@@ -271,8 +271,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d, 707.2: the chosen set is on the battlefield. Only a
     /// mandatory singleton can also serve as a copy original.
     permanent_choices: Vec<(u32, SetExpr, bool)>,
-    /// CR 608.2d: object choices taken from the controller's graveyard,
-    /// whose cards may be put onto the battlefield.
+    /// CR 608.2d: object choices taken from the controller's graveyard, or
+    /// from cards an earlier step moved, which may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
     /// Variables that hold at most one object, however they are chosen.
     single_vars: BTreeSet<u32>,

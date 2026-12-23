@@ -56,6 +56,22 @@ pub(super) fn lower(
     }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
+    if to == "your"
+        && from.is_none()
+        && let Some(Instruction::Kernel { node, source_block }) =
+            selection::earlier_cards(cx, what, |_, yours| {
+                (yours.then_some(Destination::OwnerHand))
+                    .ok_or_else(|| step("return-to-hand", "earlier_cards"))
+            })?
+    {
+        let node = match optional {
+            Some(_) => {
+                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
+            }
+            None => node,
+        };
+        return Ok(Instruction::Kernel { node, source_block });
+    }
     if let Some(from) = from {
         if to != "your" {
             return Err(step("return-to-hand", "from"));

@@ -115,6 +115,23 @@ pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<Set
     )
 }
 
+/// CR 608.2c: "each of them" acts on all of them, and "each creature that had
+/// a counter put on it this way" on what that step acted on.
+pub(super) fn named_group(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    if let Some(all) = crate::operands::each_of(what) {
+        if let Some(set) = target_group(cx, all)? {
+            return Ok(Some(set));
+        }
+        if let Some(set) = pronoun(cx, all)? {
+            return Ok(Some(set));
+        }
+    }
+    card_result::given_counters(cx, what)
+}
+
 /// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
@@ -122,6 +139,9 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
     // CR 608.2c: "those creatures" of an enclosing choice.
     if let Some(chosen) = crate::operands::chosen_objects(what) {
         return Ok(chosen);
+    }
+    if let Some(set) = named_group(cx, what)? {
+        return Ok(set);
     }
     let filter = match what {
         ast::ObjectRef::All(set) => Some(&set.filter),

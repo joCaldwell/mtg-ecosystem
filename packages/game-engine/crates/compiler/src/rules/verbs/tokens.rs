@@ -228,11 +228,6 @@ fn amount(
         if cx.x.is_some() && matches!(count, ast::Amount::X(_)) {
             return Err(operand("forEach", "per_object_amount"));
         }
-        // CR 608.2h: "for each [card] [event] this way" counts the linked
-        // step's actual cards.
-        if let Some(linked) = card_result::linked_count(cx, for_each)? {
-            return per_count(count, linked);
-        }
         return board_for_each(cx, for_each, count);
     }
     // A player's counters go to the shared evaluator below.

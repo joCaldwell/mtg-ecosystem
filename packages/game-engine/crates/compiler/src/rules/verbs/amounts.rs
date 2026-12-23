@@ -44,6 +44,11 @@ pub(super) fn board_for_each(
     filter: &ast::ObjectFilter,
     factor: &ast::Amount,
 ) -> Result<Amount, Failure> {
+    // CR 608.2h: "for each [card] [event] this way" counts the linked step's
+    // actual objects.
+    if let Some(linked) = card_result::linked_count(cx, filter)? {
+        return per_count(factor, linked);
+    }
     if filter.characteristic_relations.is_some() {
         pilot_each_filter(cx, filter, factor, None)
     } else if names_controller(filter) {
@@ -109,7 +114,7 @@ pub(super) fn pilot_count(
     if let (Some(ast::PlayerRef::They(_)), Some(member)) = (of.controlled_by.as_deref(), subject)
         && matches!(
             of.relation.as_deref(),
-            Some(ast::ObjectRelation::EventResult(_))
+            Some(ast::ObjectRelation::EventResult(_) | ast::ObjectRelation::ZoneChange(_))
         )
     {
         let mut unowned = of.clone();

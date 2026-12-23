@@ -566,25 +566,26 @@ impl Site<'_> {
             C::Count(count)
                 if path == top
                     && let Some(siblings) = siblings
-                    && matches!(
-                        count.of.relation.as_deref(),
-                        Some(ast::ObjectRelation::EventResult(_))
-                    ) =>
+                    && match count.of.relation.as_deref() {
+                        Some(ast::ObjectRelation::EventResult(_)) => true,
+                        Some(ast::ObjectRelation::ZoneChange(change)) => change.scope.is_some(),
+                        _ => false,
+                    } =>
             {
-                let Some((family, filter)) =
-                    crate::rules::card_result::card_result(&count.of, self.context)?
+                use crate::rules::card_result::{ResultFamily, producer, this_way};
+                let Some(way) = this_way(&count.of)?.filter(|way| way.family != ResultFamily::Tap)
                 else {
                     return reject("count_condition");
                 };
-                let producer = crate::rules::card_result::producer(siblings.nodes, family)?;
+                let who = (way.who.is_some())
+                    .then(|| self.player(&format!("{path}/of/relation/who")))
+                    .transpose()?;
+                let step = producer(siblings.nodes, way.family)?;
                 let (cmp, value) = compare_fixed(&count.comparison)?;
+                let of = siblings.past(step);
                 Cond::Compare {
                     left: kir::Amount::Count {
-                        set: SetExpr::Past {
-                            of: siblings.past(producer),
-                            reached: None,
-                            filter,
-                        },
+                        set: way.members(&siblings.nodes[step], of, who, self.context, false)?,
                     },
                     cmp,
                     right: kir::Amount::Fixed { value },

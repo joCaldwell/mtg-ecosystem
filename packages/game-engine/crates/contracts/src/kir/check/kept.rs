@@ -78,9 +78,8 @@ pub(super) struct StepProducer {
     supply: Option<Supply>,
     /// CR 608.2h: whether the object a hidden zone took was public before.
     known_before: bool,
-    /// CR 701.17c: the player a mill step's cards belong to, the only one
-    /// who may pick among them.
-    pub(super) miller: Option<PlayerExpr>,
+    /// CR 608.2h: whether the step took every object off the battlefield.
+    left_battlefield: bool,
     /// CR 608.2c: the set the step acts on where it is.
     acts_on: Option<SetExpr>,
     /// Even an empty mandatory discard or sacrifice round settles its
@@ -142,7 +141,7 @@ impl StepProducer {
             control_role: role,
             supply: None,
             known_before: false,
-            miller: None,
+            left_battlefield: false,
             acts_on: None,
             settled_group_movement: false,
             performed: Err(signatures::PerformedRejection::Producer),
@@ -163,10 +162,16 @@ impl StepProducer {
             control_role: StepRole::Amount,
             supply: producer.supply(singles),
             known_before: moved_from_view(verb).is_none_or(shown),
-            miller: match verb {
-                Verb::Mill { player, .. } => Some(player.clone()),
-                _ => None,
-            },
+            left_battlefield: matches!(
+                (verb, producer.out_of()),
+                (
+                    Verb::Move { .. },
+                    Some(SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    })
+                )
+            ),
             acts_on: verb.acted_set().cloned(),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
@@ -184,6 +189,16 @@ impl StepProducer {
                 Home::Reached(zone) => reached == Some(zone),
                 Home::Hidden => false,
             })
+    }
+
+    /// CR 608.2h: whether every object of the step was a permanent.
+    pub(super) fn left_battlefield(&self) -> bool {
+        self.left_battlefield
+    }
+
+    /// CR 400.7j: whether its objects are cards in a public zone.
+    pub(super) fn left_cards(&self) -> bool {
+        (self.supply.as_ref()).is_some_and(|supply| supply.home == Home::Public)
     }
 
     /// CR 400.7j: the one zone the step put its objects in.

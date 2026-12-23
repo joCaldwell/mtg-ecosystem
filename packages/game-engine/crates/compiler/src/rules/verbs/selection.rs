@@ -579,48 +579,23 @@ pub(super) fn shuffle_rest(
     Ok(Some(cx.act(Verb::Shuffle { player: owner })))
 }
 
-/// CR 701.17c, 400.7, 608.2c-d: "put a [filter] card from among the milled
-/// cards into your hand" chooses among the cards your earlier mill moved,
-/// each still in the public zone it reached, and moves the choice.
-pub(super) fn milled(
+/// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into
+/// your hand" chooses among the cards an earlier step put in a public zone,
+/// each still there, and moves the choice where `to` says, given whether the
+/// cards are all yours. `None` when `what` picks from no such step.
+pub(super) fn earlier_cards(
     cx: &mut StepCx<'_>,
-    movement: &ast::EffectMoveZone,
+    what: &ast::ObjectRef,
+    to: impl FnOnce(&StepCx<'_>, bool) -> Result<Destination, Failure>,
 ) -> Result<Option<Instruction>, Failure> {
-    let ast::ObjectRef::Filter(selected) = movement.what.as_ref() else {
+    let ast::ObjectRef::Filter(selected) = what else {
         return Ok(None);
     };
-    let Some(ast::ObjectRef::Related(related)) = selected.filter.from_among.as_deref() else {
+    let Some((set, filter, yours)) = super::card_result::public_cards(cx, &selected.filter)? else {
         return Ok(None);
-    };
-    if !matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-        if event.event == ast::ObjectRelationEventResultEvent::Mill
-            && event.period.is_none() && event.who.is_none())
-    {
-        return Ok(None);
-    }
-    let ast::EffectMoveZone {
-        // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
-        optional: _,
-        decided_by: None,
-        starting_with: None,
-        for_each: None,
-        for_each_beyond: None,
-        for_each_vote: None,
-        duration: None,
-        to,
-        from: None,
-        tapped: None,
-        controller: None,
-        order: None,
-        who: None,
-        entry: None,
-        ..
-    } = movement
-    else {
-        return Err(step("move-zone", "milled_modifier"));
     };
     let ast::ObjectRefFilter {
-        filter,
+        filter: _,
         count,
         up_to,
         group_constraints: None,
@@ -629,29 +604,24 @@ pub(super) fn milled(
     else {
         return Err(reject("selection"));
     };
-    let you = PlayerExpr::you(cx.context);
-    let to = inspected_destination(to, None, &you, false)?;
-    if to != Destination::OwnerHand {
-        return Err(step("move-zone", "milled_destination"));
-    }
-    let mut filter = (**filter).clone();
-    filter.from_among = None;
-    let mut pred = crate::operands::lower_card_filter(&filter)?;
-    pred.0
-        .extend(crate::operands::lower_card_filter(&related.filter)?.0);
+    let to = to(cx, yours)?;
+    let (SetExpr::Past { of, reached, .. }, filter) =
+        (set, crate::operands::lower_card_filter(&filter)?)
+    else {
+        unreachable!("an earlier step's objects");
+    };
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
-    let id = super::card_result::milled(cx)?;
     let var = cx.vars.bind().hold();
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::decision(you),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
                 set: SetExpr::Past {
-                    of: kir::Past::Kept { id },
-                    reached: None,
-                    filter: pred,
+                    of,
+                    reached,
+                    filter,
                 },
                 minimum: kir::Amount::fixed(i64::from(minimum)),
                 maximum: kir::Amount::fixed(i64::from(maximum)),
@@ -665,4 +635,41 @@ pub(super) fn milled(
         },
         source_block: cx.source_block,
     }))
+}
+
+/// [`earlier_cards`] for a zone move: onto the battlefield under your
+/// control (CR 110.2a), or into your hand.
+pub(super) fn earlier_move(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+) -> Result<Option<Instruction>, Failure> {
+    earlier_cards(cx, &movement.what, |cx, yours| {
+        let ast::EffectMoveZone {
+            // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
+            optional: _,
+            decided_by: None,
+            starting_with: None,
+            for_each: None,
+            for_each_beyond: None,
+            for_each_vote: None,
+            duration: None,
+            from: None,
+            order: None,
+            who: None,
+            entry: None,
+            to,
+            ..
+        } = movement
+        else {
+            return Err(step("move-zone", "milled_modifier"));
+        };
+        let hand = matches!(to.zone, ast::Zone::Hand);
+        if hand && !yours {
+            return Err(step("move-zone", "milled_player"));
+        }
+        if !hand && to.zone != ast::Zone::Battlefield {
+            return Err(step("move-zone", "milled_destination"));
+        }
+        destination(cx, movement)
+    })
 }

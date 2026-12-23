@@ -77,7 +77,7 @@ mod transform;
 mod vote;
 
 use amounts::{
-    board_for_each, contains_x, named_board_count, per_count, pilot_amount, pilot_amount_relative,
+    board_for_each, contains_x, named_board_count, pilot_amount, pilot_amount_relative,
     pilot_each_filter, pilot_x_binding, stable_rereads,
 };
 pub(crate) use choices::acted_operand;

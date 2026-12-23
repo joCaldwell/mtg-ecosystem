@@ -233,13 +233,13 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
     }
     // CR 608.2d: "you may put a card from among the milled cards" is the
     // one choice of those cards; choosing none declines. This is the only
-    // "may" fold for it: selection::milled sets 0 only for "up to".
+    // "may" fold for it: selection::earlier_cards sets 0 only for "up to".
     if let Node::Choose {
         var,
         chooser: kir::ChoiceBy::Decision { player },
         domain:
             kir::ChoiceDomain::Objects {
-                set: set @ SetExpr::Past { reached: None, .. },
+                set: set @ SetExpr::Past { .. },
                 maximum,
                 ..
             },
