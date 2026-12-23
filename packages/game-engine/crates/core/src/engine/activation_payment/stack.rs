@@ -203,6 +203,7 @@ fn complete_stack_payment(
 ) -> Result<AnnouncementPayment, String> {
     let stack = txn.top()?.clone();
     let riders = txn.cast_spending_riders(&stack, cast)?;
+    let payment = &payment.bound_in(txn, order)?;
     let chosen: Vec<_> = (0_u8..)
         .zip((payment.terms.iter()).filter_map(|term| Some((term, term.term.chosen_object()?))))
         .collect();
