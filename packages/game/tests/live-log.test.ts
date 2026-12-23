@@ -656,7 +656,12 @@ test('day and night read under the turn they came in, whoever it is, or under wh
   const [a, b, c] = steps(view({ stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ objects: [card('g', 'bolt', yard())] }), view({ turn: 4, turn_owner: 1, active: 1, objects: [card('g', 'bolt', yard())] }));
   const became = (to: 'day' | 'night') => ({ kind: 'day_night_changed', to }) as Event;
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), became('day'), ended()] },
-    { ...c!, events: [{ kind: 'turn_began', player: 1, number: 4, round: 1 }, by('turn'), became('night')] }])), ['You: [Zap] resolved · it became day', '  It became day', ': It became night'], 'the first run of a player’s own turn is unnamed');
+    { ...c!, events: [{ kind: 'turn_began', player: 1, number: 4, round: 1 }, by('turn'), became('night')] }])), ['You: [Zap] resolved · it became day', ': It became night'], 'the first run of a player’s own turn is unnamed');
+  // Daybound cards turn as the ability pauses for a choice: core ties them to nothing, and they read after it (CR 702.145c).
+  const wolf = (oracle: string) => card('w', oracle, field, 1), zap = { stack: [spell('s', 0, { handle: 'k' })] }, other = { kind: 'batch', cause: { kind: 'other' } } as Event;
+  const [p, q, r] = steps(view({ ...zap, objects: [wolf('elf'), card('s', 'bolt', stack)] }), view({ ...zap, objects: [wolf('alpha'), card('s', 'bolt', stack)] }), view({ objects: [wolf('alpha'), card('g', 'bolt', yard())] }));
+  const turned = observeLog(null, 'match', [p!, { ...q!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), became('night'), other, { kind: 'face_changed', object: 'w', change: 'transformed' }] }]);
+  assert.deepEqual(lines(observeLog(turned, 'match', [{ ...r!, events: [ended()] }])), ['You: [Zap] resolved · it became night', 'Seat 2: [Elf] transformed into Alpha']);
 });
 
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
