@@ -45,7 +45,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, until, yours, objects, played }: {
+export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
   readonly trail: readonly TrailStep[];
   /** The stack zone each committed view shows. */
@@ -54,7 +54,9 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   readonly tones: ReadonlyMap<number, number>;
   readonly speed: BeatSpeed;
   readonly finished: boolean;
-  /** End of a combat catch-up already in progress when a decision arrived. */
+  readonly combat: boolean;
+  /** Release the next combat view once the displayed prefix has played. */
+  readonly onStackIdle: (() => void) | undefined;
   readonly until: number | undefined;
   /** The viewer's open decision's key, or ''. */
   readonly yours: string;
@@ -138,8 +140,10 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
       ? Math.min(until ?? Infinity, performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion())) : null;
   }
   if (!pending) deadline.current = null;
+  else if (onStackIdle && until !== undefined) deadline.current = Math.min(deadline.current ?? Infinity, until);
+  useLayoutEffect(() => { if (!pending) onStackIdle?.(); }, [pending, onStackIdle]);
   // The phase already waiting ends now; the rest is paced to the deadline.
-  useEffect(() => { if (deadline.current !== null) fx.current!.hurry(); }, [yours]);
+  useEffect(() => { if (yours && deadline.current !== null) fx.current!.hurry(); }, [yours]);
   const playing = now.queue[0]?.key;
   const current = { view, speed, objects, queue: now.queue, landed: !!now.shown?.landed };
   const latest = useRef(current);
@@ -163,7 +167,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   const behind = !!yours && !!topId && !!first && ![first.stack, first.after, first.settled].some((cards) => cards.some((card) => card.id === topId));
   // Damage replaces its forecast in the same paint. Keep any later
   // spells queued unless a decision or the end needs the whole board.
-  const immediate = finished || behind ? pending : now.combatThrough ?? 0;
+  const settle = combat && (!onStackIdle || !now.queue.some(b => b.departing || b.top));
+  const immediate = finished || behind || settle ? pending : now.combatThrough ?? 0;
   useLayoutEffect(() => {
     if (!playing || !immediate || speed === 'instant') return;
     const root = scope.current?.querySelector<HTMLElement>('[data-play-table]');

@@ -203,10 +203,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Load only the visible faces that will enter the viewer's attackers row.
   // The existing text fallback still handles an unavailable image.
   useEffect(() => {
-    if (textCards) return;
+    if (textCards || !playback.frames?.length) return;
     const urls = new Set<string>();
-    for (const { step, damage } of playback.frames) {
-      if (damage || step === frame) continue;
+    for (const { step, kind } of playback.frames) {
+      if (kind !== 'attack' || step === frame) continue;
       const { view } = step.observation;
       for (const { attacker, defender } of view.combat) {
         if (defender !== view.viewer) continue;
@@ -234,8 +234,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return stacks.get(step)!;
     };
   }, [prints, images]);
-  const beats = useMemo(() => ({ trail: playback.trail, until: playback.until, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
-    [playback.trail, playback.until, frame, observation, stackAt, speed, account]);
+  const beats = useMemo(() => ({ trail: playback.trail, until: playback.until, onStackIdle: playback.onStackIdle, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
+    [playback.trail, playback.until, playback.onStackIdle, frame, observation, stackAt, speed, account]);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;

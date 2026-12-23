@@ -283,7 +283,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // latest view. An ended game shows its final board at once: automated
   // seats can queue turns of beats after the viewer is out.
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null || !!beats?.liveDuringCombat,
+    speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null,
+    combat: !!beats?.liveDuringCombat, onStackIdle: beats?.onStackIdle,
     yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
     played: moved?.to === 'lands' ? moved.id : '' });
 

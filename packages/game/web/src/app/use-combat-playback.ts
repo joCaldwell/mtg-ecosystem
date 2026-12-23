@@ -1,85 +1,103 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { TrailStep } from '../session/read-state.ts';
 import { useSkipBeats } from '../features/live/use-stack-beats.ts';
-import { maxCatchUp, type BeatSpeed } from '../presentation/live-beats.ts';
+import { firstSpellMs, maxCatchUp, type BeatSpeed } from '../presentation/live-beats.ts';
 
-interface Frame { step: TrailStep; damage: boolean }
+interface Frame { step: TrailStep; kind: 'stack' | 'attack' | 'damage'; weight: number }
+interface Sequence {
+  frames: readonly Frame[];
+  path: readonly TrailStep[];
+  started: number;
+  since: number;
+  tail: number;
+}
 interface Playback {
   seen: TrailStep | undefined;
-  frames: readonly Frame[];
-  started?: number;
+  sequence?: Sequence;
   skipped?: boolean;
 }
 
-/** One look at an opponent's attack (including blocks if already known),
- * then the actual damage view. Never reconstruct a board or apply a forecast. */
+/** Keep a boundary just before combat so the stack can finish the preceding
+ * spells against their own board. A later poll can already have evicted
+ * those steps from the session's two-page trail when we reach them. */
 function advance(state: Playback, trail: readonly TrailStep[]): Playback {
   const seen = trail.at(-1);
   const from = state.seen ? trail.indexOf(state.seen) : -1;
-  if (!seen || from < 0 || !seen.events) return { seen, frames: [] };
+  if (!seen || from < 0 || !seen.events) return { seen };
   const { decision, view } = seen.observation;
-  // A target, block or response to the stack needs the live board now.
   if (decision && (decision.reason.reason !== 'priority' || view.stack.length)) {
-    return { seen, frames: [] };
+    return { seen };
   }
-  const frames = [...state.frames];
+  const running = state.sequence?.frames.length ? state.sequence : undefined;
+  const frames = [...(running?.frames ?? [])];
+  let tail = running?.tail ?? 0;
   for (let i = from + 1; i < trail.length; i++) {
-    const step = trail[i]!, before = trail[i - 1]!.observation.view, { view } = step.observation;
-    if (view.turn_owner === view.viewer) continue;
-    if (view.combat.length && step.events?.some(e => e.kind === 'attackers_declared')) {
-      frames.push({ step, damage: false });
-    } else if (view.combat.length && step.events?.some(e => e.kind === 'blockers_declared')) {
-      const attack = frames.at(-1);
-      if (attack && !attack.damage && attack.step.observation.view.turn.number === view.turn.number) {
-        frames[frames.length - 1] = { step, damage: false };
+    const step = trail[i]!, prev = trail[i - 1]!, before = prev.observation.view, { view } = step.observation;
+    const events = step.events ?? [];
+    const opponent = view.turn_owner !== view.viewer;
+    const attack = opponent && view.combat.length && events.some(e => e.kind === 'attackers_declared');
+    const damage = opponent && before.combat.length && before.turn.step !== view.turn.step
+      && (view.turn.step === 'first_strike_damage' || view.turn.step === 'combat_damage');
+    if (attack || damage) {
+      // The first boundary also drains a spell already playing from an earlier poll.
+      if (tail || !frames.length) frames.push({ step: prev, kind: 'stack', weight: tail || firstSpellMs });
+      frames.push(damage ? { step, kind: 'damage', weight: 210 } : { step, kind: 'attack', weight: 650 });
+      tail = 0;
+    } else if (!tail && view.combat.length && events.some(e => e.kind === 'blockers_declared')) {
+      const last = frames.at(-1);
+      if (last?.kind === 'attack' && last.step.observation.view.turn.number === view.turn.number) {
+        frames[frames.length - 1] = { ...last, step };
       }
-    } else if (before.combat.length && before.turn.step !== view.turn.step
-      && (view.turn.step === 'first_strike_damage' || view.turn.step === 'combat_damage')) {
-      frames.push({ step, damage: true });
     }
+    tail += events.filter(e => e.kind === 'departed').length * firstSpellMs;
   }
-  if (!frames.length) return { seen, frames };
-  // When the live priority window itself shows the attack, use it immediately.
-  // Keep its timer in case the host passes it on the very next read.
-  const first = frames[0]!;
-  if (decision && frames.length === 1 && first.step.observation.view.turn.number === view.turn.number
-    && first.step.observation.view.turn.step === view.turn.step) frames[0] = { step: seen, damage: first.damage };
-  // Keep at most three attack/damage pairs. More news cannot renew the budget.
-  const kept = frames.slice(-6);
-  return { seen, frames: kept, started: state.frames.length ? state.started! : performance.now() };
+  if (!frames.length) return { seen };
+  // Keep the live priority window usable when it already shows this attack.
+  const last = frames.at(-1)!;
+  if (decision && !tail && last.step.observation.view.turn.number === view.turn.number
+    && last.step.observation.view.turn.step === view.turn.step) frames[frames.length - 1] = { ...last, step: seen };
+  const time = performance.now();
+  const path = running ? [...running.path, ...trail.slice(from + 1)] : trail.slice(from);
+  return { seen, sequence: { frames, path, tail, started: running?.started ?? time, since: running?.since ?? time } };
 }
 
 /** Pace only the displayed trail. Polling, journal settlement and automatic
  * passes continue on the current observation, never on a frame's old choice. */
 export function useCombatPlayback(trail: readonly TrailStep[], speed: BeatSpeed, stopped: boolean) {
   const seen = trail.at(-1);
-  const [state, setState] = useState<Playback>({ seen, frames: [] });
+  const [state, setState] = useState<Playback>({ seen });
   const snap = stopped || speed === 'instant';
   let now = state;
-  if (seen !== state.seen || (snap && state.frames.length)) {
-    now = snap ? { seen, frames: [] } : advance(state, trail);
+  if (seen !== state.seen || (snap && state.sequence)) {
+    now = snap ? { seen } : advance(state, trail);
     setState(now);
   }
-  const frame = now.frames[0];
+  const { sequence } = now;
+  const frame = sequence?.frames[0];
   const step = frame?.step === seen && seen?.observation.decision ? undefined : frame?.step;
-  useSkipBeats(!!step, () => setState(s => ({ seen: s.seen, frames: [], skipped: true })));
+  useSkipBeats(!!step, () => setState(s => ({ seen: s.seen, skipped: true })));
+  // Leave a paint for the live controls. New pages can tighten a segment's
+  // share of the remaining time but never renew the cap.
+  const deadline = (sequence?.started ?? 0) + maxCatchUp(speed) - 32;
+  const since = sequence?.since ?? 0;
+  const weight = sequence?.frames.reduce((sum, f) => sum + f.weight, sequence.tail) ?? 0;
+  const end = frame ? since + (deadline - since) * frame.weight / weight : deadline;
+  const next = useCallback(() => setState(s => {
+    if (!frame || s.sequence?.frames[0] !== frame) return s;
+    const since = performance.now();
+    const frames = since >= deadline ? [] : s.sequence.frames.slice(1);
+    return { ...s, sequence: { ...s.sequence, since, frames } };
+  }), [frame, deadline]);
   useEffect(() => {
-    if (!frame) return;
+    if (!frame || frame.kind === 'stack') return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const ms = (frame.damage ? 210 : 650) * (reduced ? .75 : speed === 'slow' ? 1.75 : 1);
-    const deadline = now.started! + maxCatchUp(speed);
-    const left = deadline - performance.now();
-    const weight = now.frames.reduce((n, f) => n + (f.damage ? 1 : 3), 0);
-    const timer = setTimeout(() => setState(s => {
-      if (s.frames[0] !== frame) return s;
-      if (s.frames.length === 1 || performance.now() >= deadline) return { ...s, frames: [] };
-      return { ...s, frames: s.frames.slice(1) };
-    }), Math.min(ms, left * (frame.damage ? 1 : 3) / weight));
+    const ms = frame.weight * (reduced ? .75 : speed === 'slow' ? 1.75 : 1);
+    const timer = setTimeout(next, Math.min(since + ms, end) - performance.now());
     return () => clearTimeout(timer);
-  }, [frame, speed]);
-  const index = step ? trail.indexOf(step) : -1;
-  const through = step && index < 0 ? [step] : trail.slice(0, index + 1);
-  // A waiting decision gets one budget across combat and any subsequent spells.
-  const until = now.started !== undefined && seen?.observation.decision ? now.started + maxCatchUp(speed) : undefined;
-  return { step, trail: step ? through : now.skipped ? trail.slice(-1) : trail, frames: now.frames, until };
+  }, [frame, speed, since, end, next]);
+  const path = sequence?.path ?? trail;
+  const onStackIdle = frame?.kind === 'stack' ? next : undefined;
+  const until = onStackIdle ? end : sequence && seen?.observation.decision ? deadline : undefined;
+  return { step, trail: step ? path.slice(0, path.indexOf(step) + 1) : now.skipped ? trail.slice(-1) : path,
+    frames: sequence?.frames, until, onStackIdle };
 }
