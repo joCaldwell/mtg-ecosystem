@@ -44,8 +44,11 @@ pub(in crate::engine) enum Exit {
 pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
     EffectStarted,
-    /// CR 500.1: a turn's owner, number and round.
-    TurnBegan(PlayerId, u64, u64),
+    /// CR 500.1: a turn's owner, number and round, and whether it is an extra
+    /// turn.
+    TurnBegan(PlayerId, u64, u64, bool),
+    /// CR 614.10: the player went past this turn or step.
+    Skipped(PlayerId, mtg_contracts::kir::TurnPart),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
@@ -754,11 +757,13 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) | Self::EffectStarted => return None,
-            Self::TurnBegan(player, number, round) => Event::TurnBegan {
+            Self::TurnBegan(player, number, round, extra) => Event::TurnBegan {
                 player,
                 number,
                 round,
+                extra,
             },
+            Self::Skipped(player, what) => Event::Skipped { player, what },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;

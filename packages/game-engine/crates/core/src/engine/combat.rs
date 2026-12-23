@@ -1287,7 +1287,15 @@ fn stabilization_wave_with_legends(
         // CR 603.8: with the state-based actions settled, the game checks its
         // state triggers before any trigger is put on the stack.
         txn.collect_state_triggers()?;
-        if !txn.state.rules.pending_triggers.is_empty()
+        // CR 725.1c, 725.1f: while an effect ends the turn, triggers wait for
+        // the cleanup step and nobody gets priority.
+        let ending = txn.state.rules.turn.ending;
+        let resume = match resume {
+            Frame::Priority if ending => Frame::Transition,
+            resume => resume,
+        };
+        if !ending
+            && !txn.state.rules.pending_triggers.is_empty()
             && txn.begin_trigger_placement(resume.clone(), cleanup, changed)?
         {
             return Ok(());
@@ -1449,9 +1457,6 @@ fn state_based_sweep(
     for (o, current) in &attachment_candidates {
         txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
-    // CR 613.7m: before anything reads a continuous result, reject one
-    // controller's simultaneous timestamps whose order would decide it.
-    txn.reject_simultaneous_timestamp_order()?;
     // CR 704.5j: put the unchosen legends into their owners' graveyards.
     // This is neither destruction nor sacrifice (CR 701.8/701.21).
     for group in legends.iter().filter(|_| kept.is_some()) {

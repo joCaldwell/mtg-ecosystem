@@ -132,11 +132,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 blocker: Pred::creatures(),
             },
             vec![Node::Delayed {
-                event: DelayedEvent::step(
-                    BeginningStep::EndOfCombat,
-                    PlayerExpr::EachPlayer,
-                    false,
-                ),
+                event: DelayedEvent::step(BeginningStep::EndOfCombat, PlayerExpr::EachPlayer, None),
                 capture_from: None,
                 capture_event_object: Some(EventObjectRole::CombatCounterpart),
                 capture_target: None,

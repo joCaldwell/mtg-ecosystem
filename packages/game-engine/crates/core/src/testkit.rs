@@ -572,7 +572,6 @@ pub trait GameTestkit {
         destination: Zone,
         cause: BatchCause,
     ) -> Result<MoveOutcome, String>;
-    fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String>;
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String>;
     fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a>;
     fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool;
@@ -590,10 +589,6 @@ pub trait GameTestkit {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool;
-    fn phase_in_for_next_untap(
-        &mut self,
-        previous_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String>;
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String>;
     fn player_entity(
         &self,
@@ -1216,9 +1211,6 @@ impl GameTestkit for Game {
     ) -> Result<MoveOutcome, String> {
         RulesTxn::move_object_for(self, object, destination, cause)
     }
-    fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
-        RulesTxn::next_turn_state(self)
-    }
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String> {
         RulesTxn::object_before(self, object)
     }
@@ -1259,12 +1251,6 @@ impl GameTestkit for Game {
             crate::engine::removal::TargetBinding::default(),
         )
         .unwrap()
-    }
-    fn phase_in_for_next_untap(
-        &mut self,
-        previous_owner: PlayerId,
-    ) -> Result<Vec<ObjectId>, String> {
-        RulesTxn::phase_in_for_next_untap(self, previous_owner)
     }
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String> {
         RulesTxn::phase_out_permanents(self, objects)

@@ -475,7 +475,7 @@ fn alternative(
                                         kir::DelayedEvent::step(
                                             crate::BeginningStep::End,
                                             kir::PlayerExpr::EachPlayer,
-                                            false,
+                                            None,
                                         ),
                                         kir::Destination::OwnerHand,
                                     )

@@ -78,6 +78,8 @@ pub(super) fn may_move(node: &Node) -> bool {
             // CR 702.26b, d: no zone change, but a later read treats a
             // phased-out permanent as though it doesn't exist.
             V::PhaseOut { .. } => true,
+            // CR 725.1b: every spell on the stack is exiled.
+            V::EndTurn {} => true,
             // CR 800.4a: a player who loses the game leaves it with every
             // object they own.
             V::GameResult { .. } => true,
@@ -90,6 +92,8 @@ pub(super) fn may_move(node: &Node) -> bool {
             // are not checked while a spell or ability resolves.
             V::RetargetStackObject { .. }
             | V::AddPhases { .. }
+            | V::AddTurns { .. }
+            | V::Skip { .. }
             | V::ClearStatus { .. }
             | V::SetDesignation { .. }
             | V::GainLife { .. }

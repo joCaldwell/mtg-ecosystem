@@ -134,6 +134,7 @@ fn advice(
         cost,
         life,
         any_mana: _,
+        damage_due: _,
         pool,
         step,
     } = &decision.shape
@@ -1091,9 +1092,13 @@ fn life_cost(offers: &Offers<'_>, source: &ObjectHandle, option: u32) -> Option<
 /// Whether the viewer's life covers all the life and damage that `plan` and
 /// the payment itself cost, so that no order of them stops short (CR 119.4).
 /// The seat chose the payment's own life, so that may be all of it; a source
-/// that costs any must leave some (CR 704.5a).
+/// that costs any must leave some (CR 704.5a), also after the damage that
+/// earlier taps have coming.
 fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana]) -> Option<bool> {
-    let Shape::Pay { life, .. } = &payment.decision.shape else {
+    let Shape::Pay {
+        life, damage_due, ..
+    } = &payment.decision.shape
+    else {
         return None;
     };
     let mut due = life.clone().unwrap_or_default();
@@ -1115,11 +1120,17 @@ fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana])
     due.add(&sources);
     let view = payment.view;
     let you = (view.players.iter()).find(|player| player.player == view.viewer)?;
-    Some(if sources.is_zero() {
-        due.is_zero() || you.life >= due
-    } else {
-        known && you.life > due
-    })
+    if sources.is_zero() {
+        return Some(due.is_zero() || you.life >= due);
+    }
+    match damage_due {
+        None => {}
+        Some(ManaEffect::Damage {
+            amount: Some(amount),
+        }) => due.add(amount),
+        Some(_) => known = false,
+    }
+    Some(known && you.life > due)
 }
 
 /// Which sources a plan may use while other terms of the same cost are

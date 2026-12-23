@@ -18,6 +18,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     let rules = txn.rules_mut();
     rules.active = Some(board.active);
     rules.turn_owner = board.active;
+    rules.turn_order = TurnOrder::from_seat(board.active);
     rules.priority = board.active;
     rules.turn.number = board.turn;
     // The playtester numbers four turns a round from seat 0, unused seats included.
@@ -98,7 +99,7 @@ fn load_player(
     player.counters = facts.counters.clone();
     player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
-    player.upkeeps = PAST_UPKEEPS;
+    player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
     player.mana = facts.mana.clone();
     player.mana.retain(|_, amount| some(amount));
     if facts.citys_blessing {

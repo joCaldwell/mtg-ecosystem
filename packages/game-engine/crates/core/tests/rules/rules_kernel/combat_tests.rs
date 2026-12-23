@@ -88,7 +88,7 @@ fn sba_losses_damage_aggregation_and_cleanup_repeat_contracts() {
     let mut g = base;
     let r = &mut g.state.rules;
     r.turn.step = TurnStep::Cleanup;
-    r.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
+    r.turn.schedule = PhaseSchedule::printed_at(TurnStep::Cleanup);
     r.frame = Frame::CleanupClear;
     r.players[1].life = q(0);
     obj_mut(&mut g, 0).marked_damage = q(1);
