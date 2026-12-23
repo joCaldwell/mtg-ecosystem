@@ -501,8 +501,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
-      <PassFeedback key={barView.turn.number} total={bar.passed?.total ?? 0}
-        text={deciding || autopilot.warn || over !== null || barView.setup ? null : bar.feedback} />
+      {autopilot.pilotStatus && <PassFeedback turn={barView.turn.number} total={bar.passed?.total ?? 0}
+        text={deciding || autopilot.warn || over !== null || barView.setup ? null : bar.feedback} />}
     </div>
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>
@@ -519,22 +519,25 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   </div>;
 }
 
-/** Only fresh passes count. A run updates one line and extends its time on screen. */
-function PassFeedback({ total, text }: { total: number; text: string | null }) {
-  const seen = useRef(0);
+/** The first host status includes history from before joining. Only later passes
+ * get a notice, starting at zero again when the turn changes. */
+function PassFeedback({ turn, total, text }: { turn: number; total: number; text: string | null }) {
+  const seen = useRef({ turn, total });
   const [run, setRun] = useState(0);
   useLayoutEffect(() => {
-    const added = total - seen.current;
-    seen.current = total;
-    if (!text || added < 0) setRun(0);
-    else if (added) setRun((count) => count + added);
-  }, [total, text]);
+    const previous = seen.current;
+    seen.current = { turn, total };
+    if (!text) setRun(0);
+    else if (turn !== previous.turn) setRun(total);
+    else if (total < previous.total) setRun(0);
+    else if (total > previous.total) setRun(count => count + (total - previous.total));
+  }, [turn, total, text]);
   useEffect(() => {
     if (!run) return;
     const timer = setTimeout(() => setRun(0), 2800);
     return () => clearTimeout(timer);
-  }, [run]);
+  }, [run, turn]);
   return <div className={styles.feedback} role="status">
-    {text && run > 0 && <span key={run}><span aria-hidden="true">↷ </span>{text}{run > 1 && ` (+${run - 1} more)`}</span>}
+    {text && run > 0 && <span key={`${turn}:${run}`}><span aria-hidden="true">↷ </span>{text}{run > 1 && ` (+${run - 1} more)`}</span>}
   </div>;
 }
