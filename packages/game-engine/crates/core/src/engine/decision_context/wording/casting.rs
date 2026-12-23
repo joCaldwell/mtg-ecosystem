@@ -617,7 +617,8 @@ fn effect_words(program: &SpellProgram, limit: usize) -> String {
         return "Activate ability".into();
     };
     let Some(says) = words(first, limit) else {
-        return "Use effect".into();
+        return menu::compound_words(first, &program.targets, limit)
+            .unwrap_or_else(|| "Use effect".into());
     };
     // A combat rule's words leave out whom it binds, so nothing follows them.
     let bare = |step: &Node| matches!(step.verb(), Some(Verb::SetCombatRules { .. }));
