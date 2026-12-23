@@ -11,6 +11,7 @@ import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
+import { TableSleeve } from './TableLook.tsx';
 import styles from './PlayCard.module.css';
 
 /** How long a face shows only its blank card before falling back to text
@@ -518,11 +519,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
       {!body && !showText && <PlayDoors card={card} open={(half) => play.actable(card.id) ? play.adapter.door?.(card.id, half) ?? null : null}
         onOpen={(half) => play.adapter.openDoor?.(card.id, half)} />}
-      {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
+      {card.faceDown && (peek ? <FaceDownMark /> : card.sleeved ? <TableSleeve /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
       {/* Inside the card, so they turn, dim, drag and take the pointer with it. */}
       {slivers.map((under, i) => <span key={i} className={styles.under} style={{ '--game-under': i + 1 } as CSSProperties} aria-hidden="true">
-        {under.faceDown ? <span className={styles.back} /> : <PlayFaceView face={{ name: '', image: under.face.image ?? null }} textOnly={play.settings.textCards} />}
+        {under.faceDown ? (under.sleeved ? <TableSleeve /> : <span className={styles.back} />) : <PlayFaceView face={{ name: '', image: under.face.image ?? null }} textOnly={play.settings.textCards} />}
       </span>)}
     </div>
     {/* The keyboard's way to each covered card: in the tab order while its permanent holds focus. */}

@@ -136,6 +136,8 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
   assert.equal(table.piles.find(p => p.id === 'library')!.top, undefined, 'only position 1 is a top');
   const library = table.pileCards.get('library')!;
   assert.deepEqual([library.length, ...library.slice(0, 3).map(c => c.faceDown ? null : c.face.name)], [v.players[0]!.library_count, null, known.faces[0]!.name, null]);
+  assert.equal(library[0]!.sleeved, true);
+  assert.equal(table.pileCards.get('seat:1:library')![1]!.sleeved, false);
   assert.equal(table.stack!.cards[0]!.onStack!.targets![0]!.pile, 'seat:1:graveyard');
 });
 

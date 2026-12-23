@@ -9,6 +9,7 @@ const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const GIRD_FOR_BATTLE: &str = record!("bc72d463-8818-4c19-bd5a-f47841d1adb0");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
+const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
 const FAITHFUL_WATCHDOG: &str = record!("139fb542-89fd-4b9e-87e6-ec925bcca93a");
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 const CAVERN_OF_SOULS: &str = record!("89ca686a-7c72-4d8f-9290-e89635624a83");
@@ -197,7 +198,6 @@ fn printed_life_loss_mill_and_counter_replacements() {
     const BLOODLETTER: &str = record!("469956a2-7cd4-4695-b8f4-c841526f160d");
     const BRUVAC: &str = record!("274b999f-f193-48fd-9a4a-0fdaf535e6c3");
     const CONSTRICTOR: &str = record!("c9404d7d-a026-4082-9fcb-1ab571a136b5");
-    const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
     const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
     const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
     const ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
@@ -286,6 +286,54 @@ fn counter_replacements_ordering_origin_apnap_and_concession() {
     let jace = g.obj(0);
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     exec(&mut g, "settle; chk ctr 0:loyalty=10");
+
+    // CR 614.5, 616.1f, 616.2: "enters with an additional counter" is one more
+    // effect to order, and gives a doubler its first counter to double.
+    let watchdog = "any; 0H Faithful Watchdog; 0B Forest; 0B Plains; 0B Grumgully, the Generous; 0B Doubling Season; libs Island*6";
+    let ordered = [3, 4].map(|first| {
+        format!(
+            "play 0 pay=1,2 prio; choice; chk reason=0:Replacement; restore; pickc {first}; settle"
+        )
+    });
+    let cards = &[
+        super::counted_amounts::GRUMGULLY,
+        FAITHFUL_WATCHDOG,
+        DOUBLING_SEASON,
+    ];
+    mtg_witness::run_cases(&[
+        (
+            "a creature with no counters gets one, then it is doubled",
+            cards,
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Grumgully, the Generous; 0B Doubling Season; libs Island*6",
+            "play 0 pay=1,2 check",
+            "ctr 0:+1=2",
+        ),
+        (
+            "add, then double",
+            cards,
+            watchdog,
+            &ordered[0],
+            "ctr 0:+1=8",
+        ),
+        (
+            "double, then add",
+            cards,
+            watchdog,
+            &ordered[1],
+            "ctr 0:+1=7",
+        ),
+        (
+            "an opponent's halving gives two in either order, so nothing is asked",
+            &[
+                super::counted_amounts::GRUMGULLY,
+                FAITHFUL_WATCHDOG,
+                VORINCLEX,
+            ],
+            "any; 0H Faithful Watchdog; 0B Forest; 0B Plains; 0B Grumgully, the Generous; 1B Vorinclex, Monstrous Raider; libs Island*6",
+            "play 0 pay=1,2 check",
+            "ctr 0:+1=2",
+        ),
+    ]);
 
     // Gird for Battle: APNAP replacement ordering + concession mid-replacement rebuilds suspended order.
     let mut g = setup(

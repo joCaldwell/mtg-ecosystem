@@ -420,7 +420,8 @@ const accountApi = {
   clearFocusOnExit: (report: FocusReport) => navigator.sendBeacon("/api/focus", new Blob([JSON.stringify({ deck_id: null, ...report })], { type: "application/json" })),
   agentConnections: () => request<AgentConnection[]>("GET", "/api/agents"),
   getPreferences: () => request<ReturnType<typeof uiPreferences>>("GET", "/api/preferences"),
-  saveTableLook: (look: { deck_id?: number; mat?: string; intensity?: number; dice?: string; sleeve?: string }) => request<ReturnType<typeof uiPreferences>["table_look"]>("PUT", "/api/preferences/table", look),
+  saveTableLook: (look: { deck_id?: number; mat?: string; intensity?: number; dice?: string; sleeve?: string | SleeveChoice }) => request<ReturnType<typeof uiPreferences>["table_look"]>("PUT", "/api/preferences/table", look),
+  changeSleeves: (item: SleeveDesign | { remove: string }) => request<{ ok: boolean }>("POST", "/api/preferences/sleeves", item),
   saveDeckLayout: (layout: DeckLayout) => request<DeckLayout>("PUT", "/api/preferences/folders", layout),
   getSettings: () => request<Settings>("GET", "/api/settings"),
   updateSettings: (patch: { sidebar_collapsed?: boolean; price_source?: PriceSource; budgets?: { global?: number; deck?: number } }) =>
@@ -461,6 +462,8 @@ const accountApi = {
     return request<CardData[]>("GET", `/api/search?${params}`, undefined, signal);
   },
 };
+export type SleeveDesign = ReturnType<typeof uiPreferences>["sleeve_designs"][number];
+export type SleeveChoice = { design_id: string } | { paint: SleeveDesign["background"] };
 export type DeckLayout = ReturnType<typeof uiPreferences>["deck_layout"];
 
 export type AccountApi = typeof accountApi;

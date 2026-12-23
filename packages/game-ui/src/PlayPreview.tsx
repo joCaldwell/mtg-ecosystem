@@ -9,6 +9,7 @@ import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
+import { TableSleeve } from './TableLook.tsx';
 import styles from './PlayPreview.module.css';
 
 /** The least size, in px, a preview's rules text steps down to before the face grows taller. */
@@ -155,7 +156,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked with the type line and
   // stats the host states for it face down (a 2/2, or a listed Forest land).
-  const { faceDown: down, hiddenFace } = under ?? current;
+  const { faceDown: down, hiddenFace, sleeved } = under ?? current;
   const real = down ? hiddenFace : face;
   // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
   const { textFace, onFail } = useTextFace(real?.image), [artText, setArtText] = useState(false), text = !!real && (textFace(real) || artText);
@@ -197,7 +198,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
     <div ref={frame} className={styles.frame}>
       <div ref={faceBox} className={styles.card} data-tapped={!under && current.tapped || undefined}>
         {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
-          : <span className={styles.back} />}
+          : sleeved ? <TableSleeve /> : <span className={styles.back} />}
         {real && !under && !text && face === shown && <PlayDoors card={current} />}
         {down && <span className={styles.downMark}>Face-down{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
@@ -225,7 +226,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
         </div>
         {pile.length > 0 && <ul className={styles.pile} aria-label="Merged" data-play-chips="">
           {pile.map((part, i) => <li key={i} data-active={focus === i || undefined} onPointerEnter={() => setFocus(i)}>
-            {part.faceDown && !part.hiddenFace ? <span className={styles.thumb}><span className={styles.back} /></span>
+            {part.faceDown && !part.hiddenFace ? <span className={styles.thumb}>{part.sleeved ? <TableSleeve /> : <span className={styles.back} />}</span>
               : <span className={styles.thumb}><PlayFaceView face={{ ...(part.hiddenFace ?? part.face), text: null, typeLine: null, manaCost: null, stats: null }} /></span>}
             <span className={styles.words}>
               <b>{(part.hiddenFace ?? part.face).name}{[part.hiddenFace && 'Face-down', part.tag].filter(Boolean).map((tag) => <Fragment key={tag as string}> <small>{tag}</small></Fragment>)}</b>

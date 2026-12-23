@@ -245,7 +245,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const card = printed.cards.get(oracle_id)?.faces.find((f) => f.name === called);
     const face = { name: called ?? 'Token', image: card?.image_url ? images(card.image_url, 'battlefield') : null, manaCost: card?.mana_cost ?? null, typeLine: card?.type_line ?? null, text: card?.oracle_text ?? text ?? null };
     const tag = oracle_id && view.commanders.some((c) => c.oracle_id === oracle_id && c.history.owner === object.owner) ? { tag: 'Commander' } : {};
-    if (face_down) return { face: EXILED_FACE_DOWN, faceDown: true, ...(called ? { hiddenFace: face, ...tag } : {}) };
+    if (face_down) return { face: EXILED_FACE_DOWN, faceDown: true, sleeved: object.owner === view.viewer, ...(called ? { hiddenFace: face, ...tag } : {}) };
     return { face, ...tag, ...(text ? { rules: text.split('\n') } : {}) };
   };
   const card = (object: VisibleObject): PlayCard => {
@@ -334,7 +334,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...shown,
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
-      ...(object.face_down ? { faceDown: true } : {}),
+      ...(object.face_down ? { faceDown: true, sleeved: object.owner === view.viewer } : {}),
       ...(object.phased_out ? { phasedOut: true } : {}),
       ...(doors ? { doors } : {}),
       counters: counters(object),
@@ -410,7 +410,7 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     // known cards face up where they lie, the rest backs.
     if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
       pileCards.set(`${prefix}library`, Array.from({ length: player.library_count }, (_, i) =>
-        knownAt(player.player, i + 1) ?? { id: `library:${player.player}:${i + 1}`, face: { name: '' }, faceDown: true }));
+        knownAt(player.player, i + 1) ?? { id: `library:${player.player}:${i + 1}`, face: { name: '' }, faceDown: true, sleeved: player.player === view.viewer }));
     }
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
