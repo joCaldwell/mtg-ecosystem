@@ -340,9 +340,9 @@ fn bucket_keys(
         .collect())
 }
 
-/// The one effect for every hit one mana ability deals `player`, each by its
-/// own source. No amount when a hit has none.
-fn damage_effect(
+/// The one effect for all of `hits` on `player`, each by its own source. No
+/// amount when a hit has none.
+pub(in crate::engine) fn damage_effect(
     txn: &RulesTxn,
     player: PlayerId,
     hits: Vec<(ObjectId, Option<Quantity>)>,
