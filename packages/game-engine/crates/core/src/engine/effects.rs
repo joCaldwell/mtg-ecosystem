@@ -115,10 +115,11 @@ pub struct VisiblePtDelta {
     pub power: Quantity,
     pub toughness: Quantity,
 }
+use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, Cmp, CombatRule, CombatScope, DamageEvent, EventChange, Fixed,
-    Lasting, Layer, Node, Past, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent,
-    SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
+    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatScope, Cond, DamageEvent, EventChange,
+    Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
+    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
 
