@@ -5,8 +5,8 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
-import { isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
-import { cardKey, plural, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
+import { cardKey, plural, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
 const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
 const addCounts = (a: PlayLogCounts, b: Partial<PlayLogCounts> | undefined): PlayLogCounts => (b ? { drawn: a.drawn + (b.drawn ?? 0), lands: a.lands + (b.lands ?? 0), spells: a.spells + (b.spells ?? 0) } : a);
@@ -37,11 +37,15 @@ export interface LiveLogPanel {
 /** A card named by Oracle identity alone (a revealed card): it has no
  * object, so its zone is unknown and the image follows the private-zone rule,
  * as printedSources does. A several-faced card shows its first face, named by
- * all of them, and turns to the second in the preview. */
-export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string): PlayLogCard {
-  const faces = printedFaces(printed, images, oracle_id);
-  const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
-  const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
+ * all of them, and turns to the second in the preview; `shows` picks one side. */
+export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string, shows?: Shows): PlayLogCard {
+  const faces = printedFaces(printed, images, oracle_id), urls = printed.cards.get(oracle_id)?.faces.map((f) => f.image_url) ?? [];
+  // Only a card with a picture on each side has a front: a split card or an adventurer is one side.
+  const at = shows === 'front' ? (urls.length > 1 && urls[0] && urls[1] && urls[0] !== urls[1] ? 0 : -1)
+    : !shows ? -1 : 'says' in shows ? faces.indexOf(faceSaying(faces, shows.says, (f) => f.text)!)
+    : faces.filter((f) => shows.includes(f.name)).length === 1 ? faces.findIndex((f) => shows.includes(f.name)) : -1;
+  const pair = faces.length ? facePair(faces, Math.max(0, at)) : { face: { name: 'Unidentified card' } };
+  const face = at < 0 && faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
   return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
 }
 
@@ -66,12 +70,12 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       preview: covered?.preview ?? (() => ({ id: `log:${object.handle}`, face, ...(hiddenFace ? { faceDown: true, hiddenFace } : {}) })),
     };
   };
-  const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
+  const named = (oracle_id: string, shows?: Shows) => oracleCard(printed, images, oracle_id, shows);
   const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first, p.half) : 'word' in p ? { word: p.word, seat: seat(p.player) }
-    : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id));
+    : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id, p.shows));
   const parts = (ps: readonly LogPart[], first?: Map<string, string>) => ps.flatMap((p): PlayLogPart[] => {
     if (typeof p !== 'object' || !('oracle_id' in p) || !p.lead) return [part(p, first)];
-    return printed.cards.has(p.oracle_id) ? [p.lead, named(p.oracle_id)] : [];
+    return printed.cards.has(p.oracle_id) ? [p.lead, named(p.oracle_id, p.shows)] : [];
   });
   /** A line under another opens its long list in place. */
   const openPart = (p: LogPart, first: Map<string, string>): PlayLogPart[] => (typeof p === 'object' && 'more' in p

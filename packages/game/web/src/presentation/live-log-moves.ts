@@ -2,7 +2,7 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { fromTop } from './library-words.ts';
 import { drew, END_WORDS, ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import { cast, copying } from './live-log-stack.ts';
-import { cardPart, isType, seatOwns, seatWords, type Card, type Did, type LogPart, type VisibleObject } from './log-lines.ts';
+import { backUp, cardPart, frontOf, isType, seatOwns, seatWords, type Card, type Did, type LogPart, type VisibleObject } from './log-lines.ts';
 import type { View } from './live-printings.ts';
 
 const sameZone = (a: VisibleObject, b: VisibleObject) => a.zone.zone === b.zone.zone && ('owner' in a.zone ? a.zone.owner : -1) === ('owner' in b.zone ? b.zone.owner : -1);
@@ -224,7 +224,7 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
     // A card shown to this viewer as it went there reads as its owner's line
     // does, by name alone (CR 701.20a): nothing links it to a card in that hand.
     const named = events.flatMap((e, at) => e.kind === 'moved' && e.oracle_id && e.from.zone === 'library' && e.to.zone === 'hand' && e.to.owner === player.player
-      ? [{ at, oracle_id: e.oracle_id }] : []);
+      ? [{ at, oracle_id: e.oracle_id, shows: 'front' as const }] : []);
     let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length - named.length;
     for (const m of arrivals) {
       if (m.source === 'hand') fromHand++;
@@ -254,9 +254,9 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
     }
     const put = toHand - Math.min(drawing, toHand);
     unnamed();
-    named.forEach(({ at, oracle_id }, i) => {
+    named.forEach(({ at, ...card }, i) => {
       lines.at = at;
-      lines.group(player.player, 'Put', { oracle_id }, { after: [FROM_LIBRARY], turn: lines.latest(), rest: i ? 0 : Math.max(0, put - named.length), what: 'hand' });
+      lines.group(player.player, 'Put', card, { after: [FROM_LIBRARY], turn: lines.latest(), rest: i ? 0 : Math.max(0, put - named.length), what: 'hand' });
     });
     if (put && !named.length) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.latest());
   }
@@ -289,7 +289,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     return last && !(last.successor && shown.has(last.successor)) ? last : undefined;
   };
   // One that enters as a copy reads by its own card, then what it copied.
-  const entering = (to: VisibleObject): LogPart[] => { const copy = copying(to, events); return copy.length ? [{ oracle_id: to.oracle_id! }, ...copy] : [{ object: to }]; };
+  const entering = (to: VisibleObject): LogPart[] => { const copy = copying(to, events); return copy.length ? [{ oracle_id: to.oracle_id!, shows: 'front' }, ...copy] : [{ object: to }]; };
   const tokens: VisibleObject[] = [];
   const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
   /** A line its card leads ("Bears died"). */
@@ -310,7 +310,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
   for (const [o, exiled] of through) {
     const prior = sourceMap.get(o);
     lines.at = exiled.at;
-    lines.group(prior?.zone.zone === 'battlefield' ? prior.controller : o.owner, ` was exiled${exiled.from === 'battlefield' ? '' : ` from ${ZONE_WORDS[exiled.from]}`}`, o, { subject: true, what: 'exiled' });
+    lines.group(prior?.zone.zone === 'battlefield' ? prior.controller : o.owner, ` was exiled${exiled.from === 'battlefield' ? '' : ` from ${ZONE_WORDS[exiled.from]}`}`, frontOf(o), { subject: true, what: 'exiled' });
   }
   for (const m of moves) {
     const { from, to, part } = m, source = m.source;
@@ -330,11 +330,11 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
       const host = part?.move ?? went(from!.handle), where = host?.to.zone ?? destination.get(from!);
       // CR 708.9: a face-down card is shown to every player as it leaves; core names each card of a merged permanent.
-      const left: Card = (from!.face_down || part) && host?.oracle_id ? { oracle_id: host.oracle_id } : from!;
+      const left: Card = (from!.face_down || part) && host?.oracle_id ? { oracle_id: host.oracle_id, shows: 'front' } : frontOf(from!);
       // A token outside the battlefield ceases to exist (CR 704.5d, 111.7): no line.
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
-      if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', part ? left : from!, { after: why, subject: true, what: 'exiled' });
-      else if (where === 'graveyard' && source === 'battlefield') buried(from!, part ? left : from!, why, part?.covered);
+      if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', part ? left : frontOf(from!), { after: why, subject: true, what: 'exiled' });
+      else if (where === 'graveyard' && source === 'battlefield') buried(from!, part ? left : frontOf(from!), why, part?.covered);
       else if (where === 'hand') returned(left);
       // CR 401.7: cards that went in together share a depth, in no order, so they read as one line.
       else if (where === 'library' && host?.depth) lines.group(from!.owner, ` was put ${fromTop(host.depth)}`, left, { after: why, subject: true, what: 'library' });
@@ -362,7 +362,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
           const exiled = through.has(to);
           // Cards one player gets from several players' graveyards read by whose each left.
           const whose: LogPart[] = !exiled && source === 'graveyard' && to.owner !== to.controller ? [' onto the battlefield from ', { word: seatOwns(view, to.owner), player: to.owner }, ' graveyard'] : [` onto the battlefield${exiled ? ' from exile' : words}`];
-          const copy = copying(to, events), card: Card = { oracle_id: to.oracle_id! };
+          // CR 712.8a: a two-faced card comes back by its front, then as the side it turned to.
+          const copy = backUp(to) ? [' as ', { object: to }] : copying(to, events), card: Card = { oracle_id: to.oracle_id!, shows: 'front' };
           if (copy.length) lines.add(to.controller, ['Put ', card, ...whose, ...copy, ...why], { adds: true, did: { what: 'battlefield', cards: [to], n: 1, words: copy } });
           else lines.group(to.controller, 'Put', to, { after: [...whose, ...why], what: 'battlefield' });
         }
@@ -379,7 +380,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         break;
       case 'exile':
         // CR 406.3: a face-down card reads by its name to a seat core lets look at it.
-        if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id } : to, { after: [' from the library'], what: 'exiled' });
+        if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id, shows: 'front' } : to, { after: [' from the library'], what: 'exiled' });
         else lines.group(to.owner, ` was exiled${source && source !== 'battlefield' ? words : ''}`, to, { after: why, subject: true, what: 'exiled' });
         break;
       case 'hand':
@@ -403,6 +404,26 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
   for (const token of tokens) {
     lines.at = eventAt(events, (e) => e.kind === 'token_created' && e.object === token.handle);
     lines.group(token.controller, 'Created', token, { what: 'created' });
+  }
+  // One made and gone again between two views was never shown, so core's events alone say what became of it.
+  const brief = new Map<string, { readonly at: number; readonly player: number; readonly gone?: Moved; n: number }>();
+  const count = (at: number, player: number, gone?: Moved) => {
+    const key = [player, lines.part(at), gone && [gone.to.zone, !!gone.sacrificed]].join('|'), found = brief.get(key);
+    if (found) found.n++; else brief.set(key, { at, player, ...(gone ? { gone } : {}), n: 1 });
+  };
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'token_created' || was.has(e.object) || now.has(e.object)) continue;
+    count(i, e.creator);
+    const at = events.findIndex((m) => m.kind === 'moved' && m.previous === e.object && m.from.zone === 'battlefield');
+    if (at >= 0) count(at, e.creator, events[at] as Moved);
+  }
+  for (const { at, player, gone, n } of brief.values()) {
+    const some = n === 1 ? 'a token' : `${n} tokens`;
+    lines.at = at;
+    if (!gone) lines.add(player, [`Created ${some}`], { did: { what: 'created', n } });
+    else if (gone.sacrificed) lines.add(player, [`Sacrificed ${some}`]);
+    // Its player acts here: a digest and another player's detail put their name before it.
+    else lines.add(player, [`Lost ${some} to ${ZONE_WORDS[gone.to.zone]}`]);
   }
   // A spell whose casting finished in this view; one pushed in an earlier view comes before this one's events.
   for (const entry of view.stack) {

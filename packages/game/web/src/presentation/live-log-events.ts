@@ -39,8 +39,8 @@ export function revealed(lines: Lines, before: View | null, view: View, events: 
   for (const [k, { player, looked, from, cards, source }] of revealsIn(events, view, before).entries()) {
     lines.at = at[k];
     const what = looked ? `Looked at ${seatOwns(view, player)} ${from}: ` : `Revealed from ${ZONE_WORDS[from]}: `;
-    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? ['\u00a0· ', { object: source }] : [])], { did: { what: 'revealed',
-      phrase: looked ? [`looked at ${seatOwns(view, player)} ${from}`] : ['revealed ', cards.length === 1 ? { oracle_id: cards[0]! } : plural(cards.length, 'card')] } });
+    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id, shows: 'front' }]), ...(source ? ['\u00a0· ', { object: source }] : [])], { did: { what: 'revealed',
+      phrase: looked ? [`looked at ${seatOwns(view, player)} ${from}`] : ['revealed ', cards.length === 1 ? { oracle_id: cards[0]!, shows: 'front' } : plural(cards.length, 'card')] } });
   }
 }
 
@@ -52,7 +52,10 @@ export function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, n
   const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
-    const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
+    const id = e.holder.object, delta = amount(e.current) - amount(e.previous);
+    // One that transforms later in these events had its old face when they changed.
+    const turns = events.some((x, k) => k > i && x.kind === 'face_changed' && x.change === 'transformed' && x.object === id);
+    const object = (turns ? was.get(id) : undefined) ?? now.get(id) ?? was.get(id);
     if (!object || !delta) continue;
     const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${e.counter} counter`)}`;
     const key = JSON.stringify([object.controller, words, lines.part(i)]);
@@ -197,10 +200,10 @@ export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     const object = e.kind === 'became_copy' ? was.get(e.object) ?? now.get(e.object) : undefined;
     if (e.kind !== 'became_copy' || !object) continue;
     lines.at = i;
-    const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
+    const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id, shows: 'front' } : object;
     const shown = now.get(e.object), once = events.filter((x) => x.kind === 'became_copy' && x.object === e.object).length === 1;
     const name = once && shown && !shown.face_down && shown.names?.[0] !== was.get(e.object)?.names?.[0] ? shown.names?.[0] : undefined;
-    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : name ?? 'another permanent'], subject: true, what: 'copied' });
+    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id, ...(once && shown?.copied_oracle_id === e.copied_oracle_id && shown.names ? { shows: shown.names } : {}) } : name ?? 'another permanent'], subject: true, what: 'copied' });
   }
 }
 
@@ -403,7 +406,7 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     if (player.status === 'left' && prior.status !== 'left') lines.add(id, [...lossWords(view, player).flatMap((p) => p ?? []), ...(removed ? [removed] : [])]);
     // CR 708.9: its face-down cards were revealed as they left; a face-down token has no printed card to name.
     const revealed = ({ revealed_face_down = [] }: View) => revealed_face_down.filter((r) => r.owner === id);
-    const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id }]));
+    const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id, shows: 'front' as const }]));
     if (cards.length) lines.add(id, [`Revealed ${rows.length === 1 ? 'a face-down card' : 'face-down cards'}: `, ...list(cards, rows.length - cards.length)], { did: { what: 'revealed', cards } });
   }
 }

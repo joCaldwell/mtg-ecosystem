@@ -1,6 +1,6 @@
 import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { fileLines, missed, type OpenResolution } from './live-log-details.ts';
+import { aimsOf, fileLines, missed, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
 import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, stayed, tapped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
@@ -37,6 +37,8 @@ export interface LiveLog {
   readonly casting: Readonly<Record<string, ZoneName | null>>;
   /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
   readonly called: ReadonlyMap<string, LogPart>;
+  /** What the stack's targets were when last seen: one can be gone before its spell resolves. */
+  readonly aimed: Aimed;
   /** Each turn's owner and round, as core's events and the views showed them. */
   readonly turns: ShownTurns;
   readonly entries: readonly LogEntry[];
@@ -59,7 +61,7 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), aimed: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
     const begun = events && next.begun && { ...next.begun, events: [...next.begun.events, ...events] }, { view } = observation;
@@ -117,7 +119,8 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
       }
     }
   }
-  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
+  const name = (row: View['stack'][number], at: View) => lines.called.get(row.handle ?? '') ?? rowName(row, at);
+  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name, aimed: log.aimed })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
   const began = Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, { owner: e.player, round: e.round }]] : [])));
@@ -126,7 +129,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { rounds: sampleRound(log, cursor, view, sent, placed), scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {}, begun: null };
+  return { rounds: sampleRound(log, cursor, view, sent, placed), scope: log.scope, cursor, view, since, rolled, casting, called, aimed: aimsOf(view.stack, view, name, log.aimed), turns, entries, open: filed.open, offer: {}, begun: null };
 }
 
 /** What changed on the table between two views of the game. */

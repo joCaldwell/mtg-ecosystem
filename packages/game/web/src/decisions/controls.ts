@@ -153,9 +153,9 @@ export function xCost(source: DecisionSource | null | undefined, printed: string
 /** What a pending trigger saw, from the event objects core permits its
  * chooser (CR 603.3b): "saw Forest enter". One that has left goes by its last
  * name and size (CR 608.2h); one the table cannot name is "a card"; players are
- * `toldApart`'s, and amounts are not said. */
-export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
-  const reads = label?.event_reads ?? [];
+ * `toldApart`'s, amounts stand apart, and `own`, its source, goes unsaid. */
+export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null, own?: string | null): string | null {
+  const reads = (label?.event_reads ?? []).filter((read) => read.kind !== 'object' || read.object !== own);
   const named = (read: Extract<(typeof reads)[number], { kind: 'object' }>) => {
     const { name, power, toughness } = read.was ?? { name: nameOf(read.object) };
     return name && power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
@@ -212,27 +212,35 @@ export function candidateOption(
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
   // CR 702.174a: one row for each opponent a gift can be promised to.
   const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
-  const name = promised ? `Promise to ${promised}` : seat || label?.text || '';
-  const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
+  const gift = promised && (/^Gift (.+)$/.exec(label?.text ?? '')?.[1] ?? label?.text);
+  const name = promised ? `Promise ${promised}${gift ? ` ${gift}` : ''}` : seat || label?.text || '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
   // CR 601.2b: what picking this object takes off the price.
   const less = label?.less != null ? ` · {${label.less}} less` : '';
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
-  const permission = label?.permission_oracle_id;
-  const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
-  // A borrowed ability names the card it is printed on (CR 607.2a).
-  const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
-  const giver = c?.candidate === 'cast_option' ? c.source : grant?.grant === 'borrowed' ? grant.member : null;
-  const lender = giver ? nameOf(giver) : grantor;
+  // A borrowed ability names the card it is printed on (CR 607.2a); a cast permission, the card that gives it.
+  const lenderOf = (i: number) => {
+    const c = request.candidates[i], { permission_oracle_id: permission, source } = context?.candidates?.[i] ?? {};
+    const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
+    const giver = c?.candidate === 'cast_option' ? c.source : grant?.grant === 'borrowed' ? grant.member : null;
+    return giver ? nameOf(giver) : permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
+  };
+  const lender = lenderOf(index);
+  // Core numbers options it words the same; one whose lender or player tells it apart needs no number.
+  const twin = () => !lender || context?.candidates?.some((other, i) => i !== index && other.text === label?.text && lenderOf(i) === lender);
+  const ordinal = label?.ordinal && !promised && twin() ? ` · ${label.ordinal}` : '';
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const told = triggerSaw(label, nameOf);
+  // Its own source is named already, unless what it saw tells it from another trigger of that source.
+  const twins = context?.candidates?.some((other, i) => i !== index && other.source?.object === source?.object && other.source?.text === source?.text);
+  const told = triggerSaw(label, nameOf, twins ? null : source?.object);
+  const amounts = (label?.event_reads ?? []).flatMap((read) => (read.kind === 'amount' ? [`Amount: ${read.amount}`] : []));
   const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
-  const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
+  const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), ...amounts, line].filter(Boolean).join(' · ');
   const named = name + ordinal + (lender ? ` (${lender})` : '');
   return {
-    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: (promised ? `${label?.text} to ${promised}` : named) + terms } : {}),
+    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };

@@ -6673,6 +6673,10 @@
             "kind": {
               "const": "short_casts",
               "type": "string"
+            },
+            "none_short": {
+              "description": "Only while announcing a spell's costs: choosing none of the options\nis legal and provably can't be paid either. `candidates` can then\nbe empty.",
+              "type": "boolean"
             }
           },
           "required": [

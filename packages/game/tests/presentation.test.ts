@@ -296,6 +296,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'b1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: 'discard' }, ability: { handle: 'b1', oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator, ability: { ability: 'printed', index: 0 }, source: { announced: 'gone-2', current: null } } },
     { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', event_reads: [{ kind: 'stack', stack: 'b1' }, { kind: 'object', label: 'Died', object: 'gone-3', role: 'died' }, { kind: 'object', label: 'Died', object: cmd.handle, role: 'zone_change_successor' },
       { kind: 'object', label: 'Attacked', object: 'gone-4', role: 'attacked', gone: true, was: { name: 'Bear', power: '3', toughness: '3' } }], triggered: { handle: 'curse', text: 'Rule.', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
+    { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'back', triggered: { handle: 'back', text: 'Return those cards.', ability: { origin: 'followup', about: [cmd.handle, cmd.handle] }, oracle_id: 'other', source: { announced: 'gone-6', current: null } } },
   ];
   const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;
@@ -306,6 +307,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(stTable.passed, ['seat:3', 'seat:0']);
   // A trigger's question names what it saw, as its stack row does.
   assert.equal(askedBy('Curse', { kind: 'triggered', oracle_id: cmd.oracle_id, text: 'Rule.' }, v, stTable.stack!.cards), 'Curse · Ability: Blood Token · Attacked: Bear (3/3)');
+  // A created trigger names the cards it is about.
+  assert.deepEqual(stTable.stack!.cards.find((c) => c.id === 'back')!.onStack!.saw, ['About: Back Name ×2']);
   assert.equal(stackSpell.onStack!.targets![0]!.legal, false);
   assert.ok(stackSpell.facts!.includes('Targets: Back Name (illegal) (1), a target that is gone (1), Seat 3 (2)'));
   // The drawer draws an arrow to each live target, at its card or its seat; a gone one has neither.
@@ -346,7 +349,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));
   assert.equal(marked.find(c => c.id === 'b1')!.marks?.find(b => b.key === 'blocked')?.label, 'Blocked by Jace Token');
   // Only an object named by its source says what it is.
-  assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger']);
+  assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger', undefined]);
   // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by the face it showed.
   const face = grantor.faces[0]!, twoFaced: typeof grantor = { ...grantor, oracle_id: 'two-faced', faces: [{ ...face, name: 'Day' }, { ...face, name: 'Night' }] };
   const passed = (named: NamedSource) => departedSource(named, printedCards({ ...metadata, cards: [...metadata.cards, twoFaced] }, bloods), route);
