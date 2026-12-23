@@ -51,7 +51,7 @@ const FACE_DOWN_KINDS: readonly { kind: FaceDownKind; label: string }[] = [
   { kind: "morph", label: "Morph" }, { kind: "manifest", label: "Manifest" }, { kind: "disguise", label: "Disguise" }, { kind: "cloak", label: "Cloak" },
 ];
 const PRINTED = /^-?\d+$/;
-/** The engine's most tokens (`TOKEN_CAPACITY`), and cards one player owns (`OWNED_LIMIT`). */
+/** The most tokens a board start may hold (`BOARD_TOKENS`), and cards one player owns (`OWNED_LIMIT`). */
 const TOKENS = 256, OWNED = 100;
 
 const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);

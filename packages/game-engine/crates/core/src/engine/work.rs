@@ -95,10 +95,14 @@ impl HistoryReplay {
         if prepared.config.mode != Mode::CommanderMatch {
             prepared.match_source = None;
         }
+        let journal = txn.replay_journal();
+        let mut replay = Game::with_trace(prepared, TraceMode::Off);
+        // A refused room leaves the replay short, which `verified` then catches.
+        replay.replay_in_room(journal.room).ok();
         Self {
             viewer,
-            replay: Game::with_trace(prepared, TraceMode::Off),
-            journal: txn.replay_journal(),
+            replay,
+            journal,
             target_boundary: txn.state.rules.rule_steps,
             decision_index: 0,
             concession_index: 0,

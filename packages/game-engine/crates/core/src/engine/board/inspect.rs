@@ -92,7 +92,7 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         tokens.count() + usize::from(p.prepared)
     });
     out.unless(
-        slots.sum::<usize>() <= capacities::TOKEN_CAPACITY as usize,
+        slots.sum::<usize>() <= capacities::BOARD_TOKENS,
         &At::Board,
         Code::TooManyTokens,
     );

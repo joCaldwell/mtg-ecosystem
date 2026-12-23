@@ -79,7 +79,7 @@ fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence()
         spending: Default::default(),
         restricted: vec![],
     };
-    let over = vec![leaf(mana(1)); capacities::EVENT_GROUP_LIMIT + 1];
+    let over = vec![leaf(mana(1)); init.event_group_limit() + 1];
     let tap = ProposedEvent::Tap { object: oid(0, 0) };
     let leave = ProposedEvent::LeaveGame {
         object: oid(0, 0),

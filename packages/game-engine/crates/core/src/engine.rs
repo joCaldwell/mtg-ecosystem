@@ -62,7 +62,7 @@ pub mod copiable_identity;
 pub mod spell_copy;
 pub mod tokens;
 
-pub use tokens::{RuleFault, TOKEN_CAPACITY};
+pub use tokens::RuleFault;
 pub mod keywords;
 pub use keywords::LifelinkGain;
 pub mod setup;
