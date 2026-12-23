@@ -3,7 +3,7 @@ import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessing
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
+import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
@@ -272,14 +272,16 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
       ...(object.gained_abilities ?? []).flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
     // The current types, only where they differ from the face's type line
-    // (less its supertypes, of which only a lost Legendary is said). Art prints
-    // the copied card's own line, without what a copy's exceptions changed.
+    // (less its supertypes, of which only a lost Legendary is said), with the
+    // colours it has now. Art prints the copied card's own line, without what
+    // a copy's exceptions changed.
     const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
       ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
     const line = shown.face.image && object.copy_exceptions ? faceOf({ ...object, copy_exceptions: null }, printed, images).typeLine : shown.face.typeLine;
+    const colors = (c?.colors ?? []).map((color) => (COLOR_WORDS[color] ?? color).toLowerCase()).join(', ').replace(/, (?=[^,]*$)/, ' and ');
     const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
     const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
-      ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
+      ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${colors ? `${colors} ` : ''}${types}` : null;
     const level = object.designations?.class_level ?? null;
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;

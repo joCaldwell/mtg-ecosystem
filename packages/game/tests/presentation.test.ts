@@ -402,9 +402,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(new Set(roomCards.map((c) => c.stackKey)).size, 3);
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
   Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, names: ['Right'], copy_exceptions: { added_subtypes: ['Soldier'] },
-    faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
+    faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', colors: ['W', 'B'], subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
   const turned = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === inHand.handle)!;
-  assert.deepEqual([turned.face.name, turned.otherFace?.name, turned.facts?.includes(turned.imageFact!), turned.imageFact, turned.face.typeLine], ['Right', 'Left', true, 'Now: creature — Gargoyle Soldier', 'Creature — Gargoyle Soldier']);
+  assert.deepEqual([turned.face.name, turned.otherFace?.name, turned.facts?.includes(turned.imageFact!), turned.imageFact, turned.face.typeLine], ['Right', 'Left', true, 'Now: white and black creature — Gargoyle Soldier', 'Creature — Gargoyle Soldier']);
   // CR 707.2: a two-faced card that became a copy still sends its own faces, and is named as what it copies.
   const { token: _, copy_exceptions: __, ...plain } = inHand;
   const became = (copied: string, name: string) => faceOf({ ...plain, faces: { ...plain.faces!, active_face: 'front' }, oracle_id: halves.oracle_id, copied_oracle_id: copied, names: [name] },
