@@ -7,6 +7,8 @@
 //! CR 106.1, 106.7, 118.3, 119.4.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use kir::HistoryZone;
+use mtg_contracts::mana_spend::CostMark;
 
 /// CR 605.1a: whether the ability itself adds mana and needs no target. Its
 /// lowered steps then say whether it is a mana ability
@@ -546,29 +548,11 @@ pub(crate) fn lower_spend_rule(
     riders: Option<&[ast::ManaSpendingRider]>,
     trigger: Option<u32>,
 ) -> Result<Option<ManaUnitRule>, Failure> {
-    let permit = match restriction {
-        None if riders.is_none() => return Ok(None),
-        None => vec![
-            ManaSpendPermit::Spell {
-                filter: Pred::default(),
-            },
-            ManaSpendPermit::Activation {
-                source: Pred::default(),
-                battlefield: false,
-            },
-            ManaSpendPermit::Resolution {},
-        ],
-        Some(restriction)
-            if restriction.restriction == ast::ManaSpendingRestrictionRestriction::Only =>
-        {
-            restriction
-                .uses
-                .iter()
-                .map(spend_purchase)
-                .collect::<Result<_, _>>()?
-        }
-        Some(_) => return Err(unsupported("mana", "unsupported spend restriction")),
-    };
+    if restriction.is_none() && riders.is_none() {
+        return Ok(None);
+    }
+    let purchases =
+        restriction.map_or(Ok(vec![]), |restriction| spend_purchases(&restriction.uses))?;
     let on_spend = match riders {
         None => None,
         Some([ast::ManaSpendingRider::Effect(rider)])
@@ -578,10 +562,9 @@ pub(crate) fn lower_spend_rule(
             let [purchase] = rider.spent_on.as_slice() else {
                 return Err(unsupported("mana", "unsupported spend-time rider"));
             };
-            let ManaSpendPermit::Spell { filter } = spend_purchase(purchase)? else {
-                return Err(unsupported("mana", "unsupported spend-time rider"));
-            };
-            Some(ManaSpendEffect::CannotBeCountered { spell: filter })
+            Some(ManaSpendEffect::CannotBeCountered {
+                spell: rider_spell(purchase)?,
+            })
         }
         Some([ast::ManaSpendingRider::Entry(rider)]) => Some(entry_counters_rider(rider)?),
         Some([ast::ManaSpendingRider::DelayedTrigger(_)]) => Some(ManaSpendEffect::Trigger {
@@ -591,11 +574,33 @@ pub(crate) fn lower_spend_rule(
         }),
         Some(_) => return Err(unsupported("mana", "unsupported spend-time rider")),
     };
-    let rule = ManaUnitRule::new(permit, on_spend);
+    let rule = match restriction.map(|restriction| restriction.restriction) {
+        Some(ast::ManaSpendingRestrictionRestriction::Not) => {
+            ManaUnitRule::forbidding(purchases, on_spend)
+        }
+        Some(ast::ManaSpendingRestrictionRestriction::Only) | None => {
+            ManaUnitRule::new(purchases, on_spend)
+        }
+    };
     if !rule.valid_production() {
         return Err(unsupported("mana", "unsupported spend predicate"));
     }
     Ok(Some(rule))
+}
+
+/// The spell a rider on the mana names, by its characteristics alone.
+fn rider_spell(purchase: &ast::ManaSpendingUse) -> Result<Pred, Failure> {
+    match spend_purchases(std::slice::from_ref(purchase))?.as_slice() {
+        [
+            ManaPurchase::Spell {
+                filter,
+                from: None,
+                has: None,
+                paid: None,
+            },
+        ] => Ok(filter.clone()),
+        _ => Err(unsupported("mana", "unsupported spend-time rider")),
+    }
 }
 
 /// CR 903.3d: "your commander" as a purchase: a spell that is a commander
@@ -641,13 +646,7 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
     let [purchase] = rider.spent_on.as_slice() else {
         return Err(reject());
     };
-    let spell = match your_commander(purchase, kir::Context::Spell) {
-        Some(commander) => commander,
-        None => match spend_purchase(purchase)? {
-            ManaSpendPermit::Spell { filter } => filter,
-            _ => return Err(reject()),
-        },
-    };
+    let spell = rider_spell(purchase)?;
     let effect = rider.effect.as_ref();
     if effect.additional.is_none()
         || effect.multiplier.is_some()
@@ -862,47 +861,144 @@ fn cannot_counter_purchased_spell(effects: &[ast::Sentence]) -> bool {
                     && present_fields(filter) == ["cls"]))
 }
 
-fn spend_purchase(purchase: &ast::ManaSpendingUse) -> Result<ManaSpendPermit, Failure> {
-    use ast::{ManaSpendingUse, ObjectFilterCls};
-    match purchase {
-        ManaSpendingUse::Cast(cast)
-            if cast.from.is_none()
-                && matches!(cast.filter.cls, None | Some(ObjectFilterCls::Spell)) =>
-        {
-            let mut filter = cast.filter.as_ref().clone();
-            filter.cls = None;
-            Ok(ManaSpendPermit::Spell {
-                filter: spend_filter(filter, kir::Context::Spell)?,
-            })
-        }
-        ManaSpendingUse::Activate(activate) if activate.ability_keyword.is_none() => {
-            let Some(source) = activate.source.as_deref() else {
-                return Ok(ManaSpendPermit::Activation {
-                    source: Pred::default(),
-                    battlefield: false,
+/// CR 106.6: what "spend this mana only to ..." and its like name.
+pub(super) fn spend_purchases(
+    purchases: &[ast::ManaSpendingUse],
+) -> Result<Vec<ManaPurchase>, Failure> {
+    use ast::{ManaSpendingUse as Use, ObjectFilterCls};
+    let mut rows = vec![];
+    for purchase in purchases {
+        rows.push(match purchase {
+            Use::Cast(cast) => {
+                let from = cast.from.as_deref().map(cast_origin).transpose()?;
+                // "An Elemental spell or a Chandra planeswalker spell" is two.
+                let either = (cast.filter.any_of.as_deref()).filter(|either| {
+                    (either.iter()).all(|spell| spell.cls == Some(ObjectFilterCls::Spell))
+                        && present_fields(&cast.filter)
+                            .iter()
+                            .all(|field| ["any_of", "cls"].contains(field))
                 });
-            };
-            let mut source = source.clone();
-            let battlefield = match source.cls.take() {
-                // CR 109.2: a bare type or subtype denotes a permanent.
-                None | Some(ObjectFilterCls::Permanent) => true,
-                // CR 113.7: a source of an ability can be in any zone.
-                Some(ObjectFilterCls::Source) => false,
-                _ => return Err(unsupported("mana", "unsupported spend source class")),
-            };
-            Ok(ManaSpendPermit::Activation {
-                source: spend_filter(source, kir::Context::Activated)?,
-                battlefield,
-            })
-        }
-        // CR 107.3: costs that contain {X}; {C} costs stay refused.
-        ManaSpendingUse::PayCostContaining(cost)
-            if matches!(cost.symbol, ast::ManaSpendingUsePayCostContainingSymbol::X) =>
-        {
-            Ok(ManaSpendPermit::CostContainsX {})
-        }
-        _ => Err(unsupported("mana", "unsupported spend purchase")),
+                for spell in either.unwrap_or(std::slice::from_ref(&*cast.filter)) {
+                    rows.push(cast_purchase(spell.clone(), from)?);
+                }
+                continue;
+            }
+            Use::CastCommander(_) => ManaPurchase::spell(
+                your_commander(purchase, kir::Context::Spell)
+                    .ok_or_else(|| unsupported("mana", "unsupported spend purchase"))?,
+            ),
+            Use::Activate(activate) => {
+                let keyword = match activate.ability_keyword {
+                    None => None,
+                    Some(ast::ManaSpendingUseActivateAbilityKeyword::Equip) => {
+                        Some(ActivationKeyword::Equip)
+                    }
+                    Some(ast::ManaSpendingUseActivateAbilityKeyword::PowerUp) => {
+                        return Err(unsupported("mana", "unsupported spend purchase"));
+                    }
+                };
+                let Some(source) = activate.source.as_deref() else {
+                    rows.push(ManaPurchase::Activation {
+                        source: Pred::default(),
+                        battlefield: false,
+                        keyword,
+                    });
+                    continue;
+                };
+                let mut source = source.clone();
+                let battlefield = match source.cls.take() {
+                    // CR 109.2: a bare type or subtype denotes a permanent.
+                    None | Some(ObjectFilterCls::Permanent) => true,
+                    // CR 113.7: a source of an ability can be in any zone.
+                    Some(ObjectFilterCls::Source) => false,
+                    _ => return Err(unsupported("mana", "unsupported spend source class")),
+                };
+                ManaPurchase::Activation {
+                    source: spend_filter(source, kir::Context::Activated)?,
+                    battlefield,
+                    keyword,
+                }
+            }
+            Use::ActivateAbilitiesOf(of) if matches!(*of.source, ast::ObjectRef::This(_)) => {
+                let this = Atom::Is {
+                    object: kir::Ref::Source,
+                };
+                ManaPurchase::activation(Pred(vec![this]), false)
+            }
+            Use::PayCostContaining(cost) => ManaPurchase::CostContains {
+                symbol: match cost.symbol {
+                    ast::ManaSpendingUsePayCostContainingSymbol::X => CostMark::X,
+                    ast::ManaSpendingUsePayCostContainingSymbol::C => CostMark::Colorless,
+                },
+            },
+            Use::PayKeywordCost(cost) => match cost.keyword {
+                // CR 702.146a: disturb is a cost to cast the card.
+                ast::ManaSpendingUsePayKeywordCostKeyword::Disturb => ManaPurchase::Spell {
+                    filter: Pred::default(),
+                    from: None,
+                    has: None,
+                    paid: Some(CastKeyword::Disturb),
+                },
+                _ => return Err(unsupported("mana", "unsupported spend purchase")),
+            },
+            Use::TurnFaceUp(turned) => {
+                let mut permanent = turned.what.as_ref().clone();
+                if permanent.cls == Some(ObjectFilterCls::Permanent) {
+                    permanent.cls = None;
+                }
+                ManaPurchase::TurnFaceUp {
+                    permanent: spend_filter(permanent, kir::Context::Spell)?,
+                }
+            }
+            Use::Foretell(_) => ManaPurchase::Foretell {},
+            Use::UnlockDoor(_) => ManaPurchase::UnlockDoor {},
+            _ => return Err(unsupported("mana", "unsupported spend purchase")),
+        });
     }
+    Ok(ManaPurchase::sorted(rows))
+}
+
+/// CR 601.2a: the zone a purchase says the spell is cast from.
+fn cast_origin(zone: &ast::ZoneRef) -> Result<HistoryZone, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    match (zone.zone, zone.owner.as_deref()) {
+        _ if zone.position.is_some() || zone.depth.is_some() => None,
+        (ast::Zone::Graveyard, Some(Owner::Your)) => Some(HistoryZone::OwnGraveyard),
+        (ast::Zone::Graveyard, Some(Owner::Any)) => Some(HistoryZone::Graveyard),
+        (ast::Zone::Exile, None) => Some(HistoryZone::Exile),
+        _ => None,
+    }
+    .ok_or_else(|| unsupported("mana", "unsupported spend origin"))
+}
+
+fn cast_purchase(
+    mut spell: ast::ObjectFilter,
+    from: Option<HistoryZone>,
+) -> Result<ManaPurchase, Failure> {
+    if !matches!(spell.cls.take(), None | Some(ast::ObjectFilterCls::Spell)) {
+        return Err(unsupported("mana", "unsupported spend purchase"));
+    }
+    let paid = spell.kicked.take().map(|_| CastKeyword::Kicker);
+    let has = match spell.with_ability.as_deref() {
+        Some([keyword]) => match keyword.as_str() {
+            "flashback" => Some(CastKeyword::Flashback),
+            "freerunning" => Some(CastKeyword::Freerunning),
+            _ => None,
+        },
+        _ => None,
+    };
+    if has.is_some() {
+        spell.with_ability = None;
+    }
+    let x_cost = (spell.mana_cost_contains).take_if(|symbols| symbols.as_slice() == ["X"]);
+    let mut filter = spend_filter(spell, kir::Context::Spell)?;
+    filter.0.extend(x_cost.map(|_| Atom::ManaCostX {}));
+    Ok(ManaPurchase::Spell {
+        filter,
+        from,
+        has,
+        paid,
+    })
 }
 
 fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<Pred, Failure> {

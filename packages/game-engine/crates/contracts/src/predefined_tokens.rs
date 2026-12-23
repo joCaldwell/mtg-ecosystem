@@ -820,27 +820,16 @@ fn mana(
 }
 
 /// CR 106.6, 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
-/// nonartifact spell": it pays for an artifact spell, any activation and
-/// any payment while resolving.
+/// nonartifact spell."
 fn powerstone_mana() -> PrintedAbilities {
+    let nonartifact = kir::Pred(vec![kir::Atom::NotType {
+        kind: CardKind::Artifact,
+    }]);
+    let forbid = vec![ManaPurchase::spell(nonartifact)];
     mana(
         [CostTerm::TapSource],
         ManaProduction::fixed([Color::C]),
-        Some(ManaUnitRule::new(
-            vec![
-                ManaSpendPermit::Spell {
-                    filter: kir::Pred(vec![kir::Atom::Type {
-                        kind: CardKind::Artifact,
-                    }]),
-                },
-                ManaSpendPermit::Activation {
-                    source: kir::Pred::default(),
-                    battlefield: false,
-                },
-                ManaSpendPermit::Resolution {},
-            ],
-            None,
-        )),
+        Some(ManaUnitRule::forbidding(forbid, None)),
     )
 }
 

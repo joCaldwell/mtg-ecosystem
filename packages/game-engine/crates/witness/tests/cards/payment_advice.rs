@@ -1013,6 +1013,13 @@ fn payment_advice_pays_what_it_names() {
             "cast 0; add_cost awaken; t 9,1; req",
             Some((&[2, 3, 4, 5, 6, 7, 8], false)),
         ),
+        // CR 107.4f: a symbol paid with life leaves no mana to plan for.
+        (
+            &[record!("b33d2b77-f068-4fdc-a1a8-0353a35e3973")],
+            "0H Tezzeret's Gambit; 0B Island*6",
+            "cast 0; hyb life; req",
+            Some((&[1, 2, 3], false)),
+        ),
         // Generic mana takes {C} first, unless the hand asks for {C}.
         (
             &stone[..],

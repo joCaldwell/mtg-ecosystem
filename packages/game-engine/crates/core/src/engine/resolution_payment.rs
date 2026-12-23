@@ -312,7 +312,7 @@ fn resolution_payment_step(
                 source_block,
                 ProposedEvent::PayManaSelected {
                     player: payment.payer,
-                    cost: payment.cost,
+                    cost: use_on.due(&payment.cost),
                     spending,
                 },
             )?;
@@ -498,7 +498,6 @@ pub(super) fn resolution_use(
     payment: &ResolutionPayment,
 ) -> Result<payments::ManaUse, String> {
     let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
-    Ok(payments::ManaUse::Resolution {
-        x_cost: requirement.contains_x,
-    })
+    let marks = payments::CostMarks::of(&payment.cost).with_x(requirement.contains_x);
+    payments::ManaUse::other(txn, payment.payer, marks)
 }

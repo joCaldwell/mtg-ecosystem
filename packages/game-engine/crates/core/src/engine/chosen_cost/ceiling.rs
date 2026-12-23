@@ -351,7 +351,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let mut outputs = vec![];
     for (id, taps, group, best) in groups {
         if !rules.is_empty() && !group.priced.is_empty() {
-            let use_on = txn.activation_mana_use(id, None);
+            let use_on = txn.activation_mana_use(player, id);
             for (funds, rule) in funds_mana.iter_mut().zip(&rules) {
                 *funds |= use_on.as_ref().map_or(true, |use_on| use_on.permits(rule));
             }

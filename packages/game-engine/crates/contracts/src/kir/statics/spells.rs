@@ -694,6 +694,11 @@ pub(super) fn validate_spell_or_player_rule(
                 && !matches!(change, HandSizeChange::Set { size } if size.is_negative())
         }
         StaticRule::UnspentMana { player, .. } => on_battlefield && player_is_bound(player),
+        StaticRule::SpendMana { player, on, .. } => {
+            on_battlefield
+                && player_is_bound(player)
+                && crate::mana_spend::valid_static_purchases(on)
+        }
         StaticRule::AdditionalLandPlays { player, allowance } => {
             on_battlefield
                 && player_is_bound(player)

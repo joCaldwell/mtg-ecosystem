@@ -138,11 +138,8 @@ fn mana_base_sources_reversals_and_restricted_mana() {
         six.spend_restriction,
         Some(ManaUnitRule::new(
             vec![
-                ManaSpendPermit::Spell { filter: creature() },
-                ManaSpendPermit::Activation {
-                    source: creature(),
-                    battlefield: true
-                }
+                ManaPurchase::spell(creature()),
+                ManaPurchase::activation(creature(), true)
             ],
             None
         ))

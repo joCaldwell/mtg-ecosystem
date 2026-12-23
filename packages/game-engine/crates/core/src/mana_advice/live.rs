@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     AbilityRows, Makes, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work,
-    active_face, add_mana, chosen_color, definition_faces, departure_stable, granted_ability,
-    granted_mana, kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
+    add_mana, chosen_color, definition_faces, departure_stable, granted_ability, granted_mana,
+    kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
 };
 use crate::engine::step_effects;
 use crate::query::production::{
@@ -1515,7 +1515,7 @@ fn entry_limit(
     }
     if let Some(ability) = &entry.ability {
         return (incomplete(false) == 1)
-            .then(|| activation_limit(catalog, objects, ability, entry, counters, taps, work))?;
+            .then(|| activation_limit(catalog, objects, ability, counters, taps, work))?;
     }
     if incomplete(true) != 1 {
         return None;
@@ -1524,33 +1524,19 @@ fn entry_limit(
     if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
         return None;
     }
-    // CR 708.4, 702.37c: a face-down spell has only its face-down
-    // characteristics; the card behind them is never read.
-    let definition = if spell.face_down {
-        query::face_down_definition()
-    } else {
-        active_face(catalog, spell)?
-    };
-    work.charge(entry.hybrid_colors.len())?;
-    if entry
-        .hybrid_colors
-        .iter()
-        .any(|choice| choice.color().is_none())
-    {
-        return None;
-    }
+    // CR 107.4e-f: the payment's cost and life already hold what each
+    // announced hybrid symbol asks for.
     // CR 702.66a: a plan pays the whole cost with mana. Only the seat exiles
     // cards for delve.
     cost_limit(entry.terms.as_deref()?, counters, taps, work)
 }
 
-/// CR 602.2b: a printed ability with no hybrid or mode left to read; any
+/// CR 602.2b: a printed ability with no mode left to read; any
 /// other activation needs manual control.
 fn activation_limit(
     catalog: &Catalog,
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     ability: &VisibleAbility,
-    entry: &VisibleStackEntry,
     counters: bool,
     taps: &mut Vec<ChosenObjectCost>,
     work: &mut Work,
@@ -1570,10 +1556,7 @@ fn activation_limit(
     };
     let activated = abilities.get(index as usize)?;
     work.charge(1)?;
-    if activated.modal.is_some()
-        || !activated.hybrid_mana.is_empty()
-        || !entry.hybrid_colors.is_empty()
-    {
+    if activated.modal.is_some() {
         return None;
     }
     cost_limit(&activated.cost.0, counters, taps, work)

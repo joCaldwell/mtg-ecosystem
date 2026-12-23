@@ -402,6 +402,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Modify(_)
             | S::LevelBand(_)
             | S::LookPermission(_)
+            | S::ManaSpending(_)
             | S::OptionalUntap(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)

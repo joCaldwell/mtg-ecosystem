@@ -1646,9 +1646,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                         || txn.can_pay_for(
                             player,
                             &locked,
-                            payments::ManaUse::Resolution {
-                                x_cost: cost.contains_x,
-                            },
+                            payments::ManaUse::other(
+                                txn,
+                                player,
+                                payments::CostMarks::of(&locked).with_x(cost.contains_x),
+                            )?,
                         )?
                         || txn
                             .state

@@ -669,7 +669,7 @@ fn can_choose_cost<A: LifeAmount>(
             mana,
             ChosenFunding {
                 player,
-                use_on: txn.activation_mana_use(source, None)?,
+                use_on: txn.activation_mana_use(player, source)?,
                 cost,
                 eligible: &eligible,
                 reserved_tap: terms.taps_source().then_some(source),

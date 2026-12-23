@@ -72,14 +72,11 @@ fn spending_branches_rejections_and_resumable_queries() {
 #[test]
 fn mana_with_a_rule_is_public_and_says_what_it_is_for() {
     let mut g = game();
-    let act = ManaSpendPermit::Activation {
-        source: Default::default(),
-        battlefield: false,
-    };
+    let act = ManaPurchase::activation(Default::default(), false);
     let art = mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
         kind: CardKind::Artifact,
     }]);
-    let sp = ManaSpendPermit::Spell { filter: art };
+    let sp = ManaPurchase::spell(art);
     for (permit, color, n) in [(act, C, 2), (sp, G, 1)] {
         let rule = Some(ManaUnitRule::new(vec![permit], None).into());
         let kind = ManaKind {

@@ -91,7 +91,7 @@ pub use kir::StaticEffect;
 pub use mana_production::{
     MAX_MANA_BUNDLES, ManaColors, ManaInstead, ManaOutput, ManaProduction, ManaSplit,
 };
-pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule};
+pub use mana_spend::{ManaOrigin, ManaPurchase, ManaSpendEffect, ManaUnitRule};
 pub use mana_units::{
     ManaKind, ManaTest, ManaTypes, ManaUnit, ManaUnits, ManaUntil, SourceMark, SourceMarks,
 };

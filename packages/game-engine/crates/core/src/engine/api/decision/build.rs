@@ -866,16 +866,15 @@ fn payment_decision(
     let pool = txn.mana_payment_pool(player, &use_on)?;
     // CR 609.4b, 118.14, 702.51a: only mana is spent as though of another
     // kind, so taps still pay the symbols the spell owes.
-    let any_mana = match &txn.state.rules.frame {
-        Frame::Mana { cast } | Frame::SpendMana { cast } if cast.origin.is_spell() => {
-            let entry = txn.top()?;
-            let owed = txn.mana_owed(entry, cast)?;
-            txn.permission_spend(entry.permission())
-                .filter(|_| owed != cost)
-                .map(|spend| AnyMana { owed, spend })
-        }
-        _ => None,
+    let owed = match &txn.state.rules.frame {
+        Frame::Mana { cast } | Frame::SpendMana { cast } => txn.mana_owed(txn.top()?, cast)?,
+        _ => cost,
     };
+    let cost = use_on.due(&owed);
+    let any_mana = use_on
+        .spend()
+        .filter(|_| owed != cost)
+        .map(|spend| AnyMana { owed, spend });
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;

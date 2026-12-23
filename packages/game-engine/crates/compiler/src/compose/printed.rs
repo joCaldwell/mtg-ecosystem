@@ -348,7 +348,7 @@ fn conditional_mana_rider(step: &ast::Effect) -> bool {
         return false;
     };
     crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref(), None)
-        .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
+        .is_ok_and(|rule| rule.is_some_and(|rule| rule.unlimited()))
 }
 
 fn contains_path(field: &str, path: &str) -> bool {
@@ -554,6 +554,10 @@ impl Carriers {
                 && x.replacement.optional.is_some()
             {
                 clauses.push((format!("{path}/replacement/optional"), PrintedClause::May));
+            }
+            // CR 609.4b: "you may spend mana as though ...".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::ManaSpending(_)) = node {
+                clauses.push((path.to_string(), PrintedClause::May));
             }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".

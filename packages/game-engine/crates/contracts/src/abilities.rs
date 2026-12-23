@@ -200,7 +200,9 @@ pub struct ActivatedAbility {
 
 /// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
 /// activated abilities. Typecycling abilities are cycling abilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationKeyword {
     Crew,

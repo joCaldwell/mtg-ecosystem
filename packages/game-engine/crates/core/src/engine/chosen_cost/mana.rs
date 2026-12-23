@@ -108,6 +108,7 @@ fn search_chosen_funding(
     let Some(can_spend) = eligible.len().checked_sub(cost.least_count()) else {
         return Ok(FundingVerdict::Shortfall);
     };
+    let mana = &use_on.due(mana);
     let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, &use_on)?.available());
     if initial.paid() {
         return Ok(FundingVerdict::Funded);
@@ -542,6 +543,10 @@ fn chosen_funding_options(
             continue;
         }
         if ability.costs.mana().is_some() || !ability.hybrid_mana.is_empty() {
+            // CR 609.4b: other mana than its symbols name may pay it.
+            if txn.activation_mana_use(player, source)?.spend().is_some() {
+                return Ok(None);
+            }
             let price = txn
                 .mana_ability_quote(player, source, &ability)?
                 .unwrap_or_else(|| ability.costs.fixed_mana());

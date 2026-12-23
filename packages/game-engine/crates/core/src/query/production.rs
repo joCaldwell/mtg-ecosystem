@@ -240,6 +240,7 @@ pub(crate) fn static_interference(
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::UnspentMana { .. }
+            | StaticRule::SpendMana { .. }
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::Skip { .. }
             | StaticRule::AdditionalTriggers { .. }

@@ -2,61 +2,31 @@ use super::*;
 use activation_payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
 
+mod purpose;
 mod tap_keywords;
+pub(in crate::engine) use purpose::{CostMarks, ManaUse};
 pub(in crate::engine) use tap_keywords::{
     TapKeywords, activation_tap_keywords, entry_tap_keywords, open_tap_keywords,
     proposed_tap_keywords, tap_candidates_for,
 };
-
-/// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
-/// the cost being paid contains {X} (CR 107.3, 601.2f).
-#[derive(Clone)]
-pub(in crate::engine) enum ManaUse {
-    Spell {
-        spell: Characteristics,
-        x_cost: bool,
-    },
-    Activation {
-        source: Option<Characteristics>,
-        battlefield: bool,
-        x_cost: bool,
-    },
-    Resolution {
-        x_cost: bool,
-    },
-}
-
-impl ManaUse {
-    pub(super) fn permits(&self, rule: &mtg_contracts::ManaUnitRule) -> bool {
-        let (Self::Spell { x_cost, .. }
-        | Self::Activation { x_cost, .. }
-        | Self::Resolution { x_cost }) = self;
-        (*x_cost && rule.permits_cost_with_x())
-            || match self {
-                Self::Spell { spell, .. } => rule.permits_spell(spell),
-                Self::Activation {
-                    source,
-                    battlefield,
-                    ..
-                } => rule.permits_activation(source.as_ref(), *battlefield),
-                Self::Resolution { .. } => rule.permits_resolution_payment(),
-            }
-    }
-}
 
 /// CR 106.6: the pool, production offers and viewer hint belong to the
 /// same payment, including a mana ability nested inside another payment.
 pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
     match &txn.state.rules.frame {
         Frame::Mana { .. } | Frame::SpendMana { .. } => txn.announced_mana_use(txn.top()?),
-        Frame::ManaAbility { activation } => txn.activation_mana_use(activation.source, None),
+        Frame::ManaAbility { activation } => {
+            txn.activation_mana_use(activation.player, activation.source)
+        }
         Frame::ResolutionPayment { payment, .. } => {
             resolution_payment::resolution_use(txn, payment)
         }
         Frame::SpecialAction { payment } => {
-            face_down::special_action_use(txn, payment.kind, payment.object)
+            face_down::special_action_use(txn, payment.player, payment.kind, payment.object)
         }
-        Frame::DeclarationPayment { .. } => Ok(declaration_cost::DECLARATION_USE),
+        Frame::DeclarationPayment { payment } => {
+            declaration_cost::declaration_use(txn, payment.player)
+        }
         _ => Err("missing mana payment frame".into()),
     }
 }
@@ -176,17 +146,17 @@ impl RulesTxn {
 
     #[inline]
     pub(super) fn announced_mana_use(&self, stack: &StackInstance) -> Result<ManaUse, String> {
-        announced_mana_use(self, stack)
+        ManaUse::announced(self, stack)
     }
 
     /// A mana ability, or an activation quoted before X: no {X} is paid.
     #[inline]
     pub(super) fn activation_mana_use(
         &self,
+        player: PlayerId,
         source: ObjectId,
-        last: Option<&ObjectBefore>,
     ) -> Result<ManaUse, String> {
-        activation_mana_use(self, source, last, false)
+        ManaUse::activation(self, player, source, None, None, CostMarks::default())
     }
 
     #[inline]
@@ -507,43 +477,11 @@ fn can_pay_for(
     use_on: ManaUse,
 ) -> Result<bool, String> {
     Ok(txn.is_live(player)
-        && mtg_contracts::mana_spend::payment(cost, &payable_mana(txn, player, &use_on).by_color())
-            .is_some())
-}
-fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, String> {
-    Ok(if stack.kind.is_spell() {
-        ManaUse::Spell {
-            spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
-            x_cost: costs::entry_symbols(txn, stack)?.x > 0
-                || txn.stack_definition(stack)?.required_mana_x(),
-        }
-    } else {
-        activation_mana_use(
-            txn,
-            stack.source_id()?,
-            stack.source_facts.as_ref(),
-            txn.entry_activated(stack)?.x_mana > 0,
-        )?
-    })
-}
-pub(super) fn activation_mana_use(
-    txn: &RulesTxn,
-    source: ObjectId,
-    last: Option<&ObjectBefore>,
-    x_cost: bool,
-) -> Result<ManaUse, String> {
-    let (source, battlefield) = match txn.current(source) {
-        Ok(object) => (
-            Some(txn.derived_characteristics_with_sources(source, None)?),
-            object.present_on_battlefield(),
-        ),
-        Err(_) => (last.map(|facts| facts.characteristics.clone()), false),
-    };
-    Ok(ManaUse::Activation {
-        source,
-        battlefield,
-        x_cost,
-    })
+        && mtg_contracts::mana_spend::payment(
+            &use_on.due(cost),
+            &payable_mana(txn, player, &use_on).by_color(),
+        )
+        .is_some())
 }
 fn can_pay_announced(
     txn: &RulesTxn,
@@ -575,7 +513,7 @@ fn validate_spending(
     payable_mana(txn, player, use_on)
         .without(spending)
         .ok_or("mana to spend is not in the pool")?;
-    mtg_view::validate_selected_mana_cost(cost, &spending.by_color())
+    mtg_view::validate_selected_mana_cost(&use_on.due(cost), &spending.by_color())
 }
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
@@ -621,8 +559,7 @@ fn tap_payment_candidates(
 /// CR 609.4b: what mana still has to pay, as its permission lets mana pay it.
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let owed = mana_owed(txn, entry, cast)?;
-    let spend = txn.permission_spend(entry.permission());
-    Ok(mtg_contracts::mana_spend::payable(&owed, spend))
+    Ok(txn.announced_mana_use(entry)?.due(&owed))
 }
 /// CR 800.4a: a permanent reserved to tap for the mana can leave with its
 /// owner, or what let it pay can, even while a mana ability or a replacement
@@ -719,12 +656,10 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
         (candidates.len() as u32).min(entry.payment.total.generic.to_u32().unwrap_or(u32::MAX));
     // CR 609.4b, 702.66a: delve pays only generic mana the spell owes, while
     // the mana still missing depends on how freely the pool may be spent.
-    let mut colored = mtg_contracts::mana_spend::payable(
-        &entry.payment.total,
-        txn.permission_spend(entry.permission()),
-    );
+    let use_on = txn.announced_mana_use(entry)?;
+    let mut colored = use_on.due(&entry.payment.total);
     let mut deficit = std::mem::take(&mut colored.generic);
-    let pool = payable_mana(txn, entry.controller, &txn.announced_mana_use(entry)?).by_color();
+    let pool = payable_mana(txn, entry.controller, &use_on).by_color();
     let surplus = match RulesTxn::deduct_payment_cost(pool, &colored) {
         Ok(pool) => pool.into_values().fold(Quantity::zero(), |mut sum, n| {
             sum.add(&n);
@@ -997,20 +932,17 @@ fn cast_spending_riders(
     if !stack.kind.is_spell() {
         return Ok(SpentRiders::default());
     }
-    let ManaUse::Spell { spell, .. } = txn.announced_mana_use(stack)? else {
+    let use_on = txn.announced_mana_use(stack)?;
+    let Some(spell) = use_on.spell() else {
         return Ok(SpentRiders::default());
     };
-    // CR 903.3d: casting a commander is a spell that is a commander; "your"
-    // commander is one its caster owns.
-    let commander =
-        txn.state.rules.commanders.owner(stack.source_id()?.card) == Some(stack.controller);
     let mut riders = SpentRiders::default();
     for unit in cast.spending.iter().flatten() {
         let Some(rule) = &unit.kind.rule else {
             continue;
         };
-        riders.uncounterable |= rule.prevents_countering(&spell);
-        if let Some((kind, amount)) = rule.entry_counters(&spell, commander) {
+        riders.uncounterable |= rule.prevents_countering(spell);
+        if let Some((kind, amount)) = rule.entry_counters(spell) {
             riders.entry_counters.push(ManaEntryCounters {
                 kind: kind.clone(),
                 amount: amount.clone(),

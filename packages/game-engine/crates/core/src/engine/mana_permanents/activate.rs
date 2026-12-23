@@ -1044,7 +1044,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             // costs (a life payment, the source's tap), so every cost is
             // rechecked before the spend decision; otherwise the outer
             // activation is cancelled and its legal nested ones remain.
-            if txn.can_pay_for(a.player, &cost, txn.activation_mana_use(a.source, None)?)?
+            if txn.can_pay_for(a.player, &cost, txn.activation_mana_use(a.player, a.source)?)?
                 && txn
                     .validate_permanent_mana_costs(a.player, a.source, a.slot())
                     .is_ok()
@@ -1070,7 +1070,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             }
         }
         Answer::Pay { pay } if a.stage == ManaStage::Spend => {
-            let use_on = txn.activation_mana_use(a.source, None)?;
+            let use_on = txn.activation_mana_use(a.player, a.source)?;
             let spending = txn.selected_mana(a.player, &use_on, pay)?;
             pay_other_costs(txn, a, spending)?;
         }
@@ -1153,12 +1153,9 @@ fn bound_mana_payment(
     }
     let mut mana = None;
     if let Some(cost) = a.payment_cost()? {
-        txn.validate_spending(
-            a.player,
-            &cost,
-            &txn.activation_mana_use(a.source, None)?,
-            &selection.spending,
-        )?;
+        let use_on = txn.activation_mana_use(a.player, a.source)?;
+        let cost = use_on.due(&cost);
+        txn.validate_spending(a.player, &cost, &use_on, &selection.spending)?;
         mana = a.owes_mana()?.then(|| ProposedEvent::PayManaSelected {
             player: a.player,
             cost,

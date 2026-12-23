@@ -481,7 +481,7 @@ pub(crate) fn lower_static(
         S::LoyaltyActivationLimit(_) => return Err(gap("loyalty-activation-limit")),
         S::ActivationTiming(_) => return Err(gap("activation-timing")),
         S::TargetingAsThough(_) => return Err(gap("targeting-as-though")),
-        S::ManaSpending(_) => return Err(gap("mana-spending")),
+        S::ManaSpending(x) => mana_spending(x)?,
         S::PlayRevealed(x) => {
             if x.what == ast::StaticEffectPlayRevealedWhat::Hand {
                 return Err(gap("play-revealed:hand"));

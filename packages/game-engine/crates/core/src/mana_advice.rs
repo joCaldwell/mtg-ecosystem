@@ -1799,11 +1799,6 @@ fn no_mana_text(object: &VisibleObject) -> bool {
         )
 }
 
-/// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
-fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
-    object_rows(catalog, object)?.active()
-}
-
 /// CR 707.2, 707.8, 723.3c: the printed text an object may have, or `None`
 /// where the view doesn't tell. `values_oracle_id` and `names` describe the
 /// card whose values it has, which a copy effect changes; `faces` always
@@ -2237,7 +2232,7 @@ fn plan_quote(
             if ability
                 .spend_restriction
                 .as_ref()
-                .is_some_and(|rule| !rule.permits_resolution_payment())
+                .is_some_and(|rule| !rule.unlimited())
                 || !usable_printed(ability, o, &life)
                 // CR 602.5b: the view says only whether the source's first
                 // printed ability was used up.

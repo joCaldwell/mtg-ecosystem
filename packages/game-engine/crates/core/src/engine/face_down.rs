@@ -382,6 +382,7 @@ fn printed_hybrid(
 /// costs with one do not compile.
 pub(super) fn special_action_use(
     txn: &RulesTxn,
+    player: PlayerId,
     kind: SpecialActionKind,
     object: ObjectId,
 ) -> Result<payments::ManaUse, String> {
@@ -399,7 +400,9 @@ pub(super) fn special_action_use(
         }
         _ => false,
     };
-    Ok(payments::ManaUse::Resolution { x_cost })
+    let cost = txn.special_action_cost(kind, player, object)?;
+    let marks = payments::CostMarks::of(&cost).with_x(x_cost);
+    payments::ManaUse::special(txn, player, kind, object, marks)
 }
 
 impl RulesTxn {
@@ -684,7 +687,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             if !txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, payment.kind, payment.object)?,
+                special_action_use(txn, payment.player, payment.kind, payment.object)?,
             )? || !txn.can_pay_life(payment.player, &payment.life())?
             {
                 if *undo_mana {
@@ -704,9 +707,9 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             {
                 return txn.abandon_special_action(&payment);
             }
-            let use_on = special_action_use(txn, payment.kind, payment.object)?;
+            let use_on = special_action_use(txn, payment.player, payment.kind, payment.object)?;
             let spending = txn.selected_mana(payment.player, &use_on, pay)?;
-            let due = payment.due();
+            let due = use_on.due(&payment.due());
             txn.validate_spending(payment.player, &due, &use_on, &spending)?;
             txn.commit_batch(
                 BatchCause::SpecialAction {
@@ -786,7 +789,7 @@ fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<
             && !(txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, payment.kind, payment.object)?,
+                special_action_use(txn, payment.player, payment.kind, payment.object)?,
             )? && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());

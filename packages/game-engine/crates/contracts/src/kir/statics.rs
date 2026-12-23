@@ -1,7 +1,7 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::ManaTest;
+use crate::{ManaPurchase, ManaTest};
 use std::borrow::Cow;
 
 mod amounts;
@@ -236,6 +236,14 @@ pub enum StaticRule {
         mana: ManaTest,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         becomes: Option<Color>,
+    },
+    /// CR 609.4b: these players may spend any mana as though it were of
+    /// another kind, on these purchases or, with none named, on anything.
+    SpendMana {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on: Vec<ManaPurchase>,
+        spend: SpendAs,
     },
     AdditionalLandPlays {
         player: PlayerExpr,
@@ -554,6 +562,7 @@ impl StaticRule {
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
             | Self::UnspentMana { .. }
+            | Self::SpendMana { .. }
             | Self::LookPermission { .. }
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
@@ -914,6 +923,7 @@ fn validate_rule(
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::UnspentMana { .. }
+        | StaticRule::SpendMana { .. }
         | StaticRule::AdditionalLandPlays { .. }
         | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }
