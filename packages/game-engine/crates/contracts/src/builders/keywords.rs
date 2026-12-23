@@ -18,6 +18,7 @@ impl TriggeredAbility {
                     object: Ref::EventStackObject,
                 },
                 payment,
+                times: None,
                 node: Box::new(Node::Do(Verb::Counter {
                     what: Ref::EventStackObject,
                 })),
@@ -90,13 +91,32 @@ impl TriggeredAbility {
     }
 }
 
+/// "Sacrifice this permanent", of a triggered ability.
+fn sacrifice_this() -> kir::Verb {
+    kir::Verb::Sacrifice {
+        player: kir::PlayerExpr::you(Context::Triggered),
+        count: Some(kir::Amount::fixed(1)),
+        up_to: false,
+        what: kir::SetExpr::source(),
+    }
+}
+
+/// How many `kind` counters this permanent has.
+fn counters_on_this(kind: kir::CounterKind) -> kir::Amount {
+    kir::Amount::CountersOn {
+        object: kir::Ref::Source,
+        counter: Some(kind),
+    }
+}
+
 /// The permanent "has a time counter on it".
 fn has_time_counter() -> kir::Cond {
+    has_counter(kir::CounterKind::Time)
+}
+
+fn has_counter(kind: kir::CounterKind) -> kir::Cond {
     kir::Cond::Compare {
-        left: kir::Amount::CountersOn {
-            object: kir::Ref::Source,
-            counter: Some(kir::CounterKind::Time),
-        },
+        left: counters_on_this(kind),
         cmp: kir::Cmp::AtLeast,
         right: kir::Amount::fixed(1),
     }
@@ -156,14 +176,10 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::UnlessPays {
-                payer: you.clone(),
+                payer: you,
                 payment,
-                node: Box::new(kir::Node::Do(kir::Verb::Sacrifice {
-                    player: you,
-                    count: Some(kir::Amount::fixed(1)),
-                    up_to: false,
-                    what: kir::SetExpr::source(),
-                })),
+                times: None,
+                node: Box::new(kir::Node::Do(sacrifice_this())),
             },
         });
         Self {
@@ -187,6 +203,65 @@ impl TriggeredAbility {
             },
             program,
         }
+    }
+
+    /// CR 702.24a: "At the beginning of your upkeep, if this permanent is on
+    /// the battlefield, put an age counter on this permanent. Then you may pay
+    /// [cost] for each age counter on it. If you don't, sacrifice it."
+    pub fn cumulative_upkeep(block: u32, payment: kir::ResolutionCost) -> Self {
+        let age = kir::CounterKind::Named { name: "age".into() };
+        let put =
+            kir::Verb::put_counters(kir::SetExpr::source(), age.clone(), kir::Amount::fixed(1));
+        let unless = kir::Node::UnlessPays {
+            payer: kir::PlayerExpr::you(Context::Triggered),
+            payment,
+            times: Some(counters_on_this(age)),
+            node: Box::new(kir::Node::Do(sacrifice_this())),
+        };
+        let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::act(put, block),
+            Instruction::Kernel {
+                source_block: block,
+                node: unless,
+            },
+        ]);
+        Self::zone_trigger(
+            FunctioningZone::Battlefield,
+            kir::EventPattern::your_upkeep(),
+            Some(kir::Cond::Exists {
+                set: kir::SetExpr::source(),
+            }),
+            program,
+        )
+    }
+
+    /// CR 702.32a: "At the beginning of your upkeep, remove a fade counter
+    /// from this permanent. If you can't, sacrifice the permanent."
+    pub fn fading(block: u32) -> Self {
+        let fade = kir::CounterKind::Named {
+            name: "fade".into(),
+        };
+        let node = kir::Node::If {
+            condition: has_counter(fade.clone()),
+            then: Box::new(kir::Node::Do(kir::Verb::RemoveCounters {
+                from: kir::SetExpr::source(),
+                counter: Some(fade),
+                amount: Some(Quantity::from(1)),
+            })),
+            otherwise: Some(Box::new(kir::Node::Do(sacrifice_this()))),
+        };
+        let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::Kernel {
+                source_block: block,
+                node,
+            },
+        ]);
+        Self::zone_trigger(
+            FunctioningZone::Battlefield,
+            kir::EventPattern::your_upkeep(),
+            None,
+            program,
+        )
     }
 
     /// CR 702.62a: "At the beginning of your upkeep, if this card is
@@ -248,16 +323,8 @@ impl TriggeredAbility {
     /// counter from it" and "When the last time counter is removed from this
     /// permanent, sacrifice it."
     pub fn vanishing(block: u32) -> [Self; 2] {
-        let program =
-            SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
-                kir::Verb::Sacrifice {
-                    player: kir::PlayerExpr::you(Context::Triggered),
-                    count: Some(kir::Amount::fixed(1)),
-                    up_to: false,
-                    what: kir::SetExpr::source(),
-                },
-                block,
-            )]);
+        let program = SpellProgram::instructions(SpellTiming::Instant)
+            .with_instructions([Instruction::act(sacrifice_this(), block)]);
         [
             Self::upkeep_time_counter(FunctioningZone::Battlefield, has_time_counter(), block),
             Self::zone_trigger(

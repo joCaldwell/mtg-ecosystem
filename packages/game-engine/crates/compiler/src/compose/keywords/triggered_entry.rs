@@ -139,6 +139,18 @@ pub(super) fn vanishing(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         .collect())
 }
 
+/// CR 702.32a: "Fading N" enters with N fade counters and has the trigger of
+/// [`TriggeredAbility::fading`].
+pub(super) fn fading(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let kind = kir::CounterKind::Named {
+        name: "fade".into(),
+    };
+    Ok(vec![
+        Piece::Static(enters_with(kind, Amount::fixed(i64::from(i.n()?)))),
+        Piece::Triggered(TriggeredAbility::fading(i.block)),
+    ])
+}
+
 /// CR 702.89a.
 pub(super) fn umbra_armor(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     Ok(vec![Piece::Static(StaticAbility::umbra_armor())])

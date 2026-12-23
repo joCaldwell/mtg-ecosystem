@@ -102,6 +102,20 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         self.control_player(payer, true)?;
+        // CR 702.24a: the whole price is asked for at once, so each kind of
+        // cost says how it is multiplied.
+        if let Node::UnlessPays {
+            times: Some(times), ..
+        } = node
+        {
+            self.nonnegative_control_amount(times)?;
+            if !matches!(
+                payment,
+                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
+            ) {
+                return unaudited("repeated resolution payment");
+            }
+        }
         // A scan has no target list or event to judge the decider against.
         // Both ordinary and counter payments read the payer, any variable
         // price and the child. Reflexive children keep their own event scope.

@@ -39,6 +39,17 @@ const LOOT: &str = record!(witness_only "68c7e459-0932-4644-a3c0-9a1eae1db7a3");
 const DOOMBOT: &str = record!(witness_only "f24efc60-fdac-4a5d-bcbc-784ec5ae6d96");
 const USHER: &str = record!(witness_only "a6eb06dc-a62d-4fdb-b336-e304d8d68c92");
 
+const NISHOBA: &str = record!(witness_only "66ae3349-ad37-47da-8ccc-3e1cdddb32a9");
+const GALLOWBRAID: &str = record!(witness_only "4a4418fa-7574-4027-aa09-4ca789be15ba");
+const RIDGEBACK: &str = record!(witness_only "34a160bc-5d7e-483c-b24c-ab30b7d313b0");
+const PACKBEASTS: &str = record!(witness_only "cdd1a043-bd47-4197-be26-e2f7d3f1d209");
+const OFFERING: &str = record!(witness_only "f5d32e5f-066b-42cf-8dd1-072a96275313");
+const CRAGHORN: &str = record!(witness_only "597c390e-deeb-4452-aeda-7cf9312a8b01");
+const COLONY: &str = record!(witness_only "20f3388f-0931-4a09-bcda-96deb01e1787");
+const INFILTRATOR: &str = record!(witness_only "b2977807-5f46-424a-a6e9-14262f8a723a");
+const VIRULENT: &str = record!(witness_only "767c896d-4ff6-4cd4-b3a4-80179e84e1cd");
+const FRENZY: &str = record!(witness_only "d512d4ae-5db3-4fe5-8017-6a942004712d");
+
 const TOXIC: &str = "any; unstarted; 0B Pestilent Syphoner; 0H Necrogen Communion; 0H Aspirant's Ascent; 0H Tainted Strike; 0B Swamp*3; 0B Island; libs Forest*3";
 
 #[test]
@@ -263,6 +274,54 @@ fn labelled_abilities() {
             "any; unstarted; 0B Usher of the Fallen; 0B Plains*4; libs Forest*9",
             "chk can_act 0=0; atk 0->1; to Main2; use 0 pay=1,2 prio; settle; chk can_act 0=0; to_turn 1; to_main 0",
             "tok 0=1; can_act 0=0; limited 0=-",
+        ),
+    ]);
+}
+
+#[test]
+fn upkeep_and_combat_keywords() {
+    run_cases(&[
+        (
+            "CR 702.24a: each age counter's cost is its own choice, all or none",
+            &[NISHOBA],
+            "any; 0B Arctic Nishoba; 0B Forest*2; 0B Plains; libs Forest*9",
+            "to_turn 1; to_choice; hyb G; pay 1; settle; to_turn 1; to_choice; hyb G; restore; hyb W; pay 2,3; settle; chk ctr 0:age=2; to_turn 1; to_choice; hyb G; hyb W; opt n; settle",
+            "zone 0=G0; life 0=46",
+        ),
+        (
+            "CR 702.24a, 702.32a: life twice for two counters; no counter left to remove",
+            &[GALLOWBRAID, RIDGEBACK],
+            "any; 0B Gallowbraid; 0H Skyshroud Ridgeback; 0B Forest; libs Forest*9",
+            "play 1 pay=2 prio; settle; to_turn 1; to_choice; opt y; settle; chk life 0=39; to_turn 1; to_choice; opt y; settle; chk life 0=37; chk zone 1=B; chk ctr 1:fade=0; to_turn 1; to_choice; opt n; settle",
+            "zone 0=G0; zone 1=G0",
+        ),
+        (
+            "CR 702.181a, 701.21a: only the Warriors you still control are sacrificed",
+            &[PACKBEASTS, OFFERING],
+            "any; unstarted; 0B Dalkovan Packbeasts; 0H Harmless Offering; 0B Mountain*3; libs Forest*9",
+            "atk 0->1; to_choice; pickp 1; to_choice; pickp 1; to_choice; pickp 2; to Main2; chk life 1=38; chk life 2=39; chk tok 0=3; play 1 t=p1,T0 pay=2,3,4 prio; settle; to_turn 1",
+            "tok 0=0; tok 1=1",
+        ),
+        (
+            "CR 702.39a: the provoked creature untaps and has to block",
+            &[CRAGHORN],
+            "any; unstarted; 0B Crested Craghorn; 1B Grizzly Bears; libs Forest*9",
+            "atk 0->1; to_choice; t 1; to_choice; opt y; refuse -; blk 1->0; to Main2",
+            "life 1=40; zone 1=G1",
+        ),
+        (
+            "CR 702.191a: more mana than its power or toughness, both times",
+            &[COLONY],
+            "any; 0B Cuboid Colony; 0H Grizzly Bears*2; 0B Forest*4; libs Forest*9",
+            "play 1 pay=3,4 prio; settle; chk pt 0=2/2; play 2 pay=5,6 prio; settle",
+            "ctr 0:+1=1",
+        ),
+        (
+            "CR 702.68a, 702.70a, 702.115a: unblocked bonus, poison and exile",
+            &[INFILTRATOR, VIRULENT, FRENZY],
+            "any; unstarted; 0B Benthic Infiltrator; 0B Virulent Sliver; 0B Frenzy Sliver; libs Forest*9",
+            "atk 0->1,1->1,2->1; blk -; to Main2",
+            "life 1=35; poison 1=2; exile=1",
         ),
     ]);
 }

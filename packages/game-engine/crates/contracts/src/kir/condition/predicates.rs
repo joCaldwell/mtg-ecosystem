@@ -127,7 +127,7 @@ pub(super) fn departure_role(
 
 /// CR 107.1b, 208.3: a fixed value, or the source's power or toughness
 /// (signed or not), or a sum of those.
-fn source_bound(value: &Amount, depth: usize) -> bool {
+pub(super) fn source_bound(value: &Amount, depth: usize) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {

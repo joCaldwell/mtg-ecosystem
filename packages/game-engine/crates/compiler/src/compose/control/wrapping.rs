@@ -252,6 +252,7 @@ impl Site<'_> {
                     Outcome::NotPerformed => Node::UnlessPays {
                         payer,
                         payment,
+                        times: None,
                         node,
                     },
                     Outcome::Performed | Outcome::Unable => Node::IfPays {
@@ -336,6 +337,7 @@ impl Site<'_> {
                 with_decider(self.vars, payer, |payer| Node::UnlessPays {
                     payer,
                     payment,
+                    times: None,
                     node,
                 })
             }

@@ -239,6 +239,14 @@ keywords! {
     Unleash "unleash" made();
     Unearth "unearth" made();
     Vanishing "vanishing" made();
+    CumulativeUpkeep "cumulative upkeep" made();
+    Fading "fading" made();
+    Frenzy "frenzy" made();
+    Increment "increment" made();
+    Ingest "ingest" made();
+    Mobilize "mobilize" made();
+    Poisonous "poisonous" made();
+    Provoke "provoke" made();
     Ward "ward" made();
 
     Affinity "affinity" card();

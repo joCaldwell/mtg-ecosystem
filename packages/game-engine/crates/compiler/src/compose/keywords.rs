@@ -73,11 +73,11 @@ pub(crate) use triggered_cast::cast_keyword_trigger;
 pub(super) use triggered_cast::paid_copies;
 use triggered_cast::{cast_trigger, own_cast_trigger};
 use triggered_combat::combat_trigger;
-use triggered_death::{death_trigger, echo};
+use triggered_death::{cumulative_upkeep, death_trigger, echo};
 pub(super) use triggered_entry::paid_tokens;
 use triggered_entry::{
-    bloodthirst, counters_or, devour, enters_with, entry_trigger, is_x, partner_with, sunburst,
-    token_equipment, umbra_armor, vanishing,
+    bloodthirst, counters_or, devour, enters_with, entry_trigger, fading, is_x, partner_with,
+    sunburst, token_equipment, umbra_armor, vanishing,
 };
 pub(crate) use ward_grants::Holder;
 use ward_grants::ward;

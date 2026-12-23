@@ -2,6 +2,43 @@
 //! modular, soulshift, echo (CR 702).
 use super::*;
 
+/// CR 702.24a: "Cumulative upkeep [cost]" is the upkeep trigger
+/// [`TriggeredAbility::cumulative_upkeep`]. "{W} or {U}" is a choice made for
+/// each age counter, as a hybrid symbol is.
+pub(super) fn cumulative_upkeep(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let payment = match i.keyword.cost.as_deref() {
+        Some([ast::Cost::Choice(choice)]) => {
+            let symbol = |option: &Vec<ast::Cost>| match option.as_slice() {
+                [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => {
+                    let mana = crate::ingest::activation_mana(&mana.symbols, "keyword").ok()?;
+                    match (mana.base.generic.is_zero(), mana.base.colored.as_slice()) {
+                        (true, [color]) if mana.hybrid.is_empty() && mana.x == 0 => {
+                            Some(mtg_contracts::HybridPayment::Mana(*color))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let [a, b] = choice.options.as_slice() else {
+                return Err(i.refuse("resolving:cost"));
+            };
+            let colors = (symbol(a).zip(symbol(b))).ok_or_else(|| i.refuse("resolving:cost"))?;
+            kir::ResolutionCost::mana(kir::ManaRequirement {
+                generic: Amount::fixed(0),
+                colored: vec![],
+                hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
+                    colors: colors.into(),
+                }],
+                contains_x: false,
+            })
+        }
+        _ => i.payment()?,
+    };
+    let trigger = TriggeredAbility::cumulative_upkeep(i.block, payment);
+    Ok(vec![Piece::Triggered(trigger)])
+}
+
 /// CR 702.30a: "Echo [cost]" is the upkeep trigger
 /// [`TriggeredAbility::echo`].
 pub(super) fn echo(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {

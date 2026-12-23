@@ -271,10 +271,14 @@ fn row(name: K) -> Option<Row> {
         | K::Mentor
         | K::Myriad
         | K::Training => creature(NONE, combat_trigger),
+        K::Frenzy | K::Mobilize | K::Poisonous => creature(NUMBER, combat_trigger),
+        K::Ingest | K::Provoke => creature(NONE, combat_trigger),
         K::Exalted => permanent(NONE, combat_trigger),
         K::Prowess => creature(NONE, cast_trigger),
+        K::Increment => permanent(NONE, cast_trigger),
         K::Extort => permanent(NONE, cast_trigger),
         K::Echo => permanent(COST, echo),
+        K::CumulativeUpkeep => permanent(COST, cumulative_upkeep),
         K::Ward => permanent(COST, ward),
 
         K::Afterlife | K::Modular | K::Soulshift => permanent(NUMBER, death_trigger),
@@ -295,6 +299,7 @@ fn row(name: K) -> Option<Row> {
         K::Sunburst => permanent(NONE, sunburst),
         K::UmbraArmor => permanent(NONE, umbra_armor),
         K::Vanishing => permanent(NUMBER, vanishing),
+        K::Fading => permanent(NUMBER, fading),
 
         K::Suspend => Row {
             casting: true,

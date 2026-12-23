@@ -65,12 +65,11 @@ pub enum CounterKind {
 /// Counter names the pinned rules give meaning on objects or players: CR
 /// 107.17 ticket, 122.1b keywords, 122.1c shield, 122.1d stun, 122.1e
 /// loyalty, 122.1f poison, 122.1g defense, 122.1h finality, 122.1i rad,
-/// 122.1j hone, 702.24 age, 702.32 fade, 702.62/702.63 time, 711 level,
+/// 122.1j hone, 702.62/702.63 time, 711 level,
 /// 715 lore, 107.14 energy, and experience. A [`CounterKind::Named`] is a
 /// counter with none of these meanings (CR 122.1).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const RULES_COUNTER_NAMES: &[&str] = &[
-    "age",
     "decayed",
     "deathtouch",
     "defense",
@@ -78,7 +77,6 @@ const RULES_COUNTER_NAMES: &[&str] = &[
     "energy",
     "exalted",
     "experience",
-    "fade",
     "finality",
     "first strike",
     "flying",

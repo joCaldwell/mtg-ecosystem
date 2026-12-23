@@ -188,6 +188,58 @@ pub(super) fn own_cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> 
         .ok_or_else(|| i.refuse("source"))
 }
 
+/// CR 702.191a: "Whenever you cast a spell, if this permanent is a creature
+/// and the amount of mana you spent to cast that spell is greater than this
+/// permanent's power or toughness, put a +1/+1 counter on it."
+fn increment(block: u32) -> TriggeredAbility {
+    use kir::{Amount, Atom, Cmp, Cond, Pred, Ref, SetExpr, Stat, Verb};
+    // CR 107.1b: a power below zero is compared as it is.
+    let at_most = |stat| Cond::Compare {
+        left: kir::HistoryQuery::mana_spent(None).amount(),
+        cmp: Cmp::AtMost,
+        right: Amount::SignedStatOf {
+            object: Ref::Source,
+            stat,
+        },
+    };
+    let program =
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
+            Verb::put_counters(
+                SetExpr::source(),
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::fixed(1),
+            ),
+            block,
+        )]);
+    let intervening = Cond::All {
+        conditions: vec![
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+            },
+            Cond::Not {
+                condition: Box::new(Cond::All {
+                    conditions: vec![at_most(Stat::Power), at_most(Stat::Toughness)],
+                }),
+            },
+        ],
+    };
+    trigger_on_if(
+        EventPattern::Cast {
+            caster: PlayerExpr::you(Context::Triggered),
+            spell: Pred::default(),
+            targets_source: false,
+            target: Pred::default(),
+            from: None,
+            not_from: None,
+        },
+        Some(intervening),
+        program,
+    )
+}
+
 pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let block = i.block;
@@ -241,6 +293,8 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 not_from: None,
             }
         }
+        // CR 702.191a.
+        "increment" => return Ok(vec![Piece::Triggered(increment(block))]),
         // CR 702.108a: "Whenever you cast a noncreature spell, this
         // creature gets +1/+1 until end of turn."
         "prowess" => {

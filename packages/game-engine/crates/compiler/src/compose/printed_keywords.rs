@@ -248,8 +248,13 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     })
 }
 
-/// A cost of only mana symbols, printed as "{2}{W}".
+/// A cost of only mana symbols, printed as "{2}{W}", or a choice of such
+/// costs, "{W} or {U}".
 fn mana_cost(cost: &[ast::Cost]) -> Option<String> {
+    if let [ast::Cost::Choice(choice)] = cost {
+        let options = choice.options.iter().map(|option| mana_cost(option));
+        return Some(options.collect::<Option<Vec<_>>>()?.join(" or "));
+    }
     let mut printed = String::new();
     for part in cost {
         let ast::Cost::Mana(mana) = part else {

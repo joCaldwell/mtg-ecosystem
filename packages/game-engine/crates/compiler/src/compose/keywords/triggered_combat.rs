@@ -113,6 +113,93 @@ fn mentor(block: u32) -> TriggeredAbility {
     )
 }
 
+/// CR 702.39a: "Whenever this creature attacks, you may have target creature
+/// defending player controls block this creature this combat if able. If you
+/// do, untap that creature."
+fn provoke(block: u32) -> TriggeredAbility {
+    use kir::{Atom, CombatAct, CombatOther, CombatRule, CombatScope, Node, Pred, Ref, SetExpr};
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.targets.push(
+        TargetSpec::new(0, "provoked-creature", TargetDomain::BattlefieldPermanent).with_filter(
+            PermanentFilter {
+                predicate: Some(Pred(vec![Atom::ControlledBy {
+                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                }])),
+                ..PermanentFilter::any()
+            }
+            .with_types([CardKind::Creature]),
+        ),
+    );
+    let block_this = Verb::SetCombatRules {
+        affects: CombatScope::Target {
+            target: SetExpr::target(0),
+        },
+        rules: vec![CombatRule::must(
+            CombatAct::Block,
+            CombatOther::Creature {
+                object: Ref::Source,
+            },
+        )],
+        until: kir::Until::EndOfCombat,
+    };
+    program.instructions.push(kernel(
+        Node::Optional {
+            chooser: PlayerExpr::you(Context::Triggered),
+            up_to: false,
+            node: Box::new(Node::Seq(vec![
+                Node::Do(block_this),
+                Node::Do(Verb::Untap {
+                    what: SetExpr::target(0),
+                }),
+            ])),
+        },
+        block,
+    ));
+    trigger_on(this_attacks(), program)
+}
+
+/// CR 702.181a: "Whenever this creature attacks, create N 1/1 red Warrior
+/// creature tokens. Those tokens enter tapped and attacking. Sacrifice them
+/// at the beginning of the next end step."
+fn mobilize(n: u32, block: u32) -> TriggeredAbility {
+    use kir::{Node, SetExpr};
+    let you = PlayerExpr::you(Context::Triggered);
+    let one = || Quantity::from(1);
+    let tokens = Node::Do(Verb::CreateTokens {
+        controller: you.clone(),
+        parts: vec![kir::TokenPart {
+            count: Amount::fixed(i64::from(n)),
+            token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                vec![Color::R],
+                vec!["Warrior".into()],
+                one(),
+                one(),
+            )),
+        }],
+        tapped: true,
+        attacking: Some(kir::AttackEntry::Chosen { player: None }),
+        counters: vec![],
+    });
+    let sacrifice = Verb::Sacrifice {
+        player: you,
+        what: SetExpr::kept(0),
+        count: None,
+        up_to: false,
+    };
+    let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+        kernel(tokens.keep(0), block),
+        delayed_created(block, BeginningStep::End, 0, sacrifice),
+    ]);
+    trigger_on(this_attacks(), program)
+}
+
+fn this_attacks() -> EventPattern {
+    EventPattern::Attacks {
+        attacker: kir::Pred::source(),
+        defender: None,
+    }
+}
+
 pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let block = i.block;
@@ -295,7 +382,44 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 defender: None,
             }
         }
+        // CR 702.68a: "Whenever this creature attacks and isn't blocked, it
+        // gets +N/+0 until end of turn."
+        "frenzy" => {
+            program.instructions.push(kernel(pump(this, n, 0), block));
+            EventPattern::AttacksUnblocked {
+                attacker: Pred::source(),
+            }
+        }
+        // CR 702.70a: "Whenever this creature deals combat damage to a
+        // player, that player gets N poison counters." CR 702.115a: "...,
+        // that player exiles the top card of their library."
+        "poisonous" | "ingest" => {
+            let player = PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer);
+            let verb = if i.keyword.keyword == "ingest" {
+                Verb::ExileLibraryTop {
+                    player,
+                    amount: kir::Amount::fixed(1),
+                    until: None,
+                    linked: false,
+                }
+            } else {
+                Verb::GiveCounters {
+                    player,
+                    counter: kir::PlayerCounterKind::Poison,
+                    amount: kir::Amount::fixed(i64::from(n)),
+                }
+            };
+            program.instructions.push(kernel(Node::Do(verb), block));
+            EventPattern::DealsDamage {
+                source: Pred::source(),
+                combat: true,
+                recipient: Some(PlayerExpr::EachPlayer),
+                permanent_recipient: None,
+            }
+        }
         "mentor" => return made(mentor(block)),
+        "mobilize" => return made(mobilize(n, block)),
+        "provoke" => return made(provoke(block)),
         "flanking" => return made(TriggeredAbility::flanking(block)),
         "decayed" => return made(TriggeredAbility::decayed(block)),
         _ => return Err(i.refuse("source")),

@@ -577,6 +577,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::UnlessPays {
                 payer,
                 payment,
+                times: None,
                 node,
             } if !self.scan && self.counter_payment(payer, payment, node)? => {
                 self.player(payer)?;
@@ -586,6 +587,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 payer,
                 payment,
                 node: body,
+                ..
             }
             | Node::IfPays {
                 payer,
