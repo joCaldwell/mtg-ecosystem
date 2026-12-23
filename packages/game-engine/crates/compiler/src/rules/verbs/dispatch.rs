@@ -680,16 +680,26 @@ fn dispatch_combat_and_counters(
             counters::remove(cx, &e.from, &e.counter, &e.count)
         }
         E::Pump(e) => {
-            reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;
-            let duration = required(name, &e.duration)?;
-            pump::lower(
+            reads_only(
+                s,
+                &[
+                    "what",
+                    "power",
+                    "toughness",
+                    "duration",
+                    "forEach",
+                    "optional",
+                ],
+            )?;
+            let lowered = pump::lower(
                 cx,
                 &e.what,
                 &e.power,
                 &e.toughness,
-                duration,
+                e.duration.as_deref(),
                 e.for_each.as_deref(),
-            )
+            );
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::MultiplyPt(e) => {
             reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
@@ -733,7 +743,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             compose::resolution_triggers::reflexive(cx, e)
         }
         E::Choice(e) => {
-            reads_only(s, &["who", "options"])?;
+            reads_only(s, &["who", "options", "duration"])?;
             instruction_choice(cx, e)
         }
         E::ForEach(e) => {

@@ -71,7 +71,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const ends = effectDuration(effect, names);
   const card = (handle: string) => names.card?.(handle) ?? handle;
   const delayed = effect.kind === 'delayed_trigger';
-  const pending = delayed || (effect.duration.duration === 'as_long_as' && Boolean(effect.duration.pending));
+  const pending = delayed || ('pending' in effect.duration && effect.duration.pending);
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
   const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
@@ -141,6 +141,8 @@ function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: Play
         ? at('turn', 'This turn') : at('until', `Through ${possessive(d.player, names)} next turn`);
     case 'until_step_of':
       return at('until', `Until ${possessive(d.player, names)} next ${d.step}`);
+    case 'during_next_turn_of':
+      return d.pending ? at('until', `During ${possessive(d.player, names)} next turn`) : at('turn', 'This turn');
     case 'as_long_as':
       return at('while', `While ${d.condition ?? 'a condition holds'}`);
     case 'indefinite':

@@ -22,6 +22,9 @@ pub enum VisibleDuration {
     /// Ends as `step` next begins in a turn of `player` (CR 500.4).
     /// `step` is already display-formatted ("upkeep", "end step", ...).
     UntilStepOf { player: PlayerId, step: String },
+    /// Starts as `player`'s next turn begins and ends with it (CR 611.2a);
+    /// `pending` until then.
+    DuringNextTurnOf { player: PlayerId, pending: bool },
     /// CR 611.2b: lasts while `condition` holds (formatted for display, or
     /// `None` for the fallback "a condition holds").
     AsLongAs {

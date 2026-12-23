@@ -1813,7 +1813,11 @@ pub fn optional_feasible(node: &Node) -> bool {
                 Fixed {
                     what:
                         SetExpr::One {
-                            object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+                            object:
+                                Ref::Source
+                                | Ref::Target { .. }
+                                | Ref::EventObject { .. }
+                                | Ref::AttachedTo,
                         }
                         | SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,

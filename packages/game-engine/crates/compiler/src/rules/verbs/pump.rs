@@ -15,15 +15,16 @@ pub(super) fn lower(
     what: &ast::ObjectRef,
     power: &ast::SignedAmount,
     toughness: &ast::SignedAmount,
-    duration: &ast::Duration,
+    duration: Option<&ast::Duration>,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
     let bound = cx.bound_x();
     // CR 611.2a: the one duration mapping reads the printed words; the
     // checker admits a pump's durations (`Until::admits`).
-    let until = continuous::until(cx, Some(duration), None)
-        .ok_or_else(|| operand("duration", variant(duration)))?;
-    let set = recipients(cx, what)?;
+    let unread = || operand("duration", duration.map_or_else(|| "none".into(), variant));
+    let early = continuous::early_until(cx, duration, &unread)?;
+    let what = recipients(cx, what);
+    let (set, until) = continuous::late_until(cx, duration, early, what, &unread)?;
     let (power, toughness) = match (for_each, &bound) {
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
         (Some(for_each), None) => {

@@ -446,16 +446,18 @@ fn continuous_amount(
         return Ok(value.clone());
     }
     let (negated, magnitude) = amount.sign_split();
-    // CR 107.1b: a pump's count is never negative.
-    let mut value = txn.kernel_amount(frame, magnitude)?.max(Quantity::zero());
-    if negated {
-        value = {
-            let mut result = Quantity::zero();
-            result.subtract(&value);
-            result
-        };
+    Ok(signed_delta(negated, txn.kernel_amount(frame, magnitude)?))
+}
+
+/// CR 107.1b: a pump's count is never negative; the delta takes its sign.
+pub(in crate::engine::kir) fn signed_delta(negated: bool, count: Quantity) -> Quantity {
+    let count = count.max(Quantity::zero());
+    if !negated {
+        return count;
     }
-    Ok(value)
+    let mut delta = Quantity::zero();
+    delta.subtract(&count);
+    delta
 }
 fn kernel_continuous(
     txn: &mut RulesTxn,

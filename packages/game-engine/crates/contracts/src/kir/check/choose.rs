@@ -370,7 +370,9 @@ impl Walk<'_, '_> {
                 // Every option is walked, so a scan sees each option's
                 // targets and step reads.
                 for option in options {
-                    self.nested(option, true)?;
+                    // CR 608.2d: the one chosen is performed once, at an
+                    // address that names it.
+                    self.nested_with(option, true, false)?;
                 }
                 if self.scan {
                     return Ok(());
@@ -398,7 +400,8 @@ impl Walk<'_, '_> {
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
                     matches!(option, Node::Do(verb) if verb.is_evaluated()
-                        || matches!(verb, Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
+                        || matches!(verb, Verb::Continuous(_)
+                            | Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");

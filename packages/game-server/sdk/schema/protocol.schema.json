@@ -12674,6 +12674,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "Starts as `player`'s next turn begins and ends with it (CR 611.2a);\n`pending` until then.",
+          "properties": {
+            "duration": {
+              "const": "during_next_turn_of",
+              "type": "string"
+            },
+            "pending": {
+              "type": "boolean"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "duration",
+            "player",
+            "pending"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 611.2b: lasts while `condition` holds (formatted for display, or\n`None` for the fallback \"a condition holds\").",
           "properties": {
             "condition": {

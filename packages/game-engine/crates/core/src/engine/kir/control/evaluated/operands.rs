@@ -1421,10 +1421,19 @@ fn nested_continuous_kind(
             },
             // CR 608.2h, 611.2c: save a settled count as the effect begins.
             Change::PowerToughness { power, toughness } if !change.fixed_amounts() => {
-                let (Resolved::Present(power), Resolved::Present(toughness)) = (
-                    txn.evaluated_amount(task, power)?,
-                    txn.evaluated_amount(task, toughness)?,
-                ) else {
+                let delta = |amount: &Amount| {
+                    if let Some(value) = amount.as_fixed() {
+                        return Ok(Some(value.clone()));
+                    }
+                    let (negated, count) = amount.sign_split();
+                    Ok::<_, String>(match txn.evaluated_amount(task, count)? {
+                        Resolved::Present(count) => Some(
+                            crate::engine::kir::exec::continuous::signed_delta(negated, count),
+                        ),
+                        Resolved::Absent(_) => None,
+                    })
+                };
+                let (Some(power), Some(toughness)) = (delta(power)?, delta(toughness)?) else {
                     return Ok(None);
                 };
                 ResolvedChange::PowerToughness {
@@ -1514,9 +1523,10 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             replacement::installed(txn, &frame, Some(&task), rule)?,
             until,
         ),
-        Verb::InstallRule { rule, until } => {
-            (txn.installed_rule_kinds(&frame, Some(&task), rule)?, until)
-        }
+        Verb::InstallRule { rule, until } => (
+            txn.installed_rule_kinds(&frame, Some(&task), rule, until)?,
+            until,
+        ),
         _ => return Err("unexpected nested effect".into()),
     };
     if kinds.is_empty() {

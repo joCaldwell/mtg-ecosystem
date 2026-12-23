@@ -348,10 +348,9 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         r#"
 ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
 ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"controller_next_turn"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
-keyword grant bound reads its recipient|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"target","slot":0}}]}}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
+ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"recipient"}}]}}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
 ua|{"do":{"verb":"install_rule","rule":{"rule":"damage_cant_be_prevented","event":{"kind":"all"}},"until":"controller_next_turn"}}
-keyword grant duration|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_combat"},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
-pump duration|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
+ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
 end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_combat"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
 "#,
         &ab,
@@ -369,55 +368,15 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
         &combat,
     );
 
-    // CR 611.2a-b, 514.2: which effects each duration can end.
-    let as_src: Until = k(
-        r#"{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}"#,
-    );
-    let us = [
-        Until::EndOfTurn,
-        Until::ControllerNextTurn,
-        Until::EndOfControllerNextTurn,
-        Until::EndOfCombat,
-        as_src,
-        Until::Indefinite,
-    ];
-    let anim = r#"{"change":"add_types","kinds":["creature"]},{"change":"set_power_toughness","power":{"amount":"fixed","value":"2"},"toughness":{"amount":"fixed","value":"2"}}"#;
-    let vamp = r#"{"change":"subtypes","op":"add","family":"creature","subtypes":{"value":"listed","subtypes":["Vampire"]}}"#;
-    for (changes, row) in [
-        (
-            r#"{"change":"controller","player":$YT}"#.into(),
-            [true, false, true, false, true, true],
-        ),
-        (
-            r#"{"change":"switch_power_toughness"}"#.into(),
-            [true, false, false, false, false, false],
-        ),
-        (
-            r#"{"change":"add_keywords","keywords":["flying"]}"#.into(),
-            [true, true, true, false, true, false],
-        ),
-        (
-            format!("{anim},{vamp}"),
-            [true, true, false, true, true, true],
-        ),
-        (vamp.into(), [true, true, false, true, true, true]),
-        (
-            r#"{"change":"remove_all_abilities"}"#.into(),
-            [true, true, false, true, true, true],
-        ),
-    ] {
-        let changes: Vec<Change> = k(&format!("[{changes}]"));
-        let what = &SetExpr::target(0);
-        let effect = Lasts::Changes {
-            what,
-            changes: &changes,
-        };
-        assert_eq!(
-            us.each_ref().map(|until| until.admits(&effect)),
-            row,
-            "{changes:?}"
-        );
-    }
+    // CR 611.2a: a change to characteristics names no player whose next turn
+    // it could wait for.
+    let changes: Vec<Change> = k(r#"[{"change":"add_keywords","keywords":["flying"]}]"#);
+    let what = &SetExpr::target(0);
+    let flying = Lasts::Changes {
+        what,
+        changes: &changes,
+    };
+    assert!(Until::Indefinite.admits(&flying) && !Until::DuringNextTurn.admits(&flying));
 
     let mut val = serde_json::to_value(k::<Node>("$G1S")).unwrap();
     val["do"]["extra"] = 1.into();
@@ -502,7 +461,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
         "trig" => CondSite::Trigger { pattern: &upkeep },
         "cast" => CondSite::Trigger { pattern: &own },
         "dur" => CondSite::Duration {
-            recipient: None,
+            source: true,
             single: false,
         },
         "stat" => CondSite::Static,

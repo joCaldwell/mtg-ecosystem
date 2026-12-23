@@ -790,7 +790,10 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         }
     }
     for effect in &rules.effects {
-        if holds(effect)? == Some(false) {
+        let ended = effect.duration.until == Until::DuringNextTurn
+            && (effect.next_turn_of() != Some(rules.turn_owner)
+                || effect.duration.turn >= rules.turn.number);
+        if ended || holds(effect)? == Some(false) {
             return Err("ended duration invariant".into());
         }
     }
@@ -798,7 +801,8 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         return Ok(());
     }
     // CR 611.2b: a pending effect waits only inside the resolution that
-    // created it; `finish_spell` discards any whose bound never held.
+    // created it; `finish_spell` discards any whose bound never held. One
+    // "during a player's next turn" outlives it.
     let resolving = |id| rules.resumes(id);
     let mut ids: BTreeSet<_> = rules.effects.iter().map(|effect| effect.id).collect();
     if !rules
@@ -809,10 +813,11 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         return Err("pending effect order invariant".into());
     }
     for effect in &rules.pending_effects {
-        if !resolving(effect.origin.stack_id)
-            || holds(effect)? != Some(false)
-            || !ids.insert(effect.id)
-        {
+        let waits = match effect.duration.until {
+            Until::DuringNextTurn => effect.next_turn_of().is_some(),
+            _ => resolving(effect.origin.stack_id) && holds(effect)? == Some(false),
+        };
+        if !waits || !ids.insert(effect.id) {
             return Err("pending duration invariant".into());
         }
     }

@@ -607,6 +607,8 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::ThisCombat(_)
             | D::YourNextTurn(_)
             | D::EndOfYourNextTurn(_)
+            | D::YourNextUpkeep(_)
+            | D::DuringNextTurnOf(_)
     )
 }
 

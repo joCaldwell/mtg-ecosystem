@@ -1213,10 +1213,11 @@ impl Node {
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
-                // CR 608.2d: so does one decided value.
+                // CR 608.2d: so does one decided value; `index` names the one
+                // option chosen between instructions.
                 Self::Choose {
                     chooser: ChoiceBy::Random { .. } | ChoiceBy::Decision { .. },
-                    domain: ChoiceDomain::Value { .. },
+                    domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
                     ..
                 } => true,
                 // CR 701.38a: one vote performs its body once; CR 101.4:

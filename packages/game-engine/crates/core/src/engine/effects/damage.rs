@@ -244,12 +244,8 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     }
     let mut started = BTreeSet::new();
     for effect in &txn.state.rules.pending_effects {
-        match holds(effect)? {
-            Some(true) => {
-                started.insert(effect.id);
-            }
-            Some(false) => {}
-            None => return Err("pending effect without a bound".into()),
+        if holds(effect)? == Some(true) {
+            started.insert(effect.id);
         }
     }
     if ended.is_empty() && started.is_empty() {
@@ -257,16 +253,24 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     }
     let rules = txn.rules_mut();
     rules.effects.retain(|effect| !ended.contains(&effect.id));
+    start_pending(rules, |effect| started.contains(&effect.id));
+    Ok(true)
+}
+
+/// Start the waiting effects `starts` names. Effects stay in creation order
+/// (CR 613.7).
+pub(in crate::engine) fn start_pending(
+    rules: &mut RulesTables,
+    starts: impl Fn(&ResolvedEffect) -> bool,
+) {
     let (starting, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut rules.pending_effects)
         .into_iter()
-        .partition(|effect| started.contains(&effect.id));
+        .partition(starts);
     rules.pending_effects = waiting;
     for effect in starting {
-        // Effects stay in creation order (CR 613.7).
         let at = rules.effects.partition_point(|e| e.id < effect.id);
         rules.effects.insert(at, effect);
     }
-    Ok(true)
 }
 
 fn intrinsic_protection_keys(
@@ -571,7 +575,8 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
 }
 
 fn reserve_effect_slot(txn: &mut RulesTxn) -> Result<(), String> {
-    let requested = txn.state.rules.effects.len() + 1;
+    let rules = &txn.state.rules;
+    let requested = rules.effects.len() + rules.pending_effects.len() + 1;
     let capacity = txn.effect_limit();
     if requested > capacity {
         return Err(txn.capacity_error(RuleFault::EffectCapacityExceeded {
@@ -769,7 +774,7 @@ fn apply_effect_event(
                     until.admits(&Lasts::Rule(rule))
                         && *source_block == effect.origin.source_block
                         && txn
-                            .installed_rule_kinds(frame, member, rule)?
+                            .installed_rule_kinds(frame, member, rule, until)?
                             .contains(kind)
                 }
                 _ => false,
@@ -804,8 +809,9 @@ fn apply_effect_event(
                 .ok_or("effect identity limit")?;
             txn.allocate_timestamp(common)?;
             // CR 611.2b: an "as long as" effect waits until the end of
-            // this batch reads its bound (`end_durations`).
-            if let Until::AsLongAs { .. } = effect.duration.until {
+            // this batch reads its bound (`end_durations`). One "during a
+            // player's next turn" waits for that turn to begin.
+            if let Until::AsLongAs { .. } | Until::DuringNextTurn = effect.duration.until {
                 txn.rules_mut().pending_effects.push(*effect.clone());
             } else {
                 txn.rules_mut().effects.push(*effect.clone());

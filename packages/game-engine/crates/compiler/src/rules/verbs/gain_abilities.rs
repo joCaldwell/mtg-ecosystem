@@ -133,48 +133,31 @@ pub(super) fn lower(
     }
     // CR 400.7j, 611.2a, 702.62a: only the card this ability just
     // exiled gains the keyword and both exile triggers.
-    let Some(duration) = duration else {
-        if let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
-            && bare_keyword(grant, None)? == "suspend"
-            && let Some((
-                what @ SetExpr::LiveResult {
-                    zone: kir::ResultZone::Exile,
-                    ..
-                },
-                _,
-            )) = card_result::step_result(cx, object)?
-        {
-            return Ok(cx.act(continuous::effect(
-                what,
-                kir::Change::suspend_grant(cx.source_block),
-                kir::Until::Indefinite,
-            )));
-        }
-        // CR 611.2a, 400.7: no stated duration. The keyword follows
-        // just this battlefield incarnation, even after the source leaves.
-        if let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
-            && let Some(recipient) = card_result::single_entry_result(cx, object)?
-        {
-            let keywords = abilities
-                .iter()
-                .map(keyword)
-                .collect::<Result<Vec<_>, _>>()?;
-            if !mtg_contracts::supported_temporary_keywords(&keywords) {
-                return Err(step("gain-abilities", "unsupported_keyword_list"));
-            }
-            return Ok(cx.act(continuous::effect(
-                recipient,
-                vec![kir::Change::AddKeywords { keywords }],
-                kir::Until::Indefinite,
-            )));
-        }
-        return Err(step("gain-abilities", "duration"));
-    };
+    if duration.is_none()
+        && let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
+        && bare_keyword(grant, None)? == "suspend"
+        && let Some((
+            what @ SetExpr::LiveResult {
+                zone: kir::ResultZone::Exile,
+                ..
+            },
+            _,
+        )) = card_result::step_result(cx, object)?
+    {
+        return Ok(cx.act(continuous::effect(
+            what,
+            kir::Change::suspend_grant(cx.source_block),
+            kir::Until::Indefinite,
+        )));
+    }
     // CR 611.2a-c: the one duration mapping; an "as long as" bound that may
     // name the captured recipient is read again with it. The checker admits
     // a grant's durations (`Until::admits`).
-    let unread = || operand("granted_ability_duration", variant(duration));
-    let early = continuous::early_until(cx, Some(duration), &unread)?;
+    let unread = || {
+        let printed = duration.map_or_else(|| "none".into(), variant);
+        operand("granted_ability_duration", printed)
+    };
+    let early = continuous::early_until(cx, duration, &unread)?;
     let vars = cx.vars;
     let (mut keywords, mut quoted, mut protection, mut fresh) =
         (Vec::new(), Vec::new(), None, None);
@@ -199,12 +182,18 @@ pub(super) fn lower(
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
     let what = match what {
-        ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what),
+        // CR 611.2a, 400.7: with no stated duration the grant follows just
+        // this battlefield incarnation, even after the source leaves.
+        ast::EffectGainAbilitiesWhat::ObjectRef(what) => match duration {
+            None => card_result::lasting_entry_result(cx, what)?,
+            Some(_) => None,
+        }
+        .map_or_else(|| object_recipient(cx, what), Ok),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
         ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
     };
-    let (what, until) = continuous::late_until(cx, Some(duration), early, what, &unread)?;
+    let (what, until) = continuous::late_until(cx, duration, early, what, &unread)?;
     let keywords = (!keywords.is_empty()).then_some(kir::Change::AddKeywords { keywords });
 
     let instruction = cx.act(continuous::effect(

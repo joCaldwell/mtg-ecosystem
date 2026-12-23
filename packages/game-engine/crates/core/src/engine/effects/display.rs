@@ -1006,6 +1006,16 @@ fn continuous_mark(changes: &[ResolvedChange]) -> EffectMark {
     }
 }
 
+/// What a choice between continuous effects offers as one option.
+pub(in crate::engine) fn option_text(
+    viewer: PlayerId,
+    changes: &[ResolvedChange],
+) -> Option<String> {
+    let words = |change| change_text(change, viewer, changes, false, &[]);
+    let parts: Vec<String> = changes.iter().map(words).collect::<Option<_>>()?;
+    Some(capital(&parts.join(", ")))
+}
+
 fn change_text(
     change: &ResolvedChange,
     viewer: PlayerId,
@@ -1497,13 +1507,19 @@ where
                 ),
                 pending,
             },
+            Until::DuringNextTurn => match effect.next_turn_of() {
+                Some(player) => VisibleDuration::DuringNextTurnOf { player, pending },
+                None => VisibleDuration::Indefinite {},
+            },
             Until::Indefinite => VisibleDuration::Indefinite {},
         }
     };
 
     let once_duration = matches!(
         duration,
-        VisibleDuration::EndOfTurn { .. } | VisibleDuration::EndOfCombat { .. }
+        VisibleDuration::EndOfTurn { .. }
+            | VisibleDuration::EndOfCombat { .. }
+            | VisibleDuration::DuringNextTurnOf { pending: false, .. }
     ) || matches!(
         duration,
         VisibleDuration::ThroughTurnOf { player, turn }

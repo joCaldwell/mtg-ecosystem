@@ -482,7 +482,7 @@ impl Change {
     }
 }
 
-/// What a duration ends: the three kinds of resolving effect that last.
+/// What a duration ends: the four kinds of resolving effect that last.
 pub enum Lasts<'a> {
     Changes {
         what: &'a SetExpr,
@@ -490,6 +490,7 @@ pub enum Lasts<'a> {
     },
     Combat(CombatHold),
     Rule(&'a InstallableRule),
+    Replacement(&'a Replacement),
 }
 
 /// Whether combat rules bind one named object, which "for as long as" can
@@ -501,50 +502,39 @@ pub enum CombatHold {
 }
 
 impl Until {
-    /// CR 611.2a-b, 514.2, 800.4m: whether `effect` can last this long: one
-    /// row per duration. The checker, the engine as it creates an effect and
-    /// restore ask this one rule. A row that lists what it takes lists the
-    /// pairs read so far; none is a rule against the others.
+    /// CR 611.2a-b, 514.2, 800.4m: whether `effect` can last this long. The
+    /// checker, the engine as it creates an effect and restore ask this one
+    /// rule. Changes and combat rules last any time but what a row says; an
+    /// installed rule or replacement lists the durations read so far, and
+    /// none is a rule against the others.
     pub fn admits(&self, effect: &Lasts<'_>) -> bool {
         use InstallableRule as R;
-        let list = match effect {
-            Lasts::Changes { changes, .. } => *changes,
-            _ => &[],
-        };
-        let has = |test: fn(&Change) -> bool| list.iter().any(test);
-        let control = has(|c| matches!(c, Change::Controller { .. }));
-        let switch = has(|c| matches!(c, Change::SwitchPowerToughness));
-        let pump = switch || has(|c| matches!(c, Change::PowerToughness { .. }));
-        let grants = !list.is_empty() && list.iter().all(Change::grants);
-        // CR 608.2c, 611.2a, 400.7: an effect with no printed duration stays
-        // with the exiled card, or the bound result, it was put on.
-        let follows = match effect {
-            Lasts::Changes { what, .. } => match what {
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
-                    ..
-                } => grants,
-                SetExpr::Pool {
-                    pool: Ref::BoundVar { .. },
-                } => !grants,
-                _ => false,
-            },
-            _ => false,
-        };
-        if follows {
-            return *self == Self::Indefinite;
-        }
         match (self, effect) {
-            (Self::EndOfTurn, Lasts::Changes { .. } | Lasts::Combat(_)) => true,
+            (until, Lasts::Changes { what, changes }) => {
+                let grants = !changes.is_empty() && changes.iter().all(Change::grants);
+                // CR 608.2c, 611.2a, 400.7: what an exiled card, or a bound
+                // result, was given has no printed duration and stays with it.
+                let follows = match what {
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Exile,
+                        ..
+                    } => grants,
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { .. },
+                    } => !grants,
+                    _ => false,
+                };
+                // A change to characteristics names no player to wait for.
+                *until != Self::DuringNextTurn && (!follows || *until == Self::Indefinite)
+            }
+            // CR 611.2b: each bound names one permanent. The engine reads the
+            // player whose turn it is from the class it saved.
+            (Self::AsLongAs { .. }, Lasts::Combat(hold)) => *hold == CombatHold::Named,
+            (Self::DuringNextTurn, Lasts::Combat(hold)) => *hold == CombatHold::Class,
+            (_, Lasts::Combat(_)) => true,
             (Self::EndOfTurn, Lasts::Rule(rule)) => {
                 !matches!(rule, R::Activation(_) | R::UntapSkip { .. })
             }
-            // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers).
-            (Self::EndOfCombat, Lasts::Changes { .. }) => !control && !switch && !grants,
-            (Self::EndOfCombat, Lasts::Combat(_)) => true,
-            (Self::EndOfCombat, Lasts::Rule(_)) => false,
-            (Self::ControllerNextTurn, Lasts::Changes { .. }) => !control && !switch,
-            (Self::ControllerNextTurn, Lasts::Combat(_)) => true,
             (Self::ControllerNextTurn, Lasts::Rule(rule)) => matches!(
                 rule,
                 R::Player(_)
@@ -552,42 +542,12 @@ impl Until {
                     | R::MaximumHandSize { .. }
                     | R::Activation(_)
             ),
-            (Self::EndOfControllerNextTurn, Lasts::Changes { .. }) => control || grants,
-            (Self::EndOfControllerNextTurn, Lasts::Rule(rule)) => matches!(rule, R::Player(_)),
-            (Self::EndOfControllerNextTurn, Lasts::Combat(_)) => false,
-            (Self::ControllerNextStep { .. }, _) => false,
-            // CR 611.2b: the checker reads the bound (`CondSite::Duration`).
-            (Self::AsLongAs { .. }, Lasts::Changes { .. }) => !pump,
-            (Self::AsLongAs { cond }, Lasts::Combat(hold)) => {
-                *hold == CombatHold::Named && cond.reads_recipient_counters()
+            (Self::EndOfControllerNextTurn | Self::DuringNextTurn, Lasts::Rule(rule)) => {
+                matches!(rule, R::Player(_))
             }
             (Self::AsLongAs { .. }, Lasts::Rule(rule)) => {
                 matches!(rule, R::UntapSkip { next: false, .. })
             }
-            // CR 611.2a, 400.7: with no stated duration a change lasts while
-            // its holder remains the same object. Pumps and most grants
-            // are always printed with one.
-            (Self::Indefinite, Lasts::Changes { what, .. }) => {
-                if grants {
-                    list.len() == 1
-                        && list[0].grants_unquoted()
-                        && matches!(
-                            what,
-                            SetExpr::LiveResult {
-                                zone: ResultZone::Battlefield,
-                                ..
-                            } | SetExpr::Pool {
-                                pool: Ref::StepResult {
-                                    role: StepRole::Objects,
-                                    ..
-                                },
-                            }
-                        )
-                } else {
-                    !pump
-                }
-            }
-            (Self::Indefinite, Lasts::Combat(_)) => false,
             (Self::Indefinite, Lasts::Rule(rule)) => matches!(
                 rule,
                 R::Player(_)
@@ -596,6 +556,22 @@ impl Until {
                     // It ends at its step or as its permanent leaves.
                     | R::UntapSkip { next: true, .. }
             ),
+            (Self::EndOfCombat | Self::ControllerNextStep { .. }, Lasts::Rule(_)) => false,
+            // CR 400.7: "if it would leave the battlefield, exile it instead"
+            // lasts while that permanent does.
+            (until, Lasts::Replacement(replacement)) => match replacement.event {
+                ReplacedEvent::Move { .. } => match until {
+                    Self::EndOfTurn => true,
+                    Self::Indefinite => (replacement.exiled_instead())
+                        .is_some_and(|(subject, ..)| subject.named().is_some()),
+                    _ => false,
+                },
+                ReplacedEvent::Damage(_) => matches!(
+                    until,
+                    Self::EndOfTurn | Self::ControllerNextTurn | Self::AsLongAs { .. }
+                ),
+                _ => matches!(until, Self::EndOfTurn | Self::ControllerNextTurn),
+            },
         }
     }
 }

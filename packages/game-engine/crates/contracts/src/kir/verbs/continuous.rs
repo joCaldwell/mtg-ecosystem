@@ -58,6 +58,12 @@ pub enum Until {
     ControllerNextStep {
         step: crate::BeginningStep,
     },
+    /// CR 611.2a: during the next turn of the one player the effect names:
+    /// the first of theirs to begin after it was created. It does nothing
+    /// before that turn and ends with it, after its cleanup step (CR 514.2
+    /// ends only "until end of turn" and "this turn" there). If the player
+    /// left first, it never starts (CR 800.4m).
+    DuringNextTurn,
     /// CR 611.2b: for as long as `cond` holds, read by
     /// [`super::check_cond`] at [`super::CondSite::Duration`]. It ends the
     /// first time `cond` is false and never starts again; if `cond` is false

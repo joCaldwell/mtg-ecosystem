@@ -10,7 +10,7 @@ use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
 pub(super) use characteristics::entry_effect;
-mod damage;
+pub(in crate::engine) mod damage;
 mod damage_invariants;
 pub(in crate::engine) mod display;
 mod effect_invariants;
@@ -217,6 +217,25 @@ pub struct EffectDuration {
 impl ResolvedEffect {
     fn extends_beyond_creation_turn(&self) -> bool {
         !matches!(self.duration.until, Until::EndOfTurn | Until::EndOfCombat)
+    }
+
+    /// CR 611.2a: the player whose next turn an effect "during [their] next
+    /// turn" waits for.
+    pub(in crate::engine) fn next_turn_of(&self) -> Option<PlayerId> {
+        if self.duration.until != Until::DuringNextTurn {
+            return None;
+        }
+        match &self.kind {
+            ResolvedEffectKind::PlayerRestriction { players, .. } => match players.as_slice() {
+                [player] => Some(*player),
+                _ => None,
+            },
+            ResolvedEffectKind::Combat {
+                affects: CombatScope::Matching { of, .. },
+                ..
+            } => *of,
+            _ => None,
+        }
     }
 
     /// CR 514.2: "until end of turn" effects end in this cleanup step. One

@@ -467,17 +467,9 @@ pub(super) fn battlefield_result(
     battlefield_result_if(cx, object, |_| true, false)
 }
 
-/// CR 611.2a: the recipient of an unstated-duration grant must be
-/// one moved permanent or one created token.
-pub(super) fn single_entry_result(
-    cx: &mut StepCx<'_>,
-    object: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
-    battlefield_result_if(cx, object, one_entry, false)
-}
-
-/// [`single_entry_result`], also past what earlier sentences made last for
-/// that permanent: its granted abilities and a delayed trigger (CR 608.2c).
+/// CR 611.2a: the recipient of an unstated-duration effect is one moved
+/// permanent or one created token, also past what earlier sentences made
+/// last for it: its granted abilities and a delayed trigger (CR 608.2c).
 pub(super) fn lasting_entry_result(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,

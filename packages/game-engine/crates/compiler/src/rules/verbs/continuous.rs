@@ -17,7 +17,7 @@ pub(super) fn effect(what: SetExpr, changes: Vec<Change>, until: Until) -> Verb 
 /// its own failure. `recipient` is the lowered set the effect captures,
 /// once known (CR 611.2c).
 pub(super) fn until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: Option<&ast::Duration>,
     recipient: Option<&SetExpr>,
 ) -> Option<Until> {
@@ -30,6 +30,13 @@ pub(super) fn until(
         }
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
         Some(ast::Duration::EndOfYourNextTurn(_)) => Some(Until::EndOfControllerNextTurn),
+        // CR 500.4: until that step begins.
+        Some(ast::Duration::YourNextUpkeep(_)) => Some(Until::ControllerNextStep {
+            step: mtg_contracts::BeginningStep::Upkeep,
+        }),
+        Some(ast::Duration::YourNextEndStep(_)) => Some(Until::ControllerNextStep {
+            step: mtg_contracts::BeginningStep::End,
+        }),
         Some(ast::Duration::AsLongAs(d)) => {
             as_long_as(cx, &d.condition, recipient).map(|cond| Until::AsLongAs { cond })
         }
@@ -41,7 +48,7 @@ pub(super) fn until(
 /// captures reads the bound twice. `Ok(None)` defers an "as long as" that
 /// failed without them; any other unread duration fails with `unread`.
 pub(super) fn early_until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: Option<&ast::Duration>,
     unread: &dyn Fn() -> Failure,
 ) -> Result<Option<Until>, Failure> {
@@ -56,7 +63,7 @@ pub(super) fn early_until(
 /// failure of the verb's own operands is still the duration's, as it was
 /// when the duration was read first.
 pub(super) fn late_until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: Option<&ast::Duration>,
     early: Option<Until>,
     what: Result<SetExpr, Failure>,
@@ -76,23 +83,15 @@ pub(super) fn late_until(
 /// condition lowering ([`crate::compose::condition::lower`]). The checker
 /// admits it at [`kir::CondSite::Duration`]. "This permanent remains on the
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
-/// source is never on the battlefield, so its only bound is one on the
-/// objects its choice chose, each read as its own [`Ref::Recipient`].
+/// source is never on the battlefield, so its bound can't read it. A
+/// mention of what the effect captures ([`names_recipient`]) is read as
+/// [`Ref::Recipient`].
 pub(super) fn as_long_as(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,
 ) -> Option<kir::Cond> {
     let context = cx.context;
-    let chosen = matches!(
-        recipient,
-        Some(SetExpr::Pool {
-            pool: Ref::BoundVar { .. }
-        })
-    );
-    if context == Context::Spell && !chosen {
-        return None;
-    }
     if let ast::Condition::Remains(remains) = condition {
         return (crate::references::names_source(&remains.what)
             && matches!(
@@ -111,21 +110,10 @@ pub(super) fn as_long_as(
         });
     }
     let reject = || step("duration", "as_long_as");
-    // CR 611.2c: a printed mention of the captured recipient ("that
-    // creature") names it, resolved by the step's own referent reading.
-    let recipient = match recipient {
-        Some(SetExpr::One {
-            object: object @ Ref::Target { .. },
-        }) => Some(object),
-        _ => None,
-    };
+    let cx = std::cell::RefCell::new(cx);
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
-        if chosen && !previous && crate::operands::names_chosen(what) {
-            return Ok(Ref::Recipient);
-        }
-        let named = referent::permanent(cx, what).map_err(|_| reject())?;
-        (!previous && recipient == Some(&named))
-            .then_some(named)
+        (!previous && recipient.is_some_and(|r| names_recipient(&mut cx.borrow_mut(), what, r)))
+            .then_some(Ref::Recipient)
             .ok_or_else(reject)
     };
     let site = crate::compose::condition::Site {
@@ -135,12 +123,27 @@ pub(super) fn as_long_as(
         set: &|_, _| Err(reject()),
         amount: &|_, _| Err(reject()),
         reject: &|_| reject(),
-        object: (chosen || recipient.is_some()).then_some(&object),
+        object: recipient.is_some().then_some(&object),
         at: crate::compose::condition::ReadAt::Duration,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
+}
+
+/// CR 611.2c: whether the bound's `mention` ("that creature", "it") names
+/// what the effect captures: what a choice chose, or the one permanent that
+/// the step's own referent reading finds for both.
+fn names_recipient(cx: &mut StepCx<'_>, mention: &ast::ObjectRef, recipient: &SetExpr) -> bool {
+    match recipient {
+        SetExpr::Pool {
+            pool: Ref::BoundVar { .. },
+        } => crate::operands::names_chosen(mention),
+        SetExpr::One { object } => referent::permanent(cx, mention).is_ok_and(|o| o == *object),
+        SetExpr::LiveResult { .. } => card_result::battlefield_result(cx, mention)
+            .is_ok_and(|set| set.as_ref() == Some(recipient)),
+        _ => false,
+    }
 }
 
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {

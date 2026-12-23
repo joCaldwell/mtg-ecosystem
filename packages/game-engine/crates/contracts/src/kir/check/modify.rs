@@ -219,25 +219,19 @@ impl VerbDesc for Modify {
                     }) if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
                     }
-                    // CR 608.2h: a settled step amount is already fixed.
+                    // CR 608.2h: an amount is read as the nested step begins.
+                    // Only the direct executor saves an announced X or reads
+                    // each member's own stat.
                     Verb::Continuous(Lasting { changes, .. })
-                        if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
-                            if [power, toughness].iter().all(|delta| delta.as_fixed().is_some()
-                                || matches!(delta, Amount::Var { of: Ref::StepResult { role: StepRole::Amount, .. } }))) =>
-                    {
-                        Ok(())
-                    }
-                    // A base stat is read as the nested step begins. An
-                    // announced X is saved only by the direct executor.
-                    Verb::Continuous(Lasting { changes, .. })
-                        if !changes.iter().all(|change| match change {
-                            Change::SetPowerToughness { power, toughness } => {
-                                !(power.iter().chain(toughness)).any(bound_reads_announced_x)
-                            }
-                            change => change.fixed_amounts(),
+                        if changes.iter().any(|change| {
+                            (change.amounts().into_iter()).any(|amount| {
+                                let (_, magnitude) = amount.sign_split();
+                                bound_reads_announced_x(magnitude)
+                                    || matches!(magnitude, Amount::SignedStatOf { .. })
+                            })
                         }) =>
                     {
-                        unaudited("nested continuous effect needs fixed amounts")
+                        unaudited("nested continuous effect reads X or a member's stat")
                     }
                     _ => Ok(()),
                 }
@@ -537,7 +531,7 @@ impl Walk<'_, '_> {
         };
         if !watched
             || !used
-            || !lasts_a_while(until)
+            || !until.admits(&Lasts::Replacement(replacement))
             || then.is_some() && *change != EventChange::Nothing
             || !super::super::statics::counted_change(event, change).map_err(KirError::Unaudited)?
         {
@@ -612,7 +606,7 @@ impl Walk<'_, '_> {
             return unaudited("resolving move replacement scope or destination");
         };
         let named = subject.named();
-        if *until != Until::EndOfTurn && !(*until == Until::Indefinite && named.is_some()) {
+        if !until.admits(&Lasts::Replacement(replacement)) {
             return unaudited("resolving move replacement duration");
         }
         if self.scan {
@@ -673,11 +667,6 @@ impl Walk<'_, '_> {
             _ => unaudited("a moved result needs damage or an entry"),
         }
     }
-}
-
-/// CR 611.2a: a turn-long effect or one "until your next turn".
-fn lasts_a_while(until: &Until) -> bool {
-    matches!(until, Until::EndOfTurn | Until::ControllerNextTurn)
 }
 
 /// What a lasting effect reads of an object as its event would happen.
@@ -741,17 +730,8 @@ impl Walk<'_, '_> {
             return unaudited("end of combat outside a combat phase");
         }
         let grants = changes.iter().all(Change::grants);
-        match until {
-            Until::AsLongAs { cond } if grants => self.audit_grant_bound(cond, what)?,
-            Until::AsLongAs { cond } => self.audit_as_long_as(
-                cond,
-                what,
-                match changes {
-                    [Change::Controller { .. }] => "gain control duration",
-                    _ => "characteristic setter values or duration",
-                },
-            )?,
-            _ => {}
+        if let Until::AsLongAs { cond } = until {
+            self.audit_as_long_as(cond, self.single_recipient(what))?;
         }
         let bound = matches!(
             what,
@@ -856,49 +836,13 @@ impl Walk<'_, '_> {
         })
     }
 
-    /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`]
-    /// with the source and the effect's controller. A spell's source is
-    /// never on the battlefield, so only a permanent's ability has one.
-    /// The recipient is `objects` when it is one announced target, captured
-    /// as the effect begins (CR 611.2c).
-    fn audit_as_long_as(&self, cond: &Cond, objects: &SetExpr, what: &str) -> Result<(), KirError> {
-        if self.env.context == Context::Spell {
-            return unaudited(what);
-        }
-        let recipient = match objects {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => Some(*slot),
-            _ => None,
-        };
-        check_cond(
-            CondSite::Duration {
-                recipient,
-                single: single_recipient(objects),
-            },
-            cond,
-        )
-    }
-
-    /// CR 611.2b: a keyword grant's bound reads the source, the effect's
-    /// controller or its one captured recipient ([`single_recipient`]). A
-    /// bound reading any other recipient set is refused by name.
-    fn audit_grant_bound(&self, cond: &Cond, what: &SetExpr) -> Result<(), KirError> {
-        const WHAT: &str = "keyword grant duration";
-        if self.env.context == Context::Spell {
-            return unaudited(WHAT);
-        }
-        let site = CondSite::Duration {
-            recipient: None,
-            single: single_recipient(what),
-        };
-        match check_cond(site, cond) {
-            Ok(()) => Ok(()),
-            Err(err) => match self.audit_as_long_as(cond, what, WHAT) {
-                Ok(()) => unaudited("keyword grant bound reads its recipient"),
-                Err(_) => Err(err),
-            },
-        }
+    /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`] with
+    /// the source, the effect's controller and, if each saved effect has at
+    /// most one, its recipient (`single`). A spell's source is never on the
+    /// battlefield, so its bound can't read one.
+    pub(super) fn audit_as_long_as(&self, cond: &Cond, single: bool) -> Result<(), KirError> {
+        let source = self.env.context != Context::Spell;
+        check_cond(CondSite::Duration { source, single }, cond)
     }
 
     /// CR 611.2b: a play permission's bound reads only the source or the
@@ -906,15 +850,23 @@ impl Walk<'_, '_> {
     /// that reads the permitted card or any other object is refused by name:
     /// its card stops being the same object when it leaves exile (CR 400.7).
     pub(super) fn audit_play_permission_bound(&self, cond: &Cond) -> Result<(), KirError> {
-        const WHAT: &str = "play permission bound";
-        if self.env.context == Context::Spell {
-            return unaudited(WHAT);
-        }
-        let site = CondSite::Duration {
-            recipient: None,
-            single: false,
+        (self.audit_as_long_as(cond, false)).or_else(|_| unaudited("play permission bound"))
+    }
+
+    /// CR 611.2c, 400.7a: an effect that captures at most one recipient: one
+    /// named object, the one spell a single resolution cast put onto the
+    /// stack (and the permanent it becomes), or what a step that acts on one
+    /// object put onto the battlefield.
+    fn single_recipient(&self, what: &SetExpr) -> bool {
+        let one = |step: u32| {
+            let producer = self.steps.get(step as usize).and_then(Option::as_ref);
+            producer.is_some_and(|p| p.single_object)
         };
-        check_cond(site, cond).or_else(|_| unaudited(WHAT))
+        match what {
+            SetExpr::One { .. } => true,
+            SetExpr::LiveResult { zone, step, .. } => *zone == ResultZone::Stack || one(*step),
+            _ => false,
+        }
     }
 
     fn audit_gain_control(
@@ -1169,8 +1121,11 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<Tiers, KirError> {
         let shape = || KirError::Unaudited("installed damage replacement".into());
-        if !lasts_a_while(until) {
+        if !until.admits(&Lasts::Replacement(replacement)) {
             return unaudited("installed damage replacement duration");
+        }
+        if let Until::AsLongAs { cond } = until {
+            self.audit_as_long_as(cond, false)?;
         }
         let has_body = replacement.then.is_some();
         let one_source = event.by.as_ref().is_some_and(|by| by.named().is_some());
@@ -1315,6 +1270,10 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if !until.admits(&Lasts::Combat(affects.hold())) {
             return unaudited("combat prohibition duration");
+        }
+        // Each permanent a rule names is saved in an effect of its own.
+        if let Until::AsLongAs { cond } = until {
+            self.audit_as_long_as(cond, true)?;
         }
         // CR 109.5, 608.2h: one player or everyone but them, read as the
         // instruction is performed. A resolved effect has no source, so no
@@ -1495,7 +1454,7 @@ impl Walk<'_, '_> {
                 ..
             } => {
                 if let Until::AsLongAs { cond } = until {
-                    self.audit_as_long_as(cond, affects, "untap skip duration")?;
+                    self.audit_as_long_as(cond, false)?;
                 }
                 match affects {
                     SetExpr::Targets { slots } => self.battlefield_target_set(slots),
@@ -1843,19 +1802,4 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
             out.extend(crate::intrinsic_keyword_capability(*keyword));
         }
     }
-}
-
-/// CR 611.2c, 400.7a: an effect that captures at most one recipient: one
-/// announced target, or the one spell a single resolution cast put onto the
-/// stack (and the permanent it becomes).
-fn single_recipient(what: &SetExpr) -> bool {
-    matches!(
-        what,
-        SetExpr::One {
-            object: Ref::Target { .. }
-        } | SetExpr::LiveResult {
-            zone: ResultZone::Stack,
-            ..
-        }
-    )
 }

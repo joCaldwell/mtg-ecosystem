@@ -817,6 +817,7 @@ pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
             minuend,
             subtrahend,
         } => bound_reads_announced_x(minuend) || bound_reads_announced_x(subtrahend),
+        Amount::Times { of, .. } => bound_reads_announced_x(of),
         _ => value.is_announced_x(),
     }
 }
