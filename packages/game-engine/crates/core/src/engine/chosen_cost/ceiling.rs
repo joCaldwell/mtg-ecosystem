@@ -331,102 +331,16 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     }
     let mut groups = vec![];
     for (id, abilities) in sources {
-        // CR 602.5: a published ban outlasts this payment, unless its holder
-        // can leave (below), and only an ability usable now can take it first.
-        if txn.activation_forbidden(player, id, true).ok()? {
-            continue;
-        }
-        let tappable = txn.source_tap_payable(player, id).ok()?;
-        let mut tap = Alternatives::default();
-        let mut sacrifice = Alternatives::default();
-        for color in txn
-            .intrinsic_choice_colors(player, id)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|_| tappable)
-        {
-            let mut output = Bound::any_of(&[color], 1);
-            output.add(triggered_bound(txn, player, id, output, &whole)?)?;
-            tap.free.include(output, None);
-        }
-        let mut stays = vec![];
-        for (slot, ability) in abilities {
-            let taps_source = ability.taps_source();
-            // Tapped, summoning sick or used up: unusable all payment.
-            if (taps_source && !tappable)
-                || (ability.restriction.is_some()
-                    && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
-            {
-                continue;
-            }
-            if !whole.holding.is_empty()
-                && takes_any(txn, player, id, &ability.costs, &whole.holding)?
-            {
-                return None;
-            }
-            let mut output = production_bound(txn, player, id, &ability.production, &whole)?;
-            let mut extra = Bound::default();
-            let mut uses = 1;
-            if taps_source {
-                extra = triggered_bound(txn, player, id, output, &whole)?;
-                output.add(extra)?;
-            } else if !ability.costs.has_source_object_cost(Sacrifice) {
-                uses = uses_staying(txn, id, &ability, whole.places_counters)?;
-                output = output.times(uses)?;
-            }
-            let rule = match &ability.spend_restriction {
-                Some(rule) => Some(rule_index(
-                    &mut rules,
-                    mana_permanents::bound_spend_rule(txn, id, rule).ok()?,
-                )),
-                None => None,
-            };
-            let group = if taps_source {
-                &mut tap
-            } else if ability.costs.has_source_object_cost(Sacrifice) {
-                &mut sacrifice
-            } else {
-                stays.push(Alternatives::default());
-                stays.last_mut()?
-            };
-            // CR 106.6: a rule on the source's mana is not on a trigger's.
-            let mut offers = vec![(output, rule)];
-            if rule.is_some() && extra != Bound::default() {
-                offers.push((extra, None));
-            }
-            if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
-                for (output, rule) in offers {
-                    group.free.include(output, rule);
-                }
-                continue;
-            }
-            // CR 107.4e-f, 601.2f: price each announcement before choosing
-            // the best net output. Keep gross colours: the input can differ.
-            let lock = txn.mana_ability_lock(player, id, &ability).ok()?;
-            for outcome in mtg_contracts::hybrid_outcomes(&ability.hybrid_mana).ok()? {
-                let mut price = ability.costs.fixed_mana();
-                for payment in outcome.payments {
-                    payment.add_to(&mut price);
-                }
-                let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
-                let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
-                let spent = amount.checked_mul(uses)?;
-                for &(output, rule) in &offers {
-                    (group.priced).push((price.clone(), output.net_of(spent), rule));
-                }
-            }
-        }
-        let once = [(true, tap), (false, sacrifice)];
-        for (taps, group) in once
-            .into_iter()
-            .chain(stays.into_iter().map(|group| (false, group)))
-        {
-            let best = group.best(None)?.best(|_| true);
-            if best != Bound::default() {
-                optimistic.add(best)?;
-                groups.push((id, taps, group, best));
-            }
-        }
+        source_ceiling_groups(
+            txn,
+            player,
+            id,
+            abilities,
+            &whole,
+            &mut rules,
+            &mut optimistic,
+            &mut groups,
+        )?;
     }
     let mut funds_mana = vec![false; rules.len()];
     let mut outputs = vec![];
@@ -453,6 +367,115 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     };
     ceiling.wide = Rc::new(ceiling.sum(&vec![true; ceiling.rules.len()])?);
     Some(ceiling)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn source_ceiling_groups(
+    txn: &RulesTxn,
+    player: PlayerId,
+    id: ObjectId,
+    abilities: Vec<(mana_permanents::ManaSlot, ManaAbility)>,
+    whole: &BoardProduction<'_>,
+    rules: &mut Vec<ManaUnitRule>,
+    optimistic: &mut Bound,
+    groups: &mut Vec<(ObjectId, bool, Alternatives, Bound)>,
+) -> Option<()> {
+    // CR 602.5: a published ban outlasts this payment, unless its holder
+    // can leave (below), and only an ability usable now can take it first.
+    if txn.activation_forbidden(player, id, true).ok()? {
+        return Some(());
+    }
+    let tappable = txn.source_tap_payable(player, id).ok()?;
+    let mut tap = Alternatives::default();
+    let mut sacrifice = Alternatives::default();
+    for color in txn
+        .intrinsic_choice_colors(player, id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|_| tappable)
+    {
+        let mut output = Bound::any_of(&[color], 1);
+        output.add(triggered_bound(txn, player, id, output, whole)?)?;
+        tap.free.include(output, None);
+    }
+    let mut stays = vec![];
+    for (slot, ability) in abilities {
+        let taps_source = ability.taps_source();
+        // Tapped, summoning sick or used up: unusable all payment.
+        if (taps_source && !tappable)
+            || (ability.restriction.is_some()
+                && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
+        {
+            continue;
+        }
+        if !whole.holding.is_empty() && takes_any(txn, player, id, &ability.costs, &whole.holding)?
+        {
+            return None;
+        }
+        let mut output = production_bound(txn, player, id, &ability.production, whole)?;
+        let mut extra = Bound::default();
+        let mut uses = 1;
+        if taps_source {
+            extra = triggered_bound(txn, player, id, output, whole)?;
+            output.add(extra)?;
+        } else if !ability.costs.has_source_object_cost(Sacrifice) {
+            uses = uses_staying(txn, id, &ability, whole.places_counters)?;
+            output = output.times(uses)?;
+        }
+        let rule = match &ability.spend_restriction {
+            Some(rule) => Some(rule_index(
+                rules,
+                mana_permanents::bound_spend_rule(txn, id, rule).ok()?,
+            )),
+            None => None,
+        };
+        let group = if taps_source {
+            &mut tap
+        } else if ability.costs.has_source_object_cost(Sacrifice) {
+            &mut sacrifice
+        } else {
+            stays.push(Alternatives::default());
+            stays.last_mut()?
+        };
+        // CR 106.6: a rule on the source's mana is not on a trigger's.
+        let mut offers = vec![(output, rule)];
+        if rule.is_some() && extra != Bound::default() {
+            offers.push((extra, None));
+        }
+        if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
+            for (output, rule) in offers {
+                group.free.include(output, rule);
+            }
+            continue;
+        }
+        // CR 107.4e-f, 601.2f: price each announcement before choosing
+        // the best net output. Keep gross colours: the input can differ.
+        let lock = txn.mana_ability_lock(player, id, &ability).ok()?;
+        for outcome in mtg_contracts::hybrid_outcomes(&ability.hybrid_mana).ok()? {
+            let mut price = ability.costs.fixed_mana();
+            for payment in outcome.payments {
+                payment.add_to(&mut price);
+            }
+            let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
+            let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
+            let spent = amount.checked_mul(uses)?;
+            for &(output, rule) in &offers {
+                (group.priced).push((price.clone(), output.net_of(spent), rule));
+            }
+        }
+    }
+    let once = [(true, tap), (false, sacrifice)];
+    for (taps, group) in once
+        .into_iter()
+        .chain(stays.into_iter().map(|group| (false, group)))
+    {
+        let best = group.best(None)?.best(|_| true);
+        if best != Bound::default() {
+            optimistic.add(best)?;
+            groups.push((id, taps, group, best));
+        }
+    }
+    Some(())
 }
 
 /// CR 605.3b, 611.3a: whether paying these costs can take one of `holders`
