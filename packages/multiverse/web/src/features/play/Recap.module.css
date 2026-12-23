@@ -23,18 +23,23 @@
 .actions { justify-content: flex-end; }
 .body.body { padding: 0; background: var(--surface); line-height: var(--leading); }
 .hero { display: flex; flex-direction: column; align-items: start; justify-content: end; min-height: clamp(13rem, 24vh, 17rem);
-  padding: var(--s-6) var(--s-8) var(--s-7); background: linear-gradient(to top, var(--surface), var(--art-caption-scrim) 35%, transparent 90%),
+  padding: var(--s-6) var(--s-8) var(--s-7); background: linear-gradient(to top, var(--surface) 6px, var(--art-caption-scrim) 38%, transparent 90%),
     linear-gradient(to right, var(--art-caption-scrim), transparent 76%); }
-.body > div:first-child { --art-feature-height: 0; }
+.body > div:first-child { --art-feature-height: 0; border-radius: 0; align-items: stretch; }
+/* End the art inside the solid part of the fade so fractional scaling cannot expose a bright row. */
+.body > div:first-child > :not(.hero) { inset: 0 0 2px; height: auto; }
 .back { margin: 0 0 auto calc(-1 * var(--s-5)); padding-bottom: var(--s-7); }
-.verdict { flex-wrap: wrap; font-weight: 600; color: var(--brand); }
+.verdict { flex-wrap: wrap; font-weight: 600; color: var(--text-soft); }
+.verdict[data-won] { color: var(--brand); }
 .verdict span { color: var(--text-soft); font-weight: 400; padding-left: var(--s-5); border-left: 1px solid var(--line-hover); }
 .title { max-width: 100%; margin-top: var(--s-3); }
 .title h2 { margin: 0; font: 600 clamp(2rem, 4vw, 3rem)/1.04 var(--font-heading); overflow-wrap: anywhere; }
 .hero p { margin: var(--s-3) 0 0; color: var(--text-soft); }
-.hero .play { margin-top: var(--s-6); flex-wrap: wrap; max-width: 100%; }
+.hero .play { --ghost-bg: none; margin-top: var(--s-6); flex-wrap: wrap; max-width: 100%; }
+.replayNote { margin-top: var(--s-3); font-size: var(--text-xs); color: var(--muted); }
 .inside { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--s-5) var(--s-8) var(--s-8); gap: var(--s-7); }
-.nav { margin-left: auto; }
+.chart.chart { font: inherit; color: inherit; font-variant-numeric: tabular-nums; }
+.nav { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .nav output { font-size: var(--text-sm); min-width: 5rem; text-align: center; }
 .plot { margin: var(--s-7) var(--s-5) var(--s-9) var(--s-8); height: clamp(8rem, 16vh, 14rem); position: relative; cursor: crosshair; touch-action: pan-y; user-select: none; }
 .plot > * { pointer-events: none; }

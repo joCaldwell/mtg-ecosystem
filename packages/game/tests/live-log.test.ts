@@ -1,5 +1,5 @@
 import { foldLines } from '../../game-ui/src/log-fold.ts';
-import { ownOriginImages, seatHandle, type View } from '../web/src/presentation/live-printings.ts';
+import { ownOriginImages, printedCards, seatHandle, type View } from '../web/src/presentation/live-printings.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
@@ -819,4 +819,18 @@ test('a card shuffled away and drawn again is drawn, not returned to hand', () =
   const out = lines(observeLog(null, 'match', [was!, { ...now!, events: [by('resolution'), { kind: 'moved', previous: 'g', from: yard(), to: { zone: 'library', owner: 0 } }, { kind: 'shuffled', player: 0 }, { kind: 'drawn', player: 0, count: '1' }] }])).join('\n');
   assert.match(out, /Drew \[Plain Land\]/);
   assert.doesNotMatch(out, /to hand/);
+});
+
+test('replay marks confirmed choices once and skips cancelled answers', () => {
+  const [a, b, c] = steps(view(), view(), view());
+  const decision = a!.observation.decision!;
+  const cancelled = { ...c!.observation, decision: { ...decision, token: 'cancelled', cancel: true } };
+  const replay = new Recording();
+  replay.append([a!, b!, { ...c!, observation: cancelled }]);
+  const prints = printedCards(metadata);
+  replay.mark(a!.observation, { answer: 'pick', picks: [[0]] }, prints);
+  replay.mark(cancelled, { answer: 'cancel' }, prints);
+  const { decisions, summaries } = replay.timeline();
+  assert.deepEqual(decisions, [1]);
+  assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);
 });
