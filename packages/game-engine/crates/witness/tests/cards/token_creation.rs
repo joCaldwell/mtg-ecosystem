@@ -164,3 +164,31 @@ fn attacking_tokens_ninjutsu_and_quoted_statics() {
         "tok 0:Elemental Token=1; tok 0:Construct Token=1; pt T0=4/4; pt T1=1/1",
     );
 }
+
+/// CR 614.1a, 616.1: nine doublers turn two tokens into 1,024, past the first room. The step is refused
+/// with the resolving spell named, one raise makes room for it, and the journal replays to the same state.
+#[test]
+fn a_larger_room_lets_the_refused_step_go_on() {
+    let mut g = setup(
+        &[
+            SECURE_THE_WASTES,
+            record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
+        ],
+        "any; 0H Secure the Wastes; 0B Plains*3; 0B Parallel Lives*9; libs Island*6",
+    );
+    exec(&mut g, "cast 0; x 2; pay 1,2,3; pass 4");
+    let mut before = g.fork();
+    while !matches!(g.advance(Budget::new(1)), Advance::Fault(_)) {
+        before = g.fork();
+    }
+    assert!(matches!(
+        g.state.rules.typed_fault,
+        Some(RuleFault::TokenCapacityExceeded { capacity: 512, .. })
+    ));
+    assert_eq!(g.fault_entry(), Some(0));
+    assert!(before.raise_room(2_048).is_err());
+    before.raise_room(1_024).unwrap();
+    exec(&mut before, "settle");
+    check(&before, "tok 0:Warrior Token=1024");
+    assert_recoverable((&before).into());
+}

@@ -55,7 +55,7 @@ const NO_TRAIL: readonly TrailStep[] = [];
  * yields the bar edits. Shapes the table cannot
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
   manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats, departed, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
@@ -68,6 +68,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Notes for the row above the hand, such as a choice being saved or
    * sent, or the connection; none when there is nothing to say. */
   readonly status?: ReactNode;
+  /** The bar of a game held at a limit (LimitPause). */
+  readonly limit?: ReactNode;
   /** The command lifecycle, so an automatic pass is sent once per decision
    * and a refused one hands the decision back to the player. */
   readonly command: CommandSnapshot;
@@ -415,7 +417,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const band = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
-    current, catching, identity, requestKey, command, status, over, inFlight, answeredFor, pressed,
+    current, catching, identity, requestKey, command, status, limit, over, inFlight, answeredFor, pressed,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,

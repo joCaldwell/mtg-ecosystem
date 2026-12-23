@@ -91,3 +91,12 @@ button.short[data-tone="quiet"] { color: var(--game-muted); }
 /* The decision's Gallery, held hidden in place under a browsed pile. */
 .held { block-size: 100%; }
 .held[data-held] { position: absolute; inset: 0; visibility: hidden; }
+/* Words over the room of longer ones they stand in for. */
+.standIn { display: grid; }
+.standIn::before { content: attr(data-hold); visibility: hidden; }
+.standIn > *, .standIn::before { grid-area: 1 / 1; }
+/* A limit's main button: the top bar's ivory, as approved, not the row's green. */
+.ivory { --game-action-go: var(--game-accent); --game-action-go-hover: var(--game-text); --game-action-go-ink: var(--game-ink); }
+/* A button with a small second line. */
+button.twoLines { flex-direction: column; justify-content: center; gap: 0; line-height: 1.2; }
+.twoLines > small { font: 500 .71875rem/1.2 var(--game-sans); opacity: .8; }

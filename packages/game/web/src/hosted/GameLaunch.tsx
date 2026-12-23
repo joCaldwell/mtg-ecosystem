@@ -119,7 +119,7 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
   return <section className={styles.launch} aria-label="Game launch" aria-busy={checking || launchBusy}>
     <div className={styles.actions}>
       {game ? <p id="game-admission" role="status" className={styles.status}>
-          {game.state === "active" ? "Your game is ready." : game.state === "completed" ? "Your game is complete." : "Your game is saved. Its session is currently paused."}
+          {game.state === "active" ? game.limit_stop === "stopped" ? "Your game has stopped at a limit." : game.limit_stop ? "Your game is paused at a limit." : "Your game is ready." : game.state === "completed" ? "Your game is complete." : "Your game is saved. Its session is currently paused."}
         </p>
         : checkError ? <ErrorLine id="game-admission" action={{ label: "Try again", onAction: retryCheck }}>{checkError}</ErrorLine>
         : <p id="game-admission" className={styles.status} aria-live="polite">{admissionMessage(admission)}</p>}

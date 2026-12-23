@@ -54,7 +54,7 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
         checkObservation(binding, entry.publication.observation);
         next = { ...next, next: entry.cursor, state: { status: 'available', observation: entry.publication.observation } };
         break;
-      case 'lifecycle': next = { ...next, next: entry.cursor, lifecycle: entry.publication.status }; break;
+      case 'lifecycle': next = { ...next, next: entry.cursor, lifecycle: entry.publication.status, stop: entry.publication.stop ?? null }; break;
       case 'outcome': next = { ...next, next: entry.cursor, outcome: entry.publication.result }; break;
       // The controller resolves changes to full views first (SDK resolvePage).
       case 'view_changed': throw new SessionFailure('incompatible');

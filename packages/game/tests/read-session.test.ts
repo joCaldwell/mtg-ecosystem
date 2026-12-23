@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import { parsePreparedCommand, prepareCommand } from '@multiverse/game-server-sdk/browser';
+import type { SeatResume, StreamPage, SubmissionResult } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
 import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
@@ -117,6 +118,25 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
     next: '3', has_more: false,
   }), SessionFailure);
   assert.equal(current.next, '1'); assert.equal(current.lifecycle, null);
+});
+test('a limit holds the table; Go on skips the journal and tells why it was refused', async () => {
+  const stop = { limit: 'tokens', number: 512, go_on: { to: 1024, next: 1024, player: 0 } } as const, sent: unknown[] = [];
+  const poll = deferred<StreamPage>(), reasons = ['stale_revision', null]; let polls = 0;
+  const { controller, effects, transport } = rig({ poll: () => polls++ ? new Promise<never>(() => {}) : poll.promise });
+  const never = async (): Promise<never> => { throw new Error('Go on is never journalled'); };
+  effects.authorize = async () => ({ binding, transport, commands: { codec: { prepare: prepareCommand, parse: parsePreparedCommand }, protocol: '4'.repeat(64), protocolVersion: 2, newId: () => 'a'.repeat(32),
+    journal: { unresolved: async () => [], persist: never, resolve: never }, transport: { execution: never, cancelQueued: never,
+      async submitExact(body) {
+        const { command_id, expected_revision, command } = parsePreparedCommand(body).envelope, reason = reasons.shift();
+        sent.push([expected_revision, command]); return (reason ? { status: 'rejected', command_id, reason } : { status: 'accepted', command_id }) as SubmissionResult;
+      } } } });
+  void controller.join('seat0'); await flush();
+  const cursor = String(BigInt(original.next) + 1n);
+  poll.resolve({ protocol_version: 2, next: cursor, has_more: false, entries: [{ cursor, publication: { kind: 'lifecycle', status: { status: 'resource_paused' }, stop } }] }); await flush();
+  assert.deepEqual(controller.getSnapshot().read?.stop, stop);
+  assert.deepEqual([await controller.goOn(1024), await controller.goOn(1024)], [{ refused: 'stale_revision' }, null]);
+  assert.deepEqual(sent, Array(2).fill([cursor, { kind: 'go_on', to: 1024 }]));
+  controller.stop();
 });
 test('an open table waits an outage out; one still opening stops for the player', async () => {
   let down = true, waits = 0, polls = 0;

@@ -181,7 +181,9 @@ impl SampleRestoreWork {
             .ok_or_else(|| invariant("restore stage"))?;
         match stage {
             RestoreStage::Build(work) => match work.resume(Budget::new(1)) {
-                SampleBuildOutcome::Complete { game, .. } => {
+                SampleBuildOutcome::Complete { mut game, .. } => {
+                    let room = self.snapshot.journal.room;
+                    game.game.replay_in_room(room).map_err(invalid)?;
                     self.stage = Some(RestoreStage::Replay(game))
                 }
                 SampleBuildOutcome::Incomplete { work, .. } => {

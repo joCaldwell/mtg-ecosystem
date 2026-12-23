@@ -347,6 +347,7 @@ mod broker {
             host_admission: Arc::new(Semaphore::new(1)),
             supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
+            draft_admission: Arc::new(Semaphore::new(1)),
             heads: Arc::new(watch::Sender::new(Some([0; 4]))),
             running: Arc::new(watch::Sender::new(false)),
         }
@@ -1474,6 +1475,7 @@ mod protocol {
             next: Counter::new(u64::MAX),
             state: ResumeState::Pending,
             lifecycle: None,
+            stop: None,
             outcome: None,
         };
         let validator = jsonschema::draft7::options()
@@ -1843,6 +1845,7 @@ mod resume_reader {
                     cursor: mtg_server::protocol::Counter::new(cursor),
                     publication: mtg_server::protocol::Publication::Lifecycle {
                         status: status.clone(),
+                        stop: None,
                     },
                 }],
                 next: mtg_server::protocol::Counter::new(cursor),
@@ -2149,7 +2152,8 @@ mod worker {
     use mtg_server::ipc::{WorkerErrorCode, WorkerReply};
     use mtg_server::protocol::{
         BoardAnswer, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter,
-        ExecutionStatus, Publication, RejectionReason, RulesResult, SubmissionResult,
+        ExecutionStatus, GoOnOffer, LimitKind, Publication, RejectionReason, RulesResult,
+        SubmissionResult,
     };
     use mtg_server::recent::Recent;
     use mtg_server::recovery_hashes::{AfterHashPool, BATCH_SIZE};
@@ -2286,6 +2290,38 @@ mod worker {
         )
         .unwrap();
     }
+    /// A seat's stream as its client holds it: cursor, view, changes applied, turns begun.
+    #[derive(Default)]
+    struct Followed(u64, Option<serde_json::Value>, usize, Vec<u64>);
+    /// Applies what `seat`'s stream has gained, checking every change against its digest.
+    fn follow(w: &Worker, seat: u8, stream: &mut Followed) -> serde_json::Value {
+        loop {
+            let Followed(cursor, view, changed, turns) = &mut *stream;
+            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
+            for entry in page.entries {
+                match entry.publication {
+                    Publication::ViewReplaced { observation, .. } => {
+                        turns.push(observation.view.turn.number);
+                        *view = Some(serde_json::to_value(observation).unwrap());
+                    }
+                    Publication::ViewChanged {
+                        changes, digest, ..
+                    } => {
+                        let view = view.as_mut().unwrap();
+                        super::views::apply(view, &changes);
+                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
+                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
+                        *changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            *cursor = page.next.get();
+            if !page.has_more {
+                return view.clone().unwrap();
+            }
+        }
+    }
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
         use mtg_server::policy::{PolicyInput, Scripted, SeatPolicy, Threaded};
@@ -2314,41 +2350,15 @@ mod worker {
         );
         // Seat 0 and automated seat 3 follow their streams: each change rebuilds
         // its digest within one turn; each turn starts full.
-        let mut s = [(0, None, 0, vec![]), (0, None, 0, vec![])];
-        let mut follow = |w: &Worker, seat: u8, i: usize| loop {
-            let (cursor, view, changed, turns) = &mut s[i];
-            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
-            for entry in page.entries {
-                match entry.publication {
-                    Publication::ViewReplaced { observation, .. } => {
-                        turns.push(observation.view.turn.number);
-                        *view = Some(serde_json::to_value(observation).unwrap());
-                    }
-                    Publication::ViewChanged {
-                        changes, digest, ..
-                    } => {
-                        let view = view.as_mut().unwrap();
-                        super::views::apply(view, &changes);
-                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
-                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
-                        *changed += 1;
-                    }
-                    _ => {}
-                }
-            }
-            *cursor = page.next.get();
-            if !page.has_more {
-                return view.clone().unwrap();
-            }
-        };
+        let mut s = [Followed::default(), Followed::default()];
         let mut human = Scripted::default();
         let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
         for id in 0..60 {
             while matches!(status, ExecutionStatus::Running) {
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
             }
-            follow(&worker, 0, 0);
-            follow(&worker, 3, 1);
+            follow(&worker, 0, &mut s[0]);
+            follow(&worker, 3, &mut s[1]);
             // Only the human seat is ever left to act.
             assert!(matches!(status, ExecutionStatus::Waiting));
             assert_eq!(worker.host.ready, [true, false, false, false]);
@@ -2362,14 +2372,15 @@ mod worker {
             ));
             status = ExecutionStatus::Running;
         }
-        for (seat, i, got) in [(0, 0, follow(&worker, 0, 0)), (3, 1, follow(&worker, 3, 1))] {
+        for (seat, stream) in [0, 3].into_iter().zip(&mut s) {
+            let got = follow(&worker, seat, stream);
             let mtg_server::protocol::ResumeState::Available { observation } =
                 worker.resume(seat).unwrap().state
             else {
                 panic!("committed view")
             };
             assert_eq!(got, serde_json::to_value(observation).unwrap());
-            assert!(s[i].2 > 0 && s[i].3.windows(2).any(|p| p[0] < p[1]));
+            assert!(stream.2 > 0 && stream.3.windows(2).any(|p| p[0] < p[1]));
         }
         // The scripted seat plays: lands reach its battlefield.
         assert!(
@@ -2467,6 +2478,7 @@ mod worker {
         let command = request(worker, seat, id, CommandBody::Decision { token, answer });
         worker.submit(seat, command, now(worker)).unwrap();
     }
+    const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
     const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
     /// A board's seat with one card in hand and `mana` floating; seat 3 is empty.
     fn board_seat(seat: u8, hand: &str, mana: serde_json::Value) -> serde_json::Value {
@@ -2518,9 +2530,73 @@ mod worker {
         (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
         mtg_core::board_catalog(&cards, board).unwrap()
     }
+    /// The seat drafting an attack reads what every seat's view says once it is declared.
+    #[test]
+    fn a_drafted_attack_is_forecast_for_its_seat_and_then_shown_to_all() {
+        use mtg_server::protocol::{Draft, DraftCheckRequest};
+        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
+        let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
+        let board = Box::new(board_start(
+            &seats,
+            &[permanent("bears", 0, bears, "0", &[])],
+        ));
+        let (cards, seed) = (
+            mtg_core::board_catalog(&catalog(), &board).unwrap(),
+            [3; 32],
+        );
+        let start = MatchStart::Board { board, seed };
+        let temp = Temp::new();
+        let mut worker = Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
+        let mut id = 0;
+        let offer = loop {
+            settle(&mut worker);
+            let (_, offer) = decision(&worker);
+            if offer.reason == mtg_core::Reason::Attackers {
+                break offer;
+            }
+            id += 1;
+            pick(&mut worker, id, false);
+        };
+        let mtg_core::Shape::Declare(declare) = &offer.shape else {
+            panic!("{offer:?}")
+        };
+        let picks = vec![vec![declare.rows[0].allowed[0]]];
+        let asked = DraftCheckRequest {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            expected_revision: Counter::new(worker.host.viewer_cursors[0]),
+            token: offer.id.clone(),
+            draft: Draft::Pick {
+                picks: picks.clone(),
+            },
+        };
+        let (verdict, draft) = asked.check(worker.resume(0).unwrap()).unwrap();
+        let mut draft = draft.unwrap();
+        let rows = worker.combat_draft(&draft).unwrap();
+        assert!(verdict.admissible);
+        assert_eq!(rows[0].result.as_ref().unwrap().life, 29.into());
+        draft.seat = 1;
+        assert_eq!(worker.combat_draft(&draft), None);
+        let (token, answer) = (offer.id, Answer::Pick { picks });
+        let command = request(&worker, 0, id + 1, CommandBody::Decision { token, answer });
+        let mut streams: [Followed; 4] = Default::default();
+        let mut shown = |w: &Worker| -> Vec<Option<serde_json::Value>> {
+            let views = (0..).zip(&mut streams).map(|(seat, s)| follow(w, seat, s));
+            views.map(|v| v.get("combat_forecast").cloned()).collect()
+        };
+        assert_eq!(shown(&worker), vec![None; 4]);
+        worker.submit(0, command, now(&worker)).unwrap();
+        settle(&mut worker);
+        let rows = serde_json::to_value(rows).unwrap();
+        assert_eq!(shown(&worker), vec![Some(rows); 4]);
+        // The damage dealt is the damage forecast, and takes the rows out of every stream.
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
+        while observe(&worker.game, 0).unwrap().view.players[1].life != 29.into() {
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        assert_eq!(shown(&worker), vec![None; 4]);
+    }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
-        const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
         // Bake into a Pie, which is on no seat's list.
         const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
         let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
@@ -2656,7 +2732,10 @@ mod worker {
                 panic!("one entry")
             };
             let status = ExecutionStatus::ResourcePaused;
-            assert_eq!(entry.publication, Publication::Lifecycle { status });
+            assert_eq!(
+                entry.publication,
+                Publication::Lifecycle { status, stop: None }
+            );
         }
         assert!(worker.clock(ClockControl::Resume, now(&worker)).is_err());
         let (head, host) = (worker.head.clone(), worker.host.clone());
@@ -2669,6 +2748,161 @@ mod worker {
         assert!(open(None).is_err());
         let recovered = open(Some(before)).unwrap();
         assert_eq!((recovered.head, recovered.host), (head, host));
+    }
+    /// Seat 0 has cast Secure the Wastes for `x` Warriors and passed, and play
+    /// has gone on as far as it can; with what opens the match again.
+    fn wastes(x: i64) -> (Temp, Worker, impl Fn(&Temp) -> Result<Worker, String>) {
+        const WASTES: &str = "b2347910-d6c6-4681-8316-7ef27056485c";
+        let seats = [0, 1, 2, 3].map(|seat| match seat {
+            0 => board_seat(0, WASTES, serde_json::json!({"W": (x + 1).to_string()})),
+            _ => board_seat(seat, FOREST, serde_json::json!({})),
+        });
+        let board = board_start(&seats, &[]);
+        let composed =
+            include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+        let cards = board_cards(composed, &[WASTES], &board);
+        let (temp, board, seed) = (Temp::new(), Box::new(board), [3; 32]);
+        let mut worker = Worker::create(
+            &temp.pod(),
+            cards.clone(),
+            MatchStart::Board { board, seed },
+            "a1",
+            Instant::now(),
+        )
+        .unwrap();
+        settle(&mut worker);
+        pick(&mut worker, 1, true);
+        let mut scripted = mtg_server::policy::Scripted::default();
+        for id in 2.. {
+            settle(&mut worker);
+            if !matches!(worker.host.phase, WorkerPhase::Waiting) {
+                break;
+            }
+            let (seat, offer) = decision(&worker);
+            let answer = match offer.reason {
+                mtg_core::Reason::AnnounceX => Answer::Number { value: x.into() },
+                mtg_core::Reason::Priority => {
+                    pick(&mut worker, id, false);
+                    continue;
+                }
+                _ => scripted_answer(
+                    seat,
+                    &observe(&worker.game, seat).unwrap(),
+                    &mut scripted,
+                    0,
+                ),
+            };
+            let token = offer.id;
+            let command = request(&worker, seat, id, CommandBody::Decision { token, answer });
+            worker.submit(seat, command, now(&worker)).unwrap();
+        }
+        let open =
+            move |temp: &Temp| Worker::recover(&temp.pod(), cards.clone(), "a1", Instant::now());
+        (temp, worker, open)
+    }
+    /// What `seat` is told of a limit when it opens the game.
+    fn told(worker: &Worker, seat: u8) -> Option<mtg_server::protocol::LimitStop> {
+        worker.resume(seat).unwrap().stop
+    }
+    /// Seat `seat` sends Go on to room `to`.
+    fn go_on(worker: &mut Worker, seat: u8, id: u64, to: u32) -> SubmissionResult {
+        let command = request(worker, seat, id, CommandBody::GoOn { to });
+        worker.submit(seat, command, now(worker)).unwrap()
+    }
+    #[test]
+    fn a_token_limit_pauses_and_go_on_gives_room() {
+        let (temp, mut worker, open) = wastes(600);
+        // The seat that cast it and one that didn't: their own views name it.
+        for seat in [0, 1] {
+            let told = told(&worker, seat).unwrap();
+            assert_eq!((told.limit, told.number), (LimitKind::Tokens, Some(512)));
+            assert_eq!(told.cause.unwrap().names.unwrap(), ["Secure the Wastes"]);
+            let (to, next, player) = (1024, 1024, PlayerId(0));
+            assert_eq!(told.go_on, Some(GoOnOffer { to, next, player }));
+        }
+        let mut view = observe(&worker.game, 1).unwrap().view;
+        assert!(mtg_server::worker::limit_cause(&view, 0).is_some());
+        view.objects.iter_mut().for_each(|o| o.face_down = true);
+        assert_eq!(mtg_server::worker::limit_cause(&view, 0), None);
+        let paused = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        worker = open(&temp).unwrap();
+        assert_eq!((worker.head.clone(), worker.host.clone()), paused);
+
+        for control in [ClockControl::Resume, ClockControl::Pause] {
+            assert!(worker.clock(control, now(&worker)).is_err());
+        }
+        let pass = request(&worker, 0, 90, CommandBody::Concede);
+        for (result, why) in [
+            (
+                go_on(&mut worker, 1, 91, 1024),
+                RejectionReason::InvalidResponse,
+            ),
+            (
+                go_on(&mut worker, 0, 92, 2048),
+                RejectionReason::InvalidResponse,
+            ),
+            (
+                worker.submit(0, pass, now(&worker)).unwrap(),
+                RejectionReason::ResourcePaused,
+            ),
+        ] {
+            let SubmissionResult::Rejected { reason, .. } = result else {
+                panic!("play stands still")
+            };
+            assert_eq!(reason, why);
+        }
+        let went = go_on(&mut worker, 0, 93, 1024);
+        assert!(matches!(went, SubmissionResult::Accepted { .. }));
+        let execution = worker
+            .command_execution(0, &format!("{:032x}", 93))
+            .unwrap();
+        assert_eq!(
+            execution.unwrap().status,
+            CommandExecutionStatus::ConsumedByRules
+        );
+        // Going on: running, and still told of the limit it goes past.
+        let resume = worker.resume(0).unwrap();
+        assert_eq!(resume.lifecycle, Some(ExecutionStatus::Running));
+        assert!(resume.stop.is_some());
+        settle(&mut worker);
+        assert_eq!(told(&worker, 0), None);
+        let objects = observe(&worker.game, 0).unwrap().view.objects;
+        assert_eq!(objects.iter().filter(|o| o.token.is_some()).count(), 600);
+        let after = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        let recovered = open(&temp).unwrap();
+        assert_eq!((recovered.head, recovered.host), after);
+    }
+    #[test]
+    fn a_last_stop_offers_nothing_and_keeps_the_last_view() {
+        let (temp, mut worker, open) = wastes(3000);
+        for (id, to) in [(91, 1024), (92, 2048)] {
+            go_on(&mut worker, 0, id, to);
+            settle(&mut worker);
+        }
+        let last = told(&worker, 0).unwrap();
+        assert_eq!((last.number, last.go_on), (Some(2048), None));
+        drop(worker);
+        let worker = open(&temp).unwrap();
+        assert_eq!(told(&worker, 0).unwrap().number, Some(2048));
+
+        // A view too large to send: the pause is committed in its place.
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let view = worker.resume(0).unwrap().state;
+        let reason = PauseReason::LimitStop;
+        let pause = ClockControl::ResourcePause { reason };
+        worker.clock(pause, now(&worker)).unwrap();
+        drop(worker);
+        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        let resume = worker.resume(0).unwrap();
+        assert_eq!(resume.state, view);
+        let stop = resume.stop.unwrap();
+        assert_eq!(
+            (stop.limit, stop.cause, stop.go_on),
+            (LimitKind::View, None, None)
+        );
     }
     /// Hold Main 1 and every stack object for the human.
     fn main_pilot() -> mtg_server::protocol::AutopilotRequest {

@@ -164,6 +164,7 @@ impl SampleBuildWork {
         game.sampled_history_origin = Some(view.turn.number);
         // Root admission proves empty in-flight state. The capture carries the
         // battlefield and turn facts that remain live after that boundary.
+        game.rules_mut().room = capture.room;
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards = Shared::default();

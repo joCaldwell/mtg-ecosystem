@@ -70,8 +70,8 @@ pub use engine::{
     SampledWorldProjection, ScenarioConfig, ScenarioInitial, SearchCapture, SearchCaptureData,
     SearchContext, SearchRejection, SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape,
     Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle,
-    StackId, StackTargetList, StackTargetRef, StepRef, TOKEN_CAPACITY, TableKeywordAction,
-    TargetEntity, TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
+    StackId, StackTargetList, StackTargetRef, StepRef, TableKeywordAction, TargetEntity,
+    TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
     TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
     TriggerSourceRef, TurnAdvance, TurnBefore, TurnState, TurnStep, ValidatedPod,
     ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound,
@@ -106,6 +106,7 @@ pub use engine::{
     VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
     counter_kind_label, event_object_role_display, keyword_wire,
 };
+pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{
