@@ -48,6 +48,32 @@ use matching::{
 };
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 
+/// CR 113.6, 702.29c: whether a card in `zone` can trigger `ability`. "When
+/// you discard (or cycle) this card" triggers from whatever public zone a
+/// replacement sent the card to (CR 603.2f); any other from its own zone.
+fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
+    match zone {
+        Zone::Battlefield | Zone::Exile | Zone::Graveyard { .. }
+            if discards_source(ability) =>
+        {
+            true
+        }
+        Zone::Battlefield => ability.functioning_zone == FunctioningZone::Battlefield,
+        Zone::Stack => ability.functioning_zone == FunctioningZone::Stack,
+        Zone::Exile => ability.functioning_zone == FunctioningZone::Exile,
+        Zone::Hand { .. } => ability.functioning_zone == FunctioningZone::Hand,
+        Zone::Graveyard { .. } => ability.functioning_zone == FunctioningZone::Graveyard,
+        Zone::Library { .. } | Zone::Command { .. } => false,
+    }
+}
+
+fn discards_source(ability: &TriggeredAbility) -> bool {
+    ability
+        .condition
+        .event()
+        .is_some_and(EventPattern::discards_source)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TriggerId(pub u64);

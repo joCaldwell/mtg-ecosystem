@@ -400,19 +400,19 @@ fn validate_trigger_source(
         || fact.controller.0 >= 4
         || fact.default_controller.0 >= 4
         || intrinsic.is_some_and(|definition| {
-            // CR 113.6m, 702.29c: a discard of this card, or an effect
-            // moving it out of its graveyard, triggers from that graveyard,
-            // under its owner's control (CR 108.4a, 603.3a).
-            let graveyard = definition
-                .condition
-                .event()
-                .is_some_and(EventPattern::discards_source)
-                || definition.moves_own_graveyard_card();
+            // CR 702.29c: a discard of this card triggers where it went, under
+            // its owner's control (CR 108.4a, 603.3a).
+            let discarded = super::discards_source(&definition);
+            // CR 113.6m: an effect moving this card out of its graveyard
+            // triggers from there, likewise.
+            let graveyard = definition.moves_own_graveyard_card();
             // CR 702.62a: an exile ability triggers there, under its owner.
             let exile = definition.functioning_zone == FunctioningZone::Exile;
             // CR 603.11, 702.94a: a hand ability triggers there, under its owner.
             let hand = definition.functioning_zone == FunctioningZone::Hand;
-            let (expected, actual) = if graveyard {
+            let (expected, actual) = if discarded && super::functions_in(&definition, &fact.zone) {
+                (FunctioningZone::Graveyard, fact.zone)
+            } else if discarded || graveyard {
                 (
                     FunctioningZone::Graveyard,
                     Zone::Graveyard { owner: fact.owner },
@@ -432,7 +432,7 @@ fn validate_trigger_source(
             };
             definition.functioning_zone != expected
                     || fact.zone != actual
-                    || ((graveyard || exile || hand) && controller != fact.owner)
+                    || ((discarded || graveyard || exile || hand) && controller != fact.owner)
                     // CR 603.3a: a spell's ability is controlled by the
                     // spell's controller, who may have cast another
                     // player's card (CR 608.2g).
