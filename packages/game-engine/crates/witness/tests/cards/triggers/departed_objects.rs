@@ -3,6 +3,7 @@
 //! cards moved into or out of a graveyard.
 //! CR 110.2a, 111.8, 122.6, 400.7e, 603.2, 603.4, 603.6c, 603.10a, 608.2h, 702.79a, 702.93a, 800.4a, 903.9a.
 use super::*;
+use mtg_core::TriggerEventRead;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
 const MICHELANGELO: &str = record!("e0e3feb8-2add-41c9-839c-587af6ca8f93");
@@ -276,5 +277,53 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
         "1B Grizzly Bears; 0H Lightning Bolt; 0H Unholy Indenture; 0B Mountain; 0B Swamp*3; libs Island*6",
         "play 2 t=0 pay=4,5,6 check; play 1 t=0 pay=3 check",
         "zone 0=B; ctrl 0=0; ctr 0:+1=1",
+    );
+}
+
+/// CR 608.2h, 707.2, 708.9: once it has left, a trigger's creature is named by its last
+/// name and size, alike for every seat; a face-down one still in play stays unnamed.
+#[test]
+fn a_trigger_names_the_creature_that_left() {
+    const WILLBENDER: &str = record!("0aae277e-e58e-4115-b5fd-0459451e17ec");
+    let mut g = setup(
+        &[
+            record!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"), // Stalking Vengeance
+            record!("b5516bc9-ec8d-4323-8748-96c49d7d0622"), // Deadly Tempest
+            WILLBENDER,
+            crate::permanent_copies::CLONE,
+        ],
+        "any; 0B Stalking Vengeance; 0B Grizzly Bears*2; 0H Giant Growth; 0H Willbender; 0H Clone; 0H Deadly Tempest; \
+         0B Forest; 0B Island*7; 0B Swamp*6; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast_down 4; pay 8,9,10; settle; play 5 pay=11,12,13,14 prio; to_choice; pickc 1; settle; \
+         play 3 t=2 pay=7 check; play 6 pay=15..=20 prio; choice; chk reason=0:OrderTriggers",
+    );
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert!(
+        matches!(&labels[1].event_reads[..], [TriggerEventRead::Object { was: Some(bears), .. }]
+            if bears.name == "Grizzly Bears" && bears.power == Some(5.into()))
+    );
+    exec(&mut g, "order 0,1,2,3; t p1; t p1; t p1; t p1");
+    // The last is the Clone; the Willbender died face down.
+    for was in [
+        "Grizzly Bears 2/2",
+        "Willbender 2/2",
+        "Grizzly Bears 5/5",
+        "Grizzly Bears 2/2",
+    ] {
+        exec(
+            &mut g,
+            &format!("req; chk reads 0=died:{was}; restore; chk reads 1=died:{was}; pass 4"),
+        );
+    }
+
+    mtg_witness::run(
+        &[record!("241d00bf-3301-4385-b559-d50565603dcc"), WILLBENDER],
+        "any; 0B Stonehoof Chieftain; 0H Willbender; 1H Lightning Bolt; 0B Island*3; 1B Mountain; libs Island*6",
+        "cast_down 1; pay 3,4,5; settle; to_turn 1; to_turn 0; atk 1->1; req; chk reads 1=attacked:1; pass; \
+         play 2 t=1 pay=6 prio; pass 4; req; chk reads 1=attacked:Willbender 2/2; restore; settle",
+        "zone 1=G0",
     );
 }

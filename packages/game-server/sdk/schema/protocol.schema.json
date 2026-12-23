@@ -5149,6 +5149,46 @@
       ],
       "type": "string"
     },
+    "DepartedObject": {
+      "additionalProperties": false,
+      "description": "CR 608.2h: an object that has left its zone, as every seat last knew it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present with `toughness` for a creature last on the battlefield."
+        },
+        "toughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "oneOf": [
         {
@@ -11269,6 +11309,17 @@
                 "string",
                 "null"
               ]
+            },
+            "was": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DepartedObject"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only once the object has left, never for one merely out of view."
             }
           },
           "required": [
