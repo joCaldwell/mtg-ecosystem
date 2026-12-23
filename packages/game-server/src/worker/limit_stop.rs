@@ -1,7 +1,7 @@
 //! A resource limit stops play at the last good boundary. A limit that grows
 //! with the game's room offers Go on, which raises the room and runs the
 //! refused advance again; any other limit is the game's last stop.
-use super::{HostState, PauseReason, RuleFaultDiagnostic, WorkerPhase, observe};
+use super::{HostState, PauseReason, RuleFaultDiagnostic, WorkerPhase, observe_rules};
 use crate::protocol::{
     CommandBody, CommandEnvelope, GoOnOffer, LimitKind, LimitStop, PilotNamed, RejectionReason,
 };
@@ -94,7 +94,7 @@ pub fn cause(view: &PermittedView, at: usize) -> Option<PilotNamed> {
 fn causes(candidate: &Game) -> [Option<PilotNamed>; 4] {
     std::array::from_fn(|seat| {
         let at = candidate.fault_entry()?;
-        cause(&observe(candidate, seat as u8).ok()?.view, at)
+        cause(&observe_rules(candidate, seat as u8).ok()?.view, at)
     })
 }
 /// Stops `host` at the typed limit `candidate` faulted at.
