@@ -162,6 +162,18 @@ test('a player\'s keywords are one mark that names them and opens their list', a
   await page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true }).click();
   await expect(page.getByRole('dialog').getByText('Protection from everything', { exact: true })).toBeVisible();
 });
+test('a card that comes under a still pointer opens no preview until the pointer moves', async ({ page }) => {
+  await host(page, true);
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]'), box = (await page.locator('[data-play-card][data-play-id="v0-o0"]').boundingBox())!;
+  // A layer over the table stands for the bar that closes, or the card that slides in.
+  const layer = await page.evaluateHandle(() => { const over = document.createElement('div'); over.style.cssText = 'position:fixed;inset:0;z-index:9999'; return document.body.appendChild(over); });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await layer.evaluate((over) => over.remove());
+  await page.waitForTimeout(700);
+  await expect(preview).toHaveCount(0);
+  await page.mouse.move(box.x + box.width / 2 + 9, box.y + box.height / 2);
+  await expect(preview).toBeVisible();
+});
 test('a preview too tall for the window keeps its effects on screen, each source once, and holds still', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await host(page, true, (view) => {
