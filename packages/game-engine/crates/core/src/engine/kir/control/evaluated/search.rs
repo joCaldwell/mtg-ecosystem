@@ -589,6 +589,16 @@ fn complete_search(
 ) -> Result<(), String> {
     let (player, search) = txn.search_operands(&task)?;
     let (is_group, search) = (player.is_group(), search.clone());
+    // CR 701.23a-b: the player searched, whatever they found.
+    if search.from == SelectionZone::Library {
+        txn.commit(
+            ProposedEvent::PlayerActed {
+                player: chooser,
+                action: kir::KeywordAction::Search,
+            },
+            txn.search_cause(&task)?,
+        )?;
+    }
     if is_group {
         // CR 101.4a: the pick stays face down in its library until every
         // searcher has picked.

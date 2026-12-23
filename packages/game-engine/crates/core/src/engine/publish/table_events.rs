@@ -553,6 +553,9 @@ impl TableEvents {
                             action,
                             completion,
                         } => {
+                            let Some(action) = TableKeywordAction::of(*action) else {
+                                continue;
+                            };
                             // CR 701.50b, 707.10: read the resolving entry, including
                             // a copy, before it leaves the stack. Never retain handles.
                             let (named, receipt) = match completion.as_deref() {
@@ -576,7 +579,7 @@ impl TableEvents {
                             };
                             Beat::KeywordAction(
                                 *player,
-                                (*action).into(),
+                                action,
                                 named.into_iter().collect(),
                                 receipt,
                             )

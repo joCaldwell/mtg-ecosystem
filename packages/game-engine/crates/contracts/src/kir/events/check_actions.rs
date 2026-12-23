@@ -1,8 +1,10 @@
 //! Admission checks for counter, targeting, tap, status, mana-spent, and keyword-action events.
 use crate::kir::{CounterKind, KirError, ObjectDesignation, Pred};
 
-use super::check::{ObjectReads, check_event_object, links_chosen_type};
-use super::{ActionSubject, EventGroupBy, EventPattern, KeywordAction, ObjectStatus};
+use super::check::{ObjectReads, check_event_object, event_players, links_chosen_type};
+use super::{
+    ActionSubject, EventGroupBy, EventPattern, KeywordAction, ObjectStatus, TargetingKind,
+};
 
 pub(super) fn check_shape(
     pattern: &EventPattern,
@@ -16,6 +18,24 @@ pub(super) fn check_shape(
             return Err(KirError::Unaudited(
                 "linked chosen type in a becomes-target pattern".into(),
             ));
+        }
+        EventPattern::BecomesTarget {
+            player,
+            object,
+            kind,
+            spell,
+            ..
+        } if player.is_some() && !object.is_empty()
+            || player.as_ref().is_some_and(|who| !event_players(who))
+            || !spell.is_empty() && *kind != TargetingKind::Spell =>
+        {
+            return Err(KirError::Scope("what becomes a target".into()));
+        }
+        EventPattern::BecomesTarget { spell, .. } if !spell.is_empty() => {
+            check_event_object(spell, false, ObjectReads::default())?;
+        }
+        EventPattern::Expends { amount: 0, .. } => {
+            return Err(KirError::Scope("an amount of 0 expended".into()));
         }
         EventPattern::CounterThreshold {
             counter, threshold, ..
@@ -63,16 +83,8 @@ pub(super) fn check_shape(
         _ => {}
     }
     if let EventPattern::KeywordAction { subject, action } = pattern
-        && (!matches!(
-            (subject, action),
-            (
-                ActionSubject::Player(_),
-                KeywordAction::Surveil | KeywordAction::Tempt
-            ) | (
-                ActionSubject::Object(_),
-                KeywordAction::Connive | KeywordAction::Explore | KeywordAction::Exert
-            )
-        ))
+        && (matches!(subject, ActionSubject::Object(_)) != action.has_participant()
+            || *action == KeywordAction::ManifestDread)
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }
@@ -91,7 +103,7 @@ pub(super) fn check_tap_and_status(
         ..
     } = pattern
     {
-        if *untapped || activator.is_some() || payment.keyword != crate::ActivationKeyword::Crew {
+        if *untapped || activator.is_some() || !payment.keyword.taps_creatures() {
             return Err(KirError::Unaudited("tap payment".into()));
         }
         check_event_object(&payment.source, attachment, ObjectReads::default())?;

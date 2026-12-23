@@ -46,6 +46,12 @@ pub enum ProposedEvent {
     CompleteAction {
         completion: Box<CompletedAction>,
     },
+    /// An action that [`stands alone`](mtg_contracts::kir::KeywordAction::stands_alone)
+    /// and changes nothing itself: what it did is in other events.
+    PlayerActed {
+        player: PlayerId,
+        action: mtg_contracts::kir::KeywordAction,
+    },
     ChangeFace {
         object: ObjectId,
         change: FaceChange,

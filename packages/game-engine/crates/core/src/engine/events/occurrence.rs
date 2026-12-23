@@ -149,6 +149,16 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::PlayerActed { player, action } => {
+            if !_txn.is_live(*player) || !action.stands_alone() {
+                return Err("invalid player action".into());
+            }
+            EventFacts {
+                player: Some(*player),
+                keyword_action: Some(*action),
+                ..Default::default()
+            }
+        }
         ProposedEvent::Mill {
             player,
             count,

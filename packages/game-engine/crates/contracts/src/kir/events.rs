@@ -142,7 +142,8 @@ pub enum AttackPlayerTest {
     MostLife,
 }
 
-/// A completed keyword action (CR 701.1).
+/// A completed action the rules name: a keyword action (CR 701.1), or a
+/// crime (CR 700.13).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -158,12 +159,40 @@ pub enum KeywordAction {
     ManifestDread,
     /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
     Exert,
+    /// CR 701.22a, d.
+    Scry,
+    /// CR 701.24a, e: a player's own library, of any size.
+    Shuffle,
+    /// CR 701.23a: a player's own library, with or without a find.
+    Search,
+    /// CR 701.34a: completed even if nothing was chosen.
+    Proliferate,
+    /// CR 700.13: a spell or ability targeted something of an opponent's.
+    CommitCrime,
 }
 
 impl KeywordAction {
     /// CR 701.54a: the action itself chooses an object, when one can be.
     pub fn chooses_object(self) -> bool {
         self == Self::Tempt
+    }
+
+    /// Done to one permanent, which its event names.
+    pub fn has_participant(self) -> bool {
+        matches!(self, Self::Explore | Self::Connive | Self::Exert)
+    }
+
+    /// Its record needs no evidence of the instruction that did it.
+    pub fn stands_alone(self) -> bool {
+        matches!(
+            self,
+            Self::Surveil
+                | Self::Scry
+                | Self::Shuffle
+                | Self::Search
+                | Self::Proliferate
+                | Self::CommitCrime
+        )
     }
 }
 
@@ -336,12 +365,30 @@ pub enum EventPattern {
     /// is matched on its frozen characteristics on the stack, as for
     /// [`Self::Cast`].
     ManaSpent { spell: Pred },
-    /// CR 115.1, 601.2c, 602.2b, 603.3d: a stack object targets a permanent.
+    /// CR 115.1, 601.2c, 602.2b, 603.3d: a stack object targets a permanent,
+    /// or with `player` a player, and `object` is then empty. `spell` is
+    /// what the text asks of a targeting spell.
     BecomesTarget {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerExpr>,
         object: Pred,
         by: PlayerExpr,
         kind: TargetingKind,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        spell: Pred,
     },
+    /// CR 701.3a, d: an Aura or Equipment becomes attached to a permanent,
+    /// as it enters or later, or with `detached` unattached from one, also by
+    /// either's leaving. The second looks back (CR 603.10c).
+    AttachmentChanges {
+        attachment: Pred,
+        host: Pred,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        detached: bool,
+    },
+    /// CR 700.14: paying for a spell brings the mana the player spent on
+    /// spells this turn from less than `amount` to at least that much.
+    Expends { player: PlayerExpr, amount: u32 },
     /// CR 121.1–2: a player successfully draws one card.
     Draws { player: PlayerExpr },
     /// CR 119.9, 120.3f: a source causes a player to gain a positive amount
@@ -580,7 +627,6 @@ impl EventPattern {
             | Self::AttacksUnblocked { attacker: object }
             | Self::Copy { spell: object, .. }
             | Self::ManaSpent { spell: object }
-            | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
@@ -625,6 +671,10 @@ impl EventPattern {
                 permanent_recipient,
                 ..
             } => source.iter_mut().chain(permanent_recipient).for_each(f),
+            Self::BecomesTarget { object, spell, .. } => [object, spell].into_iter().for_each(f),
+            Self::AttachmentChanges {
+                attachment, host, ..
+            } => [attachment, host].into_iter().for_each(f),
             Self::Grouped { pattern, .. } => pattern.each_pred(f),
             Self::AnyOf { first, second } => {
                 first.each_pred(f);
@@ -635,6 +685,7 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::LosesLife { .. }
+            | Self::Expends { .. }
             | Self::CoinFlip { .. }
             | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction {
@@ -719,9 +770,6 @@ impl EventPattern {
                 source: object,
                 ..
             }
-            | BecomesTarget {
-                by: player, object, ..
-            }
             | Sacrifices { player, object }
             | LandPlayed {
                 player,
@@ -737,7 +785,15 @@ impl EventPattern {
                 player,
                 card: object,
             } => named(player) || filter(object),
+            BecomesTarget {
+                player,
+                object,
+                by,
+                spell,
+                ..
+            } => player.iter().any(named) || named(by) || filter(object) || filter(spell),
             StepBegins { active: player, .. }
+            | Expends { player, .. }
             | Draws { player }
             | GainsLife { player }
             | LosesLife { player }
@@ -749,6 +805,9 @@ impl EventPattern {
             BlockingPair {
                 attacker, blocker, ..
             } => filter(attacker) || filter(blocker),
+            AttachmentChanges {
+                attachment, host, ..
+            } => filter(attachment) || filter(host),
             DealsDamage {
                 source,
                 recipient,

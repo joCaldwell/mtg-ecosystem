@@ -432,7 +432,7 @@ fn validate_keyword_action_fact<'a>(
         {
             return Err(invalid());
         }
-    } else if action != mtg_contracts::kir::KeywordAction::Surveil
+    } else if !action.stands_alone()
         && txn
             .sampled_history_origin
             .is_none_or(|origin| record.turn > origin)

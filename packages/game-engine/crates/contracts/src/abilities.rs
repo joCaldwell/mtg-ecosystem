@@ -396,6 +396,13 @@ pub enum ActivationKeyword {
     Cycling,
 }
 
+impl ActivationKeyword {
+    /// CR 702.122a, 702.171a: its cost taps creatures by their power.
+    pub fn taps_creatures(self) -> bool {
+        matches!(self, Self::Crew | Self::Saddle)
+    }
+}
+
 /// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
 /// activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
 /// are read from the source as a static ability reads them, once, as the

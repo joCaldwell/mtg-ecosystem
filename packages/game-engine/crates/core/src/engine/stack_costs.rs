@@ -450,7 +450,7 @@ fn record_ability_activated(
         ability,
     })?;
     txn.collect_activation_triggers(stack_id, player)?;
-    txn.finish_target_triggers(stack_id)
+    triggers::targeting::finish_targeting(txn, stack_id)
 }
 fn graveyard_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> bool {
     txn.is_live(player)

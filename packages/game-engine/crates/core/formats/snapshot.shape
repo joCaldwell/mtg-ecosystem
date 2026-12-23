@@ -2100,6 +2100,7 @@ $.state.history.records[].combat: null
 $.state.history.records[].combat: number
 $.state.history.records[].fact {action,change,fact,holder,route}
 $.state.history.records[].fact {action,completion,fact}
+$.state.history.records[].fact {action,fact}
 $.state.history.records[].fact {amount,combat,fact,source}
 $.state.history.records[].fact {amount,fact,gain}
 $.state.history.records[].fact {appearance,completed_cast,completing_spell,fact,from,to}
@@ -3980,9 +3981,10 @@ $.state.stack[].kind.binding.objects.zone_change_successor.facts.owner: number
 $.state.stack[].kind.binding.objects.zone_change_successor.facts.tapped: bool
 $.state.stack[].kind.binding.objects.zone_change_successor.facts.zone {zone}
 $.state.stack[].kind.binding.objects.zone_change_successor.facts.zone.zone: string
-$.state.stack[].kind.binding.players {caster,controller_of_event_object}
+$.state.stack[].kind.binding.players {acting_player,caster,controller_of_event_object}
 $.state.stack[].kind.binding.players {controller_of_event_object}
 $.state.stack[].kind.binding.players {drawing_player}
+$.state.stack[].kind.binding.players.acting_player: number
 $.state.stack[].kind.binding.players.caster: number
 $.state.stack[].kind.binding.players.controller_of_event_object: number
 $.state.stack[].kind.binding.players.drawing_player: number
@@ -5722,6 +5724,7 @@ $.trace.records[].record.batch.group.occurrences[].objects[].incarnation: number
 $.trace.records[].record.batch.group.occurrences[].player: number
 $.trace.records[].record.batch.group.occurrences[].proposal: string
 $.trace.records[].record.batch.group.occurrences[].reason: string
+$.trace.records[].record.batch.group.proposed {action,player,proposal}
 $.trace.records[].record.batch.group.proposed {action,proposal}
 $.trace.records[].record.batch.group.proposed {activation,buckets,player,proposal,source}
 $.trace.records[].record.batch.group.proposed {amount,player,proposal}
@@ -5741,6 +5744,7 @@ $.trace.records[].record.batch.group.proposed.action {action,player}
 $.trace.records[].record.batch.group.proposed.action.action: string
 $.trace.records[].record.batch.group.proposed.action.index: number
 $.trace.records[].record.batch.group.proposed.action.player: number
+$.trace.records[].record.batch.group.proposed.action: string
 $.trace.records[].record.batch.group.proposed.activation {ability,activator,source,tap}
 $.trace.records[].record.batch.group.proposed.activation.ability {ability,index}
 $.trace.records[].record.batch.group.proposed.activation.ability.ability: string
@@ -6044,6 +6048,7 @@ $.trace.records[].record.batch.occurrences[].actual {creation}
 $.trace.records[].record.batch.occurrences[].actual {creature_loss,movement}
 $.trace.records[].record.batch.occurrences[].actual {damage}
 $.trace.records[].record.batch.occurrences[].actual {effect}
+$.trace.records[].record.batch.occurrences[].actual {keyword_action,player}
 $.trace.records[].record.batch.occurrences[].actual {land_plays,player}
 $.trace.records[].record.batch.occurrences[].actual {life}
 $.trace.records[].record.batch.occurrences[].actual {mana,player}
@@ -6922,6 +6927,7 @@ $.trace.records[].record.batch.occurrences[].id {batch,path}
 $.trace.records[].record.batch.occurrences[].id.batch: number
 $.trace.records[].record.batch.occurrences[].id.path: []
 $.trace.records[].record.batch.occurrences[].id.path[]: number
+$.trace.records[].record.batch.occurrences[].proposed {action,player,proposal}
 $.trace.records[].record.batch.occurrences[].proposed {action,proposal}
 $.trace.records[].record.batch.occurrences[].proposed {activation,buckets,player,proposal,source}
 $.trace.records[].record.batch.occurrences[].proposed {advance,proposal}
@@ -6958,6 +6964,7 @@ $.trace.records[].record.batch.occurrences[].proposed.action.object.card: number
 $.trace.records[].record.batch.occurrences[].proposed.action.object.incarnation: number
 $.trace.records[].record.batch.occurrences[].proposed.action.object: null
 $.trace.records[].record.batch.occurrences[].proposed.action.player: number
+$.trace.records[].record.batch.occurrences[].proposed.action: string
 $.trace.records[].record.batch.occurrences[].proposed.activation {ability,activator,source,tap}
 $.trace.records[].record.batch.occurrences[].proposed.activation.ability {ability,color}
 $.trace.records[].record.batch.occurrences[].proposed.activation.ability {ability,index}

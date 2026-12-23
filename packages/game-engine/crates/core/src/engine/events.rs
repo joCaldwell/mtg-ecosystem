@@ -926,6 +926,10 @@ fn access(
                 (keys.clone(), keys)
             }
         },
+        ProposedEvent::PlayerActed { player, .. } => {
+            let keys = BTreeSet::from([FactKey::CompletedActions(*player)]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
         | ProposedEvent::RemoveCounters { object, .. } => {

@@ -357,13 +357,12 @@ impl Walker<'_> {
         alone: bool,
     ) -> Option<(ResolvedRef, &'static str)> {
         use ast::ObjectFilterCls::Spell;
-        let targeting = match self.trigger? {
+        let (targeting, at) = match self.trigger? {
             ast::Trigger::Cast(_) if anaphor.it && alone => {
                 let entry = event_object(EventObjectRole::CastSpell);
                 return Some((entry, "/trigger/what"));
             }
-            ast::Trigger::BecomesTarget(event) => &event.of,
-            _ => return None,
+            trigger => targeting(trigger)?,
         };
         let noun = !anaphor.it
             && anaphor.one
@@ -382,7 +381,7 @@ impl Walker<'_> {
         };
         (noun || anaphor.it && countered()).then(|| {
             let object = Box::new(resolution::vocabulary::ResolvedRefEventStackObject {});
-            (ResolvedRef::EventStackObject(object), "/trigger/of")
+            (ResolvedRef::EventStackObject(object), at)
         })
     }
 
@@ -740,4 +739,26 @@ fn until_count(step: Option<&ast::Effect>) -> Option<bool> {
         return None;
     };
     Some(matches!(scan.until.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1))
+}
+
+/// What the spell or ability that did the targeting is, and where the text
+/// says it. Of alternatives, each names it and the first stands for all.
+fn targeting(trigger: &ast::Trigger) -> Option<(&ast::ObjectFilter, &'static str)> {
+    fn of(trigger: &ast::Trigger) -> Option<&ast::ObjectFilter> {
+        match trigger {
+            ast::Trigger::BecomesTarget(event) => Some(&*event.of),
+            ast::Trigger::PlayerBecomesTarget(event) => Some(&*event.of),
+            _ => None,
+        }
+    }
+    match trigger {
+        ast::Trigger::AnyOf(any) => {
+            let mut named = any.events.iter().map(|event| of(event));
+            let first = named.next()??;
+            named
+                .all(|other| other == Some(first))
+                .then_some((first, "/trigger/events/0/of"))
+        }
+        trigger => Some((of(trigger)?, "/trigger/of")),
+    }
 }

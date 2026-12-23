@@ -6,8 +6,8 @@ use crate::engine::triggers::{
     grouping,
 };
 use crate::engine::{
-    CompletedAction, EventId, ObjectId, OccurrenceId, PlayerId, Quantity, RulesTxn, Zone,
-    copiable_identity, random_outcomes, spell_copy,
+    CompletedAction, EventId, ObjectId, OccurrenceId, PlayerId, Quantity, RulesTxn, TargetEntity,
+    Zone, copiable_identity, random_outcomes, spell_copy,
 };
 use mtg_contracts::kir::{self, EventPattern};
 
@@ -68,7 +68,24 @@ pub(super) fn check_trigger_occurrence(
                 is_spell,
                 ..
             },
-        ) => spell_copy::validate_target_occurrence(txn, id, target.object, *actor, *is_spell),
+        ) => {
+            let target = TargetEntity::Object {
+                object: target.object,
+            };
+            spell_copy::validate_target_occurrence(txn, id, target, *actor, *is_spell)
+        }
+        (
+            TriggerOccurrenceId::Target(id),
+            TriggerEventWitness::PlayerBecameTarget {
+                player,
+                actor,
+                is_spell,
+                ..
+            },
+        ) => {
+            let target = TargetEntity::Player { player: *player };
+            spell_copy::validate_target_occurrence(txn, id, target, *actor, *is_spell)
+        }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
                 matches!(fact, HistoryFact::Drew {})
@@ -175,6 +192,7 @@ pub(super) fn check_trigger_occurrence(
                     | TriggerEventWitness::SpellCopied { .. }
                     | TriggerEventWitness::AbilityActivated { .. }
                     | TriggerEventWitness::BecameTarget { .. }
+                    | TriggerEventWitness::PlayerBecameTarget { .. }
             ) && id.batch < txn.state.rules.next_batch_id
         }
         _ => false,

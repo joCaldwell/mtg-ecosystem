@@ -2,10 +2,9 @@
 use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::history_query;
 use crate::engine::triggers::{
-    ActivationOccurrence, CastOccurrence, CopyOccurrence, CreatureTypeSet, Frozen,
-    TriggerEventWitness, cast_spell_holds, copy_spell_holds, counter_pattern_holds, holds,
-    mana_producer_holds, produced_type_holds, spent_on, step_pattern_holds, tap_payment_holds,
-    type_comparison_sets,
+    ActivationOccurrence, CastOccurrence, CopyOccurrence, CreatureTypeSet, TriggerEventWitness,
+    cast_spell_holds, copy_spell_holds, counter_pattern_holds, holds, mana_producer_holds,
+    produced_type_holds, spent_on, step_pattern_holds, tap_payment_holds, type_comparison_sets,
 };
 use crate::engine::{
     CardKind, CounterChange, CounterHolder, EventId, ManaProductionFacts, ObjectBefore, ObjectId,
@@ -141,32 +140,6 @@ pub(super) fn validate_counter_changed(
         ))
 }
 
-pub(super) fn validate_became_target(
-    txn: &RulesTxn,
-    source: Referents<'_>,
-    players: PlayerView,
-    pattern: &EventPattern,
-    target: &ObjectBefore,
-    target_controller_live: bool,
-    actor: PlayerId,
-    is_spell: bool,
-    controller_at_match: PlayerId,
-) -> Result<bool, String> {
-    let controller = players.you;
-    Ok(controller_at_match == controller
-        && txn.valid_target_match(
-            source.this.ok_or("missing target observer")?,
-            controller,
-            pattern,
-            Frozen {
-                live: target_controller_live,
-                ..branch_frozen(txn, target)
-            },
-            actor,
-            is_spell,
-        )?)
-}
-
 pub(super) fn validate_ability_activated(
     txn: &RulesTxn,
     source: Referents<'_>,
@@ -239,6 +212,7 @@ pub(super) fn validate_keyword_action(
     pattern: &EventPattern,
     player: PlayerId,
     action: kir::KeywordAction,
+    looked: Option<u32>,
     participant: Option<&ObjectBefore>,
     controller_at_match: PlayerId,
 ) -> Result<bool, String> {
@@ -247,6 +221,7 @@ pub(super) fn validate_keyword_action(
         txn.validate_fact_identity(facts)?;
     }
     Ok(controller_at_match == controller
+        && looked.is_some() == (action == kir::KeywordAction::Scry)
         && txn.state.rules.original_seating.contains(&player)
         && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
         if *printed == action && match (subject, participant) {
@@ -256,6 +231,41 @@ pub(super) fn validate_keyword_action(
             _ => false,
         })
         && death_controller.is_none())
+}
+
+pub(super) fn validate_attachment_changed(
+    txn: &RulesTxn,
+    source: Referents<'_>,
+    players: PlayerView,
+    pattern: &EventPattern,
+    (what, whom, was): (&ObjectBefore, &ObjectBefore, bool),
+) -> Result<bool, String> {
+    let EventPattern::AttachmentChanges {
+        attachment,
+        host,
+        detached,
+    } = pattern
+    else {
+        return Ok(false);
+    };
+    for facts in [what, whom] {
+        txn.validate_fact_identity(facts)?;
+    }
+    let matched = |pred, facts: &ObjectBefore| {
+        let identity = branch_identity(source, facts.object);
+        facts.zone == Zone::Battlefield
+            && holds(
+                pred,
+                Some(&branch_frozen(txn, facts)),
+                players,
+                facts.object,
+                &identity,
+            )
+    };
+    Ok(*detached == was
+        && what.object != whom.object
+        && matched(attachment, what)
+        && matched(host, whom))
 }
 
 pub(super) fn validate_spell_cast(
@@ -291,6 +301,11 @@ pub(super) fn validate_spell_cast(
                 controller == cast.caster
                     && cast.comparison_types.len() == type_comparison_sets(spell).count()
                     && spent_on(txn, spell, cast, controller)
+            }
+            EventPattern::Expends { player, amount } => {
+                cast.comparison_types.is_empty()
+                    && player_in(player, Some(cast.caster), players)
+                    && txn.state.rules.history.expended(cast.stack_id, *amount)
             }
             _ => {
                 cast.comparison_types.is_empty()

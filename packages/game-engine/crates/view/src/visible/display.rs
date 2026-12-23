@@ -1121,6 +1121,7 @@ pub fn event_object_role_display(
         R::TurnedFaceUp => "Turned face up",
         R::Transformed => "Transformed",
         R::Spared => "Not destroyed",
+        R::Host => "Attached to",
         R::Subject => "Triggered by",
     };
     let saw = match role {
@@ -1140,6 +1141,7 @@ pub fn event_object_role_display(
         | R::CombatCounterpart
         | R::Chosen
         | R::ZoneChangeSuccessor
+        | R::Host
         | R::Subject => None,
     };
     (key, label.into(), saw.map(str::to_owned))

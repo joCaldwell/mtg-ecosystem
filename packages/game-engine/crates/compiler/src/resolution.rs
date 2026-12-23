@@ -883,6 +883,7 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
         Role::TurnedFaceUp => "turned-face-up",
         Role::Transformed => "transformed",
         Role::Spared => "spared",
+        Role::Host => "attachment-host",
         Role::Subject => "subject",
     }
 }

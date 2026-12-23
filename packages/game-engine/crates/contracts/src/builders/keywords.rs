@@ -28,6 +28,8 @@ impl TriggeredAbility {
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::on(kir::EventPattern::BecomesTarget {
+                player: None,
+                spell: kir::Pred::default(),
                 object: Pred::source(),
                 by: PlayerExpr::opponents(Context::Triggered),
                 kind: TargetingKind::SpellOrAbility,

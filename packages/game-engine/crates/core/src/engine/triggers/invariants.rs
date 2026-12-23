@@ -753,23 +753,22 @@ fn validate_trigger_branch(
             *alone,
             *outpowered,
         )?,
-        TriggerEventWitness::BecameTarget {
-            target,
-            target_controller_live,
-            actor,
-            is_spell,
-            controller_at_match,
-        } => actions::validate_became_target(
+        TriggerEventWitness::AttachmentChanged {
+            attachment,
+            host,
+            detached,
+        } => actions::validate_attachment_changed(
             txn,
             source,
             players,
             pattern,
-            target,
-            *target_controller_live,
-            *actor,
-            *is_spell,
-            *controller_at_match,
+            (attachment, host, *detached),
         )?,
+        TriggerEventWitness::BecameTarget { .. }
+        | TriggerEventWitness::PlayerBecameTarget { .. } => {
+            let source = source.this.ok_or("missing target observer")?;
+            txn.valid_target_match(source, players.you, pattern, witness)?
+        }
         TriggerEventWitness::AttackerUnblocked {
             attacker,
             defender,
@@ -829,6 +828,7 @@ fn validate_trigger_branch(
             player,
             action,
             participant,
+            looked,
             controller_at_match,
             ..
         } => actions::validate_keyword_action(
@@ -839,6 +839,7 @@ fn validate_trigger_branch(
             pattern,
             *player,
             *action,
+            *looked,
             participant.as_deref(),
             *controller_at_match,
         )?,
@@ -1156,7 +1157,7 @@ fn place_entity_trigger(
         player,
     })?;
     txn.stage_target_triggers()?;
-    txn.finish_target_triggers(stack_id)?;
+    targeting::finish_targeting(txn, stack_id)?;
     txn.rules_mut().frame = Frame::TriggerOrder { placement };
     Ok(())
 }

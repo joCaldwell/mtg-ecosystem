@@ -334,11 +334,32 @@ impl EventPattern {
                 players: Players::default(),
                 ..Facts::of("mana_spent", Role::CastSpell, spell)
             },
+            Self::BecomesTarget {
+                player: Some(_),
+                by,
+                ..
+            } => Facts::by("becomes_target", Who::TargetingPlayer, by),
             Self::BecomesTarget { object, by, .. } => Facts {
                 player: Some(by),
                 players: controller.with(Who::TargetingPlayer, true),
                 ..Facts::of("becomes_target", Role::Subject, object)
             },
+            Self::AttachmentChanges {
+                attachment,
+                host,
+                detached: true,
+            } => Facts {
+                object: Some(attachment),
+                ..Facts::new("becomes_unattached")
+                    .supplying(Role::Host, host)
+                    .back()
+            },
+            Self::AttachmentChanges {
+                attachment, host, ..
+            } => {
+                Facts::of("becomes_attached", Role::Subject, attachment).supplying(Role::Host, host)
+            }
+            Self::Expends { player, .. } => Facts::by("expends", Who::ActingPlayer, player),
             Self::Draws { player } => Facts::by("draws", Who::DrawingPlayer, player),
             Self::GainsLife { player } => Facts {
                 amount: true,
@@ -385,10 +406,14 @@ impl EventPattern {
             },
             Self::CoinFlip { player, .. } => Facts::by("coin_flip", Who::ActingPlayer, player),
             Self::LinkedStaticApplied { .. } => Facts::new("linked_static_applied"),
-            Self::KeywordAction { subject, .. } => {
+            Self::KeywordAction { subject, action } => {
                 let key = "keyword_action";
                 match subject {
-                    ActionSubject::Player(player) => Facts::by(key, Who::ActingPlayer, player),
+                    // CR 701.22a: the cards the scry looked at.
+                    ActionSubject::Player(player) => Facts {
+                        amount: *action == KeywordAction::Scry,
+                        ..Facts::by(key, Who::ActingPlayer, player)
+                    },
                     ActionSubject::Object(object) => Facts::of(key, Role::Subject, object),
                 }
             }

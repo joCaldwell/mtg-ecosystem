@@ -63,6 +63,9 @@ pub enum EventObjectRole {
     Transformed,
     /// CR 614.6: the permanent an effect kept from being destroyed.
     Spared,
+    /// CR 701.3a, d: the permanent something became attached to or
+    /// unattached from.
+    Host,
     /// CR 603.2: the permanent the event happened to, where no other role
     /// names it: it became tapped, untapped, a target or a blocker, got
     /// counters, or performed a keyword action.
@@ -76,7 +79,7 @@ impl EventObjectRole {
         matches!(self, Self::Died | Self::Sacrificed | Self::LeftBattlefield)
     }
 
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -93,6 +96,7 @@ impl EventObjectRole {
         Self::TurnedFaceUp,
         Self::Transformed,
         Self::Spared,
+        Self::Host,
         Self::Subject,
     ];
 }

@@ -75,6 +75,8 @@ impl TriggerEventWitness {
             | Self::AttackDeclared { .. }
             | Self::AttackerUnblocked { .. }
             | Self::BecameTarget { .. }
+            | Self::PlayerBecameTarget { .. }
+            | Self::AttachmentChanged { .. }
             | Self::CoinFlip { .. }
             | Self::Blocked { .. }
             | Self::BecameBlocked { .. }

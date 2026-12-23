@@ -153,7 +153,10 @@ fn stack_limit(_txn: &RulesTxn) -> usize {
 /// Whether a permanent, graveyard card, emblem or waiting ability has a
 /// trigger, printed or granted, on an event `watches` accepts, so unobserved
 /// events record no witness.
-fn observed(txn: &RulesTxn, watches: impl Fn(&EventPattern) -> bool) -> Result<bool, String> {
+pub(super) fn observed(
+    txn: &RulesTxn,
+    watches: impl Fn(&EventPattern) -> bool,
+) -> Result<bool, String> {
     if observed_off_objects(txn, &watches)? {
         return Ok(true);
     }
@@ -332,7 +335,8 @@ fn collect_triggers(
             witnesses.extend(damage_life::prevented_damage(group, settled));
         }
         damage_life::collect_damage_dealt(txn, members, &mut witnesses)?;
-        actions::collect_draw_static_keyword(txn, members, &mut witnesses)?;
+        actions::collect_draw_static_keyword(txn, occurrence, members, &mut witnesses)?;
+        zones::collect_attachments(txn, before, occurrence, &mut witnesses)?;
         zones::collect_movements_and_unlocks(txn, members, &mut witnesses)?;
         actions::collect_taps(txn, occurrence, taps, tap_observed, &mut witnesses)?;
         damage_life::collect_life_changes(members, &mut witnesses);
@@ -365,6 +369,7 @@ fn collect_triggers(
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
                         | TriggerEventWitness::BecameStatus { .. }
+                        | TriggerEventWitness::AttachmentChanged { .. }
                         | TriggerEventWitness::LifeChanged { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }

@@ -70,12 +70,19 @@ pub(super) fn trigger_player_mentions(
         Trigger::PlayerDealtDamage(event) if named(&event.who) && event.grouping.is_none() => {
             Some(("who", Role::DamagedPlayer))
         }
-        Trigger::Variant50(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        event if events::acting_player(event).is_some_and(named) => {
+            Some(("who", Role::ActingPlayer))
+        }
         Trigger::Mills(event) if event.who.as_deref().is_some_and(named) => {
             Some(("who", Role::ActingPlayer))
         }
         // CR 115.1: "an opponent controls" names the targeting player.
         Trigger::BecomesTarget(targeted)
+            if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
+        {
+            Some(("of", Role::TargetingPlayer))
+        }
+        Trigger::PlayerBecomesTarget(targeted)
             if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
         {
             Some(("of", Role::TargetingPlayer))

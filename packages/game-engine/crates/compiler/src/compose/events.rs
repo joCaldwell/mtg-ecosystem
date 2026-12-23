@@ -475,9 +475,7 @@ pub(super) fn pattern(
     let none = || Ok(None);
     match trigger {
         T::Cast(cast) => actions::cast(card, trigger, cast),
-        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
-            actions::crews(card, trigger, t)
-        }
+        T::Recipient(t) if card_crews(t) => actions::crews(card, trigger, t),
         T::TapsForMana(tapped) => actions::taps_for_mana(card, trigger, tapped),
         T::CounterChange(change) => actions::counter_change(card, trigger, change),
         T::DealsDamage(damage) => damage_life::deals_damage(card, trigger, damage),
@@ -550,16 +548,6 @@ pub(super) fn pattern(
         T::Discards(discard) => zones::discards(trigger, discard),
         T::Cycle(cycle) => zones::cycles(trigger, cycle),
         // CR 705.2: the player who called the flip is its sole winner or loser.
-        T::Variant59(t)
-            if t.trigger == ast::TriggerVariant59Trigger::RingTempts
-                && only(trigger, &["who"])
-                && matches!(t.who.as_ref(), ast::PlayerRef::You(_)) =>
-        {
-            Ok(EventPattern::KeywordAction {
-                subject: kir::ActionSubject::Player(you()),
-                action: kir::KeywordAction::Tempt,
-            })
-        }
         T::CoinFlip(flip) => actions::coin_flip(trigger, flip),
         // CR 732.1a: "night becomes day".
         T::DayNightChanges(change) => tiers(trigger, None, Err(unbound()), || {
@@ -572,13 +560,35 @@ pub(super) fn pattern(
         T::Mills(mill) => zones::mills(trigger, mill),
         T::Variant34(done) => actions::keyword_action_object(card, trigger, done),
         T::Exerts(exert) => actions::exerts(card, trigger, exert),
-        T::Variant50(surveil) if surveil.trigger == ast::TriggerVariant50Trigger::Surveils => {
-            actions::surveils(trigger, surveil)
+        T::PlayerBecomesTarget(targeted) => actions::player_becomes_target(trigger, targeted),
+        T::BecomesAttached(event) => {
+            actions::attachment(card, trigger, (&event.what, &event.to), false)
         }
+        T::BecomesUnattached(event) => {
+            actions::attachment(card, trigger, (&event.what, &event.from), true)
+        }
+        T::Expends(expends) => actions::expends(trigger, expends),
         T::Recipient(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
+        _ if let Some((action, who)) = actions::player_action(trigger) => {
+            actions::acts(trigger, action, who)
+        }
         _ => tiers(trigger, None, Err(unbound()), none),
     }
     .map(|event| (event, None))
+}
+
+/// CR 702.122b, 702.171c: a creature tapped to crew or saddle.
+pub(super) fn card_crews(trigger: &ast::TriggerRecipient) -> bool {
+    use ast::TriggerRecipientTrigger as T;
+    matches!(trigger.trigger, T::Crews | T::Saddles)
+}
+
+/// The player an action's event names, if this is an event of one we read.
+pub(super) fn acting_player(trigger: &ast::Trigger) -> Option<&ast::PlayerRef> {
+    match trigger {
+        ast::Trigger::Expends(expends) => Some(&expends.who),
+        _ => actions::player_action(trigger).map(|(_, who)| who),
+    }
 }
 
 fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern {

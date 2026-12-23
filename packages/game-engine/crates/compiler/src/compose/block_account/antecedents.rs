@@ -212,7 +212,7 @@ pub(super) fn trigger_object_mentions(
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
-        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
+        T::Recipient(t) if super::super::events::card_crews(t) => {
             &[("recipient", Role::AbilitySource)]
         }
         T::Attacks(attack) if attack.grouping.is_none() => &[("what", Role::Attacked)],
@@ -222,6 +222,13 @@ pub(super) fn trigger_object_mentions(
             &[("with", Role::Attacked)]
         }
         T::IsDealtDamage(_) => &[("what", Role::Damaged)],
+        // The source named as either stays the source.
+        T::BecomesAttached(event) => match (is_source(&event.what), is_source(&event.to)) {
+            (true, _) => &[("to", Role::Host)],
+            (_, true) => &[("what", Role::Subject)],
+            _ => &[("what", Role::Subject), ("to", Role::Host)],
+        },
+        T::BecomesUnattached(event) if !is_source(&event.from) => &[("from", Role::Host)],
         T::Variant33(turn) if turn.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
             &[("what", Role::TurnedFaceUp)]
         }

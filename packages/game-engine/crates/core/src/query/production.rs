@@ -776,6 +776,8 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::Draws { .. }
         | EventPattern::GainsLife { .. }
         | EventPattern::LosesLife { .. }
+        | EventPattern::Expends { .. }
+        | EventPattern::AttachmentChanges { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }

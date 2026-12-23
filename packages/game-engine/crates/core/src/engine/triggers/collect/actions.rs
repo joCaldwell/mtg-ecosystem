@@ -55,6 +55,7 @@ pub(super) fn status_witness(
 
 pub(super) fn collect_draw_static_keyword(
     txn: &RulesTxn,
+    occurrence: &OccurrenceResult,
     members: &[Actual],
     witnesses: &mut Vec<TriggerEventWitness>,
 ) -> Result<(), String> {
@@ -101,6 +102,9 @@ pub(super) fn collect_draw_static_keyword(
             witnesses.push(TriggerEventWitness::KeywordAction {
                 player: *player,
                 action: *action,
+                looked: (occurrence.actual.library.as_ref())
+                    .filter(|_| *action == kir::KeywordAction::Scry)
+                    .map(|seen| (seen.top.len() + seen.bottom.len()) as u32),
                 // CR 603.10, 608.2h. Test the completed action against the
                 // current incarnation or its last battlefield appearance.
                 chosen: completion.as_deref().and_then(CompletedAction::chosen),

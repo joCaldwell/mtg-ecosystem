@@ -428,14 +428,13 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
-        T::Variant59(t) => t.trigger == ast::TriggerVariant59Trigger::RingTempts,
         T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
         T::BecomesClassLevel(t) => {
             matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
         }
         T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
         T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
-        T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
+        T::Recipient(t) => super::super::events::card_crews(t),
         T::Variant34(t) => matches!(
             t.trigger,
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
@@ -446,6 +445,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
         T::Variant33(_) | T::Transforms(_) => true,
+        _ if super::super::events::acting_player(trigger).is_some() => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
@@ -455,6 +455,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::AttacksAndIsntBlocked(_)
                 | T::BecomesBlocked(_)
                 | T::BecomesTarget(_)
+                | T::PlayerBecomesTarget(_)
+                | T::BecomesAttached(_)
+                | T::BecomesUnattached(_)
                 | T::Blocks(_)
                 | T::Cast(_)
                 | T::Copy(_)
@@ -467,7 +470,6 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Discards(_)
                 | T::CoinFlip(_)
                 | T::Mills(_)
-                | T::Variant50(_)
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)

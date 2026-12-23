@@ -191,6 +191,24 @@ pub(super) fn pattern_holds(
                     }))
                     && cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
         }
+        EventPattern::AttachmentChanges {
+            attachment,
+            host,
+            detached,
+        } => {
+            matches!(&witness, TriggerEventWitness::AttachmentChanged {
+                attachment: what,
+                host: whom,
+                detached: actual,
+            } if detached == actual
+                && holds(attachment, Some(&observers.frozen_event_fact(what)), players, what.object, &identity)
+                && holds(host, Some(&observers.frozen_event_fact(whom)), players, whom.object, &identity))
+        }
+        EventPattern::Expends { player, amount } => {
+            matches!(&witness, TriggerEventWitness::SpellCast { cast }
+                if player_in(player, Some(cast.caster), players)
+                    && observers.state.rules.history.expended(cast.stack_id, *amount))
+        }
         // CR 707.10: a copy isn't cast; only a copy pattern sees it.
         EventPattern::Copy { copier, spell } => {
             matches!(&witness, TriggerEventWitness::SpellCopied { copy }

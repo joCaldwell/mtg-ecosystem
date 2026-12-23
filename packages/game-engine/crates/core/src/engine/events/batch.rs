@@ -357,6 +357,9 @@ fn facts(
             ProposedEvent::CompleteAction { completion } => {
                 players.insert(completion.player());
             }
+            ProposedEvent::PlayerActed { player, .. } => {
+                players.insert(*player);
+            }
             ProposedEvent::Mill {
                 player,
                 cards: looked,

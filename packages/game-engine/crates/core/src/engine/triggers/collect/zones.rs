@@ -1,6 +1,11 @@
 //! Zone-change, entry, Room-unlock, sacrifice, discard, mill, and land-play witness collection.
+use super::observed;
 use crate::engine::triggers::TriggerEventWitness;
-use crate::engine::{Actual, BatchCause, Facet, FacetKind, RulesTxn, Zone, ZoneAction};
+use crate::engine::{
+    Actual, AttachmentHost, BatchCause, Facet, FacetKind, Object, ObjectId, OccurrenceResult,
+    RulesTxn, Zone, ZoneAction,
+};
+use mtg_contracts::kir::EventPattern;
 
 pub(super) fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
     match actual.facet(FacetKind::Moved) {
@@ -125,6 +130,72 @@ pub(super) fn collect_zone_actions_and_land_plays(
                 controller_at_match: *player,
                 land: None,
                 member: member.id.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// CR 701.3a, d, 603.10c: what this occurrence attached, and what it
+/// unattached by moving the attachment or its host or by detaching it.
+pub(super) fn collect_attachments(
+    txn: &RulesTxn,
+    before: &RulesTxn,
+    occurrence: &OccurrenceResult,
+    witnesses: &mut Vec<TriggerEventWitness>,
+) -> Result<(), String> {
+    let actual = &occurrence.actual;
+    let watched = |game: &RulesTxn, off: bool| {
+        observed(
+            game,
+            |event| matches!(event, EventPattern::AttachmentChanges { detached, .. } if *detached == off),
+        )
+    };
+    let present = |game: &RulesTxn, id| game.current(id).is_ok_and(Object::present_on_battlefield);
+    let mut ended: Vec<ObjectId> = vec![];
+    if let Some(change) = &actual.attachment
+        && change.previous != change.target
+        && let Some(object) =
+            (actual.object).or_else(|| actual.moves().next().map(|movement| movement.successor))
+    {
+        ended.extend(change.previous.map(|_| object));
+        if let Some(AttachmentHost::Object(host)) = change.target
+            && watched(txn, false)?
+        {
+            witnesses.push(TriggerEventWitness::AttachmentChanged {
+                attachment: Box::new(txn.object_before(object)?),
+                host: Box::new(txn.object_before(host)?),
+                detached: false,
+            });
+        }
+    }
+    for left in actual.moves().filter(|left| left.from == Zone::Battlefield) {
+        ended.push(left.previous);
+        // The host's leaving frees each attachment that stays.
+        let objects = &before.state.rules.objects;
+        ended.extend(
+            (objects.outside_libraries().iter())
+                .filter_map(|card| objects.get(card))
+                .filter(|object| {
+                    object.attached_to == Some(AttachmentHost::Object(left.previous))
+                        && present(txn, object.id)
+                })
+                .map(|object| object.id),
+        );
+    }
+    let pairs: Vec<_> = (ended.into_iter())
+        .filter_map(|id| {
+            let attachment = before.current(id).ok()?;
+            let host = attachment.attached_to.and_then(AttachmentHost::object)?;
+            present(before, host).then_some((id, host))
+        })
+        .collect();
+    if !pairs.is_empty() && watched(before, true)? {
+        for (attachment, host) in pairs {
+            witnesses.push(TriggerEventWitness::AttachmentChanged {
+                attachment: Box::new(before.object_before(attachment)?),
+                host: Box::new(before.object_before(host)?),
+                detached: true,
             });
         }
     }

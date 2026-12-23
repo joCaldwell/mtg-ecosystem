@@ -321,8 +321,12 @@ fn apply_library_partition(
     Ok(EventFacts {
         movements,
         player: Some(player),
-        // CR 701.25d: a surveil completes even when it moved nothing.
-        keyword_action: to_graveyard.then_some(mtg_contracts::kir::KeywordAction::Surveil),
+        // CR 701.22d, 701.25d: both complete even when nothing moved.
+        keyword_action: Some(if to_graveyard {
+            mtg_contracts::kir::KeywordAction::Surveil
+        } else {
+            mtg_contracts::kir::KeywordAction::Scry
+        }),
         library: Some(LibraryChange {
             top: top.to_vec(),
             bottom: bottom.to_vec(),
@@ -439,6 +443,8 @@ fn apply_library_shuffle(
     }
     Ok(EventFacts {
         player: Some(player),
+        // CR 701.24e: even with no card to move.
+        keyword_action: Some(mtg_contracts::kir::KeywordAction::Shuffle),
         library: Some(LibraryChange {
             shuffles: Some(count),
             ..Default::default()

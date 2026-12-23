@@ -86,6 +86,15 @@ pub enum TriggerEventWitness {
         target_controller_live: bool,
         actor: PlayerId,
         is_spell: bool,
+        /// The targeting spell, when the text asks something of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spell: Option<Box<ObjectBefore>>,
+        controller_at_match: PlayerId,
+    },
+    PlayerBecameTarget {
+        player: PlayerId,
+        actor: PlayerId,
+        is_spell: bool,
         controller_at_match: PlayerId,
     },
     CardDrawn {
@@ -138,6 +147,13 @@ pub enum TriggerEventWitness {
         controller_at_match: PlayerId,
         member: EventId,
     },
+    /// CR 701.3a, d: both permanents, just after the attachment or, with
+    /// `detached`, just before it ended.
+    AttachmentChanged {
+        attachment: Box<ObjectBefore>,
+        host: Box<ObjectBefore>,
+        detached: bool,
+    },
     /// CR 603.8: a state trigger has no event; its condition held for its
     /// source when the game checked.
     State,
@@ -155,6 +171,9 @@ pub enum TriggerEventWitness {
         participant: Option<Box<ObjectBefore>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chosen: Option<ObjectId>,
+        /// CR 701.22a: how many cards a scry looked at.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        looked: Option<u32>,
         controller_at_match: PlayerId,
         member: EventId,
     },
@@ -466,6 +485,7 @@ impl TriggerEventWitness {
             Self::ManaProduced { production, .. } => Some(production.source),
             Self::Entered { entrant, .. } => Some(entrant.object),
             Self::BecameTarget { target, .. } => Some(target.object),
+            Self::AttachmentChanged { attachment, .. } => Some(attachment.object),
             Self::ZoneChange {
                 part: Some(object), ..
             } => Some(*object),
@@ -492,6 +512,7 @@ impl TriggerEventWitness {
             Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeChanged { .. }
+            | Self::PlayerBecameTarget { .. }
             | Self::DamagePrevented { .. }
             | Self::Milled { .. }
             | Self::CoinFlip { .. }
@@ -659,6 +680,11 @@ impl TriggerEventWitness {
             (
                 Self::Tapped { object, .. }
                 | Self::BecameTarget { target: object, .. }
+                | Self::AttachmentChanged {
+                    attachment: object,
+                    detached: false,
+                    ..
+                }
                 | Self::Blocked {
                     blocker: object, ..
                 }
@@ -688,6 +714,7 @@ impl TriggerEventWitness {
                 Role::Attacked,
             ) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
+            (Self::AttachmentChanged { host, .. }, Role::Host) => host,
             (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
             (
                 Self::DamageDealt {
@@ -765,6 +792,7 @@ impl TriggerEventWitness {
                 Some(blocker)
             }
             Self::BecameTarget { target, .. } => Some(target),
+            Self::AttachmentChanged { attachment, .. } => Some(attachment),
             Self::PermanentDamaged { recipient, .. } => Some(recipient),
             Self::Sacrificed { object, .. }
             | Self::Tapped { object, .. }
@@ -813,7 +841,10 @@ impl TriggerEventWitness {
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer)
             | (Self::DamagePrevented { player, .. }, Role::DamagedPlayer) => Some(*player),
-            (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
+            (
+                Self::BecameTarget { actor, .. } | Self::PlayerBecameTarget { actor, .. },
+                Role::TargetingPlayer,
+            ) => Some(*actor),
             (
                 Self::Discarded { player, .. }
                 | Self::Milled { player, .. }
@@ -823,6 +854,8 @@ impl TriggerEventWitness {
                 | Self::KeywordAction { player, .. },
                 Role::ActingPlayer,
             ) => Some(*player),
+            // CR 700.14: who expended the mana.
+            (Self::SpellCast { cast }, Role::ActingPlayer) => Some(cast.caster),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
             }
@@ -868,6 +901,7 @@ impl TriggerEventWitness {
     pub(super) fn occurrence_amount(&self) -> Option<Quantity> {
         match self {
             Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::KeywordAction { looked, .. } => looked.map(|n| Quantity::from_u64(n.into())),
             Self::CounterChanged {
                 ordinal: Some(_), ..
             } => Some(1.into()),
@@ -932,7 +966,11 @@ impl TriggerEventWitness {
     }
     /// CR 603.10a: leaves-the-battlefield events look back in time.
     pub(super) fn looks_back(&self) -> bool {
-        self.leaves() || matches!(self, Self::Sacrificed { .. })
+        self.leaves()
+            || matches!(
+                self,
+                Self::Sacrificed { .. } | Self::AttachmentChanged { detached: true, .. }
+            )
     }
     /// CR 603.6c: a zone change or a phased-in permanent leaving the game.
     pub(super) fn leaves(&self) -> bool {

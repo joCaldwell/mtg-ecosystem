@@ -363,6 +363,9 @@ fn check_event_branches(
         EventPattern::DealsDamage { .. }
         | EventPattern::DamagePrevented { .. }
         | EventPattern::Spared { .. } => check_damage::check_shape(pattern, depth, group)?,
+        EventPattern::AttachmentChanges { host, .. } => {
+            check_event_object(host, false, ObjectReads::default())?;
+        }
         EventPattern::BecomesTarget { .. }
         | EventPattern::CounterThreshold { .. }
         | EventPattern::CountersPlaced { .. }
@@ -382,6 +385,7 @@ fn check_event_branches(
         | EventPattern::Draws { .. }
         | EventPattern::GainsLife { .. }
         | EventPattern::LosesLife { .. }
+        | EventPattern::Expends { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }
