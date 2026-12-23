@@ -1,6 +1,7 @@
 use super::*;
 
 mod abilities;
+mod combat;
 mod decisions;
 mod display;
 mod events;
@@ -13,6 +14,7 @@ mod turn;
 mod view;
 
 pub use abilities::*;
+pub use combat::*;
 pub use decisions::*;
 pub use display::*;
 pub use events::*;

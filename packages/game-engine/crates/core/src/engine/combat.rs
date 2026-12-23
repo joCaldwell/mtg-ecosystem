@@ -3,6 +3,7 @@ use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{CombatRule, CombatScope, DamageAssignment, Declaration};
 
 mod declare;
+mod forecast;
 mod rules;
 pub(crate) use declare::Ruled;
 pub use rules::BoundPlayer;
