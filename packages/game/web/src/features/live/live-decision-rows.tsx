@@ -2,7 +2,7 @@ import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type 
 import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
+import { anyManaText, costText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, noneLabel, noneShort, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
@@ -505,7 +505,7 @@ export function useDecisionRow({
         const said = explanation.candidates?.[option.index];
         const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
         const was = replaced(option), short = quiet.includes(option.index);
-        const price = said?.mana && costText(said.mana);
+        const price = said && priceText(said);
         const cost = price || was ? <>{price && <PlayManaText text={price} />}{was && <PlayReplacedCost cost={was} />}</> : null;
         const text = lineOf(option) ?? option.bare ?? said?.text ?? option.label;
         return <TableChoiceRow key={option.index} label={short ? `${[text, price].filter(Boolean).join(' ')}${was ? ` instead of ${was}` : ''}: not enough mana` : text} cost={cost} short={short} disabled={!current}

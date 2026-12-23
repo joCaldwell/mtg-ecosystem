@@ -1,6 +1,6 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
-import { costText } from './payment.ts';
+import { priceText } from './payment.ts';
 
 export { seatHandle };
 
@@ -273,13 +273,13 @@ export function idlePicks(pick: TablePick, fate: DecisionContext['fate'], tapped
 
 /** What each card costs to cast now where core says so (CR 601.2f): from hand or
  * the command zone only when that is not its printed cost. A card core names no
- * cost for, or two, has none here: it may be unknown (X, hybrid symbols). */
+ * cost for, or two, has none here: it may be unknown (hybrid symbols). */
 export function castCosts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {
   const said = new Map<string, Set<string>>();
   if (request.reason.reason === 'priority') for (const [i, c] of request.candidates.entries()) {
     if (c.candidate !== 'action' || c.action.action !== 'cast') continue;
-    const mana = context?.candidates?.[i]?.mana;
-    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(mana ? costText(mana) : ''));
+    const label = context?.candidates?.[i];
+    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(label ? priceText(label) : ''));
   }
   return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
