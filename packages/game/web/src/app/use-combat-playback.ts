@@ -82,19 +82,28 @@ export function useCombatPlayback(trail: readonly TrailStep[], speed: BeatSpeed,
   const since = sequence?.since ?? 0;
   const weight = sequence?.frames.reduce((sum, f) => sum + f.weight, sequence.tail) ?? 0;
   const end = frame ? since + (deadline - since) * frame.weight / weight : deadline;
-  const next = useCallback(() => setState(s => {
+  const next = useCallback((timedOut = false) => setState(s => {
     if (!frame || s.sequence?.frames[0] !== frame) return s;
     const since = performance.now();
     const frames = since >= deadline ? [] : s.sequence.frames.slice(1);
-    return { ...s, sequence: { ...s.sequence, since, frames } };
+    // Drop the stuck prefix too. The stack snaps across a gap even when
+    // the next frame is already the viewer's live priority window.
+    const path = s.sequence.path;
+    return { ...s, sequence: { ...s.sequence, since, frames,
+      path: timedOut ? path.slice(path.indexOf(frame.step) + 1) : path } };
   }), [frame, deadline]);
   useEffect(() => {
-    if (!frame || frame.kind === 'stack') return;
+    if (!frame) return;
+    // A missing table or failed animation must never strand a live decision.
+    if (frame.kind === 'stack') {
+      const timer = setTimeout(() => next(true), Math.min(deadline, end + 50) - performance.now());
+      return () => clearTimeout(timer);
+    }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const ms = frame.weight * (reduced ? .75 : speed === 'slow' ? 1.75 : 1);
     const timer = setTimeout(next, Math.min(since + ms, end) - performance.now());
     return () => clearTimeout(timer);
-  }, [frame, speed, since, end, next]);
+  }, [frame, speed, since, end, deadline, next]);
   const path = sequence?.path ?? trail;
   const onStackIdle = frame?.kind === 'stack' ? next : undefined;
   const until = onStackIdle ? end : sequence && seen?.observation.decision ? deadline : undefined;
