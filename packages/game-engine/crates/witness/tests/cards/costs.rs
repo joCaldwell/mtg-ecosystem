@@ -16,6 +16,7 @@ mod activation_order;
 mod alternative_costs;
 mod announced_activations;
 mod cast_and_life_keywords;
+mod changed_programs;
 mod chosen_objects;
 mod conditional_modes;
 mod counter_placement;

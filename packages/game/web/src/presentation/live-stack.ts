@@ -194,8 +194,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // CR 601.2b: announced options, including alternative costs, in core's order and words.
-  const costs = (entry.declared ?? []).map(({ label, mana, times }) =>
-    `${label}${mana ? ` ${manaText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
+  const costs = (entry.declared ?? []).map(({ label, mana, times, player }) =>
+    `${label}${player != null ? ` to ${name(player)}` : ''}${mana ? ` ${manaText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
   // Life paid for a Phyrexian symbol is in the paid life line already.
   const payments = entry.hybrid_colors?.filter((choice) => choice !== 'pay_two_life' || entry.paid_costs?.life == null)
     .map((choice) => choice === 'pay_two_life' ? '2 life' : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);

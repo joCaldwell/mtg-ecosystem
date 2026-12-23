@@ -41,6 +41,11 @@ fn is_once(times: &u32) -> bool {
 pub enum OptionRef {
     /// One the cast face prints.
     Printed(CastOptionKey),
+    /// One the cast face prints that names an opponent, and whom it named.
+    Choosing {
+        key: CastOptionKey,
+        opponent: PlayerId,
+    },
     /// One a permanent gave the spell (CR 113.10).
     Granted(Box<spell_gifts::GivenOption>),
 }
@@ -49,29 +54,46 @@ impl OptionRef {
     /// The option itself, of the spell whose `definition` this is.
     pub(super) fn resolve<'d>(&'d self, definition: &'d Definition) -> Option<&'d CastOption> {
         match self {
-            Self::Printed(key) => definition.cast_option(*key),
+            Self::Printed(key) | Self::Choosing { key, .. } => definition.cast_option(*key),
             Self::Granted(given) => Some(&given.option),
         }
     }
 
     pub(super) fn is(&self, key: CastOptionKey) -> bool {
-        *self == Self::Printed(key)
+        self.key() == Some(key)
+    }
+
+    fn key(&self) -> Option<CastOptionKey> {
+        match self {
+            Self::Printed(key) | Self::Choosing { key, .. } => Some(*key),
+            Self::Granted(_) => None,
+        }
+    }
+
+    /// Whether both are the same option, whomever each names.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        self == other || self.key().is_some() && self.key() == other.key()
+    }
+
+    /// CR 702.174a: the opponent the caster chose with it.
+    pub fn opponent(&self) -> Option<PlayerId> {
+        match self {
+            Self::Choosing { opponent, .. } => Some(*opponent),
+            Self::Printed(_) | Self::Granted(_) => None,
+        }
     }
 
     /// The gift, if a permanent gave it.
     pub(super) fn given(&self) -> Option<&spell_gifts::GivenOption> {
         match self {
-            Self::Printed(_) => None,
+            Self::Printed(_) | Self::Choosing { .. } => None,
             Self::Granted(given) => Some(given),
         }
     }
 
     /// Whether it is one of the options a card's own condition names.
     pub(super) fn is_any(&self, keys: &[CastOptionKey]) -> bool {
-        match self {
-            Self::Printed(key) => keys.contains(key),
-            Self::Granted(_) => false,
-        }
+        self.key().is_some_and(|key| keys.contains(&key))
     }
 }
 

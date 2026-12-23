@@ -661,7 +661,13 @@ pub(super) fn verify(
         } else {
             paths.announced(path, targets).or_else(occurrence)
         };
-        if announced.is_none_or(|slot| i64::from(slot.slot) != target.slot) {
+        // The account numbers printed occurrences; one that announces several
+        // targets takes as many slots.
+        let occurrences = |slot: &TargetSpec| {
+            let one = |t: &&TargetSpec| t.slot < slot.slot && !t.selection_id.contains('/');
+            targets.iter().filter(one).count() - usize::from(slot.selection_id.contains('/'))
+        };
+        if announced.is_none_or(|slot| i64::try_from(occurrences(slot)).ok() != Some(target.slot)) {
             return Err(unsupported(
                 "resolution",
                 format!("target reference {path} disagrees with the announced slots"),

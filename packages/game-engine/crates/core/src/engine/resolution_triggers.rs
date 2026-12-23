@@ -946,9 +946,9 @@ fn register_resolution_trigger(
     txn.check_history_capacity()?;
     Ok(key)
 }
-/// CR 612: the program the face's announced alternative gives the spell.
+/// The program one of the face's options gives the spell.
 fn alternative_program(definition: &Definition) -> Option<&SpellProgram> {
-    definition.alternative()?.1.program()
+    Some(optional_costs::other_program(definition)?.1)
 }
 /// CR 702.109a, 702.152a: the completion the resolved spell's paid
 /// alternative cost set up, read from the face it resolved as.

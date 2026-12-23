@@ -95,7 +95,7 @@ impl OperandClass {
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::StepResult { .. } => Self::StepResult,
-            Ref::CostResult { .. } => Self::CostResult,
+            Ref::CostResult { .. } | Ref::ChosenOpponent => Self::CostResult,
         })
     }
 
@@ -727,6 +727,7 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
             OperandClass::EventPlayer,
             OperandClass::ObjectRelation,
             OperandClass::Bound,
+            OperandClass::CostResult,
             OperandClass::PlayerDomain,
         ],
         quantity: None,

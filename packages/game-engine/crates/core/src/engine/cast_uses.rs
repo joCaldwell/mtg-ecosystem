@@ -97,7 +97,7 @@ fn spent_by(entry: &StackInstance) -> Vec<StaticPlace> {
     let permission = entry.permission();
     let given = (entry.declaration.chosen().iter()).filter_map(|row| match &row.option {
         cast::OptionRef::Granted(given) => given.limited(),
-        cast::OptionRef::Printed(_) => None,
+        _ => None,
     });
     (permission.and_then(StaticPlace::of_permission).into_iter())
         .chain(given)

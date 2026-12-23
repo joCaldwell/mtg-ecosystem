@@ -65,14 +65,19 @@ pub(in crate::kir) fn given_cost_admitted(option: &CastOption, own_mana: bool) -
 /// CR 601.2b, 702.33a: an additional cost the caster may announce wherever
 /// the card is cast. Only buyback changes where the spell goes.
 fn optional_extra(d: &Definition, option: &CastOption) -> bool {
-    use CastKeyword::{Buyback, Casualty, Conspire, Kicker, Offspring, Replicate, Squad};
+    use CastKeyword::{Buyback, Casualty, Conspire, Gift, Kicker, Offspring, Replicate, Squad};
     let then = (option.keyword == Some(Buyback)).then_some(CastDeparture::OwnerHand);
     matches!(
         option.keyword,
-        None | Some(Buyback | Casualty | Conspire | Kicker | Offspring | Replicate | Squad)
+        None | Some(Buyback | Casualty | Conspire | Gift | Kicker | Offspring | Replicate | Squad)
     ) && option.opens.is_empty()
         && option.then == then
+        && option.opponent == (option.keyword == Some(Gift))
         && match option.terms.as_slice() {
+            // CR 702.174a: choosing the opponent is the whole cost.
+            [] if option.opponent => {
+                !option.repeats() && option.mana.is_none() && option.less.is_none()
+            }
             [term] if term.chosen_counter_placement().is_some() => {
                 !option.repeats()
                     && option.mana.is_none()
@@ -99,6 +104,25 @@ fn flash_extra(d: &Definition, option: &CastOption) -> bool {
         && d.cast_options.iter().filter(|o| o.timing.is_some()).count() == 1
         && !d.cast_options.iter().any(|o| o.becomes.is_some())
         && !(d.modal_spell.as_ref()).is_some_and(|modal| modal.conditional_count.is_some())
+}
+
+/// CR 601.2c, 702.33g: paying this option gives the spell a whole program of
+/// its own, with its own targets.
+fn program_extra(d: &Definition, option: &CastOption) -> bool {
+    option.optional()
+        && !option.repeats()
+        && option.timing.is_none()
+        && d.modal_spell.is_none()
+        && d.cast_options
+            .iter()
+            .filter(|o| o.becomes.is_some())
+            .count()
+            == 1
+        && (d.spell.as_ref().zip(option.program())).is_some_and(|(base, paid)| {
+            paid.timing == base.timing
+                && paid.resolution == base.resolution
+                && paid.functioning_zone == base.functioning_zone
+        })
 }
 
 /// CR 601.2h: a term of an additional cost of every cast.
@@ -159,13 +183,14 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
         && extras().enumerate().all(|(n, option)| {
             option.usable_from.is_empty()
                 && option.when.is_none()
-                && option.becomes.is_none()
+                && (option.becomes.is_none() || program_extra(d, option))
                 && option.completion.is_none()
                 && (option.timing.is_none() || flash_extra(d, option))
                 && if option.optional() {
                     optional_extra(d, option)
                 } else {
                     option.keyword.is_none()
+                        && !option.opponent
                         && option.then.is_none()
                         && option.less.is_none()
                         && option.opens.is_empty()
@@ -198,6 +223,7 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
         })
         && option.mana.as_ref().is_none_or(fixed_mana)
         && option.less.is_none()
+        && !option.opponent
         && chosen <= 1
         && (chosen == 0
             || d.cast_options

@@ -643,7 +643,7 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
                 host != ast::KeywordInstanceEnchantPlayer::Player || keyword.keyword != "enchant"
             }),
         ),
-        ("gift", gift.is_some()),
+        ("gift", gift.is_some() && keyword.keyword != "gift"),
         ("materials", materials.is_some()),
         // CR 702.124j: a pairing names a card, not an object.
         (

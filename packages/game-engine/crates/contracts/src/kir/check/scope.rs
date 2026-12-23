@@ -300,6 +300,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
+            Ref::ChosenOpponent => {
+                let entering = self.env.context == Context::Triggered
+                    && self.env.event == Some(&EventPattern::self_enters());
+                if !(entering || self.env.context == Context::Spell)
+                    || !self.env.cast_options.iter().any(|o| o.opponent)
+                {
+                    return scope("no opponent was chosen for this object's cast");
+                }
+                RefKind::Player
+            }
             Ref::StepResult { step, role } => {
                 let producer = self.step_projection(*step, *role)?;
                 // CR 401.2: a generic pool reads the prior objects, never

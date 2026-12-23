@@ -458,11 +458,10 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         if self.context == Context::Triggered
-            && let Some((_, query)) = crate::compose::turn_facts::paid_cost_read(condition)
             && let ast::Ability::Triggered(ability) = self.typed
             && matches!(&*ability.trigger, ast::Trigger::Enters(_))
             && let refs = self.resolution.block_refs(self.index)?
-            && crate::compose::turn_facts::names_own_entry(refs, path)
+            && let Some(query) = crate::compose::turn_facts::entry_paid(refs, path, condition)
         {
             return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
         }

@@ -180,16 +180,39 @@ pub struct CompletionCosts {
     pub selected: Vec<ChosenOption>,
 }
 
-/// CR 400.7d, 607.2i, 707.2: read the actual incarnation's receipt
-/// through its current (or last known) printed values, including spell copies.
+/// How often the spell that became `object` paid one of `options`.
 pub(super) fn payments(
     txn: &RulesTxn,
     object: &Object,
     options: &[CastOptionKey],
     matched_key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Quantity, String> {
+    Ok(times_paid(receipt(txn, object, matched_key)?, options))
+}
+
+/// CR 702.174a: the opponent chosen for the spell that is, or became, the
+/// source of `entry`.
+pub(super) fn chosen_opponent(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<PlayerId>, String> {
+    let named = |rows: &[ChosenOption]| rows.iter().find_map(|row| row.option.opponent());
+    if entry.kind.is_spell() {
+        return Ok(named(entry.declaration.chosen()));
+    }
+    let source = txn.source_facts(entry)?.restored_object();
+    Ok(named(receipt(txn, &source, None)?))
+}
+
+/// CR 400.7d, 607.2i, 707.2: read the actual incarnation's receipt
+/// through its current (or last known) printed values, including spell copies.
+fn receipt<'a>(
+    txn: &RulesTxn,
+    object: &'a Object,
+    matched_key: Option<copiable_identity::ValuesKey>,
+) -> Result<&'a [ChosenOption], String> {
     let Some(costs) = &object.completion_costs else {
-        return Ok(Quantity::zero());
+        return Ok(&[]);
     };
     // A saved match must still prove what the trigger saw then, even
     // after the permanent changed its copiable values (CR 603.4).
@@ -205,7 +228,7 @@ pub(super) fn payments(
                 .then(|| rooms::LockState::of(&object.designations)),
         })?;
         if values.card.is_none() {
-            return Ok(Quantity::zero());
+            return Ok(&[]);
         }
         if object.merged.is_empty() {
             values.key()?
@@ -214,7 +237,7 @@ pub(super) fn payments(
             // the spell that became it, read by that component's abilities.
             let own = copiable_identity::ValuesKey::printed(object.id.card, object.face());
             if !values.has_values(own) {
-                return Ok(Quantity::zero());
+                return Ok(&[]);
             }
             own
         }
@@ -226,7 +249,7 @@ pub(super) fn payments(
         .get(&key.card())
         .is_some_and(|token| !matches!(token.spec, tokens::TokenTemplate::SpellCopy { .. }))
     {
-        return Ok(Quantity::zero());
+        return Ok(&[]);
     }
     let (owner, face) = completion_owner(
         txn,
@@ -238,9 +261,9 @@ pub(super) fn payments(
         false,
     )?;
     if costs.oracle_id != owner.oracle_id || costs.face != face {
-        return Ok(Quantity::zero());
+        return Ok(&[]);
     }
-    Ok(times_paid(&costs.selected, options))
+    Ok(&costs.selected)
 }
 
 /// CR 702.56a, 608.2h: how often the witnessed cast paid the cost, read from

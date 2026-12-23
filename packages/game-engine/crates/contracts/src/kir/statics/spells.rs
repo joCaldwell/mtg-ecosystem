@@ -299,6 +299,7 @@ impl SpellOptionGift {
             && option.when.is_none()
             && option.timing.is_none()
             && option.less.is_none()
+            && !option.opponent
             && option.becomes.is_none()
             && option.then.is_none()
             && option.completion.is_none()

@@ -1388,7 +1388,7 @@ pub(crate) fn selection_of(slot: i64) -> Option<String> {
 }
 
 /// The selection id a target mention announces.
-fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
+pub(crate) fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
     use ast::{AbilityNode, DamageTarget, ObjectRef, PlayerRef};
     match *node {
         AbilityNode::Object(ObjectRef::Target(target)) => target.selection_id.as_deref(),

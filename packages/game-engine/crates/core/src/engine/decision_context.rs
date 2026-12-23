@@ -1015,6 +1015,7 @@ pub(super) fn declared_options(
                 mana: option.mana.clone(),
                 instead: option.alternative(),
                 becomes: option.program().is_some(),
+                player: row.option.opponent(),
             })
         })
         .collect::<Result<_, _>>()

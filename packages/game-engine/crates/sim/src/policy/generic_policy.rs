@@ -24,7 +24,7 @@ fn set_shrink(i: &I) -> Option<(&SetExpr, &Quantity)> {
 /// CR 601.2f: what this cast costs for its own price, with nothing announced.
 fn own_price(game: &mtg_core::Game, viewer: PlayerId, action: &Action<Viewer>) -> Option<ManaCost> {
     let ways = game.proposals(viewer, action).ok()?;
-    let way = ways.iter().find(|way| way.instead.is_none())?;
+    let way = ways.iter().find(|way| way.needs.is_none())?;
     game.quote(way, &Declaration::default()).ok()
 }
 
@@ -1840,8 +1840,7 @@ impl Strategy<'_> {
         }
         if !self.definition_ready(v, d)
             && (game.is_none()
-                || d.alternative()
-                    .is_none_or(|(_, option)| option.program().is_none()))
+                || (d.keyed_cast_options()).all(|(_, option)| option.program().is_none()))
         {
             return None;
         }
@@ -1873,7 +1872,7 @@ impl Strategy<'_> {
             let action = Action::cast(o.handle.clone(), face);
             game.proposals(v.viewer, &action).unwrap_or_default()
         });
-        let own = (ways.iter().flatten()).find(|way| way.instead.is_none());
+        let own = (ways.iter().flatten()).find(|way| way.needs.is_none());
         let quote = game.zip(own);
         // CR 601.2c, 601.2f: when a reduction counts the targets still to be
         // announced, this quote is only the highest the total can lock at;
@@ -1985,11 +1984,11 @@ impl Strategy<'_> {
                 // Only the engine quote includes the tax, increases and
                 // reductions that lock with the alternative (CR 601.2f); an
                 // observation alone never plans one.
-                let way = (ways.iter().flatten()).find(|way| way.instead.is_some())?;
+                let way = (ways.iter().flatten()).find(|way| way.needs.is_some())?;
                 let alt = game?.quote(way, &Declaration::default()).ok()?;
                 let (choices, plan) =
                     self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
-                selected_cost = way.option_id(way.instead.as_ref()?);
+                selected_cost = way.option_id(way.needs.as_ref()?);
                 (alt, choices, plan)
             }
         };

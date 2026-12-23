@@ -719,6 +719,16 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
             };
             vec![player]
         }
+        // CR 702.174k, 800.4d: a chosen opponent who left gets nothing.
+        PlayerExpr::Is {
+            who: Ref::ChosenOpponent,
+        } => match history_query::chosen_opponent(txn, entry)? {
+            None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
+            Some(player) if !txn.is_live(player) => {
+                return Ok(Resolved::Absent(AbsentReason::DepartedPlayer));
+            }
+            Some(player) => vec![player],
+        },
         PlayerExpr::Is {
             who: Ref::Target { slot },
         } => {

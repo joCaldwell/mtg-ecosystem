@@ -899,12 +899,8 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; add_cost evoke",
             false,
         ),
-        (
-            "0H Dreamtail Heron; 0B Island*4",
-            "",
-            "cast 0; add_cost -",
-            true,
-        ),
+        // CR 702.140a: mutate isn't offered without a creature to target.
+        ("0H Dreamtail Heron; 0B Island*4", "", "cast 0", true),
         (zealot, "", "cast 0", true),
         ("0G Think Twice; 0B Island*2", "", "cast 0", true),
         ("0G Think Twice; 0B Island*3", "", "cast 0", false),

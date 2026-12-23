@@ -1325,7 +1325,7 @@ pub(super) fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Option<&'a Reso
     })
 }
 
-pub(super) fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
+fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
     matches!(
         reference(refs, "/trigger/what"),
         Some(ResolvedRef::Source(_))
@@ -1336,6 +1336,24 @@ pub(super) fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 702.33d, 702.174m: the cost the entering permanent's own cast paid;
+/// "if the gift was promised" names no object and means that same cast.
+pub(super) fn entry_paid(
+    refs: &[RefEntry],
+    path: &str,
+    clause: &ast::Condition,
+) -> Option<HistoryQuery> {
+    let (what, query) = paid_cost_read(clause)?;
+    let own = match what {
+        Some(_) => names_own_entry(refs, path),
+        None => matches!(
+            reference(refs, "/trigger/what"),
+            Some(ResolvedRef::Source(_))
+        ),
+    };
+    own.then_some(query)
 }
 
 /// CR 400.7d, 601.2b, 603.4, 707.10: own entry reads the origin of the
@@ -1368,8 +1386,8 @@ pub(super) fn trigger_cast(
             let paid = PaidOptions::Keyword(CastKeyword::Kicker);
             Some(Check::occurred(HistoryQuery::paid_cost(paid)))
         }
-        _ if *pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path) => {
-            paid_cost_read(clause).map(|(_, query)| Check::occurred(query))
+        _ if *pattern == kir::EventPattern::self_enters() => {
+            entry_paid(refs, path, clause).map(Check::occurred)
         }
         _ => None,
     }
@@ -1394,6 +1412,7 @@ pub(crate) fn paid_cost_read(
                 Linked::Freerunning => CastKeyword::Freerunning,
                 Linked::Sneak => CastKeyword::Sneak,
                 Linked::Mayhem => CastKeyword::Mayhem,
+                Linked::Gift => CastKeyword::Gift,
                 _ => return None,
             };
             Some((k.what.as_deref(), own_paid(keyword)))

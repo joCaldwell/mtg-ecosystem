@@ -7,7 +7,7 @@ pub(super) fn lower_spell_block(
     face: &FaceCtx<'_>,
     block: &BlockCtx<'_>,
     definition: &mut Definition,
-    slots: &mut BTreeMap<String, u32>,
+    paid: &mut Option<SpellProgram>,
 ) -> Result<bool, Failure> {
     let ast::AbilitySpell {
         ability_word: word,
@@ -20,7 +20,6 @@ pub(super) fn lower_spell_block(
         ("cleaved", cleaved.is_some()),
     ])?;
     ability_word(word, &face.result.lines[block.block].text)?;
-    slots.clear();
     let mut extras =
         (definition.cast_options.iter()).filter(|o| o.optional() && o.timing.is_none());
     let optional_sentence =
@@ -35,7 +34,7 @@ pub(super) fn lower_spell_block(
         trigger: None,
     };
     if modal::declared(effects) {
-        if definition.modal_spell.is_some() {
+        if definition.modal_spell.is_some() || paid.is_some() {
             return Err(unsupported(
                 "compose.effects",
                 "multiple modal declarations",
@@ -57,16 +56,38 @@ pub(super) fn lower_spell_block(
         )?;
         return Ok(true);
     }
+    let branch = |paid| (face.paid_option).map(|option| branched::Branch { option, paid });
     let program = definition.spell.as_mut().expect("spell program");
-    let peeled = control::peel(effects)?;
+    lower_spell_program(effects, branch(false), face, block, &site, program)?;
+    if let Some(program) = paid {
+        // Each program reads its own steps' results.
+        let _references = crate::references::install(block.installed, block.refs);
+        lower_spell_program(effects, branch(true), face, block, &site, program)?;
+    }
+    Ok(false)
+}
+
+fn lower_spell_program(
+    effects: &[ast::Sentence],
+    branch: Option<branched::Branch>,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    site: &control::Site<'_>,
+    program: &mut SpellProgram,
+) -> Result<(), Failure> {
+    let peeled = control::peel_branch(effects, branch)?;
+    if branch.is_some() && peeled.sentences.is_empty() {
+        return Ok(());
+    }
     let refs = face.resolution.block_refs(block.block)?;
     let counted = control::counted_operand(refs)?;
     let binding = counted.map(|path| block.vars.bind_named(path));
     let base = lower_controlled(
         program,
-        slots,
+        // CR 115.3: each printed block announces its own target occurrences.
+        &mut BTreeMap::new(),
         &peeled,
-        &site,
+        site,
         |program, slots, sentences| {
             append_effects(
                 program,
@@ -96,7 +117,7 @@ pub(super) fn lower_spell_block(
             None,
         ),
     )?;
-    Ok(false)
+    Ok(())
 }
 
 pub(super) fn lower_loyalty_block(

@@ -16,6 +16,20 @@ pub(super) fn printed((key, option): PrintedOption<'_>) -> KeyedOption<'_> {
     (OptionRef::Printed(key), Cow::Borrowed(option))
 }
 
+/// CR 702.174a: `option` as a cast by `caster` may name it: once, or once for
+/// each opponent. One who left is still an answer given before (CR 702.174k).
+pub(super) fn offers(
+    (key, option): PrintedOption<'_>,
+    caster: PlayerId,
+) -> impl Iterator<Item = KeyedOption<'_>> {
+    let opponents = (option.opponent.then_some(0..4).into_iter().flatten())
+        .map(PlayerId)
+        .filter(move |player| *player != caster)
+        .map(move |opponent| OptionRef::Choosing { key, opponent });
+    let plain = (!option.opponent).then_some(OptionRef::Printed(key));
+    (plain.into_iter().chain(opponents)).map(|name| (name, Cow::Borrowed(option)))
+}
+
 /// The options `chosen` may name: the printed ones a spell announces and
 /// those it was given and took.
 pub(super) fn nameable_options<'a>(
@@ -23,16 +37,21 @@ pub(super) fn nameable_options<'a>(
     chosen: &'a [ChosenOption],
 ) -> Vec<KeyedOption<'a>> {
     (definition.keyed_cast_options())
-        .filter(|(_, option)| option.announced())
+        .filter(|(_, option)| option.announced() && !option.opponent)
         .map(printed)
+        .chain((chosen.iter()).filter_map(|row| {
+            row.option.opponent()?;
+            let option = row.option.resolve(definition)?;
+            (option.opponent).then(|| (row.option.clone(), Cow::Borrowed(option)))
+        }))
         .chain(taken_gifts(chosen))
         .collect()
 }
 
 fn taken_gifts(chosen: &[ChosenOption]) -> impl Iterator<Item = KeyedOption<'_>> {
-    chosen.iter().filter_map(|row| match &row.option {
-        OptionRef::Granted(given) => Some((row.option.clone(), Cow::Borrowed(&given.option))),
-        OptionRef::Printed(_) => None,
+    chosen.iter().filter_map(|row| {
+        let given = row.option.given()?;
+        Some((row.option.clone(), Cow::Borrowed(&given.option)))
     })
 }
 
@@ -68,7 +87,7 @@ pub(super) fn validate_cost_selections(
             || row.times > 1 && !cost.repeats()
             || selected[..index]
                 .iter()
-                .any(|other| other.option == row.option)
+                .any(|other| other.option.same(&row.option))
         {
             return Err("duplicate optional cost selection".into());
         }
@@ -124,8 +143,8 @@ impl RulesTxn {
         offers_alternative(self, entry)
     }
 
-    /// CR 601.2b-c: the option this spell can't be announced without: an
-    /// alternative whose program is the only one with legal targets, or the
+    /// CR 601.2b-c: the option this spell can't be announced without: the
+    /// one whose program is the only one with legal targets, or the
     /// extra that lets the spell choose the only number of modes it can.
     #[inline]
     pub(super) fn required_option(
@@ -197,7 +216,18 @@ fn offered_optional_costs<'a>(
     let payer = SpellPayer::of(txn, entry)?;
     let mut offered = Vec::new();
     let declarations = txn.optional_cost_declarations(entry)?;
+    // CR 601.2c: nor one whose program lacks a target.
+    let other = other_program(txn.stack_definition(entry)?);
+    let blocked = match other {
+        Some((key, program)) => program_obstacle(txn, entry, program)?.then_some(key),
+        None => None,
+    };
     for (key, cost) in &declarations {
+        if blocked.is_some_and(|blocked| key.is(blocked))
+            || !key.opponent().is_none_or(|player| txn.is_live(player))
+        {
+            continue;
+        }
         let placed = (cost.terms.iter()).any(|term| term.chosen_counter_placement().is_some());
         if payer.pays(txn, cost, hand)?
             && target_payments(txn, entry, key, cost)? != Some(0)
@@ -340,14 +370,10 @@ fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastO
         return Ok(Some(key));
     }
     let (player, source) = (entry.controller, entry.source_id()?);
-    if has_other_program(definition) {
+    if let Some((key, _)) = other_program(definition) {
         let base = definition.spell.as_ref().ok_or("missing spell program")?;
-        let printed = &definition.characteristics;
         let options = txn.optional_cost_declarations(entry)?;
-        if let Some((key, _)) = definition.alternative()
-            && options.iter().any(|(option, _)| option.is(key))
-            && (txn.spell_proposal_obstacle(base, player, printed, source)?).is_some()
-        {
+        if options.iter().any(|(option, _)| option.is(key)) && program_obstacle(txn, entry, base)? {
             return Ok(Some(key));
         }
     }
@@ -382,10 +408,20 @@ pub(super) fn mode_count_option(modal: &mtg_contracts::ModalSpell) -> Option<Cas
         mtg_contracts::ModalCountCondition::Board(_) => None,
     }
 }
-/// CR 612, 702.96a: the alternative cost gives the spell another program,
-/// which can have targets when the printed one has none.
-pub(super) fn has_other_program(definition: &Definition) -> bool {
-    (definition.alternative()).is_some_and(|(_, option)| option.program().is_some())
+/// CR 601.2c, 612: the one option that gives the spell another program, which
+/// can have targets when the printed one has none.
+pub(super) fn other_program(definition: &Definition) -> Option<(CastOptionKey, &SpellProgram)> {
+    (definition.keyed_cast_options()).find_map(|(key, option)| Some((key, option.program()?)))
+}
+/// Whether the spell being announced couldn't choose targets for `program`.
+fn program_obstacle(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    program: &SpellProgram,
+) -> Result<bool, String> {
+    let printed = &txn.stack_definition(entry)?.characteristics;
+    let (player, source) = (entry.controller, entry.source_id()?);
+    Ok((txn.spell_proposal_obstacle(program, player, printed, source)?).is_some())
 }
 fn optional_cost_declarations<'a>(
     txn: &'a RulesTxn,
@@ -405,7 +441,7 @@ fn optional_cost_declarations<'a>(
         // spell's one alternative cost.
         (definition.keyed_cast_options())
             .filter(|(_, option)| option.announced_extra())
-            .map(printed)
+            .flat_map(|option| offers(option, entry.controller))
             .collect()
     } else {
         // CR 601.2b: the condition was read once, as the cast announced.
@@ -621,7 +657,8 @@ pub(super) fn announced_base(
         entry.declaration.chosen(),
     )
 }
-/// Each option a permanent gave is the one its card gives such a spell.
+/// Each option a permanent gave is the one its card gives such a spell, and
+/// each chosen opponent is a player.
 pub(super) fn validate_gifts(
     txn: &RulesTxn,
     definition: &Definition,
@@ -629,6 +666,7 @@ pub(super) fn validate_gifts(
 ) -> Result<(), String> {
     let valid = |row: &ChosenOption| match &row.option {
         OptionRef::Granted(given) => given.valid(txn, definition),
+        OptionRef::Choosing { opponent, .. } => opponent.0 < 4,
         OptionRef::Printed(_) => true,
     };
     if !selected.iter().all(valid) {

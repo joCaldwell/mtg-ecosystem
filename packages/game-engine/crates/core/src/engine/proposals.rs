@@ -74,13 +74,14 @@ impl CastAction {
     }
 }
 
-/// One way to cast a card: the cast it announces and what stands in place of
-/// the mana cost. It holds only while the game it was read from is unchanged.
+/// One way to cast a card: the cast and an option it announces. It holds only
+/// while the game it was read from is unchanged.
 #[derive(Clone)]
 pub struct Proposal {
     pub(super) cast: SpellAnnouncement,
-    /// CR 118.9: the option paid in place of the price the cast itself has.
-    pub instead: Option<OptionRef>,
+    /// The option paid in place of the price the cast itself has (CR 118.9),
+    /// or the extra without which it has no legal targets (CR 601.2c).
+    pub needs: Option<OptionRef>,
     /// What the cast may announce, in the order its question lists them.
     options: Vec<OptionRef>,
 }
@@ -203,7 +204,7 @@ pub(super) fn options_for<'d>(
     };
     let mut options: Vec<_> = (definition.keyed_cast_options())
         .filter(|(_, option)| option.announced_extra() && now(option))
-        .map(printed)
+        .flat_map(|option| optional_costs::offers(option, place.player))
         .collect();
     if let Some((key, option)) =
         optional_costs::alternative_cost_in_zone(txn, definition, place.from, place.permission)
@@ -290,9 +291,9 @@ pub(super) fn ways_of(
         .collect();
     Ok(prices
         .into_iter()
-        .map(|instead| Proposal {
+        .map(|needs| Proposal {
             cast: cast.clone(),
-            instead,
+            needs,
             options: options.clone(),
         })
         .collect())
@@ -307,7 +308,7 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
         .flatten()
         .filter(|(key, option)| option.announced_extra() && !declared.chose(*key))
         .map(|(key, _)| OptionRef::Printed(key));
-    for option in proposal.instead.iter().cloned().chain(timed) {
+    for option in proposal.needs.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
     }
     if !casting::route_life_payable(txn, cast)? {
@@ -343,7 +344,9 @@ pub(super) fn symbol_ways(
     let definition = txn.proposal_definition(source, cast.face_down)?;
     let symbols = &definition.characteristics.hybrid_mana;
     let printed = &PlayCost::Printed;
-    let brings = way.instead.is_none()
+    let alternative =
+        |option: &OptionRef| (option.resolve(definition)).is_some_and(CastOption::alternative);
+    let brings = !way.needs.as_ref().is_some_and(alternative)
         && !cast.face_down
         && !symbols.is_empty()
         && costs::base_price(txn, source, cast.cast_from, permission, printed, &[])?
@@ -426,8 +429,9 @@ fn propose_by(
 }
 
 /// CR 601.2b-c, 601.2h, 700.2: the prices the spell may begin at with legal
-/// targets, modes and objects to pay with: `None` for the cast's own, then
-/// each alternative. An error says what the cast's own price lacks.
+/// targets, modes and objects to pay with: `None` for the cast's own, or the
+/// extra it needs, then each alternative. An error says what the cast's own
+/// price lacks.
 pub(super) fn legal_prices(
     txn: &RulesTxn,
     cast: &SpellAnnouncement,
@@ -459,6 +463,19 @@ pub(super) fn legal_prices(
     let mut legal = vec![];
     if timed && own.is_none() {
         legal.push(None);
+    } else if let Some((key, program)) = optional_costs::other_program(definition)
+        && timed
+        && let Some((name, _)) =
+            (live_options(txn, cast, definition)?.into_iter()).find(|(name, option)| {
+                name.is(key)
+                    && option.announced_extra()
+                    && name.opponent().is_none_or(|player| txn.is_live(player))
+            })
+        && obstacle(program)?.is_none()
+        && let Some(option) = definition.cast_option(key)
+        && payer.pays(txn, option, true)?
+    {
+        legal.push(Some(name));
     }
     if prices == Prices::All || legal.is_empty() && prices == Prices::First {
         for (key, option) in live_options(txn, cast, definition)? {

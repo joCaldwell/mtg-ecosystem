@@ -255,7 +255,7 @@ impl Walk<'_, '_> {
             player if self.supplies_event_player(player) => {}
             // The type check has proved the slot a player target.
             PlayerExpr::Is {
-                who: Ref::Target { .. },
+                who: Ref::Target { .. } | Ref::ChosenOpponent,
             } => {}
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },

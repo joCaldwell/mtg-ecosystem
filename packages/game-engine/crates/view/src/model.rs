@@ -177,6 +177,9 @@ pub enum Candidate<S: Space> {
         /// CR 118.9: it stands in place of the mana cost.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         instead: bool,
+        /// CR 702.174a: the opponent this choice names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
         /// CR 113.7: the permanent whose ability gives it, if not the spell.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<S::Object>,

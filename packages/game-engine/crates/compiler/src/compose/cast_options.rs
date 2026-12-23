@@ -55,6 +55,7 @@ fn keyword_place(name: &str) -> Option<Place> {
         "replicate" => (0, K::Replicate),
         "casualty" => (0, K::Casualty),
         "conspire" => (0, K::Conspire),
+        "gift" => (0, K::Gift),
         "offspring" => (0, K::Offspring),
         "evoke" => (3, K::Evoke),
         "dash" => (3, K::Dash),
@@ -119,6 +120,11 @@ pub(super) fn own_sentence() -> Vec<CastOptionKey> {
 /// CR 607.2i: this face's printed alternative cost.
 pub(super) fn own_alternative() -> Vec<CastOptionKey> {
     keys(|place| *place == (3, None, false))
+}
+
+/// Whether `key` names one of this face's optional additional costs.
+pub(super) fn optional(key: CastOptionKey) -> bool {
+    keys(|place| place.0 == 0).contains(&key)
 }
 
 /// CR 118.9a: whether the face already has an alternative cost, which it

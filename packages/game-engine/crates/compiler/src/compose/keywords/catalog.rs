@@ -53,6 +53,7 @@ pub(in crate::compose) fn proves_complex_keyword(
             costs::keyword(keyword, line).is_ok()
         }
         "casualty" => casualty(keyword, text).is_ok(),
+        "gift" if parameters(keyword) == ["gift"] => super::gift(keyword, text).is_ok(),
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
@@ -159,6 +160,7 @@ const NAMED: &[&str] = &[
     "replicate",
     "casualty",
     "conspire",
+    "gift",
     "buyback",
     "evoke",
     "echo",
@@ -346,6 +348,7 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
+        "gift" => &["gift"],
         "partner with" => &["pairedWith"],
         "suspend" | "reinforce" => &["amount", "cost"],
         "crew" | "casualty" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"

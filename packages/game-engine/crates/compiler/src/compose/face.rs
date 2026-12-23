@@ -16,6 +16,8 @@ struct FaceCtx<'a> {
     anchors: &'a [Option<anchor_words::Anchor>],
     resolution: &'a resolution::Resolution,
     label_base: usize,
+    /// The option whose payment gives the spell a program of its own.
+    paid_option: Option<CastOptionKey>,
 }
 
 /// Per-block lowered context while its installed tree is borrowed.
@@ -99,6 +101,15 @@ pub(super) fn compose_face(
     if let Some(seed) = seed {
         seed.start(&mut definition, &mut labels)?;
     }
+    let paid_option = if spell_kind && definition.spell.is_some() {
+        branched::option(&typed_blocks)?
+    } else {
+        None
+    };
+    if paid_option.is_some() && seed.is_some() {
+        return Err(unsupported("compose.control", "two_cost_programs"));
+    }
+    let mut paid = paid_option.and(definition.spell.clone());
     let additional_types = definition.characteristics.additional_types.clone();
     let subtypes = definition.characteristics.subtypes.clone();
     let face = FaceCtx {
@@ -121,9 +132,8 @@ pub(super) fn compose_face(
         anchors: &anchors,
         resolution,
         label_base,
+        paid_option,
     };
-    // CR 115.3: each printed block announces its own target occurrences.
-    let mut slots = BTreeMap::new();
     let mut has_mode_cost = false;
     // CR 607.2h, 614.12c: the static ability index of each anchor-word
     // choice and each optional cost to attack, by block.
@@ -165,7 +175,7 @@ pub(super) fn compose_face(
             &face,
             &mut definition,
             &mut labels,
-            &mut slots,
+            &mut paid,
             &mut has_mode_cost,
             &mut anchor_choices,
         );
@@ -240,6 +250,9 @@ pub(super) fn compose_face(
         }
     }
     cast_options::finish(&mut definition)?;
+    if let (Some(CastOptionKey::Printed(key)), Some(paid)) = (paid_option, paid) {
+        definition.cast_options[usize::from(key)].becomes = Some(CastForm::Program(Box::new(paid)));
+    }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.
     let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
@@ -262,7 +275,7 @@ fn lower_block(
     face: &FaceCtx<'_>,
     definition: &mut Definition,
     labels: &mut SourceLabels,
-    slots: &mut BTreeMap<String, u32>,
+    paid: &mut Option<SpellProgram>,
     has_mode_cost: &mut bool,
     anchor_choices: &mut BTreeMap<usize, usize>,
 ) -> Result<(), Failure> {
@@ -330,7 +343,8 @@ fn lower_block(
     let (activated_len, triggered_len) = (definition.activated.len(), definition.triggered.len());
     // A spell's printed blocks share one program; each announces its own
     // targets after the earlier blocks' (CR 601.2c).
-    let spell_targets = definition.spell.as_ref().map_or(0, |p| p.targets.len());
+    let spell_targets = [definition.spell.as_ref(), paid.as_ref()]
+        .map(|program| program.map_or(0, |p| p.targets.len()));
     if matches!(ability, ast::Ability::Static(_)) {
         attachment_words(&face.card, &ability)?;
     }
@@ -361,6 +375,7 @@ fn lower_block(
                 definition,
                 labels,
                 has_mode_cost,
+                paid,
             )?;
             false
         }
@@ -368,7 +383,7 @@ fn lower_block(
             static_trigger::lower_static_block(ability, face, &ctx, definition, labels)?
         }
         ast::Ability::Spell(ability) if face.spell_kind => {
-            activated::lower_spell_block(ability, face, &ctx, definition, slots)?
+            activated::lower_spell_block(ability, face, &ctx, definition, paid)?
         }
         ast::Ability::Loyalty(ability) => {
             activated::lower_loyalty_block(ability, face, &ctx, definition, labels)?;
@@ -432,7 +447,7 @@ fn lower_block(
         face,
         block,
         label,
-        definition,
+        (definition, paid.as_ref()),
         activated_len,
         triggered_len,
         spell_targets,
@@ -445,10 +460,10 @@ fn check_block_targets(
     face: &FaceCtx<'_>,
     block: usize,
     label: u32,
-    definition: &Definition,
+    (definition, paid): (&Definition, Option<&SpellProgram>),
     activated_len: usize,
     triggered_len: usize,
-    spell_targets: usize,
+    [spell_targets, paid_targets]: [usize; 2],
 ) -> Result<(), Failure> {
     let (program, first) = if definition.activated.len() > activated_len {
         (definition.activated.last().map(|a| &a.program), 0)
@@ -459,19 +474,20 @@ fn check_block_targets(
     } else {
         (None, 0)
     };
-    let first = u32::try_from(first).map_err(|_| invalid("targets", "slot range"))?;
-    let targets: Vec<TargetSpec> = program
-        .map(|p| {
-            p.targets
-                .iter()
-                .filter(|t| t.slot >= first)
-                .map(|t| TargetSpec {
-                    slot: t.slot - first,
-                    ..t.clone()
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let own = |program: Option<&SpellProgram>, first: usize| -> Result<Vec<_>, Failure> {
+        let first = u32::try_from(first).map_err(|_| invalid("targets", "slot range"))?;
+        Ok((program.iter().flat_map(|p| &p.targets))
+            .filter(|t| t.slot >= first)
+            .map(|t| TargetSpec {
+                slot: t.slot - first,
+                ..t.clone()
+            })
+            .collect())
+    };
+    let mut targets = own(program, first)?;
+    if paid.is_some() {
+        targets = branched::announced(targets, own(paid, paid_targets)?);
+    }
     let reflexive = program
         .and_then(|p| p.instructions.last())
         .and_then(|i| match i {

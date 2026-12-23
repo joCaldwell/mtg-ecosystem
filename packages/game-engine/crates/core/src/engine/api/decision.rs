@@ -140,23 +140,28 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: option.mana.clone(),
                     instead: option.alternative(),
+                    player: key.opponent(),
                     source: key.given().and_then(|given| given.source()),
                 })
                 .collect();
             let max = candidates.len() as u32;
-            let required = txn.required_option(entry)?.and_then(|required| {
-                declarations
-                    .iter()
-                    .position(|(key, _)| key.is(required))
-                    .map(|i| i as u32)
-            });
-            let branches: Vec<_> = (0..max)
-                .filter(|i| declarations[*i as usize].1.branch())
-                .collect();
-            if required.is_some()
-                || !branches.is_empty()
-                || declarations.iter().any(|(_, c)| c.repeats())
-            {
+            // The candidates of which one is chosen, and whether it has to be.
+            let mut groups: Vec<(Vec<u32>, u32)> = vec![];
+            let mut group = |least, belongs: &dyn Fn(&optional_costs::KeyedOption<'_>) -> bool| {
+                let members = (0..).zip(&declarations).filter(|(_, row)| belongs(row));
+                let members: Vec<u32> = members.map(|(i, _)| i).collect();
+                if !members.is_empty() {
+                    groups.push((members, least));
+                }
+            };
+            let required = txn.required_option(entry)?;
+            let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
+            group(1, &|(key, _)| needed(key));
+            // CR 118.8: exactly one branch of a required choice.
+            group(1, &|(_, option)| option.branch());
+            // CR 702.174a: one opponent.
+            group(0, &|(key, _)| key.opponent().is_some() && !needed(key));
+            if !groups.is_empty() || declarations.iter().any(|(_, c)| c.repeats()) {
                 // CR 702.33c: allow any number of selections of the
                 // repeatable cost. Other declarations stay single-use.
                 let singles = declarations
@@ -174,7 +179,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 };
                 let limits = optional_costs::repeat_limits(txn, entry, &declarations)?;
                 let allowed: Vec<_> = (0..max)
-                    .filter(|i| Some(*i) != required && !branches.contains(i))
+                    .filter(|i| !groups.iter().any(|(members, _)| members.contains(i)))
                     .collect();
                 let once = allowed
                     .iter()
@@ -190,17 +195,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     JointRule::PickedAtMost { candidates, count }
                 }));
                 let mut slots = Vec::new();
-                // CR 118.8: exactly one branch of a required choice.
-                let sure = [
-                    required.map_or_else(Vec::new, |index| vec![index]),
-                    branches,
-                ];
-                for allowed in sure.into_iter().filter(|slot| !slot.is_empty()) {
+                for (allowed, min) in groups {
                     slots.push(Slot {
                         role: SlotRole::Choice,
                         subject: None,
                         allowed,
-                        min: 1,
+                        min,
                         max: 1,
                         repeat: false,
                     });

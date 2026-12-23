@@ -98,8 +98,9 @@ pub(super) use apply::{admitted, apply, bind_counted, counted_operand, join_capt
 pub(super) use condition::compare_fixed;
 pub(crate) use condition::decision_read;
 use condition::{OwnRead, acts_only_on, negates_target};
+pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
-use instead::{Instead, instead, names_only_the_originals, names_result_of, referent};
+use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
 pub(super) use optional::{keeps_objects, optional_or};
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, with_decider};
@@ -108,7 +109,7 @@ use payments::{payment_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_triggered};
+pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))

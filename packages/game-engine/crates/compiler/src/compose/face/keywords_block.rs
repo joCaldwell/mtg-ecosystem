@@ -7,6 +7,7 @@ pub(super) fn lower_keywords_block(
     definition: &mut Definition,
     labels: &mut SourceLabels,
     has_mode_cost: &mut bool,
+    paid: &mut Option<SpellProgram>,
 ) -> Result<(), Failure> {
     let ast::AbilityKeywords {
         ability_word: word,
@@ -171,7 +172,7 @@ pub(super) fn lower_keywords_block(
             return Ok(());
         }
         [one]
-            if lower_casting_keyword(one, face, label, line, definition, labels)?
+            if lower_casting_keyword(one, face, label, line, definition, labels, paid)?
                 || lower_permanent_keyword(
                     one, word, face, label, rules_text, line, definition, labels,
                 )? =>
@@ -192,6 +193,7 @@ fn lower_casting_keyword(
     line: &SourceLine,
     definition: &mut Definition,
     labels: &mut SourceLabels,
+    paid: &mut Option<SpellProgram>,
 ) -> Result<bool, Failure> {
     let text = &line.text;
     let spell_kind = face.spell_kind;
@@ -268,6 +270,33 @@ fn lower_casting_keyword(
             if let Some(trigger) = trigger {
                 definition.triggered.push(trigger);
                 labels.triggered.push(label);
+            }
+        }
+        // CR 702.174a-b, j: the choice of an opponent, and what they get:
+        // the first instruction of the spell cast with it, or a trigger of
+        // the permanent.
+        "gift" => {
+            let (option, given) = keywords::gift(one, text)?;
+            if definition.spell.is_none()
+                || cast_options::has_keyword(definition, CastKeyword::Gift)
+            {
+                return Err(unsupported("keyword", "keyword:gift:source"));
+            }
+            definition.cast_options.push(option);
+            match paid {
+                Some(paid) if paid.instructions.is_empty() => {
+                    paid.instructions.push(Instruction::Kernel {
+                        node: given,
+                        source_block: label,
+                    });
+                }
+                None if !spell_kind => {
+                    definition
+                        .triggered
+                        .push(keywords::gift_trigger(given, label));
+                    labels.triggered.push(label);
+                }
+                _ => return Err(unsupported("keyword", "keyword:gift:source")),
             }
         }
         // CR 702.74a, 702.109a, 702.152a: an alternative cost of a

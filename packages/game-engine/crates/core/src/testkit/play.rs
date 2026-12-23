@@ -45,7 +45,7 @@ impl Game {
         let player = PlayerId(0);
         let card = self.handle_for(player, self.obj(card)).ok()?;
         let ways = self.proposals(player, &Action::Cast { card }).ok()?;
-        let own = ways.iter().find(|way| way.instead.is_none())?;
+        let own = ways.iter().find(|way| way.needs.is_none())?;
         self.quote(own, &Declaration::default()).ok()
     }
     /// Current zone of `CardId(card)`.

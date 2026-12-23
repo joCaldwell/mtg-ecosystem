@@ -3180,6 +3180,16 @@
               "minimum": 0,
               "type": "integer"
             },
+            "player": {
+              "description": "CR 702.174a: the opponent this choice names.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "source": {
               "description": "CR 113.7: the permanent whose ability gives it, if not the spell.",
               "type": [
@@ -5042,6 +5052,16 @@
             }
           ],
           "description": "The mana of one payment."
+        },
+        "player": {
+          "description": "CR 702.174a: the opponent it names.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "times": {
           "description": "CR 702.33c: how many times it is paid.",

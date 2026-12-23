@@ -54,7 +54,12 @@ fn followups<'a>(
                     node
                     && let Some(first) = program.instructions.first()
                 {
-                    found.entry(first.source_block()).or_default().push(node);
+                    let nodes = found.entry(first.source_block()).or_default();
+                    // Both programs of a spell with a program for a paid
+                    // cost can hold the one printed trigger.
+                    if !nodes.contains(&node) {
+                        nodes.push(node);
+                    }
                 }
             });
         }

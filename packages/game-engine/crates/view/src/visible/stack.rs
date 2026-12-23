@@ -427,6 +427,9 @@ pub struct DeclaredOption {
     /// CR 612: the spell has this option's text, not its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub becomes: bool,
+    /// CR 702.174a: the opponent it names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -109,14 +109,15 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
 
   // Mana abilities, additional costs, modes, cost order, back-face priority
   const costs: DecisionRequest = { ...base, reason: { reason: 'additional_costs' } as unknown as DecisionRequest['reason'],
-    candidates: [{ candidate: 'cast_option', option: 0, label: 'Synthetic cost text', mana: { generic: '0', colored: [] }, source: 'copy-a' }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }] as unknown as DecisionRequest['candidates'],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
+    candidates: [{ candidate: 'cast_option', option: 0, label: 'Synthetic cost text', mana: { generic: '0', colored: [] }, source: 'copy-a' }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }, { candidate: 'cast_option', option: 1, label: 'Gift a card', player: 2 }] as unknown as DecisionRequest['candidates'],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] } };
   const costSurface = decisionSurface(costs, labels, { ...words, candidates: [
     { text: 'Synthetic cost text', source: { kind: 'spell' as const, oracle_id: 'o', object: 'copy-a', text: 'Synthetic cost text' } },
     { text: 'Synthetic mana text', source: { kind: 'mana_ability' as const, oracle_id: 'o', object: 'copy-b', text: 'Synthetic mana text' } },
+    { text: 'Gift a card' },
   ] });
   assert.ok(costSurface.status === 'supported' && costSurface.control.kind === 'choice');
-  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object]), [['Synthetic cost text (Same label)', 'Synthetic cost text', 'copy-a'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b']]);
+  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object]), [['Synthetic cost text (Same label)', 'Synthetic cost text', 'copy-a'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b'], ['Promise to Seat 3', 'Gift a card', undefined]]);
 
   const costOrder: Decision = { ...structuredBase, reason: { reason: 'order_costs' },
     candidates: [{ candidate: 'cost_term', order: [0, 1] }, { candidate: 'cost_term', order: [1, 0] }],

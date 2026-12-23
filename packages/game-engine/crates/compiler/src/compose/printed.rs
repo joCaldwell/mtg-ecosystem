@@ -972,12 +972,19 @@ pub(super) fn choices_printed(
                 // conditional rider to independent certified ranges, and a
                 // flip's outcome sentences print their own conditions (CR
                 // 705.2).
-                let nested: Vec<&str> = segments
+                let original = format!("{field}/original");
+                let mut nested: Vec<&str> = segments
                     .iter()
                     .flat_map(|(fields, ..)| fields)
                     .map(String::as_str)
                     .filter(|other| *other != field && contains_path(field, other))
                     .collect();
+                // The "instead" clause doesn't print the original sentence.
+                if matches!(paths.effect(field), Some(ast::Effect::SelfReplacement(_)))
+                    && field.strip_suffix("/steps/0").is_some_and(names)
+                {
+                    nested.push(&original);
+                }
                 carriers.add(field, &nested, &mut found);
             }
             if matches!(paths.effect(field), Some(ast::Effect::SelfReplacement(_)))

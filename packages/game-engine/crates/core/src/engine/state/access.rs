@@ -14,11 +14,10 @@ pub(in crate::engine) fn spell_program<'a>(
             .and_then(|modal| modal.selections.get(&mask))
             .ok_or_else(|| "missing selected spell program".into());
     }
-    if let Some(alternate) = chosen.iter().find_map(|row| {
-        (row.option.resolve(definition))
-            .filter(|option| option.alternative())
-            .and_then(CastOption::program)
-    }) {
+    if let Some(alternate) = chosen
+        .iter()
+        .find_map(|row| (row.option.resolve(definition)).and_then(CastOption::program))
+    {
         return Ok(alternate);
     }
     definition

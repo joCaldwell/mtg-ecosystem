@@ -42,6 +42,7 @@ pub enum CastKeyword {
     WebSlinging,
     Sneak,
     Mayhem,
+    Gift,
 }
 
 impl CastKeyword {
@@ -73,6 +74,7 @@ impl CastKeyword {
             Self::WebSlinging => ("web_slinging", "Web-slinging"),
             Self::Sneak => ("sneak", "Sneak"),
             Self::Mayhem => ("mayhem", "Mayhem"),
+            Self::Gift => ("gift", "Gift"),
         }
     }
 
@@ -166,7 +168,7 @@ pub enum CastZone {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CastForm {
-    /// CR 612, 702.96a, 702.140a: the same spell with this program.
+    /// CR 601.2c, 612, 702.96a, 702.140a: the same spell with this program.
     Program(Box<SpellProgram>),
     /// CR 702.146a: another face of the card.
     Face(CardFace),
@@ -251,6 +253,10 @@ pub struct CastOption {
     pub terms: Vec<SpellCostTerm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<PaidReduction>,
+    /// CR 702.174a: paying it is choosing an opponent of the caster, whom
+    /// [`kir::Ref::ChosenOpponent`] names afterwards.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub opponent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub becomes: Option<CastForm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,6 +281,7 @@ impl CastOption {
             mana: None,
             terms: vec![],
             less: None,
+            opponent: false,
             becomes: None,
             then: None,
             completion: None,

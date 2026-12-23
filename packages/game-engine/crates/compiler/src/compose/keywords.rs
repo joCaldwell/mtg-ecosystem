@@ -35,6 +35,7 @@ mod affinity;
 mod cast_costs;
 mod catalog;
 mod enchant;
+mod gift;
 mod printed;
 mod protection;
 mod triggered_cast;
@@ -65,6 +66,7 @@ pub(super) use catalog::{
 pub(crate) use catalog::{bare, basic_landwalk, landwalk, parameters};
 use enchant::enchant_restriction;
 pub(super) use enchant::{enchant, enchant_form};
+pub(super) use gift::{gift, gift_trigger};
 pub(super) use printed::{
     LineToken, lex_line, printed, printed_with_grants, triggered_instances_printed,
     triggered_printed,

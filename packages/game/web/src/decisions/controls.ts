@@ -196,7 +196,9 @@ export function candidateOption(
   const source = label?.source;
   const object = label?.hit ? label.hit.damage_source.current : c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
-  const name = seat || label?.text || '';
+  // CR 702.174a: one row for each opponent a gift can be promised to.
+  const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
+  const name = promised ? `Promise to ${promised}` : seat || label?.text || '';
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
@@ -211,7 +213,7 @@ export function candidateOption(
   const told = triggerSaw(label, nameOf);
   const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
-  const detail = [toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
+  const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
   return {
     id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
