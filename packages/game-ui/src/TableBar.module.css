@@ -106,6 +106,18 @@
   white-space: nowrap;
 }
 .label b { color: var(--game-text); font-weight: 650; }
+.dayNight {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding-inline-end: 4px;
+  color: var(--game-warn);
+  font: 500 var(--game-text-body)/1 var(--game-sans);
+  white-space: nowrap;
+}
+.dayNight[data-state="night"] { color: rgb(196 190 255); }
+.dayNight .icon { width: 14px; height: 14px; }
 .rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; }
 /* The track is one cell: the steps, and over them any open step's parts as a
    tray. Each tray sits in its widest form's room, from its start, so parts

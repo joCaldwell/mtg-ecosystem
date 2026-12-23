@@ -33,7 +33,7 @@ export function deckTokens(db: Database, actor: Actor, deckId: number) {
  * tokens it shows, never the whole catalog. */
 export const TOKEN_PRINTINGS_LIMIT = 100;
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export type TokenPrinting = Pick<TokenFacts, "oracle_id" | "name" | "type_line" | "oracle_text" | "power" | "toughness" | "colors" | "keywords" | "image_normal">;
+export type TokenPrinting = Pick<TokenFacts, "oracle_id" | "name" | "type_line" | "oracle_text" | "power" | "toughness" | "colors" | "keywords" | "image_normal" | "image_back">;
 
 /** Each creator's tokens (Scryfall Related Card Objects, resolved by
  * printing id in `token-catalog.ts`), as token facts only: no deck or user
@@ -50,8 +50,8 @@ export function tokenPrintings(db: Database, creators: readonly string[]): { cre
   return { creators: out };
 }
 function printing(factsJson: string): TokenPrinting {
-  const { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal } = JSON.parse(factsJson) as TokenFacts;
-  return { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal };
+  const { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal, image_back } = JSON.parse(factsJson) as TokenFacts;
+  return { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal, ...(image_back ? { image_back } : {}) };
 }
 
 /** A token's facts and every card known to make exactly it, by the same links. */

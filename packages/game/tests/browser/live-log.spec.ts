@@ -276,3 +276,25 @@ test("an opponent's combat holds the hand steady and lands damage before the nex
   await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^You life 39\b/ })).toBeVisible();
 });
+
+test('the bar shows day or night as of the step on screen, not the newest view', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const { publish, last } = await host(page);
+  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
+  const mark = (word: 'Day' | 'Night') => page.getByText(word, { exact: true });
+  await expect(mark('Day').or(mark('Night'))).toHaveCount(0);
+  // One host page: another seat's spell is cast by day, and it turns night as it resolves.
+  const spell = structuredClone(last().observation);
+  spell.view.active = spell.view.turn_owner = 1;
+  spell.view.turn.day_night = 'day';
+  cast(spell.view, 'g-j2', 'dusk', 1);
+  publish(spell, [{ kind: 'pushed', handle: 'dusk', controller: 1, spell: 'dusk' }]);
+  const done = structuredClone(spell);
+  resolve(done.view, 'dusk', 'dusked');
+  done.view.turn.day_night = 'night';
+  publish(done, [{ kind: 'resolving', handle: 'dusk', passed: [1, 2, 3, 0] }, { kind: 'day_night_changed', to: 'night' },
+    { kind: 'departed', handle: 'dusk', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'dusked' }]);
+  await expect(mark('Day')).toBeVisible();
+  await expect(mark('Night')).toBeVisible();
+  await expect(mark('Day')).toHaveCount(0);
+});

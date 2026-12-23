@@ -303,6 +303,17 @@ export function TableBarChip({ tone, media, children, className, ...props }: Com
       aria-label={props['aria-label']}>{content}</span>;
 }
 
+/** The game's day or night, once it is either (CR 732.1), beside the turn; pointing at it says what ends it (CR 732.2a). */
+export function TableBarDayNight({ value }: { value: 'day' | 'night' | null | undefined }) {
+  if (!value) return null;
+  const night = value === 'night';
+  return <span className={styles.dayNight} data-state={value} title={night
+    ? 'Night. It becomes day after a turn in which that turn’s player cast two or more spells.'
+    : 'Day. It becomes night after a turn in which that turn’s player cast no spells.'}>
+    <TableBarIcon name={night ? 'moon' : 'sun'} />{night ? 'Night' : 'Day'}
+  </span>;
+}
+
 /** In the primary command's place when there is nothing to press: what the
  * table waits on (`seat`: another seat, in its colour), or a state that
  * holds (`good`, such as passing until end of turn) with its own `action`.
