@@ -8,7 +8,7 @@ use super::{
 };
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
-    on_cast, static_interference, tap_stable, triggers_on_mana_tap,
+    offer_reads_pt, on_cast, static_interference, tap_stable, triggers_on_mana_tap,
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
@@ -18,8 +18,9 @@ use mtg_contracts::kir::{
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
-    CounterPlacementSubject, Definition, FunctioningZone, ManaCost, ManaProduction, ObjectCost,
-    Quantity, QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
+    CounterPlacementSubject, Definition, FunctioningZone, ManaAbility, ManaCost, ManaProduction,
+    ObjectCost, Quantity, QuantityModification, TriggerCondition, TriggeredAbility,
+    reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
@@ -289,7 +290,7 @@ fn offered_sources<'a>(
 /// the sources whose outputs nothing visible tells apart. Counted as the
 /// advice counts it, whether or not there is advice; empty when the board
 /// can't be read or can change what a later tap makes. When only power can
-/// change, just the sources that read it aren't counted.
+/// change, just the options that read it aren't counted.
 pub fn surely_made(catalog: &Catalog, observation: &Observation) -> MadeMana {
     let mut work = Work {
         remaining: Some(MAX_STEPS),
@@ -341,9 +342,9 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
     if !counted.is_empty() {
         let unsteady = unsteady_sources(&taps_for_mana, &offers, false, work)?;
         for (_, object, offer) in &offers {
-            if unsteady.contains(&object.handle.0) {
-                counted.retain(|(candidate, ..), _| *candidate != offer.candidate);
-            }
+            counted.retain(|(candidate, option, _), _| {
+                *candidate != offer.candidate || !unsteady.contains(&(&object.handle.0, *option))
+            });
         }
     }
     let alike = (taps_for_mana.alike(&tapping, work)).unwrap_or_default();
@@ -700,11 +701,13 @@ fn plan(
     }
     // Production that taps can change is no steadier once counters move.
     let unsteady = unsteady_sources(&taps_for_mana, &offers, counters || counters_removed, work)?;
-    if (offered.picked.iter()).any(|(source, _)| unsteady.contains(&source.0)) {
+    if (offered.picked.iter()).any(|(source, option)| unsteady.contains(&(&source.0, *option))) {
         return None;
     }
     // A creature tapped to pay (CR 702.51a) uses no mana ability.
-    proved.retain(|source| source.offer.is_none() || !unsteady.contains(&source.handle.0));
+    proved.retain(|source| {
+        (source.offer).is_none_or(|(option, _)| !unsteady.contains(&(&source.handle.0, option)))
+    });
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
     for bucket in &pool.restricted {
         scoped_mana
@@ -1457,18 +1460,28 @@ fn source<'a>(
         .flat_map(|option| option.outputs.iter().flatten())
         .collect::<BTreeSet<_>>()
         .len();
-    // A departed object can change a count or event this source reads, so
-    // only sources whose every mana ability ignores them keep their rows.
+    // A departed object can change a count, condition or event an ability
+    // reads, take what its cost needs, or end its grant.
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
-    let stable = |counters| {
-        printed.is_some_and(|abilities| {
-            (abilities.iter()).all(|ability| departure_stable(ability, counters, &|_| false))
-        })
+    let gates = |ability: &ManaAbility| {
+        ability.condition.is_some()
+            || ability.costs.0.iter().any(|term| {
+                matches!(
+                    term,
+                    CostTerm::Object {
+                        cost: ObjectCost::Chosen(_)
+                    } | CostTerm::PlaceCounters { .. }
+                        | CostTerm::RemoveChosenCounters { .. }
+                )
+            })
     };
-    let stable_after_departure = !(object.granted_abilities.iter())
-        .any(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
-        && stable(false);
-    let stable_after_counters = stable_after_departure && stable(true);
+    let mut changed_after = |counters| {
+        let moves = |ability: &ManaAbility, granted| {
+            granted || !departure_stable(ability, counters, &|_| false)
+        };
+        taps_for_mana.moved_options(object, offer, moves, gates, work)
+    };
+    let (departure, counters_moved) = (changed_after(false)?, changed_after(true)?);
     // CR 605.3b, 608.2h: an offer names the mana counted now.
     work.charge(departing.len() * printed.map_or(0, <[_]>::len))?;
     let may_leave =
@@ -1477,8 +1490,8 @@ fn source<'a>(
         !(abilities.iter()).all(|ability| {
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
         })
-    }) && stable_after_departure
-        || taps_for_mana.held_by_departing(object, work)?;
+    });
+    let held = taps_for_mana.held_by_departing(object, work)?;
     let always_taps = taps_for_mana.always_taps(object, work)?;
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
@@ -1487,6 +1500,9 @@ fn source<'a>(
         if offered.restricted && !offered.eligible {
             continue;
         }
+        let stable_after_departure = !departure.contains(&option);
+        let stable_after_counters = stable_after_departure && !counters_moved.contains(&option);
+        let counts_departing = counts_departing && stable_after_departure || held;
         let mut sacrifices = false;
         let mut removes_counters = false;
         let mut harm = !offered.reversible;
@@ -1578,6 +1594,26 @@ struct ManaTaps<'a> {
     /// What the text of permanents does as a spell is cast.
     casts: Vec<&'a TriggeredAbility>,
     loss: OnceCell<PossibleAbilityLoss<'a>>,
+}
+
+/// Offered options, each by its source's handle and its index there.
+type Options<'a> = BTreeSet<(&'a String, u32)>;
+
+/// Whether `option`, which doesn't say which ability it is, may be `ability`
+/// by the mana it lists.
+fn may_be(option: &ManaOption, ability: &ManaAbility) -> bool {
+    let outputs = &option.outputs;
+    outputs.is_empty()
+        || match &ability.production {
+            ManaProduction::Fixed { symbols } => outputs.iter().all(|output| output == symbols),
+            ManaProduction::Bundles { options } => outputs == options,
+            // CR 106.1b: each of the five colors is an output.
+            ManaProduction::AnyColor => outputs.len() == 5,
+            ManaProduction::Repeated { symbols, .. } => {
+                (outputs.iter().flatten()).all(|color| symbols.contains(color))
+            }
+            _ => true,
+        }
 }
 
 fn sacrifices_itself(option: &ManaOption) -> bool {
@@ -1775,34 +1811,73 @@ impl<'a> ManaTaps<'a> {
             .collect()
     }
 
-    /// The offered sources with a mana ability that may read power or
-    /// toughness. CR 106.7: one that adds what lands could produce does once
-    /// some land's ability does.
-    fn power_readers(&self, offers: &[Offer<'a>], work: &mut Work) -> Option<BTreeSet<&'a String>> {
+    /// The offered options whose mana, or index among the source's options, may
+    /// follow power or toughness. CR 106.7: one that adds what lands could
+    /// produce does once some land's ability does.
+    fn power_readers(&self, offers: &[Offer<'a>], work: &mut Work) -> Option<Options<'a>> {
         let Self { catalog, view, .. } = self;
         let mut readers = BTreeSet::new();
-        for (_, object, _) in offers {
-            work.charge(1)?;
+        for (_, object, offer) in offers {
+            work.charge(1 + object.granted_abilities.len())?;
             let rows = object_rows(catalog, object);
             let printed = (rows.iter().flat_map(ObjectRows::possible)).flat_map(|rows| rows.mana);
             let mut abilities = printed.chain(granted_mana(catalog, object).map(|(_, a)| a));
-            let mut reads = reads_power(catalog, object);
-            if !reads
-                && abilities
-                    .any(|a| matches!(a.production, ManaProduction::LandsCouldProduce { .. }))
-            {
+            let as_lands =
+                |a: &ManaAbility| matches!(a.production, ManaProduction::LandsCouldProduce { .. });
+            let mut lands_read = false;
+            if abilities.any(as_lands) {
                 work.charge(view.objects.len())?;
-                reads = (view.objects.iter().filter(|o| o.zone == Zone::Battlefield))
+                lands_read = (view.objects.iter().filter(|o| o.zone == Zone::Battlefield))
                     .filter(|o| {
                         (o.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Land))
                     })
                     .any(|land| reads_power(catalog, land));
             }
-            if reads {
-                readers.insert(&object.handle.0);
+            if lands_read || reads_power(catalog, object) {
+                let reads = |a: &ManaAbility, _| mana_reads_pt(a) || lands_read && as_lands(a);
+                let moved = self.moved_options(object, offer, reads, offer_reads_pt, work)?;
+                readers.extend(moved.into_iter().map(|option| (&object.handle.0, option)));
             }
         }
         Some(readers)
+    }
+
+    /// The options of `offer` that may be an ability `moves` accepts, told if
+    /// it is granted, or whose index may change as one that `gates` accepts
+    /// starts or stops being offered. All of them when a text can't be read.
+    fn moved_options(
+        &self,
+        object: &VisibleObject,
+        offer: &ManaSource,
+        moves: impl Fn(&ManaAbility, bool) -> bool,
+        gates: impl Fn(&ManaAbility) -> bool,
+        work: &mut Work,
+    ) -> Option<BTreeSet<u32>> {
+        let grants = (object.granted_abilities.iter())
+            .filter(|grant| grant.kind == mtg_view::GrantedAbilityKind::Mana);
+        let granted: Vec<_> = granted_mana(self.catalog, object).map(|(_, a)| a).collect();
+        let printed = object_rows(self.catalog, object).and_then(|rows| rows.mana());
+        let count = granted.len() + printed.map_or(0, <[_]>::len);
+        work.charge(object.granted_abilities.len() + count * offer.options.len())?;
+        let options = || (0u32..).zip(&offer.options);
+        let Some(printed) = printed.filter(|_| grants.count() == granted.len()) else {
+            return Some(options().map(|(at, _)| at).collect());
+        };
+        // Options keep the abilities' order, printed ones first; the view
+        // doesn't tell the order of the granted ones.
+        let shifts_granted = granted.iter().any(|ability| gates(ability));
+        let mut shifts = false;
+        let mut moved = BTreeSet::new();
+        for (ability, is_granted) in (printed.iter().map(|ability| (ability, false)))
+            .chain(granted.iter().map(|ability| (*ability, true)))
+        {
+            shifts |= gates(ability) || is_granted && shifts_granted;
+            if shifts || moves(ability, is_granted) {
+                let same = options().filter(|(_, option)| may_be(option, ability));
+                moved.extend(same.map(|(at, _)| at));
+            }
+        }
+        Some(moved)
     }
 
     /// Whether a departing object other than `except` may match `filter` on
@@ -2121,16 +2196,16 @@ fn emblem_rows<'a>(
     Some(rows)
 }
 
-/// The offered sources whose mana may change before the payment ends because
-/// power may, those that read it, or because haste may, those that need it.
-/// `None` when any other source's may.
+/// The offered options whose mana may change before the payment ends because
+/// power may, those that read it, or because haste may, all of a source that
+/// needs it. `None` when any other source's may.
 /// CR 605.3b, 608.2h, 611.3a: each mana ability reads the board as it resolves.
 fn unsteady_sources<'a>(
     taps_for_mana: &ManaTaps<'a>,
     offers: &[Offer<'a>],
     counters: bool,
     work: &mut Work,
-) -> Option<BTreeSet<&'a String>> {
+) -> Option<Options<'a>> {
     let ManaTaps { catalog, view, .. } = *taps_for_mana;
     let emblems = emblem_rows(catalog, view, work)?;
     let offered = taps_for_mana.leaving(offers);
@@ -2219,7 +2294,9 @@ fn unsteady_sources<'a>(
     }
     if haste_moves {
         let hasty = offers.iter().filter(|(_, object, _)| hasty(object));
-        readers.extend(hasty.map(|(_, object, _)| &object.handle.0));
+        for (_, object, offer) in hasty {
+            readers.extend((0..offer.options.len() as u32).map(|at| (&object.handle.0, at)));
+        }
     }
     Some(readers)
 }
