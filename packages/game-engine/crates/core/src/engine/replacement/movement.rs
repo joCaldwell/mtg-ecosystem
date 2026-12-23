@@ -646,10 +646,11 @@ impl<'a> Mover<'a> {
     }
 
     /// CR 603.10a: whether the permanent fit `filter` as it last existed.
-    /// CR 731.3e reaches a permanent's cards only through "a card".
+    /// CR 731.3e reaches a permanent's cards only through "a card". A paid
+    /// move met it as the effect applied; its players may have left since.
     fn last_existed(&self, filter: &Pred, holder: effects::Holder<'_>) -> Result<bool, String> {
         let before = match &self.facts {
-            MoveSubjectFacts::Before { before, .. } => before,
+            MoveSubjectFacts::Before { .. } => return Ok(true),
             MoveSubjectFacts::Live { .. } => match self.before.get() {
                 Some(before) => before,
                 None => {
@@ -668,8 +669,9 @@ impl<'a> Mover<'a> {
     }
 
     /// CR 614.1a: the objects a move effect watches and where from, if its
-    /// zones and cause fit a move to `to`. `you`: its controller, none once
-    /// its source has left.
+    /// zones and cause fit a move to `to`. `you`: its controller, none for a
+    /// paid move: what it says about players was settled as it applied, and
+    /// they may have left since (CR 800.4a).
     fn proposed<'r>(
         &self,
         replacement: &'r Replacement,
@@ -727,8 +729,9 @@ impl<'a> Mover<'a> {
     }
 
     /// Whether another permanent's static ability replaces the move to `to`.
-    /// `holder`: that permanent, none if it has left since (CR 113.7a); what
-    /// the ability said about its controller is then taken as read.
+    /// `holder`: that permanent, none for a paid move, since it may have left
+    /// or changed controller (CR 113.7a). What the ability says about a
+    /// permanent as it last existed is then taken as read.
     fn meets_static(
         &self,
         replacement: &Replacement,
@@ -777,7 +780,8 @@ impl<'a> Mover<'a> {
         to: Zone,
     ) -> Result<bool, String> {
         let you = effect.origin.controller;
-        let Some((object, from)) = self.proposed(replacement, Some(you), to) else {
+        let live = matches!(self.facts, MoveSubjectFacts::Live { .. });
+        let Some((object, from)) = self.proposed(replacement, live.then_some(you), to) else {
             return Ok(false);
         };
         let filter = match object.named() {
@@ -876,17 +880,14 @@ fn paid_step(
                 else {
                     return Ok(None);
                 };
-                let you = Some(before.controller);
                 let own = matches!(
-                    mover.proposed(replacement, you, at),
+                    mover.proposed(replacement, None, at),
                     Some((Scope::Source, _))
                 );
-                let holder =
-                    (txn.current(*source).ok()).filter(|source| source.present_on_battlefield());
                 let met = if own {
                     *source == before.object
                 } else {
-                    mover.meets_static(replacement, holder, at)?
+                    mover.meets_static(replacement, None, at)?
                 };
                 if !met {
                     return Ok(None);

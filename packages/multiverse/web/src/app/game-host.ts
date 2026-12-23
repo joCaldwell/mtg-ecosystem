@@ -1,4 +1,4 @@
-import type { GameBrowserHost, GameOpening, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
+import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { api, ApiError, type GameRecord, type SeatChoice } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
@@ -6,6 +6,8 @@ import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
 import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
 import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
+
+export type { ReplayLink };
 
 /** Ephemeral in-memory handoff for one launch/resume bundle (never URL,
  * history.state, Web Storage, or logs; docs/game-client.md). */

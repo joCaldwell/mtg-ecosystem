@@ -20,7 +20,7 @@ import type { TrailStep } from '../../session/read-state.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { useDecisionMats, usePanorama } from './use-panorama.ts';
 import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
-import { LIVE_HOTKEYS } from './live-hotkeys.ts';
+import { LIVE_HOTKEYS, REPLAY_HOTKEYS } from './live-hotkeys.ts';
 import { LiveBar, type LiveBack } from './LiveBar.tsx';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
@@ -58,7 +58,7 @@ const NO_TRAIL: readonly TrailStep[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], over = null, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, replay, menu = [], over = null, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -129,6 +129,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly advise?: Advise | undefined;
   /** The host's autopilot for this seat: pass stops and auto-pay. */
   readonly pilot?: Pilot | undefined;
+  /** Playback controls in place of the live decision bar. */
+  readonly replay?: ReactNode;
   /** The way out of the game, at the start of the bar. */
   readonly back?: LiveBack | undefined;
   /** Session details and actions for This game. */
@@ -506,9 +508,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={ended && beat.resultReady && back?.recap ?
+      <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
         <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>}
-          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} /> : band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={over === null ? casts : null} onCastsDismiss={onCastsSeen}
+          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} /> : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={over === null ? casts : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
@@ -525,7 +527,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         <TableAction tone="go" onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>
       </TableActions>
     </dialog>}
-    {drawers.keysOpen && <HotkeySheet groups={LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}
+    {drawers.keysOpen && <HotkeySheet groups={replay ? REPLAY_HOTKEYS : LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}
     <TableMenu label="Stack object" open={bar.stackMenuOpen} anchor={bar.stackMenuAnchor} enter={bar.stackEnter} align="start" manual
       onClose={bar.closeStackMenu} items={bar.stackItems()} />
   </div>;

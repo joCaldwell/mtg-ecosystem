@@ -10,7 +10,7 @@ import { cardKey, plural, type LogEntry, type LogPart, type VisibleObject } from
 
 const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
 const addCounts = (a: PlayLogCounts, b: Partial<PlayLogCounts> | undefined): PlayLogCounts => (b ? { drawn: a.drawn + (b.drawn ?? 0), lands: a.lands + (b.lands ?? 0), spells: a.spells + (b.spells ?? 0) } : a);
-const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
+export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
 /** While a vote is open its record is last, even on a fresh resume. */
 export function voteProgress(view: View, names: ReadonlyMap<string, string>): string | null {
