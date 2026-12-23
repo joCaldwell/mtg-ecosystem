@@ -33,7 +33,7 @@ function useHostedGameHost() {
 export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
-  return <TableAppearance><GameLiveGamePage key={userId} host={host} gameId={gameId} /></TableAppearance>;
+  return <GameLiveGamePage key={userId} host={host} gameId={gameId} TableAppearance={TableAppearance} />;
 }
 
 export function LiveGameStarting({ launch }: { launch: Parameters<typeof GameLiveGameStarting>[0]["launch"] }) {

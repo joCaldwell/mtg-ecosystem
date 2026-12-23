@@ -1,4 +1,5 @@
 import { CardProviders } from "./CardProviders.tsx";
+import { useSession } from "./Session.tsx";
 import { PreferencesProvider } from "./Preferences.tsx";
 import { useEffect, type ReactNode } from "react";
 import { LiveProvider, useLive } from "../api/live.tsx";
@@ -8,8 +9,9 @@ import { InboxProvider } from "./Inbox.tsx";
 
 /** Everything the signed-in app reaches for through context, in one place. */
 export function AppProviders({ children }: { children: ReactNode }) {
+  const { session } = useSession();
   return (
-    <LiveProvider>
+    <LiveProvider key={session.user?.id}>
       <CardProviders>
         <ClearCardCache />
         <InboxProvider>

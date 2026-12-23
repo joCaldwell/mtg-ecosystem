@@ -10,6 +10,7 @@ const Context = createContext({
   setSidebarCollapsed: (_collapsed: boolean) => {},
   // A successful read with no customization returns null. Until then, don't edit defaults.
   tableLook: undefined as Awaited<ReturnType<typeof api.getPreferences>>["table_look"] | undefined,
+  deckLooks: {} as Awaited<ReturnType<typeof api.getPreferences>>["deck_looks"],
   preferencesError: null as string | null,
   reloadPreferences: () => {},
   loaded: false,
@@ -31,7 +32,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     } finally { setSidebarBusy(false); }
   }
   return <Context.Provider value={{
-    tableLook: settings.data?.table_look, preferencesError: settings.error, reloadPreferences: settings.reload,
+    tableLook: settings.data?.table_look, deckLooks: settings.data?.deck_looks ?? {},
+    preferencesError: settings.error, reloadPreferences: settings.reload,
     sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed,
     hasAgent: settings.data?.has_agent ?? false, hasAgentActivity: settings.data?.has_agent_activity ?? false, hasMemories: settings.data?.has_memories ?? false,
     loaded: sidebarSaved !== null || settings.data !== null || settings.error !== null,
