@@ -22,7 +22,7 @@ use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
     self, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take, TokenPart, TokenSpec,
-    Until, WaitTimes, Waits,
+    WaitTimes, Waits,
 };
 
 mod invariants;
@@ -33,7 +33,7 @@ pub(super) use invariants::valid_capture_incarnation;
 use invariants::{validate_resolution_trigger_invocation, validate_resolution_triggers};
 use lifecycle::{
     collect_reflexive_payment, collect_reflexive_performed, create_delayed_trigger,
-    fire_resolution_trigger, opening_hand_revealed, register_resolution_trigger,
+    end_waiting_rows, fire_resolution_trigger, opening_hand_revealed, register_resolution_trigger,
     register_spell_departure, resolution_trigger_history_charge, resolution_triggers_in_flight,
     retire_resolution_triggers, reveal_opening_hand_card, start_named_turn_watches,
 };
@@ -197,6 +197,9 @@ pub struct ResolutionTrigger {
     /// CR 603.7b: the "next time" a waiting trigger waited for has come.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     used: bool,
+    /// CR 603.7b, 514.2: its stated duration ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended: bool,
     /// CR 603.12: what a reflexive trigger fired on, as it was created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     firing: Option<Firing>,
@@ -397,27 +400,36 @@ impl ResolutionTrigger {
             .ok_or_else(|| "resolution trigger has no source key".into())
     }
 
-    /// CR 603.7b–c: a watch for a step of one turn ends with that turn, or
-    /// when that turn is skipped (CR 614.10); any other with its duration.
+    /// CR 603.7c: a watch for a step of one turn ends with that turn, or
+    /// when that turn is skipped (CR 614.10).
     fn expired(&self, waits: &Waits, rules: &RulesState) -> bool {
         self.turn < rules.turn.number
-            && (waits.until == Some(Until::EndOfTurn)
-                || waits
-                    .turn
-                    .is_some_and(|named| self.turn_is_over(named, rules)))
+            && (waits.turn).is_some_and(|named| self.turn_is_over(named, rules))
+    }
+
+    /// How long it waits, when its text says.
+    fn lasts<'a>(&self, waits: &'a Waits) -> Option<effects::Lasts<'a>> {
+        let until = waits.until.as_ref()?;
+        Some(effects::Lasts {
+            until,
+            turn: self.turn,
+            controller: self.controller,
+        })
     }
 
     /// Whether the row can never fire again: its one event came, its
     /// duration ended or its controller left (CR 800.4a).
     fn is_over(&self, txn: &RulesTxn) -> bool {
-        self.is_used()
+        self.is_spent()
             || !txn.is_live(self.controller)
             || matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { waits, .. })
                 if self.expired(waits, &txn.state.rules))
     }
 
-    fn is_used(&self) -> bool {
-        self.used || self.firing.is_some()
+    /// Whether the row already did all it will: its one event came, or its
+    /// stated duration ended.
+    fn is_spent(&self) -> bool {
+        self.used || self.ended || self.firing.is_some()
     }
 
     /// CR 603.7a-b: whether this waiting row sees `event` at all: one after
@@ -488,7 +500,7 @@ impl ResolutionTrigger {
     }
 
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
-        if self.source() == Some(facts.object) && !self.is_used() && !self.retired {
+        if self.source() == Some(facts.object) && !self.is_spent() && !self.retired {
             self.origin = Origin::Card(Box::new(facts.clone()));
         }
     }
@@ -662,9 +674,25 @@ impl RulesTxn {
         waiting_rows(self, event, witness)
     }
 
+    /// CR 603.7b, 514.2: end each waiting row whose stated duration `ends`,
+    /// as effects of that duration end.
+    pub(super) fn end_waiting_rows(&mut self, ends: impl Fn(effects::Lasts<'_>) -> bool) {
+        end_waiting_rows(self, ends)
+    }
+
+    /// The abilities that wait now, whatever for.
+    pub(super) fn waiting_abilities(&self) -> impl Iterator<Item = &TriggeredAbility> {
+        let rows = keyed_rows(&self.state.rules.resolution_triggers);
+        let rows = rows.filter(|(_, row)| !row.retired && !row.is_over(self));
+        rows.filter_map(|(_, row)| match self.resolution_trigger_node(row) {
+            Ok(Node::Delayed { ability, .. }) => Some(&**ability),
+            _ => None,
+        })
+    }
+
     pub(super) fn waiting_row_used(&self, key: ResolutionTriggerKey) -> bool {
         self.resolution_trigger_row(key)
-            .is_none_or(ResolutionTrigger::is_used)
+            .is_none_or(ResolutionTrigger::is_spent)
     }
 
     /// CR 603.7b: the event a "next time" row waited for came, whether or not
@@ -745,7 +773,7 @@ fn waiting_rows<'a>(
     witness: &'a TriggerEventWitness,
 ) -> impl Iterator<Item = Result<WaitingRow<'a>, String>> + 'a {
     let rows = keyed_rows(&txn.state.rules.resolution_triggers);
-    let rows = rows.filter(|(_, row)| !row.retired && !row.is_used());
+    let rows = rows.filter(|(_, row)| !row.retired && !row.is_spent());
     rows.filter_map(move |(key, row)| {
         let node = match txn.resolution_trigger_node(row) {
             Ok(node) => node,
@@ -785,7 +813,8 @@ pub(crate) type DelayedTriggerRow<'a> = (
     PlayerId,
     Option<ObjectId>,
     &'a EventPattern,
-    &'a Waits,
+    // How long it waits, and the turn it was created in.
+    (&'a Waits, u64),
     Vec<ObjectId>,
 );
 
@@ -809,7 +838,13 @@ fn delayed_trigger_row(
         .filter(|taken| !watched(taken))
         .flat_map(|taken| taken.live(txn))
         .collect();
-    Ok((row.controller, row.source(), event, waits, members))
+    Ok((
+        row.controller,
+        row.source(),
+        event,
+        (waits, row.turn),
+        members,
+    ))
 }
 
 #[inline]
@@ -924,7 +959,10 @@ fn resolution_trigger_created_token(
         return Ok(false);
     };
     for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
-        if row.source() != Some(source) || !row.is_used() {
+        // One that waits for each such event keeps no mark of having come.
+        let fires_again = matches!(txn.resolution_trigger_node(row)?,
+            Node::Delayed { waits, .. } if waits.times == WaitTimes::Each);
+        if row.source() != Some(source) || !(row.used || row.firing.is_some() || fires_again) {
             continue;
         }
         let program = txn.resolution_trigger_program(key)?;

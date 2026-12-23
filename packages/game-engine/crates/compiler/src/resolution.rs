@@ -297,21 +297,23 @@ impl Resolution {
         ability: &ast::Ability,
         targets: &[TargetSpec],
     ) -> Result<(), Failure> {
-        self.target_slots_with_reflexive(index, ability, targets, None)
+        self.target_slots_with_created(index, ability, targets, &[])
     }
 
-    pub(super) fn target_slots_with_reflexive(
+    /// [`Self::target_slots`], with the targets of each trigger the block's
+    /// instructions create (CR 603.3d, 603.12).
+    pub(super) fn target_slots_with_created(
         &self,
         index: usize,
         ability: &ast::Ability,
         targets: &[TargetSpec],
-        reflexive: Option<&[TargetSpec]>,
+        created: &[&[TargetSpec]],
     ) -> Result<(), Failure> {
         let block = self
             .blocks()?
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
-        target_evidence::verify(block, ability, targets, reflexive)
+        target_evidence::verify(block, ability, targets, created)
     }
 
     /// CR 113.10a, 601.2c: the target rows of the quoted ability at
@@ -366,7 +368,7 @@ impl Resolution {
             refs,
             ..block.clone()
         };
-        target_evidence::verify(&inner, ability, targets, None)
+        target_evidence::verify(&inner, ability, targets, &[])
     }
 
     /// The resolution and the AST describe the same clauses: every

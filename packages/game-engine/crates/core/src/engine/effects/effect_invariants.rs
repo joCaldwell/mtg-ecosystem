@@ -76,7 +76,7 @@ fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), Stri
     if !txn.state.rules.timestamps.contains(e.timestamp)
         || e.id.0 >= txn.state.rules.next_effect_id
         || e.origin.controller.0 >= 4
-        || if e.extends_beyond_creation_turn() {
+        || if e.lasts().outlasts_its_turn() {
             e.duration.turn == 0 || e.duration.turn > txn.state.rules.turn.number
         } else {
             e.duration.turn != txn.state.rules.turn.number

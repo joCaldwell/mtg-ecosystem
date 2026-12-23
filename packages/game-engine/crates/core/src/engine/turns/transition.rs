@@ -159,21 +159,21 @@ fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId>
         (rules.pending_effects).retain(|e| !due(e) || during(e) == Some(owner));
         effects::damage::start_pending(rules, due);
     }
-    if txn.state.rules.effects.is_empty() {
+    if txn.state.rules.effects.is_empty() && txn.state.rules.resolution_triggers.is_empty() {
         return vec![];
     }
     let (turn, owner) = (txn.state.rules.turn.clone(), txn.state.rules.turn_owner);
     let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
-    let expires = |effect: &ResolvedEffect| -> (bool, bool) {
-        let controller = effect.origin.controller;
+    let expires = |lasts: Lasts<'_>| -> (bool, bool) {
+        let controller = lasts.controller;
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.
-        if let Until::ControllerNextStep { step } = effect.duration.until
+        if let Until::ControllerNextStep { step } = *lasts.until
             && owner == controller
             && crate::engine::triggers::step_begins(step, &turn)
         {
             return (true, true);
         }
-        let by_turn = match effect.duration.until {
+        let by_turn = match lasts.until {
             Until::ControllerNextTurn => true,
             // A live controller takes that turn, and its step or its cleanup
             // step ends the effect.
@@ -184,13 +184,14 @@ fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId>
         };
         (by_turn && began.contains(&controller), false)
     };
+    txn.end_waiting_rows(|lasts| expires(lasts).0);
     let effects = &txn.state.rules.effects;
-    if !effects.iter().any(|effect| expires(effect).0) {
+    if !effects.iter().any(|effect| expires(effect.lasts()).0) {
         return vec![];
     }
     let mut ended = vec![];
     txn.rules_mut().effects.retain(|effect| {
-        let (remove, record) = expires(effect);
+        let (remove, record) = expires(effect.lasts());
         if record {
             ended.push(effect.id);
         }

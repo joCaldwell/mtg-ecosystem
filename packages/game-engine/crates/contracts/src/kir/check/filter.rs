@@ -252,6 +252,8 @@ impl Walk<'_, '_> {
                     self.expect(object, &[RefKind::Object], "shared characteristic")?;
                 }
                 Atom::SharesValue { .. } => return unaudited("characteristic comparison set"),
+                // CR 903.3: what the designation reads is its player.
+                Atom::CommanderOf { player } if self.scan => self.player(player)?,
                 Atom::CommanderOf { .. } => {
                     return unaudited("commander designation outside a trigger predicate");
                 }

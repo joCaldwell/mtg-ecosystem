@@ -1,5 +1,5 @@
 //! Spell, ability, draw, keyword-action, tap, status, mana, counter, and coin-flip trigger collection.
-use super::{observed, observes};
+use super::{observed, observed_off_objects, observes};
 use crate::engine::triggers::{
     ActivationOccurrence, ActivationOccurrenceId, CastOccurrence, CastOccurrenceId, CopyOccurrence,
     CopyOccurrenceId, CreatureTypeSet, EffectiveTriggerAbility, ManaSpentOccurrenceId,
@@ -41,7 +41,7 @@ pub(super) fn status_witness(
     let watched = if status.watched_by_others() {
         current.face_down.is_none() && observed(txn, watches)?
     } else {
-        observes(txn, object, watches)?
+        observes(txn, object, watches)? || observed_off_objects(txn, watches)?
     };
     Ok(if watched {
         Some(TriggerEventWitness::BecameStatus {

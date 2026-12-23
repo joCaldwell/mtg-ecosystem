@@ -483,21 +483,18 @@ fn check_block_targets(
     if paid.is_some() {
         targets = branched::announced(targets, own(paid, paid_targets)?);
     }
-    let reflexive = program
-        .and_then(|p| p.instructions.last())
-        .and_then(|i| match i {
-            Instruction::Kernel { node, source_block } if *source_block == label => {
-                node.resolution_followup().and_then(|(trigger, program)| {
-                    matches!(trigger, kir::Node::Reflexive { .. })
-                        .then_some(program.targets.as_slice())
-                })
-            }
-            _ => None,
-        });
-    face.resolution.target_slots_with_reflexive(
-        block,
-        &face.typed_blocks[block],
-        &targets,
-        reflexive,
-    )
+    let mut created = vec![];
+    for Instruction::Kernel { node, source_block } in program.iter().flat_map(|p| &p.instructions) {
+        if *source_block == label {
+            node.each_node(&mut |node| match node {
+                kir::Node::Delayed { ability, .. } => {
+                    created.push(ability.program.targets.as_slice())
+                }
+                kir::Node::Reflexive { program, .. } => created.push(program.targets.as_slice()),
+                _ => {}
+            });
+        }
+    }
+    face.resolution
+        .target_slots_with_created(block, &face.typed_blocks[block], &targets, &created)
 }

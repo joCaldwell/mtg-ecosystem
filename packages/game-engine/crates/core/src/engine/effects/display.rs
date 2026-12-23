@@ -958,11 +958,8 @@ fn delayed_event_text(
             return format!("At the beginning of {whose} {step_str}");
         }
     }
-    let tag = serde_json::to_value(event)
-        .ok()
-        .and_then(|v| v.get("event").and_then(|e| e.as_str()).map(str::to_owned))
-        .unwrap_or_default();
-    format!("Delayed trigger: {}", tag.replace('_', " "))
+    // Its printed line, when the card has one to show, says for what.
+    "Waits for something to happen".into()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1379,6 +1376,22 @@ fn every_player(players: &[PlayerId], live: &[PlayerId]) -> bool {
     !live.is_empty() && live.iter().all(|p| players.contains(p))
 }
 
+/// CR 611.2a, 603.7b: the end of what `player` made in turn `turn`, when a
+/// point in the turn order ends it.
+fn plain_duration(until: &Until, turn: u64, player: PlayerId) -> Option<VisibleDuration> {
+    Some(match until {
+        Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
+        Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
+        Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
+        Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
+        Until::ControllerNextStep { step } => VisibleDuration::UntilStepOf {
+            player,
+            step: beginning_step_label(*step),
+        },
+        Until::AsLongAs { .. } | Until::DuringNextTurn | Until::Indefinite => return None,
+    })
+}
+
 /// Build the flat display `VisibleEffect` for a waiting delayed trigger.
 pub(in crate::engine) fn build_delayed_effect<H, O>(
     txn: &RulesTxn,
@@ -1390,6 +1403,7 @@ pub(in crate::engine) fn build_delayed_effect<H, O>(
     oracle_id: Option<String>,
     text: Option<String>,
     event: (&EventPattern, &Waits),
+    turn: u64,
     members: &[(ObjectId, O)],
 ) -> VisibleEffect<H, O>
 where
@@ -1423,7 +1437,9 @@ where
         handle,
         kind: VisibleEffectKind::DelayedTrigger,
         origin,
-        duration: VisibleDuration::Indefinite {},
+        duration: (event.1.until.as_ref())
+            .and_then(|until| plain_duration(until, turn, controller))
+            .unwrap_or(VisibleDuration::Indefinite {}),
         text: text.unwrap_or_else(|| delayed_event_text(event, viewer, controller)),
         affects,
         cards,
@@ -1485,15 +1501,8 @@ where
     let duration = {
         let turn = effect.duration.turn;
         let player = effect.origin.controller;
-        match &effect.duration.until {
-            Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
-            Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
-            Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
-            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
-            Until::ControllerNextStep { step } => VisibleDuration::UntilStepOf {
-                player,
-                step: beginning_step_label(*step),
-            },
+        let until = &effect.duration.until;
+        plain_duration(until, turn, player).unwrap_or_else(|| match until {
             Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
                 condition: format_condition(
                     cond,
@@ -1508,8 +1517,8 @@ where
                 Some(player) => VisibleDuration::DuringNextTurnOf { player, pending },
                 None => VisibleDuration::Indefinite {},
             },
-            Until::Indefinite => VisibleDuration::Indefinite {},
-        }
+            _ => VisibleDuration::Indefinite {},
+        })
     };
 
     let once_duration = matches!(

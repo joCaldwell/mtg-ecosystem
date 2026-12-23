@@ -30,13 +30,14 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
 
 /// CR 603.7: the event of a created ability. It is no permanent's, so it has
 /// no chapter, limit or state (CR 603.8), and functions from the command zone.
+/// Its intervening "if" asks nothing of a source: its creator may be a spell.
 fn created_condition<'a>(
     ability: &'a TriggeredAbility,
     taken: &[u32],
 ) -> Result<&'a EventPattern, KirError> {
     let TriggerCondition::Event {
         pattern,
-        intervening_if: None,
+        intervening_if,
         match_if: None,
         once_each_turn: false,
         action_once_each_turn: false,
@@ -52,14 +53,19 @@ fn created_condition<'a>(
         return unaudited("created trigger shell");
     }
     crate::kir::events::check_created_event(pattern, taken)?;
+    if let Some(condition) = intervening_if {
+        crate::kir::check_cond(crate::kir::CondSite::Trigger { pattern }, condition)?;
+        if !source_free_condition(condition) {
+            return unaudited("created trigger condition source");
+        }
+    }
     Ok(pattern)
 }
 
-/// CR 603.7b: whether a trigger on `event` can wait as `waits` says.
+/// CR 603.7b: whether a trigger on `event` can wait as `waits` says. A
+/// trigger that waits for the next of several events its controller would
+/// choose among isn't read; one step, one cast or one object is alone.
 fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
-    if waits.times != WaitTimes::Next {
-        return unaudited("delayed trigger repeats");
-    }
     if let EventPattern::StepBegins { step, active } = event {
         let everyone = *active == PlayerExpr::EachPlayer;
         let admitted = match step {
@@ -71,16 +77,37 @@ fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
             _ => false,
         };
         // A named turn has one such step, whoever's turn it is.
-        if !admitted || waits.until.is_some() || waits.turn.is_some() && !everyone {
+        if !admitted
+            || waits.times != WaitTimes::Next
+            || waits.until.is_some()
+            || waits.turn.is_some() && !everyone
+        {
             return unaudited("delayed trigger step or player");
         }
         return Ok(());
     }
-    if !matches!(event, EventPattern::Cast { .. } | EventPattern::Dies { .. }) {
-        return unaudited("delayed trigger pattern");
-    }
-    if waits.turn.is_some() || waits.until != Some(Until::EndOfTurn) {
+    let ends = match waits.until {
+        None => waits.times == WaitTimes::Next,
+        Some(ref until) => matches!(
+            until,
+            Until::EndOfTurn
+                | Until::EndOfCombat
+                | Until::ControllerNextTurn
+                | Until::EndOfControllerNextTurn
+        ),
+    };
+    if !ends || waits.turn.is_some() {
         return unaudited("delayed trigger duration");
+    }
+    let one = |event: &EventPattern| {
+        matches!(
+            event,
+            EventPattern::Cast { .. } | EventPattern::AttackDeclaration { .. }
+        ) || (event.object())
+            .is_some_and(|object| object.0.iter().any(|atom| matches!(atom, Atom::Is { .. })))
+    };
+    if waits.times == WaitTimes::Next && !event.alternatives().all(one) {
+        return unaudited("delayed trigger choice of events");
     }
     Ok(())
 }
@@ -104,21 +131,7 @@ impl Walk<'_, '_> {
         let single: Vec<_> = taken.iter().filter_map(TakenEntry::single).collect();
         let event = created_condition(ability, &single)?;
         waiting(event, waits)?;
-        if !ability.program.targets.is_empty() {
-            return unaudited("delayed trigger targets");
-        }
         let children = resolution_trigger_instructions(&ability.program)?;
-        if matches!(event, EventPattern::Cast { .. })
-            && !matches!(
-                children.as_slice(),
-                [Node::Do(Verb::CopyStackObject {
-                    what: Ref::EventStackObject,
-                    ..
-                })]
-            )
-        {
-            return unaudited("delayed cast copy body");
-        }
         self.resolution_trigger_children(&ability.program, &children, taken, Some(event))?;
         self.resolution_trigger();
         Ok(())

@@ -1359,6 +1359,34 @@ impl EventPattern {
         )
     }
 
+    /// Visits the predicate on the event's object in each alternative.
+    pub fn each_subject(&mut self, f: &mut impl FnMut(&mut Pred)) {
+        match self {
+            Self::Grouped { pattern, .. } => pattern.each_subject(f),
+            Self::AnyOf { first, second } => {
+                first.each_subject(f);
+                second.each_subject(f);
+            }
+            Self::BlockingPair {
+                subject: BlockingSubject::Blocker,
+                blocker,
+                ..
+            } => f(blocker),
+            _ => {
+                let Some(subject) = self.object().cloned() else {
+                    return;
+                };
+                // Beside another party's, the event's own object is first.
+                let mut found = false;
+                self.each_pred(&mut |pred| {
+                    if !found && *pred == subject {
+                        found = true;
+                        f(pred);
+                    }
+                });
+            }
+        }
+    }
     /// The predicate on the event's object, when the event has one.
     pub fn object(&self) -> Option<&Pred> {
         match self {

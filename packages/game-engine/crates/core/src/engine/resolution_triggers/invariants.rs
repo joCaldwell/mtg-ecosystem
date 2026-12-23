@@ -261,6 +261,7 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
             || !seated(row.controller)
             || (!row.retired
                 // CR 603.7b: it triggers as soon as a step it waits for begins.
+                && !matches!(node, Node::Delayed { waits, .. } if waits.times == WaitTimes::Each)
                 && match (row.begun, row.begun_now(txn)?) {
                     (None, None) => false,
                     (Some(then), Some(now)) => (then < now) != row.used,
@@ -274,6 +275,19 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
             || (row.used && !matches!(node, Node::Delayed { waits, .. } if waits.times == WaitTimes::Next))
         {
             return Err("resolution trigger time or retirement invariant".into());
+        }
+        // CR 514.2: a duration ends no later than the turn it is of.
+        let lasts = match node {
+            Node::Delayed { waits, .. } => row.lasts(waits),
+            _ => None,
+        };
+        if row.ended && lasts.is_none()
+            || !row.retired
+                && !row.ended
+                && row.turn < rules.turn.number
+                && lasts.is_some_and(|lasts| !lasts.outlasts_its_turn())
+        {
+            return Err("resolution trigger duration invariant".into());
         }
         validate_row_origin(txn, creator, row, seated)?;
         if let Ok(entry) = txn.entry(creator)

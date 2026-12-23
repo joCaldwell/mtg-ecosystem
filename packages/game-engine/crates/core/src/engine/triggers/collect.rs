@@ -150,13 +150,35 @@ fn stack_limit(_txn: &RulesTxn) -> usize {
     capacities::STACK_LIMIT
 }
 
-/// Whether a permanent or graveyard card has a trigger, printed or granted,
-/// on an event `watches` accepts, so unobserved events record no witness.
+/// Whether a permanent, graveyard card, emblem or waiting ability has a
+/// trigger, printed or granted, on an event `watches` accepts, so unobserved
+/// events record no witness.
 fn observed(txn: &RulesTxn, watches: impl Fn(&EventPattern) -> bool) -> Result<bool, String> {
+    if observed_off_objects(txn, &watches)? {
+        return Ok(true);
+    }
     for object in txn.state.rules.objects.values() {
         if (object.present_on_battlefield() || matches!(object.zone, Zone::Graveyard { .. }))
             && observes(txn, object.id, &watches)?
         {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// CR 603.7, 114.4: [`observed`] by an ability no object has.
+fn observed_off_objects(
+    txn: &RulesTxn,
+    watches: impl Fn(&EventPattern) -> bool,
+) -> Result<bool, String> {
+    let watching =
+        |ability: &TriggeredAbility| ability.condition.event_alternatives().any(&watches);
+    if txn.waiting_abilities().any(watching) {
+        return Ok(true);
+    }
+    for emblem in &txn.state.rules.emblems {
+        if txn.emblem_abilities(emblem)?.0.iter().any(watching) {
             return Ok(true);
         }
     }

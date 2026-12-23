@@ -1,6 +1,6 @@
 //! Pending death watches (CR 400.7, 514.3a, 603.7b-e, 608.2b, 700.4): lethal damage + forged
 //! successor, controller at death, damage prevention, illegal target, replaced death, separate
-//! incarnations, cleanup + expiration + forged watched, and token controller.
+//! incarnations, end in cleanup + forged watched, and token controller.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -148,7 +148,7 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     exec(&mut g, "settle");
     check(&g, &format!("hand 0={h0}; life 1=40"));
 
-    // Cleanup death + forged watched + turn-2 expiration.
+    // Forged watched + a death in cleanup, after the watch ended.
     let mut g = setup(
         &[GOOD_DAY, MOON, BEAST_WITHIN, GRIMOIRE],
         "0H A Good Day to Die; 0H Imprisoned in the Moon; 0H Beast Within; 1B Grizzly Bears; 1B Geth's Grimoire; 0B Swamp; 0B Island*3; 0B Forest*3; 0H Island*7; libs Island*6",
@@ -178,22 +178,11 @@ fn pending_death_watches_lifecycle_and_forgeries() {
         g.turn().step == TurnStep::Cleanup
             && g.state.rules.stack.last().unwrap().source.unwrap().card == CardId(4)
     );
-    let mut next_turn = restore_snapshot(&g, &g.snapshot().unwrap());
-
+    // CR 514.2: "this turn" ended before anyone could cast in this step.
     let h0 = g.hand_cards(0).len();
     announce(&mut g, 0, 2, bears);
-    drive(&mut g, &[], |g| {
-        g.state.rules.stack.len() == 2 && triggered(g)
-    });
-    death_firing(&g, 0, bears);
     exec(&mut g, "choice; opt y; settle");
-    check(&g, &format!("hand 0={h0}"));
-
-    drive(&mut next_turn, &[], |g| g.turn().number == 2);
-    let h0 = next_turn.hand_cards(0).len();
-    announce(&mut next_turn, 0, 2, bears);
-    exec(&mut next_turn, "settle");
-    check(&next_turn, &format!("zone 3=G1; hand 0={}", h0 - 1));
+    check(&g, &format!("zone 3=G1; hand 0={}", h0 - 1));
 
     // Registering controller controls delayed token trigger even after opponent steals & kills Bears.
     let mut g = setup(

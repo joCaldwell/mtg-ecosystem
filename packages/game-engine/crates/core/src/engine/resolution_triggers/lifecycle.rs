@@ -3,6 +3,7 @@ use super::{
     CreatorProgram, Firing, Origin, ResolutionTrigger, ResolutionTriggerKey, insert_row,
     keyed_rows, row_mut, taken,
 };
+use crate::engine::effects::Lasts;
 use crate::engine::kir::Taken;
 use crate::engine::{
     CommittedBatch, EffectiveTriggerAbility, MoveOutcome, ObjectBefore, ObjectId, OccurrenceId,
@@ -53,6 +54,7 @@ pub(super) fn register_resolution_trigger(
         names: None,
         taken,
         used: false,
+        ended: false,
         firing: None,
         retired: false,
     };
@@ -100,6 +102,7 @@ pub(super) fn register_spell_departure(
         taken: vec![Taken::became(0, &movement, controller)],
         origin: Origin::Card(Box::new(source_facts)),
         used: false,
+        ended: false,
         firing: None,
         retired: false,
     };
@@ -144,6 +147,7 @@ pub(super) fn reveal_opening_hand_card(
         origin: Origin::Card(Box::new(source_facts)),
         taken: vec![],
         used: false,
+        ended: false,
         firing: None,
         retired: false,
     };
@@ -176,6 +180,26 @@ pub(super) fn start_named_turn_watches(txn: &mut RulesTxn) {
         row_mut(rows, key)
             .expect("collected from the same table")
             .begun = Some(begun);
+    }
+}
+
+pub(super) fn end_waiting_rows(txn: &mut RulesTxn, ends: impl Fn(Lasts<'_>) -> bool) {
+    let ended: Vec<_> = keyed_rows(&txn.state.rules.resolution_triggers)
+        .filter(|(_, row)| !row.retired && !row.ended)
+        .filter(|(_, row)| {
+            matches!(txn.resolution_trigger_node(row), Ok(Node::Delayed { waits, .. })
+                if row.lasts(waits).is_some_and(&ends))
+        })
+        .map(|(key, _)| key)
+        .collect();
+    if ended.is_empty() {
+        return;
+    }
+    let rows = &mut txn.rules_mut().resolution_triggers;
+    for key in ended {
+        row_mut(rows, key)
+            .expect("collected from the same table")
+            .ended = true;
     }
 }
 

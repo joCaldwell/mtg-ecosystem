@@ -386,12 +386,45 @@ pub(super) fn verify(
     block: &BlockResolution,
     ability: &ast::Ability,
     targets: &[TargetSpec],
-    reflexive: Option<&[TargetSpec]>,
+    created: &[&[TargetSpec]],
 ) -> Result<(), Failure> {
     if block.refs.is_empty() {
         return Ok(());
     }
     let paths = Paths::new(ability);
+    // CR 603.3d: a created trigger's targets are its own. The block numbers
+    // every printed occurrence in one sequence, each ability its own from
+    // zero.
+    let own_slot = |scope: Option<&str>, slot: i64| {
+        if created.is_empty() {
+            return Some(slot);
+        }
+        let slots: BTreeSet<i64> = (block.refs.iter())
+            .filter_map(|entry| match entry {
+                RefEntry::Ref(row) if row.scope.as_deref() == scope => match &*row.r#ref {
+                    ResolvedRef::Target(target) => Some(target.slot),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let at = slots.iter().position(|known| *known == slot)?;
+        i64::try_from(at).ok()
+    };
+    let created_at = |scope: &str| {
+        matches!(
+            paths.effect(scope),
+            Some(ast::Effect::CreateDelayedTrigger(_) | ast::Effect::CreateReflexiveTrigger(_))
+        )
+        .then_some(())?;
+        created.iter().copied().find(|targets| {
+            paths.nodes().any(|(at, _)| {
+                at.starts_with(scope)
+                    && (paths.selection_id(at))
+                        .is_some_and(|id| targets.iter().any(|t| t.selection_id == id))
+            })
+        })
+    };
     for entry in &block.refs {
         let RefEntry::Ref(reference) = entry else {
             continue;
@@ -463,24 +496,22 @@ pub(super) fn verify(
             // independently against its slot.
             continue;
         }
-        let targets = match (reflexive, reference.scope.as_deref()) {
-            (Some(nested), Some("/effects/1/steps/0"))
-                if path.starts_with("/effects/1/steps/0/effects/") =>
-            {
-                nested
-            }
-            _ => targets,
-        };
+        let targets = (reference.scope.as_deref())
+            .and_then(created_at)
+            .unwrap_or(targets);
+        let slot = own_slot(reference.scope.as_deref(), target.slot);
         // CR 115.3: a relative target qualifier is bound through the
         // excluding slot's announcement rule.
         if let Some(subject) = path
             .strip_suffix("/filter/other")
             .or_else(|| path.strip_suffix("/other"))
-            && u32::try_from(target.slot).is_ok_and(|prior| {
-                paths
-                    .announced(subject, targets)
-                    .is_some_and(|slot| slot.announcement.distinct_from.contains(&prior))
-            })
+            && slot
+                .and_then(|slot| u32::try_from(slot).ok())
+                .is_some_and(|prior| {
+                    paths
+                        .announced(subject, targets)
+                        .is_some_and(|slot| slot.announcement.distinct_from.contains(&prior))
+                })
         {
             continue;
         }
@@ -543,7 +574,10 @@ pub(super) fn verify(
             let one = |t: &&TargetSpec| t.slot < slot.slot && !t.selection_id.contains('/');
             targets.iter().filter(one).count() - usize::from(slot.selection_id.contains('/'))
         };
-        if announced.is_none_or(|slot| i64::try_from(occurrences(slot)).ok() != Some(target.slot)) {
+        if announced.is_none_or(|slot| {
+            i64::try_from(occurrences(slot)).ok()
+                != own_slot(reference.scope.as_deref(), target.slot)
+        }) {
             return Err(unsupported(
                 "resolution",
                 format!("target reference {path} disagrees with the announced slots"),
