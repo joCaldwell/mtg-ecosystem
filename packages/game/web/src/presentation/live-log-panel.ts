@@ -5,7 +5,7 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
-import { printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
+import { isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
 import { cardKey, plural, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
 const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
@@ -52,15 +52,18 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {
     // Only a player who may look at a face-down card has its name (CR 708.5): core sends the rest none.
-    const { face, hiddenFace } = facesOf(object, printed, images), room = object.copied_oracle_id ?? object.oracle_id;
-    const door = half && room ? printedFaces(printed, images, room)[half === 'left' ? 0 : 1]?.name : undefined;
+    const { face, hiddenFace } = facesOf(object, printed, images), top = object.copied_oracle_id ?? object.oracle_id;
+    // CR 709.5: a Room keeps its doors under a card merged over it. A copy of that pile names only its top card.
+    const under = half && [top, ...object.merged?.map((c) => c.oracle_id) ?? []].find((id) => id && isRoom(printed.cards.get(id)?.faces ?? []));
+    const door = half && (under ? printedFaces(printed, images, under)[half === 'left' ? 0 : 1]!.name : `${face.name} (${half} door)`);
+    const covered = under && under !== top ? named(under) : null;
     // A token's size and types, as `first` logged it, tell it from its namesakes.
     const key = object.token && !object.face_down ? first.get(object.handle) ?? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object);
     first.set(object.handle, key);
     return {
       key,
-      name: door ?? (hiddenFace ? `${hiddenFace.name} (face down)` : face.name), image: (hiddenFace ?? face).image,
-      preview: () => ({ id: `log:${object.handle}`, face, ...(hiddenFace ? { faceDown: true, hiddenFace } : {}) }),
+      name: door ?? (hiddenFace ? `${hiddenFace.name} (face down)` : face.name), image: (covered ?? hiddenFace ?? face).image,
+      preview: covered?.preview ?? (() => ({ id: `log:${object.handle}`, face, ...(hiddenFace ? { faceDown: true, hiddenFace } : {}) })),
     };
   };
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
