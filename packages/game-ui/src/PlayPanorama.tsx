@@ -18,14 +18,14 @@ type Rows = PlayTableModel['battlefield'];
 
 /** The same slots, grouping, selection and drop targets at either scale. */
 export function Board({ seat, rows, fit, mat = false }: {
-  seat?: PlaySeat | undefined; rows: Rows; fit: Pick<FitResult, 'rows' | 'gaps' | 'wraps'> | null; mat?: boolean;
+  seat?: PlaySeat | undefined; rows: Rows; fit: Pick<FitResult, 'rows' | 'gaps' | 'attackerGaps' | 'wraps'> | null; mat?: boolean;
 }) {
   const { adapter, settings } = usePlay();
   const order = rows.flat().map(lane => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|');
   return <Battlefield seat={seat} order={order} mat={mat}>
     {joinRows(rows, fit?.rows ?? (settings.rows === 2 ? 2 : 3)).map((row, r) =>
       <div key={r} className={styles.row} data-play-row={mat && seat ? r : ''}>
-        {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={seat?.id} gap={fit?.gaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
+        {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={seat?.id} gap={fit?.gaps[r]?.[i]} attackerGap={fit?.attackerGaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
       </div>)}
   </Battlefield>;
 }
@@ -71,7 +71,7 @@ function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
     return () => observer.disconnect();
   }, []);
   const split = candidateSplit(adapter);
-  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split))), box.width, box.height, settings.rows, !!seat);
+  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split))), box.width, box.height, settings.rows, !!seat, settings.textCards);
   const accepts = seat && dragged && dragged !== seat.id;
   return <div className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}

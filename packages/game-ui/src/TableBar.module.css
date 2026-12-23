@@ -186,6 +186,9 @@
 .go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }
 /* Growing, the box reveals its content rather than drawing it past its edge. */
 .go[data-flowing], .status[data-flowing] { overflow: clip; }
+/* A waiting status reveals its words only: its dots stay whole at the edge. */
+.status[data-busy][data-flowing] > .statusFrame { flex-shrink: 1; overflow: clip; }
+.status[data-busy][data-flowing] > .statusFrame > * { flex: none; }
 /* The viewer's move: one short pulse (a ring, under reduced motion). */
 .go[data-cue], .status[data-cue] { animation: game-bar-cue 520ms ease-out 1; }
 @keyframes game-bar-cue { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / .55); } 100% { box-shadow: 0 0 0 9px rgb(255 255 255 / 0); } }

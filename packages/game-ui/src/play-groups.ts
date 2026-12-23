@@ -1,4 +1,4 @@
-import { FIT, type FitLane } from './play-fit.ts';
+import { FIT, RATIO, type FitLane } from './play-fit.ts';
 import type { PlayAdapter } from './play-adapter.ts';
 import type { PlayAttackCount, PlayCard, PlayPile, PlayPlayer, PlaySeat, PlayTableModel } from './play-model.ts';
 
@@ -150,6 +150,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     split: groups.filter((group) => tappedParts(group)).length,
     covered: groups.reduce((sum, { card }) => sum + Math.min(FIT.slivers, card.covered?.length ?? 0), 0),
     afterTapped: groups.filter((_, i) => i > 0 && groups[i - 1]!.card.tapped && !tappedParts(groups[i - 1]!)).length,
+    attackerJoins: groups.slice(0, -1).reduce((sum, group) => sum + (!group.card.attack || tappedParts(group) ? 0 : group.card.tapped ? RATIO : 1), 0),
   };
 }
 
