@@ -198,6 +198,8 @@ export const api = {
   tokensMadeBy: (ids: readonly string[]) => request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`),
   endGame: (id: string) => request<{ game: GameRecord }>("POST", `/api/games/${id}/end`, {}),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
+  /** `id` names one report: without a note it opens it, which fixes the moment it is about. */
+  reportGame: (game: string, request_id: string, note?: string) => request<{ sent: boolean }>("POST", `/api/games/${game}/report`, { request_id, ...(note === undefined ? {} : { note }) }, AbortSignal.timeout(20_000)),
   gameServers: () => request<GameServersView>("GET", "/api/games/servers"),
   pauseServer: (id: string) => request<{ paused: number }>("POST", `/api/games/servers/${id}/pause`, {}),
   restartServer: (id: string) => request<{ restarted: boolean }>("POST", `/api/games/servers/${id}/restart`, {}),

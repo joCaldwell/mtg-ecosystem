@@ -11,7 +11,7 @@ import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
-import { exportAccount, accountScopes } from "../../deck-builder/src/accounts.ts";
+import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinatorOptions> = {}) {
@@ -23,12 +23,13 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
-  let clock = 500;
+  let clock = 500, answers = 40;
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board() { throw new Error("no board"); },
+    async lastAnswer() { return ++answers; },
     async ensure(game) { ensured.push(game); matches.add(game.id); await ensureHook?.(); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -69,6 +70,25 @@ test("capture preserves Oracle roles/quantities only, excludes maybes, freezes d
     const grant = await f.coordinator.humanSeat(OWNER, result.game!.id);
     assert.equal(grant.bootstrap_file, "human-seat-only");
     assert.equal(JSON.stringify(await f.coordinator.list(OWNER)).includes("human-seat-only"), false);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+test("a reported game's data outlives its owner's delete and goes with the account; a foreign or two-person game is refused", async () => {
+  const f = fixture(), second = { ...OWNER, user_id: 2 }, report = "report_request_0001";
+  try {
+    f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'second','Second'); UPDATE decks SET user_id=2");
+    const { id } = (await f.coordinator.launch(second, f.seats(), key)).game!;
+    // Opening fixes the answer; a second Send after a lost reply is the same report.
+    assert.deepEqual(await f.coordinator.report(second, id, report), { sent: false });
+    for (const note of ["It stuck", "It stuck here"]) assert.deepEqual(await f.coordinator.report(second, id, report, note), { sent: true });
+    assert.deepEqual(f.db.prepare("SELECT game_id,answer,note FROM game_reports").all().map(r => ({ ...r })), [{ game_id: id, answer: 41, note: "It stuck here" }]);
+    await assert.rejects(f.coordinator.report(OWNER, id, "report_request_0002", ""), { status: 404 });
+    await f.coordinator.endGame(second, id); await f.coordinator.tick();
+    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.opponents',json('[\"person\"]'))").run();
+    await assert.rejects(f.coordinator.report(second, id, "report_request_0002", ""), { status: 409 });
+    await f.coordinator.removeGame(second, id); await f.coordinator.tick();
+    assert.deepEqual([(await f.coordinator.list(second)).length, f.stops.includes("owner_deleted")], [0, false]);
+    deleteAccount(f.db, second, "second"); await f.coordinator.tick();
+    assert.equal(f.stops.filter(reason => reason === "owner_deleted").length, 1);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("request retries and concurrent retries deduplicate; changed input conflicts", async () => {

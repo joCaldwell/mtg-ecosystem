@@ -5,6 +5,7 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
+import { writing } from './play-dismiss.ts';
 import type { PlayCard } from './play-model.ts';
 import { TableAction, TableDecisionBar } from './TableActions.tsx';
 import { fitGallerySize, galleryCols, GALLERY_SIZES, type GalleryDisplay } from './gallery-display.ts';
@@ -80,7 +81,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
 
   // It opens with the keys on its cards, a search with them in its box; `/`
   // finds while it is shown.
-  useEffect(() => { (search ? find.current : root.current)?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (!writing(root.current?.ownerDocument)) (search ? find.current : root.current)?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const doc = root.current?.ownerDocument;
     if (!doc) return;
