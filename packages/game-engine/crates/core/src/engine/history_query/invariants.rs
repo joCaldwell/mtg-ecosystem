@@ -443,7 +443,7 @@ fn validate_keyword_action_fact<'a>(
 }
 
 type CounterPlacementFacts<'a> = (
-    &'a Box<CounterChange>,
+    &'a CounterChange,
     &'a Option<Box<ObjectBefore>>,
     &'a CounterPlacementRoute,
     u64,
@@ -455,7 +455,7 @@ fn validate_counters_placed_fact<'a>(
     txn: &RulesTxn,
     record: &'a HistoryRecord,
     id: &'a EventId,
-    change: &'a Box<CounterChange>,
+    change: &'a CounterChange,
     holder: &'a Option<Box<ObjectBefore>>,
     route: &'a CounterPlacementRoute,
     action: Option<&'a ActionBinding>,

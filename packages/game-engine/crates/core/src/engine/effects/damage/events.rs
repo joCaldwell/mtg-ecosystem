@@ -147,7 +147,7 @@ fn apply_effect_event(
 
 fn create_effect_event(
     txn: &mut RulesTxn,
-    effect: &Box<ResolvedEffect>,
+    effect: &ResolvedEffect,
     common: Option<&RulesTxn>,
     entrant: Option<ObjectId>,
 ) -> Result<EventFacts, String> {

@@ -117,7 +117,7 @@ fn static_player(
 
 /// CR 614.12: the entrant's own statics can affect the entrant during
 /// lookahead; they are not yet in effect for other objects.
-pub(self) fn enters_apart(txn: &RulesTxn, source: &Object, target: &Object) -> bool {
+fn enters_apart(txn: &RulesTxn, source: &Object, target: &Object) -> bool {
     (txn.prospective_entry.as_ref()).is_some_and(|entry| entry.entrant == source.id)
         && source.id != target.id
 }
