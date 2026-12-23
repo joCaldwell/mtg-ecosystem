@@ -23,8 +23,9 @@ export function PlayAmount({ id, group, step }: { id: string; group: readonly st
     e.preventDefault(); e.stopPropagation();
     if (typing) type(); else if (delta) by(delta);
   };
+  // A press leaves the focus where it was, so Space still confirms after it.
   const button = (delta: 1 | -1) => take === undefined && <button type="button" tabIndex={-1} aria-hidden="true" disabled={!(delta > 0 ? step.up : step.down)}
-    onClick={() => by(delta)}><PlayIcon name={delta > 0 ? 'plus' : 'minus'} /></button>;
+    onMouseDown={(e) => e.preventDefault()} onClick={() => by(delta)}><PlayIcon name={delta > 0 ? 'plus' : 'minus'} /></button>;
   return <span className={styles.room} data-play-amount="" data-pile={pile ? '' : undefined}>
     <span className={styles.amount} data-zero={step.value === '0' || undefined} data-take={take !== undefined ? '' : undefined}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>

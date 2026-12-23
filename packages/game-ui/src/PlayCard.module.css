@@ -732,11 +732,13 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) { --game-amount-at: var(--game-stats-top); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]:not([data-pile])) > .badges { display: none; }
-/* A stack keeps its count there, the number beside it. */
-.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) > .badges { inset-block-end: var(--game-amount-at); }
-.slot:not([data-tapped]) > .card[data-text] ~ [data-pile] { inset-inline-start: 2.25rem; }
+/* A stack keeps its count there, the number in a row of its own above it. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) { --game-pile-foot: calc(var(--game-h) * .03); --game-amount-at: calc(var(--game-pile-foot) + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]):has(> .stats) { --game-pile-foot: var(--game-stats-top); --game-amount-at: calc(var(--game-pile-foot) + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) > .badges { inset-block-end: var(--game-pile-foot); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-pile]) > .card .text { padding-block-end: calc(var(--game-amount-at) + var(--game-badge-row)); }
 /* A Room's locked doors (PlayDoors): the locked half of the art dims, a lock
    at its centre, clear of the corners' marks and the badge column's edge. */
 .doors {
