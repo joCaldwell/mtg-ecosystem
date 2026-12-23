@@ -604,15 +604,28 @@ async fn draft_check(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    advice_read(
-        host,
-        id,
+    let read = advice_request(
+        &host,
+        &id,
         request,
         protocol::MAX_COMMAND_BYTES,
         |r: &protocol::DraftCheckRequest| r.protocol_version,
-        |_, request, resume| request.check(resume),
-    )
-    .await
+    );
+    let (item, seat, request) = match read.await {
+        Ok(read) => read,
+        Err(response) => return response,
+    };
+    let checked = (item.broker).advise(seat, move |resume| request.check(resume));
+    match checked.await {
+        Ok(Some((mut verdict, combat))) => {
+            if let Some(draft) = combat {
+                verdict.forecast = item.broker.combat_draft(draft).await;
+            }
+            json(&verdict)
+        }
+        Ok(None) => failure(StatusCode::CONFLICT),
+        Err(error) => broker_failure(error),
+    }
 }
 
 async fn advice_read<T, R>(
@@ -627,32 +640,10 @@ where
     T: serde::de::DeserializeOwned + Send + 'static,
     R: Serialize + Send + 'static,
 {
-    let (item, seat) = match host.authenticate(&id, request.headers()) {
-        Ok(value) => value,
-        Err(status) => return failure(status),
+    let (item, seat, request) = match advice_request(&host, &id, request, limit, version).await {
+        Ok(read) => read,
+        Err(response) => return response,
     };
-    if request.uri().query().is_some()
-        || request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_none_or(|v| v.split(';').next() != Some("application/json"))
-    {
-        return failure(StatusCode::BAD_REQUEST);
-    }
-    let body = match read_body(request.into_body(), limit).await {
-        Ok(body) => body,
-        Err(status) => return failure(status),
-    };
-    let Some(request) = std::str::from_utf8(&body)
-        .ok()
-        .and_then(|text| mtg_contracts::strict_read(text).ok())
-    else {
-        return failure(StatusCode::BAD_REQUEST);
-    };
-    if version(&request) != protocol::PROTOCOL_VERSION {
-        return failure(StatusCode::BAD_REQUEST);
-    }
     let match_data = Arc::clone(&item);
     match item
         .broker
@@ -663,6 +654,33 @@ where
         Ok(None) => failure(StatusCode::CONFLICT),
         Err(error) => broker_failure(error),
     }
+}
+
+/// The hosted match, the seat asking and its parsed question, or the refusal.
+async fn advice_request<T: serde::de::DeserializeOwned>(
+    host: &Host,
+    id: &str,
+    request: Request,
+    limit: usize,
+    version: fn(&T) -> u32,
+) -> Result<(Arc<HostedMatch>, u8, T), Response> {
+    let (item, seat) = (host.authenticate(id, request.headers())).map_err(failure)?;
+    if request.uri().query().is_some()
+        || request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|v| v.split(';').next() != Some("application/json"))
+    {
+        return Err(failure(StatusCode::BAD_REQUEST));
+    }
+    let body = (read_body(request.into_body(), limit).await).map_err(failure)?;
+    std::str::from_utf8(&body)
+        .ok()
+        .and_then(|text| mtg_contracts::strict_read(text).ok())
+        .filter(|request| version(request) == protocol::PROTOCOL_VERSION)
+        .map(|request| (item, seat, request))
+        .ok_or_else(|| failure(StatusCode::BAD_REQUEST))
 }
 
 async fn presentation(

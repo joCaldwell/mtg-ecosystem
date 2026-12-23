@@ -3,8 +3,8 @@ use crate::start::{MAX_START_BYTES, MatchStart};
 pub use crate::worker::WorkerIdentity;
 use crate::{
     protocol::{
-        AutopilotRequest, AutopilotResult, BoardAnswer, CommandEnvelope, CommandExecution,
-        ExecutionStatus, SubmissionResult,
+        AutopilotRequest, AutopilotResult, BoardAnswer, CombatDraft, CommandEnvelope,
+        CommandExecution, ExecutionStatus, SubmissionResult,
     },
     worker::{ClockControl, Worker},
 };
@@ -56,6 +56,10 @@ pub enum WorkerCommand {
     },
     /// The running game as a board, hidden cards and all; the operator's only.
     Board,
+    /// Reads what an attack or block draft would do. Changes nothing.
+    CombatDraft {
+        draft: CombatDraft,
+    },
     Shutdown,
 }
 impl WorkerCommand {
@@ -66,6 +70,7 @@ impl WorkerCommand {
             | Self::Page { seat, .. }
             | Self::Execution { seat, .. }
             | Self::Autopilot { seat, .. } => Some(*seat),
+            Self::CombatDraft { draft } => Some(draft.seat),
             _ => None,
         };
         if seat.is_some_and(|seat| seat >= 4)
@@ -144,6 +149,9 @@ pub enum WorkerReply {
     },
     Board {
         answer: Box<BoardAnswer>,
+    },
+    CombatDraft {
+        forecast: Vec<mtg_core::CombatForecast>,
     },
     Stopped,
     Error {
@@ -510,6 +518,13 @@ fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> Work
             },
             Err(_) => WorkerReply::Error {
                 code: WorkerErrorCode::InvalidRequest,
+            },
+        },
+        // `Unavailable` would restart the worker for a mere question.
+        WorkerCommand::CombatDraft { draft } => match worker.combat_draft(&draft) {
+            Some(forecast) => WorkerReply::CombatDraft { forecast },
+            None => WorkerReply::Error {
+                code: WorkerErrorCode::Conflict,
             },
         },
         WorkerCommand::Shutdown => match worker.flush_clock(Instant::now()) {
