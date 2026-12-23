@@ -484,10 +484,12 @@ pub(in crate::engine) fn permission_mana_payable(
                 && definition.characteristics.front_face_mana_value.is_some()
         })
 }
-/// CR 119.4, 601.2f-h: a route's life payment needs that much life.
+/// CR 119.4, 601.2f-h: a route's life payment needs that much life, which
+/// mana abilities can still gain if the total `asks_mana`.
 pub(in crate::engine) fn route_life_payable(
     txn: &RulesTxn,
     cast: &SpellAnnouncement,
+    asks_mana: bool,
 ) -> Result<bool, String> {
     if cast.play_permission.is_none() && !matches!(cast.cast_from, Zone::Graveyard { .. }) {
         return Ok(true);
@@ -497,7 +499,9 @@ pub(in crate::engine) fn route_life_payable(
     (txn.route_terms(definition, cast.cast_from, permission)
         .iter())
     .find_map(CostTerm::life)
-    .map_or(Ok(true), |amount| txn.can_pay_life(cast.player, amount))
+    .map_or(Ok(true), |amount| {
+        crate::engine::chosen_cost::life_in_reach(txn, cast.player, amount, asks_mana)
+    })
 }
 pub(super) fn valid_play_scope(
     txn: &RulesTxn,
