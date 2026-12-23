@@ -106,6 +106,7 @@ pub struct SearchCapture {
     data: Arc<SearchCaptureData>,
     id: String,
     sampler_identity: String,
+    room: u32,
 }
 impl SearchCapture {
     pub fn data(&self) -> &SearchCaptureData {

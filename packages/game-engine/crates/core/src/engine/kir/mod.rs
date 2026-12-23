@@ -76,7 +76,7 @@ fn commit_exile_moves(
 pub(super) fn resolution_count_bound(amount: &Amount) -> Option<Quantity> {
     match amount {
         Amount::Count { .. } => Some(Quantity::from(
-            (4 * capacities::OWNED_LIMIT + capacities::TOKEN_CAPACITY as usize) as i64,
+            (4 * capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize) as i64,
         )),
         Amount::Times { factor, of } => resolution_count_bound(of).map(|mut bound| {
             bound.multiply(factor);

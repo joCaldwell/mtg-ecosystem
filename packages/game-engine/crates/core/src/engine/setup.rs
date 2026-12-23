@@ -337,8 +337,8 @@ impl RulesTxn {
     }
 }
 
-fn damage_limit(_txn: &RulesTxn) -> usize {
-    capacities::DAMAGE_LIMIT
+fn damage_limit(txn: &RulesTxn) -> usize {
+    capacities::PER_ROOM * txn.state.rules.room as usize
 }
 fn effect_limit(_txn: &RulesTxn) -> usize {
     capacities::EFFECT_LIMIT

@@ -198,6 +198,7 @@ fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
         return Err(RuleError::Resource {
             reason: txn.capacity_error(fault.clone()),
             fault: Some(fault),
+            entry: None,
         });
     }
     Ok(())

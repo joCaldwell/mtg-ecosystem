@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_COMMAND_BYTES: usize = 65_536;
 /// A resume carries one full view (`store::MAX_VIEW_BYTES`) plus metadata.
-pub const MAX_RESUME_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_RESUME_BYTES: usize = 7 * 1024 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
 /// 32 staged activations and 32 reserve picks of up to 200 bytes each, plus
 /// the envelope.
@@ -857,6 +857,10 @@ pub enum CommandBody {
         answer: Answer,
     },
     Concede,
+    /// Raises the game's room to `to` and goes on (`GoOnOffer`).
+    GoOn {
+        to: u32,
+    },
 }
 
 #[mtg_de::via_value]
@@ -946,7 +950,46 @@ pub enum Publication {
     },
     Lifecycle {
         status: ExecutionStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<LimitStop>,
     },
+}
+/// The limit play stopped at, as one seat may know it. With a `running` status
+/// the game is going on past it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LimitStop {
+    pub limit: LimitKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// What would have passed the limit, only as the seat's own view shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<PilotNamed>,
+    /// Absent at a last stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_on: Option<GoOnOffer>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitKind {
+    Tokens,
+    ThingsAtOnce,
+    Damage,
+    View,
+    TokensMade,
+    Effects,
+    Stack,
+    History,
+    Repeats,
+    Other,
+}
+/// `player` may send `CommandBody::GoOn { to }`; this limit is then `next`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GoOnOffer {
+    pub to: u32,
+    pub next: u32,
+    pub player: mtg_core::PlayerId,
 }
 /// Applied in this order to the previous observation: drop `remove`, write
 /// `set`; the same for its `view` with `view_remove` and `view_set`; then
@@ -1022,6 +1065,9 @@ pub struct SeatResume {
     pub state: ResumeState,
     /// Last published lifecycle, not the worker's private scheduling phase.
     pub lifecycle: Option<ExecutionStatus>,
+    /// That lifecycle's `stop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<LimitStop>,
     pub outcome: Option<RulesResult>,
 }
 #[mtg_de::via_value]

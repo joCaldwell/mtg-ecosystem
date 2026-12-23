@@ -663,6 +663,8 @@ impl BoundPayment {
         let mut proved = vec![];
         for order in permutations_in_order {
             let mut fork = txn.fork();
+            // The same orders whatever the room, so a replay asks alike.
+            fork.rules_mut().room = capacities::LAST_ROOM;
             fork.in_rule_step = true;
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;

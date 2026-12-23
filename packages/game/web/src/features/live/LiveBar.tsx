@@ -13,11 +13,15 @@ import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 
+/** The board a stopped game kept for its playtest, as "your turn 11" and "first main phase". */
+export interface KeptMoment { readonly turn: string; readonly phase: string }
+
 /** The way out of the game: a link where the host has one, and the same
  * place as a command for the ⋯ menu. `end` asks to end the game for good. A
  * game begun from a playtest also has the way back there: `rulesOff` asks
  * first, as it ends the game; `keepBoard` asks too, and takes this board
- * along, unless `notNow` has a reason against it; `playtest` goes once the
+ * along, unless `notNow` has a reason against it; `kept` reads what a game
+ * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. */
 export interface LiveBack {
   readonly label: string;
@@ -25,7 +29,7 @@ export interface LiveBack {
   readonly go: () => void;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
-  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: () => number | null) => void } | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
 }
 

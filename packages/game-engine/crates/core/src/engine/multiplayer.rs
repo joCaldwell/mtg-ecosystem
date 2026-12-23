@@ -35,6 +35,8 @@ pub struct ExternalInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplayJournal {
+    /// The game's room at the end; a replay has it from the start.
+    pub room: u32,
     pub decisions: Vec<AcceptedInput>,
     pub concessions: Vec<ExternalInput>,
 }
@@ -248,6 +250,7 @@ fn turn_owner(txn: &RulesTxn) -> PlayerId {
 }
 fn replay_journal(txn: &RulesTxn) -> ReplayJournal {
     ReplayJournal {
+        room: txn.state.rules.room,
         decisions: txn.state.audit.journal.iter().cloned().collect(),
         concessions: txn.state.audit.external_inputs.iter().cloned().collect(),
     }
@@ -920,6 +923,7 @@ impl Game {
             return Err("snapshot does not extend the verified replay prefix".into());
         }
         let game = self;
+        game.replay_in_room(journal.room)?;
         let mut external = game.state.audit.external_inputs.len();
         for index in game.state.audit.journal.len()..=journal.decisions.len() {
             while external < journal.concessions.len()

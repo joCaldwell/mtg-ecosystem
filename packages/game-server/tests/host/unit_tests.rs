@@ -1475,6 +1475,7 @@ mod protocol {
             next: Counter::new(u64::MAX),
             state: ResumeState::Pending,
             lifecycle: None,
+            stop: None,
             outcome: None,
         };
         let validator = jsonschema::draft7::options()
@@ -1844,6 +1845,7 @@ mod resume_reader {
                     cursor: mtg_server::protocol::Counter::new(cursor),
                     publication: mtg_server::protocol::Publication::Lifecycle {
                         status: status.clone(),
+                        stop: None,
                     },
                 }],
                 next: mtg_server::protocol::Counter::new(cursor),
@@ -2150,7 +2152,8 @@ mod worker {
     use mtg_server::ipc::{WorkerErrorCode, WorkerReply};
     use mtg_server::protocol::{
         BoardAnswer, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter,
-        ExecutionStatus, Publication, RejectionReason, RulesResult, SubmissionResult,
+        ExecutionStatus, GoOnOffer, LimitKind, Publication, RejectionReason, RulesResult,
+        SubmissionResult,
     };
     use mtg_server::recent::Recent;
     use mtg_server::recovery_hashes::{AfterHashPool, BATCH_SIZE};
@@ -2729,7 +2732,10 @@ mod worker {
                 panic!("one entry")
             };
             let status = ExecutionStatus::ResourcePaused;
-            assert_eq!(entry.publication, Publication::Lifecycle { status });
+            assert_eq!(
+                entry.publication,
+                Publication::Lifecycle { status, stop: None }
+            );
         }
         assert!(worker.clock(ClockControl::Resume, now(&worker)).is_err());
         let (head, host) = (worker.head.clone(), worker.host.clone());
@@ -2742,6 +2748,161 @@ mod worker {
         assert!(open(None).is_err());
         let recovered = open(Some(before)).unwrap();
         assert_eq!((recovered.head, recovered.host), (head, host));
+    }
+    /// Seat 0 has cast Secure the Wastes for `x` Warriors and passed, and play
+    /// has gone on as far as it can; with what opens the match again.
+    fn wastes(x: i64) -> (Temp, Worker, impl Fn(&Temp) -> Result<Worker, String>) {
+        const WASTES: &str = "b2347910-d6c6-4681-8316-7ef27056485c";
+        let seats = [0, 1, 2, 3].map(|seat| match seat {
+            0 => board_seat(0, WASTES, serde_json::json!({"W": (x + 1).to_string()})),
+            _ => board_seat(seat, FOREST, serde_json::json!({})),
+        });
+        let board = board_start(&seats, &[]);
+        let composed =
+            include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+        let cards = board_cards(composed, &[WASTES], &board);
+        let (temp, board, seed) = (Temp::new(), Box::new(board), [3; 32]);
+        let mut worker = Worker::create(
+            &temp.pod(),
+            cards.clone(),
+            MatchStart::Board { board, seed },
+            "a1",
+            Instant::now(),
+        )
+        .unwrap();
+        settle(&mut worker);
+        pick(&mut worker, 1, true);
+        let mut scripted = mtg_server::policy::Scripted::default();
+        for id in 2.. {
+            settle(&mut worker);
+            if !matches!(worker.host.phase, WorkerPhase::Waiting) {
+                break;
+            }
+            let (seat, offer) = decision(&worker);
+            let answer = match offer.reason {
+                mtg_core::Reason::AnnounceX => Answer::Number { value: x.into() },
+                mtg_core::Reason::Priority => {
+                    pick(&mut worker, id, false);
+                    continue;
+                }
+                _ => scripted_answer(
+                    seat,
+                    &observe(&worker.game, seat).unwrap(),
+                    &mut scripted,
+                    0,
+                ),
+            };
+            let token = offer.id;
+            let command = request(&worker, seat, id, CommandBody::Decision { token, answer });
+            worker.submit(seat, command, now(&worker)).unwrap();
+        }
+        let open =
+            move |temp: &Temp| Worker::recover(&temp.pod(), cards.clone(), "a1", Instant::now());
+        (temp, worker, open)
+    }
+    /// What `seat` is told of a limit when it opens the game.
+    fn told(worker: &Worker, seat: u8) -> Option<mtg_server::protocol::LimitStop> {
+        worker.resume(seat).unwrap().stop
+    }
+    /// Seat `seat` sends Go on to room `to`.
+    fn go_on(worker: &mut Worker, seat: u8, id: u64, to: u32) -> SubmissionResult {
+        let command = request(worker, seat, id, CommandBody::GoOn { to });
+        worker.submit(seat, command, now(worker)).unwrap()
+    }
+    #[test]
+    fn a_token_limit_pauses_and_go_on_gives_room() {
+        let (temp, mut worker, open) = wastes(600);
+        // The seat that cast it and one that didn't: their own views name it.
+        for seat in [0, 1] {
+            let told = told(&worker, seat).unwrap();
+            assert_eq!((told.limit, told.number), (LimitKind::Tokens, Some(512)));
+            assert_eq!(told.cause.unwrap().names.unwrap(), ["Secure the Wastes"]);
+            let (to, next, player) = (1024, 1024, PlayerId(0));
+            assert_eq!(told.go_on, Some(GoOnOffer { to, next, player }));
+        }
+        let mut view = observe(&worker.game, 1).unwrap().view;
+        assert!(mtg_server::worker::limit_cause(&view, 0).is_some());
+        view.objects.iter_mut().for_each(|o| o.face_down = true);
+        assert_eq!(mtg_server::worker::limit_cause(&view, 0), None);
+        let paused = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        worker = open(&temp).unwrap();
+        assert_eq!((worker.head.clone(), worker.host.clone()), paused);
+
+        for control in [ClockControl::Resume, ClockControl::Pause] {
+            assert!(worker.clock(control, now(&worker)).is_err());
+        }
+        let pass = request(&worker, 0, 90, CommandBody::Concede);
+        for (result, why) in [
+            (
+                go_on(&mut worker, 1, 91, 1024),
+                RejectionReason::InvalidResponse,
+            ),
+            (
+                go_on(&mut worker, 0, 92, 2048),
+                RejectionReason::InvalidResponse,
+            ),
+            (
+                worker.submit(0, pass, now(&worker)).unwrap(),
+                RejectionReason::ResourcePaused,
+            ),
+        ] {
+            let SubmissionResult::Rejected { reason, .. } = result else {
+                panic!("play stands still")
+            };
+            assert_eq!(reason, why);
+        }
+        let went = go_on(&mut worker, 0, 93, 1024);
+        assert!(matches!(went, SubmissionResult::Accepted { .. }));
+        let execution = worker
+            .command_execution(0, &format!("{:032x}", 93))
+            .unwrap();
+        assert_eq!(
+            execution.unwrap().status,
+            CommandExecutionStatus::ConsumedByRules
+        );
+        // Going on: running, and still told of the limit it goes past.
+        let resume = worker.resume(0).unwrap();
+        assert_eq!(resume.lifecycle, Some(ExecutionStatus::Running));
+        assert!(resume.stop.is_some());
+        settle(&mut worker);
+        assert_eq!(told(&worker, 0), None);
+        let objects = observe(&worker.game, 0).unwrap().view.objects;
+        assert_eq!(objects.iter().filter(|o| o.token.is_some()).count(), 600);
+        let after = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        let recovered = open(&temp).unwrap();
+        assert_eq!((recovered.head, recovered.host), after);
+    }
+    #[test]
+    fn a_last_stop_offers_nothing_and_keeps_the_last_view() {
+        let (temp, mut worker, open) = wastes(3000);
+        for (id, to) in [(91, 1024), (92, 2048)] {
+            go_on(&mut worker, 0, id, to);
+            settle(&mut worker);
+        }
+        let last = told(&worker, 0).unwrap();
+        assert_eq!((last.number, last.go_on), (Some(2048), None));
+        drop(worker);
+        let worker = open(&temp).unwrap();
+        assert_eq!(told(&worker, 0).unwrap().number, Some(2048));
+
+        // A view too large to send: the pause is committed in its place.
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let view = worker.resume(0).unwrap().state;
+        let reason = PauseReason::LimitStop;
+        let pause = ClockControl::ResourcePause { reason };
+        worker.clock(pause, now(&worker)).unwrap();
+        drop(worker);
+        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        let resume = worker.resume(0).unwrap();
+        assert_eq!(resume.state, view);
+        let stop = resume.stop.unwrap();
+        assert_eq!(
+            (stop.limit, stop.cause, stop.go_on),
+            (LimitKind::View, None, None)
+        );
     }
     /// Hold Main 1 and every stack object for the human.
     fn main_pilot() -> mtg_server::protocol::AutopilotRequest {

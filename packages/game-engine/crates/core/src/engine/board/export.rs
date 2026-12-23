@@ -157,6 +157,7 @@ impl Export<'_> {
             retained_auxiliary_charge: _,
             revision: _,
             rule_steps: _,
+            room: _,
             timestamps: _,
             next_stack_id: _,
             next_batch_id: _,
