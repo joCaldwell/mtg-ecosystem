@@ -119,6 +119,7 @@ fn grant_play(
     let Evaluated::GrantPlay {
         what,
         action,
+        holder,
         cost,
         spend,
         until,
@@ -163,6 +164,7 @@ fn grant_play(
             cost: cost.cloned(),
             spend,
             action,
+            holder,
         },
         until,
         block,

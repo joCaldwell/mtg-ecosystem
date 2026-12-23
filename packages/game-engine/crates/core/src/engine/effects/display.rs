@@ -6,9 +6,9 @@ use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
     Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
-    NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent,
-    ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange, Verb,
-    ZoneExpr,
+    NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
+    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange,
+    Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -2088,7 +2088,7 @@ where
             action,
             spend,
             cost,
-            ..
+            holder,
         } => {
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
             let ordered = set_views(objects)?;
@@ -2097,7 +2097,15 @@ where
                 .filter_map(|(_, cur, h)| cur.map(|id| (id, h.clone())))
                 .collect();
             cards = live_objs.iter().map(|(_, h)| h.clone()).collect();
-            players = vec![controller];
+            players = match holder {
+                PlayHolder::You => vec![controller],
+                // CR 701.65a: each card's own owner.
+                PlayHolder::Owner => (objects.iter())
+                    .filter_map(|id| txn.state.rules.cards.get(&id.card).map(|card| card.owner))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+            };
             let verb = match action {
                 PlayAction::Play => "play",
                 PlayAction::Cast => "cast",
@@ -2110,7 +2118,10 @@ where
                 PlayZone::OwnGraveyard => format!("{} graveyard", own(viewer, controller)),
             };
             let has_filter = filter.as_ref().is_some_and(|f| !f.0.is_empty());
-            let subject = format!("{} may {verb}", player_name(viewer, controller));
+            let subject = match players[..] {
+                [player] => format!("{} may {verb}", player_name(viewer, player)),
+                _ => format!("Each owner may {verb}"),
+            };
             let perm_text = if !objects.is_empty() && !has_filter {
                 let n = live_objs.len();
                 // CR 611.2a: with no stated end, it lasts as long as its cards stay.
@@ -2182,7 +2193,15 @@ where
             // CR 702.34a: a granted flashback is more than a permission to cast.
             let flashback = cost.as_ref().is_some_and(|cost| cost.own_mana_flashback());
             let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
-            text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + paid;
+            let price = cost
+                .as_ref()
+                .filter(|cost| **cost != mtg_contracts::kir::PermissionCost::free())
+                .and_then(|cost| cost.stated_mana())
+                .map_or_else(String::new, |mana| {
+                    format!(" for {}", decision_context::mana_symbols(mana))
+                });
+            text =
+                perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + &price + paid;
         }
     }
 

@@ -26,6 +26,12 @@ const MYCOLOTH: &str = record!(witness_only "d7fd16ce-282d-49cd-b2b4-0d25935e7a7
 const GORGER: &str = record!(witness_only "f2126eb9-892c-4788-95cc-6f3e59f0375d");
 const BROODMOTHER: &str = record!(witness_only "a9a6c2ba-30ba-4e45-9ea0-ea9833342069");
 const TWILIGHT: &str = record!(witness_only "ae0a1d9c-19cb-42ee-97c3-464e38e84615");
+const EARTHCARVER: &str = record!(witness_only "387b12b1-d8f5-487b-972f-5303b23eed5a");
+const GET_LOST: &str = record!(witness_only "522dd417-364b-44ab-8ca9-fb55db5f26a6");
+const GARRISON: &str = record!(witness_only "84597236-2cfc-4654-b126-a8ee252f4d14");
+const MORCANT: &str = record!(witness_only "dd27c5fa-4355-4e5c-8219-b74cfe209da0");
+const MYR: &str = record!(witness_only "dfee20a6-7737-49a8-b1cb-0a4914ac0ad3");
+const AIRBENDING: &str = record!(witness_only "e101b744-9175-4aa5-bf80-d6944359e538");
 
 const TOXIC: &str = "any; unstarted; 0B Pestilent Syphoner; 0H Necrogen Communion; 0H Aspirant's Ascent; 0H Tainted Strike; 0B Swamp*3; 0B Island; libs Forest*3";
 
@@ -169,6 +175,54 @@ fn entering_with_a_choice() {
             "0B Dragon Broodmother; 0B Grizzly Bears; libs Forest*9",
             "to_choice; pickc 1; settle_stack; to_choice; chk offer_objs=T0,0; pickc -; settle_stack",
             "zone 1=G0; ctr T0:+1=2; pt T1=1/1; kw T1=devour,flying",
+        ),
+    ]);
+}
+
+#[test]
+fn keyword_actions() {
+    run_cases(&[
+        (
+            "CR 701.46a: adapt in response to adapt, the first to resolve is the only one",
+            &[MYR],
+            "any; 0B Knighted Myr; 0B Plains*6; libs Forest*3",
+            "use 0 pay=1..=3 prio; use 0 pay=4..=6 prio; settle",
+            "ctr 0:+1=1; pt 0=3/3",
+        ),
+        (
+            "CR 701.65a: the owner may cast the airbent card for {2}, nobody else",
+            &[AIRBENDING],
+            "any; 0H Airbending Lesson; 0B Plains*5; 1B Colossal Dreadmaw; 1B Island*2; libs Forest*9",
+            "play 0 t=6 pay=1..=3; chk zone 6=E; chk can_cast 6=0; to_main 1; play 6 pay=7,8",
+            "zone 6=B; hand 0=1",
+        ),
+        (
+            "CR 701.68a: each opponent blights a creature they control",
+            &[MORCANT],
+            "any; 0H High Perfect Morcant; 0B Swamp*2; 0B Forest*2; 1B Colossal Dreadmaw; 1B Grizzly Bears; libs Forest*3",
+            "play 0 pay=1..=4 prio; to_choice; chk offer_objs=5,6; pickc 5; settle",
+            "pt 5=5/5; pt 6=2/2",
+        ),
+        (
+            "CR 701.63a: endure without counters is a Spirit that big",
+            &[EARTHCARVER],
+            "any; 0H Dusyut Earthcarver; 0B Forest*6; libs Forest*3",
+            "play 0 pay=1..=6 prio; to_choice; opt n; settle",
+            "pt 0=4/4; pt T0=3/3; col T0=W",
+        ),
+        (
+            "CR 701.70a: recruit makes a Soldier only for a nonland card",
+            &[GARRISON],
+            "any; 0H Esgaroth Garrison*2; 0H Murder; 0H Forest; 0B Plains*10; libs Forest*3",
+            "play 0 pay=4..=8 prio; to_choice; pickc 2; settle; chk pt T0=1/1; play 1 pay=9..=13 prio; to_choice; pickc 3; settle",
+            "pt 0=3/5; pt 1=3/5",
+        ),
+        (
+            "CR 111.10s: a Map token's explore",
+            &[GET_LOST],
+            "any; 0H Get Lost; 0B Grizzly Bears*2; 0B Forest*2; 0B Plains*2; libs Colossal Dreadmaw*3",
+            "play 0 t=1 pay=3,5; act T0; t 2; pay 4; to_choice; opt y; settle",
+            "zone 1=G0; ctr 2:+1=1; hand 0=0",
         ),
     ]);
 }

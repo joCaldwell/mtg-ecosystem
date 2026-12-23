@@ -117,8 +117,8 @@ pub struct VisiblePtDelta {
 }
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, Cmp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
-    Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr, SpellCostChange,
-    StaticRule, Until, Verb, ZoneExpr,
+    Node, PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr,
+    SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
 
@@ -632,6 +632,8 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend: Option<mtg_contracts::kir::SpendAs>,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
+        holder: PlayHolder,
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).

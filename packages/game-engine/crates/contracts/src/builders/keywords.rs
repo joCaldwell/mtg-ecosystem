@@ -643,3 +643,65 @@ impl ActivatedAbility {
         }
     }
 }
+
+impl kir::Node {
+    /// CR 701.44a–c: `object` explores: reveal in place. With no land (even
+    /// an empty library) it gets its counter before the optional graveyard
+    /// move. `actor` binds its controller and `var` the revealed card.
+    pub fn explore(actor: u32, var: u32, object: kir::Ref) -> Self {
+        use kir::{
+            Amount, Atom, Cond, Destination, InspectSource, InspectVisibility, Node, PlayerExpr,
+            Pred, Ref, SetExpr, Verb,
+        };
+        let viewer = PlayerExpr::Is {
+            who: Ref::BoundVar { id: actor },
+        };
+        let shown = |filter| SetExpr::Revealed {
+            var,
+            filter,
+            except: None,
+        };
+        let land = shown(Pred(vec![Atom::Type {
+            kind: CardKind::Land,
+        }]));
+        let other = shown(Pred::default());
+        let body = Node::Inspect {
+            var,
+            viewer: viewer.clone(),
+            visibility: InspectVisibility::Public,
+            source: InspectSource::LibraryTop {
+                player: viewer.clone(),
+                count: Amount::fixed(1),
+                until: None,
+            },
+            body: Box::new(Node::If {
+                condition: Cond::Exists { set: land.clone() },
+                then: Box::new(Node::Do(Verb::Move {
+                    what: land,
+                    to: Destination::OwnerHand,
+                })),
+                otherwise: Some(Box::new(Node::Seq(vec![
+                    Node::Do(Verb::put_counters(
+                        SetExpr::One { object },
+                        kir::CounterKind::PlusOnePlusOne,
+                        Amount::fixed(1),
+                    )),
+                    Node::Optional {
+                        chooser: viewer,
+                        up_to: false,
+                        node: Box::new(Node::Do(Verb::Move {
+                            what: other,
+                            to: Destination::OwnerGraveyard,
+                        })),
+                    },
+                ]))),
+            }),
+        };
+        Node::Perform {
+            actor,
+            participant: object,
+            action: kir::KeywordAction::Explore,
+            body: Box::new(body),
+        }
+    }
+}

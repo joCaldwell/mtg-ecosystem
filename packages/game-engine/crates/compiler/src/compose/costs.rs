@@ -327,6 +327,9 @@ fn printed_term(
         },
         ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
         ast::Cost::PutCounters(_) => chosen && term.starts_with("Put "),
+        ast::Cost::Blight(blight) => {
+            fixed_positive_amount(&blight.amount).is_ok_and(|n| term == format!("Blight {n}"))
+        }
         ast::Cost::Exile(_) => {
             chosen
                 || matches!(original,
@@ -622,6 +625,7 @@ pub(crate) fn announced_terms(
                     amount: fixed_positive_amount(&put.count)?,
                 }
             }
+            ast::Cost::Blight(blight) => blight_term(fixed_positive_amount(&blight.amount)?),
             other => return Err(unread(other)),
         };
         if terms.iter().any(|prior| same_slot(prior, &term)) {
@@ -748,6 +752,17 @@ fn chosen_counter_removal<A>(
     })
 }
 
+/// CR 701.68a: N -1/-1 counters on a creature you control.
+fn blight_term<M, A>(amount: Quantity) -> CostTerm<M, A> {
+    CostTerm::PlaceCounters {
+        subject: CounterPlacementSubject::Chosen {
+            filter: kir::Pred::creatures(),
+        },
+        counter: kir::CounterKind::MinusOneMinusOne,
+        amount,
+    }
+}
+
 fn same_slot<A>(left: &CostTerm<ManaCost, A>, right: &CostTerm<ManaCost, A>) -> bool {
     if let (CostTerm::Object { cost: left }, CostTerm::Object { cost: right }) = (left, right) {
         return std::mem::discriminant(left) == std::mem::discriminant(right);
@@ -784,13 +799,7 @@ fn additional_term(cost: &ast::Cost, line: &str) -> Result<SpellCostTerm, Failur
         if !line.contains(&format!("blight {amount}")) {
             return Err(unread_additional("printed"));
         }
-        return Ok(CostTerm::PlaceCounters {
-            subject: CounterPlacementSubject::Chosen {
-                filter: kir::Pred::creatures(),
-            },
-            counter: kir::CounterKind::MinusOneMinusOne,
-            amount,
-        });
+        return Ok(blight_term(amount));
     }
     if !matches!(
         cost,

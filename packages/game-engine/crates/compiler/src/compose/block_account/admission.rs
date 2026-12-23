@@ -164,6 +164,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant76(e) => matches!(
             e.effect,
             ast::EffectVariant76Effect::Support
+                | ast::EffectVariant76Effect::Adapt
                 | ast::EffectVariant76Effect::Monstrosity
                 | ast::EffectVariant76Effect::Bolster
         ),
@@ -185,6 +186,10 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         _ => matches!(
             effect,
             E::Explore(_)
+                | E::Airbend(_)
+                | E::Blight(_)
+                | E::Endure(_)
+                | E::Recruit(_)
                 | E::Connive(_)
                 | E::DoubleCounters(_)
                 | E::MoveCounters(_)

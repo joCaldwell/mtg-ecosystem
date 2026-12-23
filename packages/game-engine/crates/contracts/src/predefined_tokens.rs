@@ -22,6 +22,7 @@ pub enum PredefinedToken {
     Junk,
     Lander,
     Mutagen,
+    Map,
     Vibranium,
     Heartwood,
     Incubator,
@@ -389,8 +390,7 @@ impl Row {
 
 /// CR 111.10: one row per entry whose whole definition existing KIR
 /// expresses, citing its rule. Refused by name in the compiler: the Roles (111.10j-r, Auras that attach
-/// as they're created) and Map (111.10s: "target creature you control
-/// explores" has no executed participant).
+/// as they're created).
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     use CardKind::{Artifact, Creature, Enchantment};
     use PredefinedToken as P;
@@ -546,6 +546,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                     filter: kir::Pred(vec![]),
                                 },
                                 action: kir::PlayAction::Play,
+                                holder: kir::PlayHolder::You,
                                 cost: None,
                                 spend: None,
                                 until: kir::Until::EndOfTurn,
@@ -623,6 +624,32 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 ))
             },
             &["{2}: Transform this token."],
+        ),
+        // CR 111.10s.
+        row(
+            P::Map,
+            TokenRecipe::of(Artifact, &["Map"]).with(PrintedAbilities {
+                activated: vec![activated_ability(
+                    [generic(1), CostTerm::TapSource, sacrifice()],
+                    SpellTiming::MainPhase,
+                    vec![
+                        TargetSpec::new(
+                            0,
+                            "line:0:0",
+                            TargetDomain::ControlledBattlefieldPermanent,
+                        )
+                        .with_filter(PermanentFilter::any().with_types([Creature])),
+                    ],
+                    vec![Instruction::Kernel {
+                        node: kir::Node::explore(0, 1, kir::Ref::Target { slot: 0 }),
+                        source_block: 0,
+                    }],
+                )],
+                ..PrintedAbilities::default()
+            }),
+            &[
+                "{1}, {T}, Sacrifice this token: Target creature you control explores. Activate only as a sorcery.",
+            ],
         ),
         // CR 111.10v.
         row(

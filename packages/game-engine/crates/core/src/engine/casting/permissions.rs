@@ -8,8 +8,8 @@ use crate::engine::{
     tokens,
 };
 use mtg_contracts::kir::{
-    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayZone, Pred, Scope, SetExpr,
-    StaticRule, TurnUseLimit,
+    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayHolder, PlayZone, Pred, Scope,
+    SetExpr, StaticRule, TurnUseLimit,
 };
 
 pub(super) enum PlayScope<'a> {
@@ -166,7 +166,7 @@ pub(super) fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermiss
         filter,
         action,
         cost,
-        spend: _,
+        ..
     } = &effect.kind
     else {
         return None;
@@ -193,6 +193,16 @@ pub(super) fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermiss
         after_turn: None,
         main_phase: false,
     })
+}
+/// CR 611.2a, 701.65a: whether `player` is who the effect lets play `card`.
+fn may_play(txn: &RulesTxn, effect: &ResolvedEffect, player: PlayerId, card: CardId) -> bool {
+    match effect.kind {
+        ResolvedEffectKind::PlayPermission {
+            holder: PlayHolder::Owner,
+            ..
+        } => (txn.state.rules.cards.get(&card)).is_some_and(|card| card.owner == player),
+        _ => effect.origin.controller == player,
+    }
 }
 pub(super) fn static_play_permission<'a>(
     id: &'a PlayPermissionId,
@@ -293,7 +303,7 @@ pub(super) fn play_permissions(
         add(RulesTxn::exile_permission(object, grant))?;
     }
     for effect in &txn.state.rules.effects {
-        if effect.origin.controller == player
+        if may_play(txn, effect, player, object.id.card)
             && let Some(permission) = RulesTxn::resolved_permission(effect)
         {
             add(permission)?;
@@ -663,7 +673,7 @@ pub(super) fn valid_stack_play_permission(
             .rules
             .effects
             .iter()
-            .find(|effect| effect.id == id && effect.origin.controller == entry.controller)
+            .find(|effect| effect.id == id && may_play(txn, effect, entry.controller, source.card))
             .and_then(RulesTxn::resolved_permission),
         PlayPermissionId::Static {
             source, selection, ..

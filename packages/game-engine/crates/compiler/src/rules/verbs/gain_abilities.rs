@@ -90,6 +90,7 @@ pub(super) fn lower(
         return Ok(cx.act(Verb::GrantPlay {
             what,
             action: kir::PlayAction::Cast,
+            holder: kir::PlayHolder::You,
             cost: Some(kir::PermissionCost::granted_flashback()),
             spend: None,
             until: kir::Until::EndOfTurn,
