@@ -1556,8 +1556,8 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                     .cards
                                     .iter()
                                     .any(|c| c.id == original.card)
-                                    && txn.state.rules.objects.get(&original.card).is_some_and(
-                                        |object| original.incarnation <= object.id.incarnation,
+                                    && resolution_triggers::valid_capture_incarnation(
+                                        txn, *original,
                                     )
                                     && (original_face_down.is_none()
                                         || original.face == CardFace::Front
@@ -1702,12 +1702,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             .get(&original.card)
                             .is_none_or(|card| card.oracle_id != *card_oracle_id)
                         || original.card >= *id
-                        || txn
-                            .state
-                            .rules
-                            .objects
-                            .get(&original.card)
-                            .is_none_or(|object| original.incarnation > object.id.incarnation)
+                        || !resolution_triggers::valid_capture_incarnation(txn, *original)
                         || !creator_program_holds(txn, t.origin.as_ref(), &mut |program| {
                             copies(program)
                         })?
