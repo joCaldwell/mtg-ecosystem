@@ -1,6 +1,7 @@
 import { useState, type PointerEvent } from "react";
 import type { GameRound } from "../../api/client.ts";
-import { Icon, IconButton, Select } from "../../ui/index.ts";
+import type { ReplayLink } from "../../app/game-host.ts";
+import { Button, Icon, IconButton, Select } from "../../ui/index.ts";
 import styles from "./Recap.module.css";
 
 export const stats = [
@@ -11,7 +12,7 @@ export const seatName = (seat: number) => seat ? `Seat ${seat + 1}` : "You";
 const label = (n: number) => n === 0 ? "Opening" : `Round ${n}`;
 const colors = ["var(--brand)", "var(--identity-g)", "var(--mana-b-ring)", "var(--identity-r)"];
 
-export function RecapGraph({ rounds }: { rounds: GameRound[] }) {
+export function RecapGraph({ rounds, replay }: { rounds: GameRound[]; replay?: ReplayLink }) {
   const [metric, setMetric] = useState("life");
   const [focus, setFocus] = useState<number | null>(null);
   const [at, setAt] = useState<number | null>(null);
@@ -43,6 +44,9 @@ export function RecapGraph({ rounds }: { rounds: GameRound[] }) {
   return <section className={styles.chart} aria-label="Game trends">
     <div className={styles.heading}>
       <Select fitLabel aria-label="Graph statistic" options={options} value={metric} onChange={setMetric} />
+      {replay && <Button size="sm" disabled={!replay.rounds.includes(round)} onClick={() => replay.watch(round)}>
+        <Icon name="play" />{round ? `Watch round ${round}` : "Watch opening"}
+      </Button>}
       <div className={styles.nav}>
         <IconButton label="Previous round" disabled={round === first} onClick={() => move(round - 1)}><Icon name="back" /></IconButton>
         <output>{label(round)}</output>
