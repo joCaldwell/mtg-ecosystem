@@ -22,10 +22,11 @@ use mtg_contracts::{
     Quantity, QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::{
-    Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
-    ManaOption, ManaSource, ManaText, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
-    PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPay, TapPayKind, TapPick, Viewer,
-    VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
+    ManaEffect, ManaOption, ManaSource, ManaText, ObjectHandle, Observation, PayAnswer, PayStep,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPay, TapPayKind,
+    TapPick, Viewer, VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject,
+    VisibleStackEntry, Zone, wanted_colors,
 };
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -35,6 +36,8 @@ const MAX_STEPS: usize = 10_000;
 const MAX_ACTIVATIONS: usize = 32;
 /// A multiplier that would take one tap past this many symbols is not counted.
 const MAX_MULTIPLIED: usize = 64;
+/// Most ways to name the mana that one tap asks for that are planned with.
+const MAX_NAMED: usize = 36;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaymentAdvice {
@@ -212,25 +215,77 @@ fn advice(
             answer: Answer::Pay { pay },
         });
     }
-    if let Some(plan) = plan(&payment, first, Spends::default(), &mut work)? {
-        return Some(plan);
+    let made = OnceCell::new();
+    let made = || {
+        made.get_or_init(|| {
+            let mut work = Work {
+                remaining: Some(steps),
+            };
+            count_made(catalog, view, decision, &mut work).unwrap_or_default()
+        })
+    };
+    let planned = |plan: Planned| PaymentAdvice::Plan {
+        anchor: anchor.clone(),
+        activations: plan.activations,
+        taps: plan.taps,
+        seat_taps: !taps.is_empty(),
+    };
+    if let Some(plan) = best_plan(&payment, first, false, &made, steps, &mut work)? {
+        return Some(planned(plan));
     }
     // CR 118.3, 122.1: a counter is spent only when nothing else pays.
     let last = limit(true, &mut vec![], &mut work)?;
-    // CR 107.4b: mana whose color a trigger asks for is counted only when
-    // nothing else pays.
-    for (limit, counters, asked) in [
-        (last, true, false),
-        (first, false, true),
-        (last, true, true),
-    ] {
-        if limit != Limit::Refuse
-            && let Some(plan) = plan(&payment, limit, Spends { counters, asked }, &mut work)?
-        {
-            return Some(plan);
-        }
+    if last == Limit::Refuse {
+        return None;
     }
-    None
+    best_plan(&payment, last, true, &made, steps, &mut work)?.map(planned)
+}
+
+/// The better of the plan without the mana that triggers ask a color for and
+/// the one with it, each less what it doesn't need. The latter is searched
+/// for, with `steps` of its own, only when the former is missing or gives up
+/// more than lands' taps.
+fn best_plan<'m>(
+    payment: &Payment<'_>,
+    limit: Limit,
+    counters: bool,
+    made: &impl Fn() -> &'m MadeMana,
+    steps: usize,
+    work: &mut Work,
+) -> Option<Option<Planned>> {
+    let Shape::Pay {
+        cost,
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &payment.decision.shape
+    else {
+        return None;
+    };
+    // Around the seat's picks, what is judged is trimmed there.
+    let trim = |plan: Planned| match payment.picked {
+        Some(_) => Some(plan),
+        None => plan.trimmed(payment.decision, made()),
+    };
+    let sure = Spends {
+        counters,
+        asked: None,
+    };
+    let sure = plan(payment, limit, sure, work)?.map(|plan| trim(plan.clone()).unwrap_or(plan));
+    if (sure.as_ref()).is_some_and(|plan| plan.score() == Score::default()) {
+        return Some(sure);
+    }
+    let wanted = wanted_colors(cost, sources);
+    let asked = Spends {
+        counters,
+        asked: Some(&wanted),
+    };
+    let mut work = Work {
+        remaining: Some(steps),
+    };
+    let asked = plan(payment, limit, asked, &mut work)
+        .flatten()
+        .and_then(trim);
+    Some(sure.into_iter().chain(asked).min_by_key(Planned::score))
 }
 
 /// CR 107.3a: `taps` with the announced X; one of 0 taps nothing.
@@ -294,14 +349,21 @@ pub fn surely_made(catalog: &Catalog, observation: &Observation) -> MadeMana {
     let mut work = Work {
         remaining: Some(MAX_STEPS),
     };
-    count_made(catalog, observation, &mut work).unwrap_or_default()
+    (observation.decision.as_ref())
+        .and_then(|decision| count_made(catalog, &observation.view, decision, &mut work))
+        .unwrap_or_default()
 }
 
-fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> Option<MadeMana> {
-    let view = &observation.view;
-    let decision = (observation.decision.as_ref()).filter(|d| d.player == view.viewer)?;
+fn count_made(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+    work: &mut Work,
+) -> Option<MadeMana> {
+    if decision.player != view.viewer {
+        return None;
+    }
     let Shape::Pay {
-        cost,
         step: PayStep::Produce { sources, .. },
         ..
     } = &decision.shape
@@ -309,7 +371,6 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
         return None;
     };
     work.charge(view.objects.len() + sources.len())?;
-    let counts_asked = needs_no_colorless(cost, sources, work)?;
     let offers = offered_sources(decision, sources, &objects_by_handle(view)?)?;
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
     let mut counted = BTreeMap::new();
@@ -328,11 +389,8 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
                 if symbols.is_empty() {
                     continue;
                 }
-                let mut made = taps_for_mana.made(object, symbols, true, work)?.sure;
-                if !counts_asked {
-                    made.asked = 0;
-                }
-                if made.symbols != *symbols || made.asked > 0 {
+                let made = taps_for_mana.made(object, symbols, true, work)?.sure;
+                if made.symbols != *symbols || !made.asked.is_empty() {
                     counted.insert((offer.candidate, option, output), made);
                 }
             }
@@ -347,7 +405,13 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
         }
     }
     let alike = (taps_for_mana.alike(&tapping, work)).unwrap_or_default();
-    Some(MadeMana { counted, alike })
+    let asks = counted.values().any(|made| !made.asked.is_empty());
+    let colors_matter = asks && taps_for_mana.spent_colors_matter(work).unwrap_or(true);
+    Some(MadeMana {
+        counted,
+        alike,
+        colors_matter,
+    })
 }
 
 /// A payment offer that the pool alone doesn't pay.
@@ -497,24 +561,13 @@ fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
 }
 
 /// What one pass counts that the first doesn't.
-#[derive(Clone, Copy, Default)]
-struct Spends {
+#[derive(Clone, Copy)]
+struct Spends<'a> {
     /// The options that remove counters from their source.
     counters: bool,
-    /// The mana whose color a trigger asks for, as {C}: it pays only generic.
-    asked: bool,
-}
-
-/// CR 107.4b, 107.4c: whether neither `cost` nor the own cost of a source
-/// has {C}, so that mana counted as {C} can pay only generic mana.
-fn needs_no_colorless(cost: &ManaCost, sources: &[ManaSource], work: &mut Work) -> Option<bool> {
-    let mut costs = vec![cost.clone()];
-    for option in sources.iter().flat_map(|source| &source.options) {
-        let own = mtg_contracts::mana_announcements(option.cost.as_ref(), &option.hybrid);
-        work.charge(own.len())?;
-        costs.extend(own.into_iter().filter_map(|(cost, _)| cost));
-    }
-    Some(costs.iter().all(|cost| !cost.colored.contains(&Color::C)))
+    /// The mana whose color a trigger asks for, by the colors that some cost
+    /// wants.
+    asked: Option<&'a BTreeSet<Color>>,
 }
 
 /// One pass over the offered sources, with what `spends` allows. None ends
@@ -523,9 +576,9 @@ fn needs_no_colorless(cost: &ManaCost, sources: &[ManaSource], work: &mut Work) 
 fn plan(
     payment: &Payment<'_>,
     limit: Limit,
-    spends: Spends,
+    spends: Spends<'_>,
     work: &mut Work,
-) -> Option<Option<PaymentAdvice>> {
+) -> Option<Option<Planned>> {
     let Payment {
         catalog,
         view,
@@ -536,7 +589,6 @@ fn plan(
         picked,
     } = *payment;
     let Shape::Pay {
-        anchor: Some(anchor),
         cost,
         pool,
         step:
@@ -554,9 +606,6 @@ fn plan(
     };
 
     let Spends { counters, asked } = spends;
-    if asked && !needs_no_colorless(cost, sources, work)? {
-        return Some(None);
-    }
     work.charge(sources.len())?;
     let mut offered = Offers::default();
     let offers = offered_sources(decision, sources, objects)?;
@@ -727,7 +776,7 @@ fn plan(
     proved.retain(|source| departed.is_empty() || !source.counts_departing);
     if proved.is_empty()
         || counters && !proved.iter().any(|source| source.removes_counters)
-        || asked && !proved.iter().any(|source| source.last)
+        || asked.is_some() && !proved.iter().any(|source| source.last)
     {
         return Some(None);
     }
@@ -789,19 +838,59 @@ fn plan(
     };
     let covered = life_covers(payment, &offered, &first.plan)?;
     let first = covered.then_some(first);
-    let seat_taps = !taps.is_empty();
-    let Some(Found { plan, taps, .. }) = spare(planner, payment, &offered, start, first) else {
+    let Some(found) = spare(planner, payment, &offered, start, first) else {
         return Some(None);
     };
+    let Found {
+        uses, plan, taps, ..
+    } = found;
     let activations = (plan.into_iter())
         .map(|row| offered.activation(row))
         .collect::<Option<_>>()?;
-    Some(Some(PaymentAdvice::Plan {
-        anchor: anchor.clone(),
+    let uses = (uses.into_iter())
+        .map(|(index, spent)| (view.objects[index].handle.clone(), spent))
+        .collect();
+    Some(Some(Planned {
+        uses,
         activations,
         taps,
-        seat_taps,
     }))
+}
+
+/// A plan as the seat is shown it.
+#[derive(Clone)]
+struct Planned {
+    /// Each permanent it uses, and what that counts in the [`Score`].
+    uses: Vec<(ObjectHandle, Score)>,
+    activations: Vec<ActivationAdvice>,
+    taps: Vec<TapPick>,
+}
+
+impl Planned {
+    fn score(&self) -> Score {
+        total(self.uses.iter().map(|(_, spent)| spent))
+    }
+
+    /// Only what the payment needs of it, as the preview counts that; `None`
+    /// when by that count it doesn't pay.
+    fn trimmed(mut self, decision: &Decision<Viewer>, made: &MadeMana) -> Option<Self> {
+        let staging = Staging::new(decision, &[], &[], None, made)?;
+        let steps: Vec<_> = (self.activations.iter().cloned()).map(Into::into).collect();
+        let (steps, taps) = staging.least(&steps, &self.taps)?;
+        let taken: BTreeSet<_> = (taps.iter())
+            .filter_map(
+                |tap| match decision.candidates.get(tap.candidate as usize)? {
+                    Candidate::Object { object } => Some(object),
+                    _ => None,
+                },
+            )
+            .chain(steps.iter().map(|step| &step.source))
+            .collect();
+        self.activations.retain(|row| taken.contains(&row.source));
+        self.uses.retain(|(object, _)| taken.contains(object));
+        self.taps = taps;
+        Some(self)
+    }
 }
 
 /// What the payment offers.
@@ -841,11 +930,17 @@ impl Offers<'_> {
 /// neither creature nor land. The lower plan is the better one.
 type Score = [usize; 6];
 
+fn total<'a>(spent: impl Iterator<Item = &'a Score>) -> Score {
+    spent.fold(Score::default(), |sum, spent| {
+        std::array::from_fn(|at| sum[at] + spent[at])
+    })
+}
+
 /// A plan that passed every check.
 struct Found {
     score: Score,
-    /// The view index of each permanent it uses.
-    uses: Vec<usize>,
+    /// The view index of each permanent it uses, with its part of the score.
+    uses: Vec<(usize, Score)>,
     plan: Vec<PlannedMana>,
     taps: Vec<TapPick>,
 }
@@ -892,7 +987,6 @@ fn attempt(
     if !planner.taps.is_empty() && shape.assign_taps(&planner.taps).is_err() {
         return Some(None);
     }
-    let mut score = Score::default();
     let mut uses = vec![];
     for &chosen in &planner.chosen {
         let source = &planner.sources[chosen];
@@ -900,20 +994,18 @@ fn attempt(
         let creature = offers.creatures.get(&index);
         let land = (planner.view.objects[index].characteristics.as_ref())
             .is_some_and(|c| c.has_type(CardKind::Land));
-        for (count, spent) in score.iter_mut().zip([
+        let spent = [
             source.removes_counters,
             source.sacrifices,
             source.harm,
             creature == Some(&CreaturePayer::Other),
             creature == Some(&CreaturePayer::Own),
             creature.is_none() && !land,
-        ]) {
-            *count += usize::from(spent);
-        }
-        uses.push(index);
+        ];
+        uses.push((index, spent.map(usize::from)));
     }
     Some(Some(Found {
-        score,
+        score: total(uses.iter().map(|(_, spent)| spent)),
         uses,
         plan: planner.plan.clone(),
         taps: planner.taps.clone(),
@@ -1141,7 +1233,7 @@ fn spare(
         }
         let mut tried = BTreeSet::new();
         while let Some((score, next)) = best.as_ref().and_then(|best| {
-            let next = (best.uses.iter().copied())
+            let next = (best.uses.iter().map(|(index, _)| *index))
                 .filter(|index| creatures.contains_key(index) && !tried.contains(index))
                 .min_by_key(|index| (!other(index), *index))?;
             Some((best.score, next))
@@ -1425,7 +1517,7 @@ fn source<'a>(
     object_index: usize,
     object: &'a VisibleObject,
     offer: &ManaSource,
-    spends: Spends,
+    spends: Spends<'_>,
     work: &mut Work,
 ) -> Option<Vec<Source<'a>>> {
     let ManaTaps {
@@ -1515,15 +1607,15 @@ fn source<'a>(
                 continue;
             }
             let Made { sure, waits, asks } = taps_for_mana.made(object, symbols, certain, work)?;
-            let mut symbols = sure.symbols;
-            if spends.asked {
-                symbols.extend(std::iter::repeat_n(Color::C, sure.asked));
-            }
-            let colors: Vec<_> = (symbols.iter().copied())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            rows.extend(announcements.iter().map(|(cost, hybrid)| {
+            let every = match spends.asked {
+                Some(wanted) => every_naming(sure, wanted),
+                None => vec![sure.symbols],
+            };
+            work.charge((every.len() - 1) * announcements.len())?;
+            let rows_of = every.iter().flat_map(|symbols| {
+                (announcements.iter()).map(move |(cost, hybrid)| (symbols, cost, hybrid))
+            });
+            rows.extend(rows_of.map(|(symbols, cost, hybrid)| {
                 Source {
                     energy: energy.clone(),
                     object_index,
@@ -1546,7 +1638,10 @@ fn source<'a>(
                         symbols: symbols.clone(),
                     },
                     choose_bundle: false,
-                    colors: colors.clone(),
+                    colors: (symbols.iter().copied())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
                     flex,
                     cost: (cost.clone()).filter(|cost| {
                         cost.generic != Quantity::zero() || !cost.colored.is_empty()
@@ -1559,6 +1654,33 @@ fn source<'a>(
         }
     }
     Some(rows)
+}
+
+/// The symbols that a tap makes for each way to name what it asks for that
+/// can pay differently, plain ones first.
+fn every_naming(sure: SureMana, wanted: &BTreeSet<Color>) -> Vec<Vec<Color>> {
+    let mut every = vec![vec![]];
+    for asked in &sure.asked {
+        let mut choices = asked.choices(wanted);
+        if every.len() * choices.len() > MAX_NAMED {
+            choices.truncate(1);
+        }
+        let mut next = vec![];
+        for named in &every {
+            for color in &choices {
+                let mut named: Vec<Color> = named.clone();
+                named.push(*color);
+                named.sort_unstable();
+                if !next.contains(&named) {
+                    next.push(named);
+                }
+            }
+        }
+        every = next;
+    }
+    (every.into_iter())
+        .map(|named| [&sure.symbols[..], &named].concat())
+        .collect()
 }
 
 /// CR 106.12a-b, 605.4a: what the battlefield does when the viewer taps a
@@ -1951,7 +2073,7 @@ impl<'a> ManaTaps<'a> {
                 made = made.repeat(*factor);
             }
         }
-        let (mut waits, mut asks, mut asked) = (false, false, 0);
+        let (mut waits, mut asks, mut asked) = (false, false, vec![]);
         for trigger in &self.triggers {
             let matched = trigger.matches(self.view, object, &types, work)?;
             if matched == Tri::No {
@@ -1961,10 +2083,19 @@ impl<'a> ManaTaps<'a> {
                 waits = true;
                 continue;
             };
+            let mut colors = vec![];
             let extra = match production.bind_color(chosen_color(trigger.holder)) {
                 ManaProduction::Fixed { symbols } => Some(symbols),
                 ManaProduction::EventProducedType {} if types.len() == 1 => {
                     Some(types.iter().copied().collect())
+                }
+                ManaProduction::EventProducedType {} => {
+                    colors.extend(&types);
+                    None
+                }
+                ManaProduction::AnyColor => {
+                    colors = vec![Color::W, Color::U, Color::B, Color::R, Color::G];
+                    None
                 }
                 _ => None,
             };
@@ -1979,11 +2110,15 @@ impl<'a> ManaTaps<'a> {
                 match extra {
                     Some(extra) => made.extend(extra),
                     // One mana (`immediate_trigger_mana_output`).
-                    None => asked += 1,
+                    None if !colors.is_empty() => asked.push(AskedMana {
+                        by: trigger.holder.handle.clone(),
+                        colors,
+                    }),
+                    None => {}
                 }
             }
         }
-        work.charge(made.len() + asked)?;
+        work.charge(made.len() + asked.len())?;
         Some(Made {
             sure: SureMana {
                 symbols: made,
