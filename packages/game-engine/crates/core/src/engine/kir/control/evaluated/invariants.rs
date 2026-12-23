@@ -1031,15 +1031,7 @@ fn validate_battlefield_result(
             }
             _ => return Ok(()),
         },
-        Verb::Continuous {
-            what:
-                SetExpr::Past {
-                    reached: Some(ZoneExpr::Battlefield),
-                    ..
-                },
-            until,
-            ..
-        } => return validate_captured_result(txn, task, until, result),
+        Verb::Continuous { until, .. } => return validate_captured_result(txn, task, until, result),
         _ => return Ok(()),
     }
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
@@ -1082,6 +1074,9 @@ fn validate_captured_result(
             .iter()
             .copied()
             .eq(result.objects.iter().map(|o| o.prior)),
+        Some(ResolvedEffectKind::Copy { target, .. }) => {
+            matches!(result.objects.as_slice(), [one] if one.prior == *target)
+        }
         // A bound can already have ended during the same resolution.
         None => matches!(until, Until::AsLongAs { .. }),
         _ => false,
@@ -1243,14 +1238,14 @@ fn validate_result(
             | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
-    if verb == EvaluatedVerb::TapStatus
+    if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Designate)
         && (result.amount != Some(Quantity::from(result.objects.len() as i64))
             || !result
                 .objects
                 .windows(2)
                 .all(|pair| pair[0].prior < pair[1].prior))
     {
-        return Err("invalid tap result".into());
+        return Err("invalid set an instruction acted on".into());
     }
     let rules = &txn.state.rules;
     if result

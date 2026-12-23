@@ -69,7 +69,7 @@ fn first_step(mut node: &Node) -> &Node {
         let Some(first) = steps.first() else { break };
         node = first;
     }
-    node
+    node.unnamed()
 }
 
 /// CR 608.2c, 614.1a: where a pick is instructed to go: a search's own
@@ -341,7 +341,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     let effect = match node {
         // CR 701.44d, 701.50c: several permanents act one at a time.
         Some(Node::ForEach { body, .. })
-            if let Node::Perform { action, .. } = &**body
+            if let Node::Perform { action, .. } = body.unnamed()
                 && let Some(prompt) = match action {
                     KeywordAction::Connive => Some("Choose the next creature to connive"),
                     KeywordAction::Explore => Some("Choose the next creature to explore"),
@@ -1529,7 +1529,7 @@ struct StepWords {
 fn steps(node: &Node) -> Vec<&Node> {
     match node {
         Node::Seq(nested) => nested.iter().flat_map(steps).collect(),
-        _ => vec![node],
+        _ => vec![node.unnamed()],
     }
 }
 

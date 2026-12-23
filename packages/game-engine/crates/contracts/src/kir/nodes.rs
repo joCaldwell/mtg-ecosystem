@@ -974,7 +974,7 @@ impl Node {
                 var,
                 over: Domain::Objects { set },
                 body,
-            } if matches!(body.as_ref(), Self::Do(Verb::Move { .. }))
+            } if matches!(body.unnamed(), Self::Do(Verb::Move { .. }))
                 && distributes_object_actions(*var, body) =>
             {
                 Some((*var, set))
@@ -1132,14 +1132,14 @@ impl Node {
     /// a sequence. Each player's quantity reads the same settled results.
     pub fn distributes_tokens(&self) -> bool {
         matches!(self.unnamed(), Self::ForEach { var, over: Domain::Players { .. }, body }
-            if matches!(body.as_ref(), Self::Do(Verb::CreateTokens { .. }))
+            if matches!(body.unnamed(), Self::Do(Verb::CreateTokens { .. }))
                 && distributes_player_actions(*var, body))
     }
 
     /// CR 608.2d-f: a single choice binds the entire set distributed by its child.
     pub fn distributes_selection(&self) -> bool {
         matches!(self.unnamed(), Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
-            if body.distributes_tokens() && matches!(&**body, Self::ForEach {
+            if body.distributes_tokens() && matches!(body.unnamed(), Self::ForEach {
                 over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
             } if id == var))
     }
@@ -1155,7 +1155,7 @@ impl Node {
             ..
         } if minimum == maximum
             && minimum.as_fixed() == Some(&Quantity::from(1))
-            && matches!(**body, Self::Do(Verb::InstallReplacement { .. })))
+            && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
     }
 
     /// The node at `path` beneath this one, by [`Node::child`].
@@ -1293,7 +1293,7 @@ impl Node {
                 domain: ChoiceDomain::Value { .. },
                 body,
                 ..
-            } => matches!(&**body, Self::Do(verb)
+            } => matches!(body.unnamed(), Self::Do(verb)
                 if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
             Self::Choose {
                 var,

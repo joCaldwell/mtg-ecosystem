@@ -343,7 +343,7 @@ impl Walk<'_, '_> {
                     return kind("color choice needs one to five colors");
                 }
                 if matches!(value, ValueDomain::CounterKind)
-                    && !matches!(body.as_ref(),Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
+                    && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
                 {
                     return unaudited("counter kind needs one transfer");
                 }

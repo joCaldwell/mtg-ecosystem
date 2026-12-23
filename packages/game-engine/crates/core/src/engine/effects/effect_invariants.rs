@@ -542,7 +542,11 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     S::Target { target },
                                 ) => {
                                     e.target_handles.len() == 4
-                                        && created_by_step(txn, e, program, *id, *target)
+                                        && NamedStep::find(program, e.origin.cursor, *id)
+                                            .and_then(NamedStep::producer)
+                                            .is_some_and(|(_, step)| {
+                                                created_by_step(txn, e, &step, *target)
+                                            })
                                 }
                                 // CR 608.2c-d, 611.2c: one member of a choice's
                                 // pool; the instruction restricts each once.
@@ -1018,21 +1022,15 @@ fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -
         })
 }
 
-/// CR 111.1, 611.2c: the step `id` before the effect's own created the
+/// CR 111.1, 611.2c: the `step` before the effect's own created the
 /// original incarnation `target`, even after that token left.
 fn created_by_step(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
-    program: &SpellProgram,
-    id: u32,
+    step: &NamedStep,
     target: ObjectId,
 ) -> bool {
     let origin = &effect.origin;
-    let Some((_, step)) =
-        NamedStep::find(program, origin.cursor, id).and_then(NamedStep::producer)
-    else {
-        return false;
-    };
     target.incarnation == 0
         && (txn.state.rules.tokens.get(&target.card))
             .and_then(|token| token.origin.as_ref())
@@ -1135,21 +1133,34 @@ fn restricted_twice(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
         })
 }
 
-/// CR 608.2c, 611.2c: an effect over the set the earlier step `id` captured.
-/// That step's effect came first, lasts as long and holds every target: a
-/// step between them may have removed some objects, never added one.
-fn captured_by_step(
+/// CR 608.2c, 611.2c: an effect over the set the earlier step `id` acted on.
+/// Its tokens and its own effect outlast the resolution and are compared; an
+/// action that leaves neither (counters, a tap) is proved by its shape.
+fn acted_on_by_step(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
     program: &SpellProgram,
     id: u32,
     targets: &[ObjectId],
 ) -> bool {
-    let Some((_, step)) =
-        NamedStep::find(program, effect.origin.cursor, id).and_then(NamedStep::producer)
-    else {
-        return false;
-    };
+    match NamedStep::find(program, effect.origin.cursor, id).and_then(NamedStep::producer) {
+        Some((Verb::Continuous { .. }, step)) => captured_by_step(txn, effect, &step, targets),
+        Some((verb, step)) if matches!(verb, Verb::CreateTokens { .. }) => (targets.iter())
+            .all(|&target| created_by_step(txn, effect, &step, target)),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// CR 608.2c, 611.2c: the effect of the earlier `step` came first, lasts as
+/// long and holds every target: a step between them may have removed some
+/// objects, never added one.
+fn captured_by_step(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    step: &NamedStep,
+    targets: &[ObjectId],
+) -> bool {
     let rules = &txn.state.rules;
     rules
         .effects
@@ -1364,9 +1375,7 @@ fn valid_continuous_capture(
                 ..
             } => {
                 targets.windows(2).all(|pair| pair[0] < pair[1])
-                    && (captured_by_step(txn, effect, program, *id, targets)
-                        || (targets.iter())
-                            .all(|&target| created_by_step(txn, effect, program, *id, target)))
+                    && acted_on_by_step(txn, effect, program, *id, targets)
             }
             _ => false,
         }

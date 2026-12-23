@@ -82,6 +82,19 @@ pub(super) fn record_number(
     )
 }
 
+/// CR 608.2c: the permanents one instruction acted on, still the objects
+/// they were.
+pub(super) fn record_acted_on(
+    txn: &mut RulesTxn,
+    task: &Task,
+    mut objects: Vec<ObjectId>,
+) -> Result<(), String> {
+    objects.retain(|&object| txn.is_battlefield_object(object));
+    objects.sort_unstable();
+    let result = operands::battlefield_result(txn, &objects)?;
+    txn.record_result(task, result)
+}
+
 /// CR 608.2c, 608.2d: the players who chose to act, read by "for each
 /// [player] who does".
 pub(super) fn record_players(

@@ -1698,7 +1698,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
             up_to: false,
             node,
         } => {
-            let Node::Do(verb) = node.as_ref() else {
+            let Some(verb) = node.verb() else {
                 return Err(PerformedRejection::Producer);
             };
             if !chooser.is_you() {
@@ -1843,7 +1843,7 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 608.2d: test the action with the current battlefield pool
         // before offering the optional. The accepted body chooses once.
         Node::Choose { var, body, .. } if node.fixed_battlefield_choice().is_some() => {
-            matches!(body.as_ref(), Node::Do(verb) if verb.is_evaluated())
+            matches!(body.unnamed(), Node::Do(verb) if verb.is_evaluated())
                 && bound_reads(body).is_some_and(|reads| reads.contains(var))
                 && optional_feasible(body)
         }

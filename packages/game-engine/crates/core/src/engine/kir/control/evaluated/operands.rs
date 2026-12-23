@@ -2277,7 +2277,7 @@ fn stat_of(txn: &RulesTxn, facts: &ObjectBefore, stat: mtg_contracts::kir::Stat)
 }
 
 /// CR 608.2h: retain the exact battlefield incarnations and their settled count.
-fn battlefield_result(txn: &RulesTxn, targets: &[ObjectId]) -> Result<StepResult, String> {
+pub(super) fn battlefield_result(txn: &RulesTxn, targets: &[ObjectId]) -> Result<StepResult, String> {
     let mut result = StepResult {
         amount: Some(Quantity::from(targets.len() as i64)),
         ..StepResult::default()

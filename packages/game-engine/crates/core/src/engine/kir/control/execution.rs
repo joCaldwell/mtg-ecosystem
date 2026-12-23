@@ -1670,10 +1670,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
-        Node::Do(Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. }) => {
+        Node::Do(verb @ (Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. })) => {
+            // CR 608.2c: "those creatures" are all it acted on, also one the
+            // designation changes nothing about.
+            let acted_on = match verb {
+                Verb::DesignateObjects { on, .. } => txn.control_objects(&task, on)?,
+                _ => vec![],
+            };
             if let Some((cause, group)) = txn.designation_batch()? {
                 txn.commit_batch(cause, group)?;
             }
+            evaluated::record_acted_on(txn, &task, acted_on)?;
             txn.kernel_results()?
                 .push(InstructionOutcome::Effect { actual: None });
             return txn.return_kernel(task.resume);
@@ -1889,7 +1896,7 @@ fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
 /// regardless of the cards. Publishing either answer could distinguish a
 /// miss from a decline. Follow the same nested offers as `performable`.
 pub(super) fn offered_without_private_read(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         Node::If {
             otherwise: None, ..
         } => true,
@@ -1917,6 +1924,7 @@ pub(super) fn offered_without_private_read(node: &Node) -> bool {
 }
 
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
+    let node = node.unnamed();
     Ok(match node {
         Node::Seq(nodes) => {
             for node in nodes {
