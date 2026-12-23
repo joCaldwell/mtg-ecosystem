@@ -1,0 +1,7 @@
+/* The font's own arrow keeps its room and its word, unseen: fonts centre it on
+   small letters, so it hangs low beside capitals and figures. The drawing over
+   it stands on the baseline, one capital high. */
+.arrow { white-space: nowrap; }
+.glyph { opacity: 0; }
+/* Two classes, so a control's own icon size does not reach it. */
+.arrow > .drawn { flex: none; display: inline-block; inline-size: 1em; block-size: 1cap; margin-inline-end: -1em; vertical-align: baseline; fill: none; stroke: currentColor; stroke-width: 4.5; }

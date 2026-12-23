@@ -1,5 +1,5 @@
 import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
+import { PlayArrowText, PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
@@ -198,7 +198,7 @@ export function useDecisionRow({
   const [found, setFound] = useState({ key: '', text: '' });
   const words = explanation && { name: explanation.name, prompt: asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
-  const answers = answersSoFar(view, chipNames);
+  const said = answersSoFar(view, chipNames), answers = said && <PlayArrowText text={said} />;
 
   /** Keep or mulligan (CR 103.5), as the playtester's opening row. */
   function openingRow(reason: { mulligans_taken: number; bottom_if_mulligan: number }, choice: TablePick): Row | null {
@@ -533,7 +533,7 @@ export function useDecisionRow({
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),

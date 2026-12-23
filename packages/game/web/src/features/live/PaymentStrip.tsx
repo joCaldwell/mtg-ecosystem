@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { decodeHandles, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
+import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
 import { anyManaText, costText, hybridToken, partSymbol, type CostPart, type PayShape } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment } from './use-live-payment.ts';
@@ -96,7 +96,7 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
     <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
       {showPrinted && symbols.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}
       {reasons.map((text, i) => <PlayManaText key={i} text={text} />)}
-      {(showPrinted || reasons.length > 0) && '→'}
+      {(showPrinted || reasons.length > 0) && <PlayArrow />}
       {/* The whole cost keeps its room, so nothing beside it moves as it is paid. */}
       <span className={styles.owed} style={{ '--symbols': colored + (generic > 0n || !colored ? 1 : 0) } as CSSProperties}>
         {shown.map(({ part, at, symbol }) => {

@@ -5,6 +5,7 @@ import { attachmentTree } from './play-groups.ts';
 import type { PlayCard } from './play-model.ts';
 import { PlayBadgeView, PlayDoors, PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
+import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
@@ -147,7 +148,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   // A chosen mode's fact ends with its targets, which stay text.
   const factText = (fact: string) => {
     const mode = current.onStack?.modes?.find(({ text }) => fact.startsWith(`${text} → `))?.text;
-    return mode ? <><PlayManaText text={mode} />{fact.slice(mode.length)}</> : rules.has(fact) ? <PlayManaText text={fact} /> : fact;
+    return mode ? <><PlayManaText text={mode} /><PlayArrowText text={fact.slice(mode.length)} /></> : rules.has(fact) ? <PlayManaText text={fact} /> : fact;
   };
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked with the type line and

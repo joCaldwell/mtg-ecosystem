@@ -5,6 +5,7 @@ import { readOnlyAdapter, type PlayCandidate, type PlayMenuItem } from './play-a
 import { attachedWords, type PlayAttached } from './play-effect-model.ts';
 import { candidateCount, pileCandidates } from './play-groups.ts';
 import { amountIsZero, commanderShort, type PlayBadge, type PlaySeat } from './play-model.ts';
+import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayAttachedMark, PlayAttachedRows } from './PlayAttached.tsx';
 import { float } from './FloatPanel.tsx';
 import { PlayBadgeView } from './PlayCard.tsx';
@@ -330,7 +331,7 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
     </div>
     {forecast ? <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
       <span className={styles.hidden}>{forecast.label}</span>
-      <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}>{forecast.lead}</span>}{forecast.total}</span>
+      <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}><PlayArrowText text={forecast.lead} /></span>}{forecast.total}</span>
       <span aria-hidden="true" className={styles.note}>{forecast.note}</span>
     </div> : forecast === null && candidate && <div className={styles.forecast} />}
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
