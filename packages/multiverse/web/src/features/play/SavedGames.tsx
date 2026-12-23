@@ -14,7 +14,7 @@ const result = ({ outcome }: GameHistoryItem) => !outcome ? "Ended" : outcome.ki
 
 export function SavedGames({ query }: { query: ReturnType<typeof gameBrowserHost.useSavedGames> }) {
   const { decks } = useFolders();
-  const history = useQuery(api.gameHistory, [query.data], { resources: [] });
+  const history = useQuery(() => query.data ? api.gameHistory() : Promise.resolve({ games: [] }), [query.data], { resources: [] });
   const [term, setTerm] = useState("");
   const [filter, setFilter] = useState("All results");
   const [count, setCount] = useState(3);

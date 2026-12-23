@@ -140,7 +140,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
-  const { setEditing, setBots } = usePlaySetup();
+  const { setEditing: chooseSeat, setBots } = usePlaySetup();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -186,7 +186,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
           <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
             setBots(["self", "self", "self"]);
-            setEditing(1);
+            chooseSeat(1);
             navigate({ page: "play", deckId: deck.id, server: game.server });
           }}>{same ? "New opponents" : "Set up new game"}</Button>
         </Toolbar>}

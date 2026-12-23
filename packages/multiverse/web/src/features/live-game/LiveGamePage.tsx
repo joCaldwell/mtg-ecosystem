@@ -37,10 +37,10 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
-  const [show, setShow] = useState(false);
+  const [board, setBoard] = useState<boolean | null>(null);
   const saves = useRef(Promise.resolve());
   const recapHost = useMemo(() => ({
-    ...host, onRecap: () => setShow(true),
+    ...host, onRecap: setBoard,
     recordRounds(rounds: GameRound[]) {
       saves.current = saves.current.then(async () => {
         for (let i = 0; i < rounds.length; i += 32) await api.recordRounds(gameId, rounds.slice(i, i + 32));
@@ -49,7 +49,7 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   }), [host, gameId, toast]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
-    {show && <Recap gameId={gameId} onClose={() => setShow(false)} finalBoard beforeLoad={() => saves.current} />}
+    {board !== null && <Recap gameId={gameId} onClose={() => setBoard(null)} finalBoard={board} beforeLoad={() => saves.current} />}
   </>;
 }
 

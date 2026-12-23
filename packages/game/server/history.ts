@@ -24,25 +24,33 @@ function checked(value: unknown): GameRound {
 
 export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: string) => GameRecord) {
   const db = ports.database;
-  function item(game: GameRecord, title: string | null, round: number | null): GameHistoryItem {
+  function item(game: GameRecord, title: string | null, round: number | null, known = new Map<string, GameHistoryItem["seats"][number]>()): GameHistoryItem {
     const decks = game.bots ? [game.deck, ...game.bots] : [];
-    const ids = decks.map(deck => deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id));
-    const display = ports.commanderDisplay(ids.flat());
+    const seats = decks.map(deck => {
+      const ids = deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id);
+      const key = ids.join(",");
+      let facts = known.get(key);
+      if (!facts) {
+        const display = ports.commanderDisplay(ids);
+        facts = {
+          commanders: ids.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []),
+          art: ids.flatMap(id => display.get(id)?.art ?? []),
+        };
+        known.set(key, facts);
+      }
+      return "deck_id" in deck ? { ...facts, deckId: deck.deck_id } : facts;
+    });
     return { id: game.id, title, round, deckId: game.deck.deck_id, ended: game.completed_at ?? game.updated_at,
-      outcome: game.state === "completed" ? game.outcome : null,
-      seats: decks.map((deck, i) => ({
-        ...("deck_id" in deck ? { deckId: deck.deck_id } : {}),
-        commanders: ids[i]!.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []),
-        art: ids[i]!.flatMap(id => display.get(id)?.art ?? []),
-      })) };
+      outcome: game.state === "completed" ? game.outcome : null, seats };
   }
   return {
     history: (actor: Actor) => ports.sql(() => {
       ports.authorizeHuman(actor);
+      const known = new Map<string, GameHistoryItem["seats"][number]>();
       const rows = db.prepare(`SELECT record_json, title, (SELECT max(round) FROM game_rounds WHERE game_id=g.id) AS round
         FROM game_launches g WHERE user_id=? AND json_extract(record_json,'$.state') IN ('completed','interrupted') ORDER BY rowid DESC`)
-        .all(actor.user_id) as { record_json: string; title: string | null; round: number | null }[];
-      return rows.map(r => item(JSON.parse(r.record_json), r.title, r.round));
+        .iterate(actor.user_id) as Iterable<{ record_json: string; title: string | null; round: number | null }>;
+      return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, known));
     }),
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap => {
       const game = read(actor, id);
