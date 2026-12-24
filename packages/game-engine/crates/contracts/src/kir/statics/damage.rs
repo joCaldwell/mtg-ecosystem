@@ -26,6 +26,24 @@ impl DamageKindFilter {
     }
 }
 
+/// CR 109.2, 109.2c, 120.2: what a damage trigger's filter describes. "A
+/// creature" is a permanent and "a spell" is on the stack; only "a source"
+/// deals its damage from any zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DamageDealer {
+    #[default]
+    Permanent,
+    Spell,
+    Source,
+}
+
+impl DamageDealer {
+    pub fn is_permanent(&self) -> bool {
+        *self == Self::Permanent
+    }
+}
+
 /// CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,
 /// read when the damage would be dealt. `by` matches the damage source's
 /// damage-time facts, `to` the recipient and `involving` either ("dealt to

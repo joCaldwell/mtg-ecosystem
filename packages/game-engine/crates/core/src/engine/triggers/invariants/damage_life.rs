@@ -26,7 +26,6 @@ pub(super) fn validate_damage_dealt(
     if let Some(appearance) = match_source {
         txn.validate_fact_identity(appearance)?;
         if appearance.object != fact.object
-            || appearance.zone != Zone::Battlefield
             || appearance.zone != fact.zone
             || appearance.owner != fact.owner
             || appearance.default_controller != fact.default_controller
@@ -52,13 +51,12 @@ pub(super) fn validate_damage_dealt(
         && (damage.id.0 as usize) < txn.damage_limit()
         && damage.amount > Quantity::zero()
         // CR 120.2, 510.1: combat damage comes from battlefield
-        // creatures; noncombat damage may also come from a
-        // resolving instant or sorcery on the stack. A permanent
-        // spell deals no damage there (CR 608.3).
+        // creatures; an ability's source may be in any zone (CR 113.7a).
+        // A permanent spell deals no damage on the stack (CR 608.3).
         && (fact.zone == Zone::Battlefield
             || (kind != DamageKind::Combat
-                && fact.zone == Zone::Stack
-                && (fact.characteristics.has_type(CardKind::Instant)
+                && (fact.zone != Zone::Stack
+                    || fact.characteristics.has_type(CardKind::Instant)
                     || fact.characteristics.has_type(CardKind::Sorcery))))
         // CR 510.1: only creatures deal combat damage.
         && (kind != DamageKind::Combat || fact.characteristics.has_type(CardKind::Creature))

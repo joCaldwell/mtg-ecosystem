@@ -500,6 +500,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             kind,
             recipient,
             permanent_recipient: None,
+            ..
         } => {
             if ability.programs().any(has_controller_discard) {
                 caps.push(Capability::DamageControllerDiscardV1);

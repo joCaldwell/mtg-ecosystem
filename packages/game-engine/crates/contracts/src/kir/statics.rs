@@ -27,7 +27,8 @@ use continuous::{layer4_scope, validate_continuous, validate_define_power_toughn
 pub(super) use continuous::{member_read, modifier_member};
 use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
+    DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
+    damage_source_pred_valid,
 };
 pub(crate) use entry::entry_choice;
 pub use entry::{

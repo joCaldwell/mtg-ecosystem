@@ -369,6 +369,7 @@ impl HistoryQuery {
                 kind: DamageKindFilter::Combat,
                 recipient: Some(recipient),
                 permanent_recipient: None,
+                ..
             } if *source == Pred::source() && counts(recipient) => {
                 window = HistoryWindow::Turn;
                 HistoryEvent::Damage {

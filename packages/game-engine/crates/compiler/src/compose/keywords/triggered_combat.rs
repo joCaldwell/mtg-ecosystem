@@ -415,6 +415,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program.instructions.push(kernel(Node::Do(verb), block));
             EventPattern::DealsDamage {
                 source: Pred::source(),
+                dealer: mtg_contracts::kir::DamageDealer::Permanent,
                 kind: mtg_contracts::kir::DamageKindFilter::Combat,
                 recipient: Some(PlayerExpr::EachPlayer),
                 permanent_recipient: None,

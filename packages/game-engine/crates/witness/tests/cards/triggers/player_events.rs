@@ -28,6 +28,18 @@ fn damage_and_life_events_count_as_their_text_says() {
              atk 1->0,2->0; blk -; to_choice; opt y; to_choice; opt n; settle",
             "hand 0=2; life 0=33",
         ),
+        (
+            "a card's ability in a graveyard is a source, but no creature, that deals damage",
+            &[
+                record!("c82091b2-f2f1-4a85-80d6-91ab218f0a94"),
+                record!("b9538d53-480b-481a-abbf-83ab17e1a45b"),
+                record!("900b9409-9c16-414d-8674-2ea42c2415a1"),
+            ],
+            "0B Farsight Mask; 0B No Mercy; 1B Grizzly Bears; 1H Magmakin Artillerist; 1B Mountain*2; libs Island*8",
+            "to_turn 1; to Main; act 3; pay 4,5; to_choice; recover; opt y; settle; chk hand 0=1; chk hand 1=2; \
+             atk 2->0; blk -; to_choice; opt n; settle",
+            "hand 0=1; life 0=37; zone 2=G1",
+        ),
     ]);
 }
 

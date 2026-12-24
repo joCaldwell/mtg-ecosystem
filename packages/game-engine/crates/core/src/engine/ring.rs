@@ -160,6 +160,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
             4,
             EventPattern::DealsDamage {
                 source: bearer(you),
+                dealer: mtg_contracts::kir::DamageDealer::Permanent,
                 kind: mtg_contracts::kir::DamageKindFilter::Combat,
                 recipient: Some(PlayerExpr::EachPlayer),
                 permanent_recipient: None,

@@ -574,6 +574,8 @@ pub enum EventPattern {
     /// last existed (CR 113.7a, 608.2h).
     DealsDamage {
         source: Pred,
+        #[serde(default, skip_serializing_if = "DamageDealer::is_permanent")]
+        dealer: DamageDealer,
         #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
         kind: DamageKindFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]

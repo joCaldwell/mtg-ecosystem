@@ -5,7 +5,7 @@ use mtg_contracts::kir;
 use super::{only, player_match, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Card, CardKind, Context, EventPattern, Failure, PlayerExpr, lower_event_filter, trigger_field,
+    Card, Context, EventPattern, Failure, PlayerExpr, lower_event_filter, trigger_field,
 };
 use crate::operands::one_filter as one;
 
@@ -22,10 +22,11 @@ pub(super) fn deals_damage(
     if let Some(field) = trigger.first_unread_field(&read) {
         return Err(trigger_field(name, field));
     }
-    let source = damage_source(card, &damage.what)?;
+    let (dealer, source) = damage_source(card, &damage.what)?;
     let kind = kind(damage.combat);
     let hit = |recipient, permanent_recipient| EventPattern::DealsDamage {
         source: source.clone(),
+        dealer,
         kind,
         recipient,
         permanent_recipient,
@@ -89,29 +90,24 @@ fn kind(combat: Option<bool>) -> kir::DamageKindFilter {
     }
 }
 
-/// CR 120.2, 609.7: what deals the damage. "A source" is any object; "a
-/// spell" is an instant or sorcery, since a permanent spell deals none
-/// (CR 608.3).
-fn damage_source(card: &Card<'_>, what: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
+/// CR 109.2, 120.2, 609.7: what deals the damage. "A source" is any object.
+fn damage_source(
+    card: &Card<'_>,
+    what: &ast::ObjectRef,
+) -> Result<(kir::DamageDealer, kir::Pred), Failure> {
     use ast::ObjectFilterCls::{Permanent, Source, Spell};
-    let class = one(what).and_then(|filter| filter.cls);
-    let Some(class @ (Permanent | Source | Spell)) = class else {
-        return subject(card, what);
+    let dealer = match one(what).and_then(|filter| filter.cls) {
+        Some(Permanent) => kir::DamageDealer::Permanent,
+        Some(Source) => kir::DamageDealer::Source,
+        Some(Spell) => kir::DamageDealer::Spell,
+        _ => return Ok((kir::DamageDealer::Permanent, subject(card, what)?)),
     };
     let ast::ObjectRef::Filter(filtered) = what else {
-        return subject(card, what);
+        return Ok((dealer, subject(card, what)?));
     };
     let mut plain = filtered.clone();
     plain.filter.cls = None;
-    let mut source = subject(card, &ast::ObjectRef::Filter(plain))?;
-    match class {
-        Spell => source.0.push(kir::Atom::AnyType {
-            kinds: vec![CardKind::Instant, CardKind::Sorcery],
-        }),
-        Permanent => source.0.push(kir::Atom::permanent_card()),
-        _ => {}
-    }
-    Ok(source)
+    Ok((dealer, subject(card, &ast::ObjectRef::Filter(plain))?))
 }
 
 /// CR 120.3a, 603.2c: a player is dealt damage, once for all of it at once
@@ -133,6 +129,7 @@ pub(super) fn player_dealt_damage(
     Ok(EventPattern::Grouped {
         pattern: Box::new(EventPattern::DealsDamage {
             source: kir::Pred::default(),
+            dealer: kir::DamageDealer::Source,
             kind: kind(damaged.combat),
             recipient: Some(recipient),
             permanent_recipient: None,

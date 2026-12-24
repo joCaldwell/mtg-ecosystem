@@ -136,6 +136,7 @@ pub(super) fn damage_holds(
 ) -> bool {
     let EventPattern::DealsDamage {
         source: pred,
+        dealer,
         kind: watched,
         recipient,
         permanent_recipient,
@@ -159,6 +160,11 @@ pub(super) fn damage_holds(
                     && holds(pred, Some(&target), players, object, identity)
             })
         })
+        && match dealer {
+            kir::DamageDealer::Permanent => source.facts.zone == Zone::Battlefield,
+            kir::DamageDealer::Spell => source.facts.zone == Zone::Stack,
+            kir::DamageDealer::Source => true,
+        }
         && holds(pred, Some(&source), players, damage.source.object, identity)
 }
 

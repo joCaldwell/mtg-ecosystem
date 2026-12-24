@@ -517,6 +517,7 @@ impl EventPattern {
                 kind,
                 recipient,
                 permanent_recipient,
+                ..
             } => {
                 let combat = *kind == DamageKindFilter::Combat;
                 let mut facts = Facts {
