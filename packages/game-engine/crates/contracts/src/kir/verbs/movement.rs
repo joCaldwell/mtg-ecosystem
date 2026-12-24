@@ -146,6 +146,9 @@ pub enum Destination {
     OneTappedRestOwnerHand,
     #[serde(deserialize_with = "no_operands")]
     OwnerGraveyard,
+    /// CR 408.3, 903.9: the command zone, for commanders.
+    #[serde(deserialize_with = "no_operands")]
+    Command,
     Battlefield {
         controller: PlayerExpr,
         #[serde(default, skip_serializing_if = "is_false")]

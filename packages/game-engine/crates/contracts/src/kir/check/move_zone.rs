@@ -246,7 +246,8 @@ impl Walk<'_, '_> {
             | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
             | Destination::OneTappedRestOwnerHand
-            | Destination::OwnerGraveyard => Ok(()),
+            | Destination::OwnerGraveyard
+            | Destination::Command => Ok(()),
         }
     }
 

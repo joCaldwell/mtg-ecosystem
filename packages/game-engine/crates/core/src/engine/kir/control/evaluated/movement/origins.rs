@@ -80,6 +80,7 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::Library { .. } => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
+        Destination::Command => Zone::Command { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
         Destination::OneTappedRestOwnerHand => {
             return Err("search destination outside a search".into());
@@ -97,6 +98,7 @@ pub(super) enum MoveOrigin {
     /// public zone its own move reached (graveyard, or face-up exile).
     Milled,
     Exile,
+    Command,
 }
 
 fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> bool {
@@ -107,6 +109,7 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
                 MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
                 MoveOrigin::Exile => o.zone == Zone::Exile,
+                MoveOrigin::Command => matches!(o.zone, Zone::Command { .. }),
                 MoveOrigin::Milled => {
                     matches!(o.zone, Zone::Graveyard { .. })
                         || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
@@ -158,7 +161,7 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
 }
 
 /// CR 608.2d, 701.17c: where the cards are that an enclosing choice took from
-/// a hand, a mill's live result or exiled cards (CR 607.2a).
+/// a hand, the command zone, a mill's live result or exiled cards (CR 607.2a).
 fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<MoveOrigin>, String> {
     let SetExpr::Pool {
         pool: Ref::BoundVar { id },
@@ -179,6 +182,10 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     zone: ZoneExpr::Hand { .. },
                     ..
                 } => Some(MoveOrigin::Hand),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Command { .. },
+                    ..
+                } => Some(MoveOrigin::Command),
                 SetExpr::LinkedExile { .. }
                 | SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),

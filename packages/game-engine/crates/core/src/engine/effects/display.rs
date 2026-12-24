@@ -729,6 +729,7 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
             ),
             LibraryPlace::Shuffled { .. } => "shuffle it into its owner\u{2019}s library".into(),
         },
+        Destination::Command => "put it into the command zone".into(),
         Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),
         _ => return None,
     })

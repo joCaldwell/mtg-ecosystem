@@ -171,6 +171,7 @@ impl Walk<'_, '_> {
             self.card_pools.push(CardPool {
                 var,
                 hand,
+                command: false,
                 taker: None,
                 owner: None,
                 creature: false,

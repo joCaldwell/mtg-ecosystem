@@ -177,6 +177,14 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
         && !counts_hidden_characteristics(amount)
 }
 
+/// CR 113.6m: whether a step reads anything of the ability's own source. One
+/// the scan could not inspect counts as reading.
+pub(crate) fn reads_source(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).is_err() || walk.reads_links || walk.reads.contains(&Ref::Source)
+}
+
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {

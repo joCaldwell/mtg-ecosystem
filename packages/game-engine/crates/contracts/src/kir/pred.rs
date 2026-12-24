@@ -558,6 +558,10 @@ pub enum ZoneExpr {
     Library {
         of: PlayerExpr,
     },
+    /// CR 408.3, 903.3d: the cards in the command zone this player owns.
+    Command {
+        of: PlayerExpr,
+    },
     #[serde(deserialize_with = "no_operands")]
     Exile,
     #[serde(deserialize_with = "no_operands")]

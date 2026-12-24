@@ -17,6 +17,7 @@ enum Place {
     ExileLinked,
     Hand,
     Graveyard,
+    Command,
     Top,
     Bottom,
     Nth,
@@ -39,7 +40,9 @@ const EXILES: &[Place] = &[Place::Exile, Place::ExileUntil];
 /// The pairs no rule forbids that nothing executes yet. A pair leaves this
 /// list in the change that gives the engine the same origin.
 const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
-    use At::{Battlefield, Exile, Graveyard, Hand, Hidden, Public, Stack, StackObject, Unproven};
+    use At::{
+        Battlefield, Command, Exile, Graveyard, Hand, Hidden, Public, Stack, StackObject, Unproven,
+    };
     use Named::*;
     use Place as P;
     &[
@@ -153,6 +156,16 @@ const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
             &[Hand],
             &[&[P::ExileUntil, P::Hand, P::Graveyard, P::BottomRandom]],
         ),
+        (
+            &[Pick],
+            &[Command],
+            &[EXILES, LIBRARY, &[P::Graveyard, P::Battlefield]],
+        ),
+        (
+            &[Filter],
+            &[Command],
+            &[EXILES, LIBRARY, &[P::Hand, P::Graveyard, P::Battlefield]],
+        ),
         (&[Shown], &[Hidden, Hand], &[&[P::ExileUntil]]),
         (&[Filter], &[Battlefield], &[&[P::ExileUntil, P::Graveyard]]),
         (&[Filter], &[Graveyard], &[&[P::ExileUntil, P::Graveyard]]),
@@ -214,6 +227,7 @@ impl Walk<'_, '_> {
             Destination::ExileLinkedToSource { .. } => Place::ExileLinked,
             Destination::OwnerHand => Place::Hand,
             Destination::OwnerGraveyard => Place::Graveyard,
+            Destination::Command => Place::Command,
             Destination::Library { at, order } => match at {
                 LibraryPlace::Bottom if *order == LibraryOrder::Random => Place::BottomRandom,
                 LibraryPlace::Top => Place::Top,
@@ -536,6 +550,8 @@ impl Walk<'_, '_> {
                     && from.at != At::StackOrBattlefield
                     && (from.named != Named::Source || triggered)
             }
+            // CR 903.9: "each commander they control".
+            Place::Command => from.named == Named::Filter && from.at == At::Battlefield,
             Place::Top | Place::Bottom | Place::Nth if from.named == Named::Shown => {
                 // CR 401.4, 701.20e: whoever orders the cards sees them. A
                 // hand's owner knows it; another player's private look at a

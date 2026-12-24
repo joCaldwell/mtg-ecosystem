@@ -51,6 +51,7 @@ pub(super) enum At {
     /// A library, or a hand an inspection shows.
     Hidden,
     Exile,
+    Command,
     /// A graveyard, or exile when a replacement sent them there.
     Public,
     Unproven,
@@ -180,6 +181,7 @@ impl Walk<'_, '_> {
                 let pool = self.card_pool(*id);
                 let at = match pool {
                     Some(pool) if pool.hand => At::Hand,
+                    Some(pool) if pool.command => At::Command,
                     Some(_) => At::Public,
                     None => At::Unproven,
                 };
@@ -340,6 +342,10 @@ impl Walk<'_, '_> {
                 })
             },
             ZoneExpr::Library { .. } => origin(At::Hidden),
+            ZoneExpr::Command { of } => Origin {
+                refusal: Self::commanders_of(of, filter).err(),
+                ..origin(At::Command)
+            },
             ZoneExpr::Exile => origin(At::Exile),
             ZoneExpr::Stack => origin(At::Stack),
             ZoneExpr::Anywhere | ZoneExpr::NotBattlefield => origin(At::Unproven),

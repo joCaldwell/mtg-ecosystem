@@ -98,10 +98,13 @@ impl Walk<'_, '_> {
             self.card_pools.push(CardPool {
                 var,
                 hand: cards.as_ref().is_some_and(CardPick::hidden),
+                command: (cards.as_ref())
+                    .is_some_and(|pick| matches!(pick.zone, ZoneExpr::Command { .. })),
                 taker: Some(chooser.clone()),
                 owner: match from {
                     SetExpr::Matching {
-                        zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
+                        zone:
+                            ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Command { of },
                         ..
                     } => Some(of.clone()),
                     _ => None,
@@ -166,6 +169,9 @@ impl Walk<'_, '_> {
             return unaudited("card choice from several players' zones");
         }
         self.audit_evaluated_player(pick.of)?;
+        if let ZoneExpr::Command { of } = pick.zone {
+            return Self::commanders_of(of, pick.filter);
+        }
         if !pick.hidden() {
             return Self::graveyard_card_filter(pick.filter);
         }
@@ -173,6 +179,18 @@ impl Walk<'_, '_> {
             return unaudited("card choice from a hand its chooser can't see");
         }
         Self::library_card_filter(pick.filter)
+    }
+
+    /// CR 903.3d: a set in the command zone is that player's commanders there.
+    /// Nothing else in the zone is a card an effect moves.
+    pub(in crate::kir::check) fn commanders_of(
+        of: &PlayerExpr,
+        filter: &crate::kir::Pred,
+    ) -> Result<(), KirError> {
+        match filter.0.as_slice() {
+            [Atom::CommanderOf { player }] if *player == *of => Ok(()),
+            _ => unaudited("command zone filter"),
+        }
     }
 
     fn choose_objects_source(
@@ -249,7 +267,8 @@ impl Walk<'_, '_> {
                 | SetExpr::Matching {
                     zone: ZoneExpr::Battlefield
                         | ZoneExpr::Hand { .. }
-                        | ZoneExpr::Graveyard { .. },
+                        | ZoneExpr::Graveyard { .. }
+                        | ZoneExpr::Command { .. },
                     ..
                 }
                 | SetExpr::Past { .. }

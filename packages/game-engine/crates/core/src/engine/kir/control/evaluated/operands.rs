@@ -689,9 +689,9 @@ fn evaluated_set(
             atom => rest.push(atom.clone()),
         }
     }
-    // CR 400.3, 404.2: the cards in each denoted player's hand or
-    // graveyard, read in object order with the filter's characteristics.
-    if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } = zone {
+    // CR 400.3, 404.2, 408.3: the cards in each denoted player's hand,
+    // graveyard or part of the command zone, read in object order with the filter's characteristics.
+    if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of } = zone {
         if rest
             .iter()
             .any(|atom| crate::engine::kir::named_controller(atom).is_some())
@@ -710,10 +710,10 @@ fn evaluated_set(
             Resolved::Present(owners) => owners,
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         };
-        let hand = matches!(zone, ZoneExpr::Hand { .. });
-        let within = |at: Zone| match at {
-            Zone::Hand { owner } => hand && owners.contains(&owner),
-            Zone::Graveyard { owner } => !hand && owners.contains(&owner),
+        let within = |at: Zone| match (zone, at) {
+            (ZoneExpr::Hand { .. }, Zone::Hand { owner })
+            | (ZoneExpr::Graveyard { .. }, Zone::Graveyard { owner })
+            | (ZoneExpr::Command { .. }, Zone::Command { owner }) => owners.contains(&owner),
             _ => false,
         };
         let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;

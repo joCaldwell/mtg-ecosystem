@@ -70,6 +70,7 @@ impl Walk<'_, '_> {
             self.card_pools.push(CardPool {
                 var,
                 hand,
+                command: false,
                 taker: Some(player.clone()),
                 owner: Some(owner.clone()),
                 creature: false,

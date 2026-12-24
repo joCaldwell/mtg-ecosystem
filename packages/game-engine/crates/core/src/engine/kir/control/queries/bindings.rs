@@ -176,8 +176,9 @@ fn bound_set(
     zone: &ZoneExpr,
     filter: &Pred,
 ) -> Result<Vec<ObjectId>, String> {
-    // CR 402.3, 608.2d: a card of one player's hand is read by its own facts.
-    if let ZoneExpr::Hand { .. } = zone {
+    // CR 402.3, 608.2d: a card of one player's hand, or in the command zone,
+    // is read by its own facts.
+    if let ZoneExpr::Hand { .. } | ZoneExpr::Command { .. } = zone {
         return Ok(match txn.evaluated_set(task, zone, filter)? {
             Resolved::Present(cards) => cards,
             Resolved::Absent(_) => vec![],

@@ -186,6 +186,11 @@ pub(super) fn pilot_filter_relative(
         filter.control = None;
         filter.controlled_by = None;
     }
+    // CR 109.2: what a player controls is on the battlefield unless said
+    // otherwise, so naming it adds nothing.
+    if (filter.zone.as_deref()).is_some_and(crate::operands::battlefield) {
+        filter.zone = None;
+    }
     let relation = shared_value(printed, &mut filter, |what| {
         let object = referent::resolve(cx, what)?;
         Ok(SetExpr::One { object })

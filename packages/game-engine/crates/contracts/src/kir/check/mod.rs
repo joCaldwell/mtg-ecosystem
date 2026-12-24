@@ -56,7 +56,7 @@ pub use queries::{
     reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    reads_linked_cards, requires_target, source_free_condition, target_free_condition,
+    reads_linked_cards, reads_source, requires_target, source_free_condition, target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
@@ -232,15 +232,17 @@ fn check_step(
     Ok(walk.out)
 }
 
-/// CR 608.2d: cards taken from a hand, a graveyard or what an earlier step
-/// moved, so not permanents.
+/// CR 608.2d: cards taken from a hand, a graveyard, the command zone or what
+/// an earlier step moved, so not permanents.
 struct CardPool {
     var: u32,
     /// They are in their owners' hands.
     hand: bool,
+    /// CR 408.3: they are in the command zone.
+    command: bool,
     /// CR 110.2a: the one player who took them.
     taker: Option<PlayerExpr>,
-    /// The one player whose hand or graveyard they came from.
+    /// The one player whose zone they came from.
     owner: Option<PlayerExpr>,
     /// Only creature cards.
     creature: bool,

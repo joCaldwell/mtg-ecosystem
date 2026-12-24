@@ -223,7 +223,9 @@ impl Walk<'_, '_> {
                         return kind("empty subtype");
                     }
                 }
-                Atom::ControlledBy { player } | Atom::OwnedBy { player } => self.player(player)?,
+                Atom::ControlledBy { player }
+                | Atom::OwnedBy { player }
+                | Atom::CommanderOf { player } => self.player(player)?,
                 // CR 105.2, 608.2h: a filter compares each candidate with
                 // its value; no candidate reader counts colours, so a colour
                 // count there is refused rather than read as zero.
@@ -252,9 +254,6 @@ impl Walk<'_, '_> {
                     self.expect(object, &[RefKind::Object], "shared characteristic")?;
                 }
                 Atom::SharesValue { .. } => return unaudited("characteristic comparison set"),
-                Atom::CommanderOf { .. } => {
-                    return unaudited("commander designation outside a trigger predicate");
-                }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("linked static choice in resolving set");
                 }
@@ -285,9 +284,10 @@ impl Walk<'_, '_> {
 
     pub(super) fn zone(&mut self, zone: &ZoneExpr) -> Result<(), KirError> {
         match zone {
-            ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
-                self.player(of)
-            }
+            ZoneExpr::Graveyard { of }
+            | ZoneExpr::Hand { of }
+            | ZoneExpr::Library { of }
+            | ZoneExpr::Command { of } => self.player(of),
             ZoneExpr::Anywhere
             | ZoneExpr::Battlefield
             | ZoneExpr::Graveyards
@@ -542,6 +542,8 @@ impl Walk<'_, '_> {
                         )
                     })?;
                 }
+                // CR 903.3: the designation stays with the card.
+                Atom::CommanderOf { .. } if *zone == ZoneExpr::Battlefield => {}
                 Atom::Equipped
                 | Atom::Blocking
                 | Atom::CommanderOf { .. }

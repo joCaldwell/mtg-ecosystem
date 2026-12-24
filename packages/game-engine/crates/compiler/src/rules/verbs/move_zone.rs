@@ -76,6 +76,12 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         {
             return Err(step("move-zone", "from"));
         }
+        if let Some(moved) = commander(cx, what, from, to)? {
+            if tapped.is_some() || controller.is_some() || entry.is_some() || optional.is_some() {
+                return Err(step("move-zone", "from"));
+            }
+            return Ok(moved);
+        }
         let to = own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?;
         return own_zone_card(cx, what, from, optional.is_some(), to, "move-zone");
     }
@@ -114,6 +120,25 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     }
     let what = what.as_ref();
     let you = PlayerExpr::you(cx.context);
+    if library::zone_is(to, ast::Zone::Command, None, None) {
+        if tapped.is_some() || controller.is_some() || order.is_some() || entry.is_some() {
+            return Err(step("move-zone", "entry_modifier"));
+        }
+        // CR 903.3d: a player moves the commanders they control.
+        let mover = match who.as_deref() {
+            Some(who) => pilot_player(cx, who)?,
+            None => return Err(step("move-zone", "mover")),
+        };
+        let set = referent::board_set(cx, what)?;
+        let theirs = kir::Atom::ControlledBy { player: mover };
+        if !matches!(&set, SetExpr::Matching { filter, .. } if filter.0.contains(&theirs)) {
+            return Err(step("move-zone", "mover"));
+        }
+        return Ok(cx.act(Verb::Move {
+            what: set,
+            to: Destination::Command,
+        }));
+    }
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -441,6 +466,50 @@ pub(super) fn owner_return(cx: &StepCx<'_>, set: SetExpr, to: Destination) -> ki
             to,
         })),
     }
+}
+
+/// CR 903.3d, 702.124e: "put your commander into your hand from the command
+/// zone": with two there, you choose which one.
+fn commander(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+    from: &ast::ZoneRef,
+    to: &ast::ZoneRef,
+) -> Result<Option<Instruction>, Failure> {
+    let ast::ObjectRef::Commander(commander) = what else {
+        return Ok(None);
+    };
+    let one = matches!(commander.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1);
+    if !one
+        || !matches!(*commander.owner, ast::PlayerRef::You(_))
+        || !library::zone_is(from, ast::Zone::Command, None, None)
+        || !library::zone_is(to, ast::Zone::Hand, Some(&Owner::Your), None)
+    {
+        return Err(step("move-zone", "from"));
+    }
+    let you = PlayerExpr::you(cx.context);
+    let (var, one) = (cx.vars.bind(), kir::Amount::fixed(1));
+    Ok(Some(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var: var.id(),
+            chooser: kir::ChoiceBy::decision(you.clone()),
+            domain: kir::ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: kir::ZoneExpr::Command { of: you.clone() },
+                    filter: kir::Pred(vec![kir::Atom::CommanderOf { player: you }]),
+                },
+                minimum: one.clone(),
+                maximum: one,
+            },
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: var.id() },
+                },
+                to: Destination::OwnerHand,
+            })),
+        },
+        source_block: cx.source_block,
+    }))
 }
 
 /// CR 113.6m, 400.3: where an ability moves its own card: onto the

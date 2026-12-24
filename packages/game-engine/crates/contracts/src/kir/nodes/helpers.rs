@@ -232,7 +232,7 @@ impl Take {
 pub struct CardPick<'a> {
     pub player: &'a PlayerExpr,
     pub zone: &'a ZoneExpr,
-    /// Whose hand or graveyard it is.
+    /// Whose hand, graveyard or part of the command zone it is.
     pub of: &'a PlayerExpr,
     pub filter: &'a Pred,
     pub minimum: &'a Amount,
@@ -707,7 +707,8 @@ impl Node {
         else {
             return None;
         };
-        let (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of }) = zone else {
+        let (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) = zone
+        else {
             return None;
         };
         let to = match body.verb() {

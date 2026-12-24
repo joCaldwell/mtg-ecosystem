@@ -77,6 +77,7 @@ pub(super) fn destination(to: &Destination) -> &'static str {
             LibraryPlace::Shuffled { .. } => "Shuffle into the library",
         },
         OwnerGraveyard => "Put into the graveyard",
+        Command => "Put into the command zone",
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
         Battlefield { .. } => "Put into play",
@@ -208,7 +209,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
         .filter(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
-/// The one graveyard, hand or exile every offered card is in, as the player
+/// The one graveyard, hand, exile or command zone every offered card is in, as the player
 /// who chooses reads it.
 fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
     let mut zones = d.candidates.iter().map(|row| {
@@ -226,6 +227,7 @@ fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
         Zone::Graveyard { owner } => (owner, "graveyard"),
         Zone::Hand { owner } => (owner, "hand"),
         Zone::Exile => return Some("exile".into()),
+        Zone::Command { .. } => return Some("the command zone".into()),
         _ => return None,
     };
     Some(if owner == d.player {
@@ -260,6 +262,7 @@ pub(super) fn pick_route<'a, S: Space>(
     let whole = match to {
         OwnerHand
         | OwnerGraveyard
+        | Command
         | OneTappedRestOwnerHand
         | Exile { .. }
         | ExileUntilSourceLeaves

@@ -234,6 +234,7 @@ fn cda_set(set: &SetExpr) -> bool {
         ZoneExpr::Hand { of } => player_is_bound(of) && filter.0.is_empty(),
         ZoneExpr::Anywhere
         | ZoneExpr::Library { .. }
+        | ZoneExpr::Command { .. }
         | ZoneExpr::Exile
         | ZoneExpr::Stack
         | ZoneExpr::NotBattlefield => false,
