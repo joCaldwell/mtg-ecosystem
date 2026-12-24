@@ -9,6 +9,9 @@ pub(super) struct BoundReads {
     pub source: bool,
     /// The triggering spell's mana value, its X included (CR 202.3e).
     pub cast_spell: bool,
+    /// Public numbers of the table: a count, a life total, the source's
+    /// counters.
+    pub table: bool,
 }
 
 /// CR 107.3a, 601.2c, 608.2b, 701.23a: whether a comparison reads only X,
@@ -32,7 +35,12 @@ pub(super) fn target_bound(value: &Amount, reads: BoundReads) -> bool {
             minuend,
             subtrahend,
         } => target_bound(minuend, reads) && target_bound(subtrahend, reads),
-        _ => value.is_announced_x(),
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter,
+        } => reads.table && counter.as_ref().is_none_or(CounterKind::admitted),
+        value if value.is_announced_x() => true,
+        value => reads.table && crate::kir::condition::reads_the_table(value),
     }
 }
 
@@ -95,8 +103,10 @@ impl TargetSite<'_> {
                 Atom::Targets { things, .. } => self.targeted(things),
                 // Read of a source that may be gone (CR 113.7a).
                 Atom::From { source } if here && source.characteristics_only() => Ok(()),
-                Atom::Power { value, .. } | Atom::Toughness { value, .. }
-                    if here && value.as_fixed().is_some() =>
+                Atom::Power { value, .. }
+                | Atom::Toughness { value, .. }
+                | Atom::ManaValue { value, .. }
+                    if here && target_bound(value, self.stats()) =>
                 {
                     Ok(())
                 }
@@ -148,6 +158,13 @@ impl TargetSite<'_> {
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => target_bound(value, self.stats()),
+            atom if let Some((_, other)) = atom.relation() => match other {
+                Ref::Source | Ref::AttachedTo => true,
+                Ref::EventObject { role } => self
+                    .event
+                    .is_some_and(|event| event.supplies_battlefield_object(*role)),
+                _ => false,
+            },
             Atom::IsNot { object } => match object {
                 Ref::Source => true,
                 Ref::AttachedTo => !card,
@@ -177,7 +194,6 @@ impl TargetSite<'_> {
             | Atom::ChosenValue { .. }
             | Atom::SharesValue { .. }
             | Atom::ClassLevel { .. }
-            | Atom::AttachedTo { .. }
             | Atom::Is { .. } => false,
             _ => true,
         };
@@ -215,6 +231,7 @@ impl TargetSite<'_> {
         BoundReads {
             source: true,
             cast_spell,
+            table: true,
         }
     }
 }

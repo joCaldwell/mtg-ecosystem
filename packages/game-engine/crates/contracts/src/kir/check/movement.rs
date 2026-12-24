@@ -100,10 +100,8 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -121,13 +119,16 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::FaceDown
         | Atom::Attacking { .. }
         | Atom::Unblocked
-        | Atom::Blocking
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Token
         | Atom::NotToken
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Counters { .. }
         | Atom::Equipped
+        | Atom::Enchanted
+        | Atom::Transformed
         | Atom::Modified => false,
     })
 }

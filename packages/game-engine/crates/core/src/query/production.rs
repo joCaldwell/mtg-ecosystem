@@ -345,10 +345,9 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::NotSubtype { .. }
         | Atom::Token
         | Atom::NotToken
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Legendary
-        | Atom::NotLegendary
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
+        | Atom::Transformed
         | Atom::FaceUp
         | Atom::FaceDown
         | Atom::ManaCostX {}
@@ -382,7 +381,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Modified
-        | Atom::Equipped => false,
+        | Atom::Equipped
+        | Atom::Enchanted => false,
         // A sacrifice changes history and the sets these read; the rest
         // are unaudited here.
         Atom::History { .. }
@@ -394,7 +394,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
         | Atom::Attacking { .. }
-        | Atom::Blocking
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Unblocked
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }

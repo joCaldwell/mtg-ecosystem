@@ -184,7 +184,7 @@ pub(super) fn pattern_holds(
         EventPattern::Copy { copier, spell } => {
             matches!(&witness, TriggerEventWitness::SpellCopied { copy }
                 if player_in(copier, Some(copy.copier), players)
-                    && copy_spell_holds(spell, copy, players, observers.is_live(copy.copier), &identity))
+                    && copy_spell_holds(observers, spell, copy, players, observers.is_live(copy.copier), &identity))
         }
         // CR 602.2: the source as announced, or last known.
         EventPattern::Activates {

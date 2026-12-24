@@ -51,14 +51,13 @@ pub enum Atom {
     NotSubtype {
         subtype: String,
     },
-    #[serde(deserialize_with = "no_operands")]
-    Legendary,
-    #[serde(deserialize_with = "no_operands")]
-    NotLegendary,
-    #[serde(deserialize_with = "no_operands")]
-    Basic,
-    #[serde(deserialize_with = "no_operands")]
-    NotBasic,
+    /// CR 205.4b.
+    Supertype {
+        supertype: Supertype,
+    },
+    NotSupertype {
+        supertype: Supertype,
+    },
     /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
     /// the printed cost, whatever X was announced.
     ManaCostX {},
@@ -131,8 +130,18 @@ pub enum Atom {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defender: Option<AttackDefenderTest>,
     },
-    #[serde(deserialize_with = "no_operands")]
-    Blocking,
+    /// CR 509.1g: a blocking creature; with `attacker`, one that blocks the
+    /// referenced creature.
+    Blocking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacker: Option<Ref>,
+    },
+    /// CR 509.1h: a blocked creature; with `by`, one the referenced creature
+    /// blocks.
+    Blocked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Ref>,
+    },
     /// CR 509.1h: an attacking creature with no creatures declared as
     /// blockers for it, from the declare blockers step until combat ends
     /// (CR 508.4d, 506.3d: one put onto the battlefield attacking after
@@ -149,13 +158,19 @@ pub enum Atom {
     NotKeyword {
         keyword: KeywordAbility,
     },
+    /// CR 208.4b: with `base`, the value before anything that changes it
+    /// without setting it.
     Power {
         cmp: Cmp,
         value: Amount,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        base: bool,
     },
     Toughness {
         cmp: Cmp,
         value: Amount,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        base: bool,
     },
     ManaValue {
         cmp: Cmp,
@@ -174,6 +189,12 @@ pub enum Atom {
     /// CR 301.5a/d: a current Equipment is attached, whoever controls it.
     #[serde(deserialize_with = "no_operands")]
     Equipped,
+    /// CR 303.4b: an Aura is attached, whoever controls it.
+    #[serde(deserialize_with = "no_operands")]
+    Enchanted,
+    /// CR 701.27h: a double-faced permanent with its back face up.
+    #[serde(deserialize_with = "no_operands")]
+    Transformed,
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {
@@ -213,8 +234,46 @@ pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -
     !value.is_negative() && kind.is_none_or(CounterKind::admitted)
 }
 
+/// How a permanent stands to one other permanent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// CR 301.5, 303.4b: attached to it.
+    Attached,
+    /// CR 509.1g: blocking it.
+    Blocking,
+    /// CR 509.1h: blocked by it.
+    Blocked,
+}
+
 const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 impl Atom {
+    pub const LEGENDARY: Self = Self::Supertype {
+        supertype: Supertype::Legendary,
+    };
+    pub const BASIC: Self = Self::Supertype {
+        supertype: Supertype::Basic,
+    };
+
+    /// What this says of the object and another permanent, and which one.
+    pub fn relation(&self) -> Option<(Relation, &Ref)> {
+        match self {
+            Self::AttachedTo { host } => Some((Relation::Attached, host)),
+            Self::Blocking {
+                attacker: Some(attacker),
+            } => Some((Relation::Blocking, attacker)),
+            Self::Blocked { by: Some(by) } => Some((Relation::Blocked, by)),
+            _ => None,
+        }
+    }
+
+    /// CR 208.4b: compares base power or toughness.
+    pub fn reads_base(&self) -> bool {
+        matches!(
+            self,
+            Self::Power { base: true, .. } | Self::Toughness { base: true, .. }
+        )
+    }
+
     /// CR 608.2h: "that player controls": the player, unless it is "you".
     pub fn named_controller(&self) -> Option<&Ref> {
         match self {
@@ -326,10 +385,8 @@ impl Atom {
             Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
             Self::Subtype { subtype } => c.has_subtype(subtype),
             Self::NotSubtype { subtype } => !c.has_subtype(subtype),
-            Self::Legendary => c.legendary,
-            Self::NotLegendary => !c.legendary,
-            Self::Basic => c.basic,
-            Self::NotBasic => !c.basic,
+            Self::Supertype { supertype } => supertype.of(c),
+            Self::NotSupertype { supertype } => !supertype.of(c),
             Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
             Self::NotColor { color } => !c.colors.contains(color),
@@ -348,10 +405,8 @@ impl Atom {
             | Self::NotSubtype { .. }
             | Self::Color { .. }
             | Self::NotColor { .. }
-            | Self::Legendary
-            | Self::NotLegendary
-            | Self::Basic
-            | Self::NotBasic
+            | Self::Supertype { .. }
+            | Self::NotSupertype { .. }
             | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
@@ -402,8 +457,7 @@ impl Pred {
         }
         for atom in atoms.iter().rev() {
             words.push(match atom {
-                Atom::Legendary => "legendary".into(),
-                Atom::Basic => "basic".into(),
+                Atom::Supertype { supertype } => supertype.word().into(),
                 Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
                 Atom::Subtype { subtype } => subtype.clone(),
                 Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
@@ -757,7 +811,7 @@ impl Pred {
         self.0.iter().any(|atom| match atom {
             Atom::Type { kind: one } => kind(one),
             Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(kind),
-            Atom::Attacking { .. } | Atom::Blocking => true,
+            Atom::Attacking { .. } | Atom::Blocking { .. } | Atom::Blocked { .. } => true,
             Atom::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::damageable)
             }

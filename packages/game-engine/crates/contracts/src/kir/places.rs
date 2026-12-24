@@ -195,10 +195,8 @@ impl Atom {
             | Self::AnyType { .. }
             | Self::Subtype { .. }
             | Self::NotSubtype { .. }
-            | Self::Legendary
-            | Self::NotLegendary
-            | Self::Basic
-            | Self::NotBasic
+            | Self::Supertype { .. }
+            | Self::NotSupertype { .. }
             | Self::ManaCostX {}
             | Self::Named { .. }
             | Self::NotNamed { .. }
@@ -228,13 +226,13 @@ impl Atom {
             | Self::FaceUp
             | Self::FaceDown
             | Self::Attacking { .. }
-            | Self::Blocking
+            | Self::Blocking { .. } | Self::Blocked { .. }
             | Self::Unblocked
             | Self::Token
             | Self::NotToken
             | Self::Counters { .. }
             | Self::Modified
-            | Self::Equipped
+            | Self::Equipped | Self::Enchanted | Self::Transformed
             | Self::AttachedTo { .. } => FoundOn::PERMANENT,
             Self::Is { .. } | Self::IsNot { .. } => FoundOn::ALL,
             // CR 115.1: spells and abilities have targets, and abilities a source.

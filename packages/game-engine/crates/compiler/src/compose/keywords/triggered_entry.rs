@@ -354,10 +354,12 @@ fn evolve(block: u32) -> TriggeredAbility {
             kir::Stat::Power => Atom::Power {
                 cmp: kir::Cmp::AtLeast,
                 value: source_stat_plus_one(stat),
+                base: false,
             },
             _ => Atom::Toughness {
                 cmp: kir::Cmp::AtLeast,
                 value: source_stat_plus_one(stat),
+                base: false,
             },
         }])
     };

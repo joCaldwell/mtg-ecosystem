@@ -121,6 +121,20 @@ impl Walk<'_, '_> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // A target's or an event object's, as it is now or last was.
+            Amount::StatOf {
+                object: Ref::Target { .. } | Ref::EventObject { .. },
+                ..
+            } => self.audit_quantity(amount),
+            // "Less than" compares with one more.
+            Amount::Sum { terms }
+                if matches!(
+                    terms.as_slice(),
+                    [Amount::StatOf { .. }, Amount::Fixed { .. }]
+                ) =>
+            {
+                self.audit_control_amount(&terms[0], members)
+            }
             // CR 701.38b: a word's tally of the enclosing vote, a positive
             // multiple of it, or it plus a fixed margin ("gets more votes").
             Amount::Votes { .. } => Ok(()),

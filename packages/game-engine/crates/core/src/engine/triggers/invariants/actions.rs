@@ -324,7 +324,7 @@ pub(super) fn validate_spell_copied(
     Ok(valid_copy_facts(txn, copy)?
         && matches!(pattern, EventPattern::Copy { copier, spell }
             if player_in(copier, Some(copy.copier), players)
-                && copy_spell_holds(spell, copy, players, true, &branch_identity(source, copy.spell.object)))
+                && copy_spell_holds(txn, spell, copy, players, true, &branch_identity(source, copy.spell.object)))
         && death_controller.is_none())
 }
 

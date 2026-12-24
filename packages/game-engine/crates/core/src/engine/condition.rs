@@ -202,6 +202,19 @@ impl RulesTxn {
         evaluate_condition(self, ctx, cond)
     }
 
+    /// CR 601.2c, 608.2b: a number a target's description compares with, as
+    /// it is now, with `you` the targeting ability's controller.
+    pub(super) fn table_amount(&self, you: PlayerId, amount: &Amount) -> Result<Quantity, String> {
+        let ctx = CondCtx::Activation {
+            player: you,
+            source: None,
+            spell: None,
+        };
+        self.walk(&ctx, Mode::Live(None))
+            .read_amount(amount)?
+            .ok_or_else(|| "a target's bound read nothing".into())
+    }
+
     /// Read `cond` at `ctx` and record what it read.
     #[inline]
     pub(super) fn condition_evidence(

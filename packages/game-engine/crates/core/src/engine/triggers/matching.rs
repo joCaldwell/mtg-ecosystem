@@ -1,10 +1,6 @@
 //! Trigger event predicate evaluation and frozen-fact matching helpers.
-#[cfg(feature = "testkit")]
-use super::grouping;
 use super::{AttackDestination, CastOccurrence, CopyOccurrence, TriggerEventWitness};
 use crate::engine::history_query;
-#[cfg(feature = "testkit")]
-use crate::engine::{ActualDamage, DamageKind, TriggerCondition};
 use crate::engine::{
     BeginningStep, Characteristics, Color, CounterChange, KeywordAbility, ManaProductionFacts,
     ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackId, TurnState, TurnStep, Zone,
@@ -158,6 +154,7 @@ pub(super) fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::S
 /// was at that moment: the entering permanent, the declared attacker, the
 /// cast spell or the damage source's battlefield appearance.
 pub(in crate::engine) struct Frozen<'a> {
+    pub(in crate::engine) game: &'a RulesTxn,
     pub(in crate::engine) names: Option<Vec<&'a str>>,
     pub(in crate::engine) facts: &'a ObjectBefore,
     pub(in crate::engine) token: bool,
@@ -224,13 +221,27 @@ impl ObjectFacts for Frozen<'_> {
     fn controller_is_live(&self) -> Tri {
         self.live.into()
     }
-    // Last-known facts record no combat (CR 506.4), so a frozen object
-    // never matches an attacking test.
+    // CR 506.4, 608.2h: as it was at the event, whatever combat is like now.
     fn attacked(&self) -> Option<Option<Attacked>> {
-        None
+        Some(self.facts.combat.attacked)
+    }
+    fn unblocked(&self) -> Tri {
+        self.facts.combat.unblocked.into()
+    }
+    fn blocked(&self) -> Tri {
+        self.facts.combat.blocked.into()
     }
     fn blocking(&self) -> Tri {
-        Tri::Unknown
+        self.facts.combat.blocking.into()
+    }
+    fn bears(&self, attachment: &str) -> Tri {
+        self.facts.bore(attachment).into()
+    }
+    fn transformed(&self) -> Tri {
+        self.game.was_transformed(self.facts).into()
+    }
+    fn base(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(self.facts.base_characteristics())
     }
 }
 
@@ -455,13 +466,14 @@ fn cast_as_holds(
         .map(|cast| &cast.mana_value);
     // CR 707.12: a cast copy of a card is no card (`token`).
     let copy = txn.state.rules.tokens.contains_key(&facts.object.card);
-    let frozen = cast_facts(facts, copy, live);
+    let frozen = cast_facts(txn, facts, copy, live);
     spell_facts_hold(spell, frozen, mana_value, players, identity, told)
 }
 
 /// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
 /// was put onto the stack, its mana value counting the copied X (CR 202.3e).
 pub(super) fn copy_spell_holds(
+    txn: &RulesTxn,
     spell: &Pred,
     copy: &CopyOccurrence,
     players: PlayerView,
@@ -471,7 +483,7 @@ pub(super) fn copy_spell_holds(
     let mana_value = copy.spell.characteristics.stack_mana_value(copy.x.as_ref());
     spell_facts_hold(
         spell,
-        cast_facts(&copy.spell, true, live),
+        cast_facts(txn, &copy.spell, true, live),
         Some(&mana_value),
         players,
         identity,
@@ -480,8 +492,14 @@ pub(super) fn copy_spell_holds(
 }
 
 /// A cast or copied spell's facts, whose events no commander atom filters.
-pub(super) fn cast_facts(facts: &ObjectBefore, copy: bool, live: bool) -> Frozen<'_> {
+pub(super) fn cast_facts<'a>(
+    txn: &'a RulesTxn,
+    facts: &'a ObjectBefore,
+    copy: bool,
+    live: bool,
+) -> Frozen<'a> {
     Frozen {
+        game: txn,
         names: None,
         facts,
         token: copy,
@@ -499,7 +517,7 @@ impl<'a> query::TryObjectFacts for SpellFrozen<'a> {
     type Error = std::convert::Infallible;
     type Facts = Frozen<'a>;
 
-    fn base(&self) -> &Self::Facts {
+    fn facts(&self) -> &Self::Facts {
         self.frozen
     }
     fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
@@ -718,40 +736,4 @@ pub(in crate::engine) fn step_pattern_holds(
         EventPattern::StepBegins { step, active: player },
         TriggerEventWitness::StepBegan { turn, active, .. },
     ) if step_begins(*step, turn) && player_in(player, *active, players))
-}
-
-// CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
-// controller at the occurrence, independently of the controller of the damage
-// invocation and of assignment-time source facts. A pattern that reads the
-// source's characteristics reads its live, nontoken battlefield appearance;
-// one that only compares identity reads the actual damage source.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-#[cfg(feature = "testkit")]
-pub fn damage_matches(
-    condition: &TriggerCondition,
-    source: ObjectId,
-    controller: PlayerId,
-    kind: DamageKind,
-    damage: &ActualDamage,
-    match_source: Option<&ObjectBefore>,
-) -> bool {
-    let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
-    condition.event_alternatives().any(|pattern| {
-        let appearance = match_source.map(|facts| Frozen {
-            names: None,
-            facts,
-            token: false,
-            commander: None,
-            live: true,
-        });
-        pattern.object().is_some_and(Pred::reads_characteristics) == appearance.is_some()
-            && grouping::damage_holds(
-                pattern,
-                kind,
-                damage,
-                (appearance, None),
-                controller.into(),
-                &identity,
-            )
-    })
 }

@@ -97,22 +97,25 @@ impl Atom {
             | Self::AnyType { .. }
             | Self::Subtype { .. }
             | Self::NotSubtype { .. }
-            | Self::Legendary
-            | Self::NotLegendary
-            | Self::Basic
-            | Self::NotBasic
+            | Self::Supertype { .. }
+            | Self::NotSupertype { .. }
             | Self::SourceChosenCreatureType {} => Needs::settled(Layer::Type),
             // CR 301.5a, 700.9: an attachment is told by its subtypes and
             // its controller.
-            Self::Equipped | Self::Modified => Needs::settled(Layer::Type),
+            Self::Equipped | Self::Enchanted | Self::Modified => Needs::settled(Layer::Type),
             Self::Color { .. } | Self::NotColor { .. } | Self::SourceChosenColor {} => {
                 Needs::settled(Layer::Color)
             }
             Self::Keyword { .. } | Self::NotKeyword { .. } => Needs::settled(Layer::Ability),
-            Self::Power { value, .. } | Self::Toughness { value, .. } => Needs {
+            // CR 208.4b: base values are final before any modification.
+            Self::Power { value, base, .. } | Self::Toughness { value, base, .. } => Needs {
                 stats: true,
                 board: value.as_fixed().is_none(),
-                ..Needs::settled(LAST)
+                ..Needs::settled(if *base {
+                    Layer::PowerToughnessSet
+                } else {
+                    LAST
+                })
             },
             // No layer changes a marker, a status, a counter or an owner.
             Self::ClassLevel { .. }
@@ -121,6 +124,7 @@ impl Atom {
             | Self::Untapped
             | Self::Token
             | Self::NotToken
+            | Self::Transformed
             | Self::Counters { .. } => Needs::default(),
             Self::OwnedBy { player } | Self::CommanderOf { player } => Needs {
                 board: names_other_players(player),
@@ -137,8 +141,13 @@ impl Atom {
                     .is_some_and(|test| test.filter_reads_board()),
                 ..Needs::default()
             },
-            Self::Unblocked | Self::Blocking => Needs {
+            Self::Unblocked => Needs {
                 combat: true,
+                ..Needs::default()
+            },
+            Self::Blocking { attacker: other } | Self::Blocked { by: other } => Needs {
+                combat: true,
+                board: other.as_ref().is_some_and(|other| !own(other)),
                 ..Needs::default()
             },
             Self::Is { object } | Self::IsNot { object } | Self::AttachedTo { host: object } => {
@@ -293,7 +302,12 @@ impl<'a> Site<'a> {
                         !test.filter_reads_board()
                     }
             }
-            Atom::Attacking { defender: None } | Atom::Unblocked | Atom::Blocking => !self.entering,
+            Atom::Attacking { defender: None } | Atom::Unblocked => !self.entering,
+            Atom::Blocking { attacker: other } | Atom::Blocked { by: other } => {
+                !self.entering
+                    && (other.as_ref())
+                        .is_none_or(|other| matches!(other, Ref::Source | Ref::AttachedTo))
+            }
             // Closed: a goaded creature is told by other static abilities,
             // which wait for these layers.
             Atom::Designated {
@@ -313,15 +327,16 @@ impl<'a> Site<'a> {
             | Atom::Tapped
             | Atom::Untapped
             | Atom::FaceUp
-            | Atom::FaceDown => !self.entering,
+            | Atom::FaceDown
+            | Atom::Transformed => !self.entering,
             // CR 613.8: what is attached is told by types layer 4 settles.
-            Atom::Equipped | Atom::Modified => !self.entering && self.moment != Moment::InLayer4,
+            Atom::Equipped | Atom::Enchanted | Atom::Modified => {
+                !self.entering && self.moment != Moment::InLayer4
+            }
             Atom::Type { .. }
             | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
+            | Atom::Supertype { .. }
+            | Atom::NotSupertype { .. }
             | Atom::ManaCostX {}
             | Atom::Named { .. }
             | Atom::NotNamed { .. }

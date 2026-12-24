@@ -69,6 +69,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                                 object: Ref::Recipient,
                                 stat: Stat::Power,
                             },
+                            base: false,
                         }]),
                         except: true,
                     },

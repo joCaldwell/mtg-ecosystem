@@ -8,8 +8,8 @@ use super::*;
 impl RulesTxn {
     /// CR 301.5a/d: Equipment alone qualifies, regardless of controller.
     #[inline]
-    pub(super) fn is_equipped(&self, object: &Object) -> Result<bool, String> {
-        qualifying_attachment(self, object, None)
+    pub(super) fn bears(&self, object: &Object, attachment: &str) -> Result<bool, String> {
+        bears(self, object, |kind, _| kind == attachment)
     }
 
     /// CR 700.9: the one "modified" reader, shared by the query, static and
@@ -639,15 +639,17 @@ fn attachment_sba_for(
 fn is_modified(txn: &RulesTxn, object: &Object, controller: PlayerId) -> Result<bool, String> {
     Ok(object.present_on_battlefield()
         && (object.counters_of(None) > Quantity::zero()
-            || qualifying_attachment(txn, object, Some(controller))?))
+            || bears(txn, object, |kind, who| {
+                kind == "Equipment" || kind == "Aura" && who == controller
+            })?))
 }
 
-/// CR 301.5a/d, 700.9: Equipment always qualifies. Only modified
-/// also asks for Auras controlled by the specified player.
-fn qualifying_attachment(
+/// Whether something attached to `object` has a subtype `fits` takes, with
+/// who controls it.
+fn bears(
     txn: &RulesTxn,
     object: &Object,
-    aura_controller: Option<PlayerId>,
+    fits: impl Fn(&str, PlayerId) -> bool,
 ) -> Result<bool, String> {
     if !object.present_on_battlefield() {
         return Ok(false);
@@ -657,8 +659,7 @@ fn qualifying_attachment(
             continue;
         }
         let current = txn.structural_characteristics(attachment.id)?;
-        let has = |name: &str| current.subtypes.iter().any(|s| s == name);
-        if has("Equipment") || has("Aura") && Some(attachment.controller) == aura_controller {
+        if (current.subtypes.iter()).any(|kind| fits(kind, attachment.controller)) {
             return Ok(true);
         }
     }

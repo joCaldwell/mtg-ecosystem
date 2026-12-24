@@ -163,14 +163,14 @@ fn set_controller(
     }
 }
 
-/// A predicate without its top-level attachment hosts, which
-/// [`Walk::set`] checks name one object.
-pub(super) fn without_attachment_host(filter: &Pred) -> Pred {
+/// A predicate without its top-level relations, each of which
+/// [`Walk::set`] checks names one object.
+pub(super) fn without_relations(filter: &Pred) -> Pred {
     Pred(
         filter
             .0
             .iter()
-            .filter(|atom| !matches!(atom, Atom::AttachedTo { .. }))
+            .filter(|atom| atom.relation().is_none())
             .cloned()
             .collect(),
     )
@@ -186,10 +186,8 @@ impl Walk<'_, '_> {
                 }
                 Atom::Type { .. }
                 | Atom::NotType { .. }
-                | Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Basic
-                | Atom::NotBasic
+                | Atom::Supertype { .. }
+                | Atom::NotSupertype { .. }
                 | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
@@ -202,13 +200,16 @@ impl Walk<'_, '_> {
                 | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
-                | Atom::Blocking
+                | Atom::Blocking { .. }
+                | Atom::Blocked { .. }
                 | Atom::Token
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
                 | Atom::Counters { .. }
                 | Atom::Equipped
+                | Atom::Enchanted
+                | Atom::Transformed
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
@@ -325,16 +326,6 @@ impl Walk<'_, '_> {
         Ok(ordinary)
     }
 
-    /// CR 301.5a, 608.2h: only a count of current battlefield members can
-    /// test equipped. Check every other term under its usual reader.
-    pub(super) fn battlefield_count_terms(filter: &Pred) -> std::borrow::Cow<'_, Pred> {
-        let mut terms = std::borrow::Cow::Borrowed(filter);
-        if filter.0.contains(&Atom::Equipped) {
-            terms.to_mut().0.retain(|atom| *atom != Atom::Equipped);
-        }
-        terms
-    }
-
     /// CR 608.2b,h: resolving board sets can read an announced player or
     /// the event's player before applying the ordinary battlefield predicate.
     pub(super) fn resolving_board_filter(
@@ -374,8 +365,8 @@ impl Walk<'_, '_> {
     /// read against the one object the host names as the set is read
     /// (core `evaluated_set`). Only destruction and movement admit it;
     /// every other audit still rejects the atom.
-    pub(super) fn without_attachment_host(&self, filter: &Pred) -> Pred {
-        without_attachment_host(filter)
+    pub(super) fn without_relations(&self, filter: &Pred) -> Pred {
+        without_relations(filter)
     }
 
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
@@ -418,8 +409,12 @@ impl Walk<'_, '_> {
                 | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
-                | Atom::Blocking
+                | Atom::Blocking { .. }
+                | Atom::Blocked { .. }
                 | Atom::Counters { .. }
+                | Atom::Equipped
+                | Atom::Enchanted
+                | Atom::Transformed
                 | Atom::Modified
                 | Atom::ControlledBy { .. }
                     if *zone != ZoneExpr::Battlefield =>
@@ -431,10 +426,8 @@ impl Walk<'_, '_> {
                 | Atom::AnyType { .. }
                 | Atom::Subtype { .. }
                 | Atom::NotSubtype { .. }
-                | Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Basic
-                | Atom::NotBasic
+                | Atom::Supertype { .. }
+                | Atom::NotSupertype { .. }
                 | Atom::ManaCostX {}
                 // CR 201.2: names are copiable values, read in any zone.
                 | Atom::Named { .. }
@@ -449,6 +442,11 @@ impl Walk<'_, '_> {
                 | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
+                | Atom::Blocking { attacker: None }
+                | Atom::Blocked { by: None }
+                | Atom::Equipped
+                | Atom::Enchanted
+                | Atom::Transformed
                 // CR 111.6: tokenhood is identity. Graveyard card sets
                 // already exclude tokens regardless of this predicate.
                 | Atom::Token
@@ -543,8 +541,8 @@ impl Walk<'_, '_> {
                         )
                     })?;
                 }
-                Atom::Equipped
-                | Atom::Blocking
+                Atom::Blocking { .. }
+                | Atom::Blocked { .. }
                 | Atom::CommanderOf { .. }
                 | Atom::SharesValue { .. }
                 | Atom::OwnedBy { .. }

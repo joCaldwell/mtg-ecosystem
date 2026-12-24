@@ -312,6 +312,13 @@ impl Walk<'_, '_, '_> {
             CondCtx::Static { source, at } => {
                 self.txn.static_amount(source, amount, *at, &self.vars)
             }
+            // CR 608.2b: an illegal target supplies nothing to compare.
+            CondCtx::Resolution { task } if reads_named_stat(amount) => {
+                Ok(match self.txn.evaluated_amount(task, amount)? {
+                    Resolved::Present(value) => Some(value),
+                    Resolved::Absent(_) => None,
+                })
+            }
             CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } | CondCtx::Rule { .. } => {
@@ -373,6 +380,17 @@ fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<Object
             && read.last_known.object == read.source
             && read.last_known.zone == Zone::Battlefield)
             .then(|| read.last_known.clone()),
+    }
+}
+
+/// "Its power", or one more than that, of a target or an event object.
+fn reads_named_stat(amount: &Amount) -> bool {
+    match amount {
+        Amount::StatOf { object, .. } => {
+            matches!(object, Ref::Target { .. } | Ref::EventObject { .. })
+        }
+        Amount::Sum { terms } => terms.iter().any(reads_named_stat),
+        _ => false,
     }
 }
 
@@ -477,6 +495,7 @@ fn trigger_source_satisfies(txn: &RulesTxn, read: &TriggerRead<'_>, filter: &Pre
             && read.last_known.zone == Zone::Battlefield =>
         {
             let facts = triggers::Frozen {
+                game: txn,
                 names: None,
                 facts: read.last_known,
                 token: txn.is_token_card(read.last_known.components()),
@@ -547,6 +566,7 @@ fn resolution_target_satisfies(
                     .and_then(|facts| facts.object())
                     .ok_or("missing last-known target")?;
                 let facts = triggers::Frozen {
+                    game: txn,
                     names: None,
                     facts,
                     token: txn.is_token_card(facts.components()),

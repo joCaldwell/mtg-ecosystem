@@ -4,7 +4,7 @@ use mtg_contracts::{FunctioningZone as FZ, *};
 use std::collections::BTreeSet;
 
 const SUBS: &str = r#"
-$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
+$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
 $YS|{"player":"is","who":{"ref":"controller","role":"spell_controller"}}
 $YT|{"player":"is","who":{"ref":"controller","role":"ability_controller"}}
 $OS|{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}
@@ -161,7 +161,7 @@ ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"phase_out","what":{"set
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"put_counters","parts":[{"on":{"set":"past","of":{"past":"kept","id":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"past","of":{"past":"kept","id":0}}}}}]}
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}}]}
-ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
+ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
 type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
 type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a","a"]},"body":$G1S}}
@@ -252,7 +252,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     run_table(
         r#"
-ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","slot":0}},"node":{"seq":[{"do":{"verb":"search","player":{"player":"controller_of","object":{"ref":"target","slot":0}},"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":{"player":"controller_of","object":{"ref":"target","slot":0}},"tapped":true}}}},{"do":{"verb":"shuffle","player":{"player":"controller_of","object":{"ref":"target","slot":0}}}}]}}}
+ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","slot":0}},"node":{"seq":[{"do":{"verb":"search","player":{"player":"controller_of","object":{"ref":"target","slot":0}},"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":{"player":"controller_of","object":{"ref":"target","slot":0}},"tapped":true}}}},{"do":{"verb":"shuffle","player":{"player":"controller_of","object":{"ref":"target","slot":0}}}}]}}}
 "#,
         &spell(&ct),
     );
@@ -575,6 +575,7 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
     let refl = Node::Reflexive {
         when: ReflexiveWhen::Did {
             of: Past::Kept { id: 0 },
+            filter: Pred::default(),
         },
         take: vec![],
         program: Box::new(rprog),

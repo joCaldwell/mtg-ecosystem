@@ -445,7 +445,7 @@ fn target_kind(
 
 /// CR 112.1: one description of a spell.
 fn stack_kind(printed: &ast::ObjectFilter, reads: &TargetReads<'_>) -> Result<TargetKind, Failure> {
-    match <[_; 1]>::try_from(stack_kinds(printed, reads.context)?) {
+    match <[_; 1]>::try_from(stack_kinds(printed, reads)?) {
         Ok([kind]) => Ok(kind),
         Err(_) => Err(operand("target_filter", "any_of:places")),
     }

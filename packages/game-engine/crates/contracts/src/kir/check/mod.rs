@@ -40,7 +40,7 @@ mod union;
 
 use amount::{counts_distinct, counts_hidden_characteristics, public_event_object};
 pub(crate) use counters::counter_capabilities;
-use filter::{Controllers, candidate_move, candidate_move_check, without_attachment_host};
+use filter::{Controllers, candidate_move, candidate_move_check, without_relations};
 pub use filter::{cost_characteristic_predicate, excludes_source};
 pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 use kept::StepProducer;

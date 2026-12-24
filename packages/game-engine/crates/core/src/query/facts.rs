@@ -5,7 +5,9 @@ use std::convert::Infallible;
 
 use super::{Attacked, Tri};
 use crate::{PlayerId, Zone};
-use mtg_contracts::kir::{Amount, Cmp, CounterKind, CreatureType, ObjectDesignation, Ref};
+use mtg_contracts::kir::{
+    Amount, Cmp, CounterKind, CreatureType, ObjectDesignation, Ref, Relation,
+};
 use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
 
 /// The facts one object exposes to the predicates below. `None` and
@@ -109,10 +111,26 @@ pub trait ObjectFacts {
         self.unsupplied();
         None
     }
-    /// CR 301.5a: only the live battlefield reader knows the attachments.
-    fn equipped(&self) -> Tri {
+    /// CR 509.1h: a blocked attacking creature.
+    fn blocked(&self) -> Tri {
         self.unsupplied();
         Tri::Unknown
+    }
+    /// CR 301.5a, 303.4b: whether something of this subtype is attached.
+    /// Only the live battlefield reader knows the attachments.
+    fn bears(&self, _attachment: &str) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 701.27h: a double-faced permanent with its back face up.
+    fn transformed(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 208.4b: its characteristics with base power and toughness.
+    fn base(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
+        None
     }
     /// CR 700.9: whether the permanent is modified. Only the rules core's
     /// live reader knows its attachments; views and last-known facts don't.
@@ -149,8 +167,8 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
-    /// CR 301.5, 303.4b: whether this object is attached to `host`.
-    fn attached_to_ref(&self, _host: &Ref) -> Tri {
+    /// Whether this object stands so to `other`.
+    fn related(&self, _how: Relation, _other: &Ref) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -163,24 +181,27 @@ pub(crate) trait TryObjectFacts {
     type Error;
     type Facts: ObjectFacts + ?Sized;
 
-    fn base(&self) -> &Self::Facts;
+    fn facts(&self) -> &Self::Facts;
     fn try_structural(&self) -> Result<Option<Cow<'_, Characteristics>>, Self::Error> {
-        Ok(self.base().structural())
+        Ok(self.facts().structural())
     }
     fn try_names(&self) -> Result<Option<Vec<&str>>, Self::Error> {
-        Ok(self.base().names())
+        Ok(self.facts().names())
     }
     fn try_designated(&self, designation: ObjectDesignation) -> Result<Tri, Self::Error> {
-        Ok(self.base().designated(designation))
+        Ok(self.facts().designated(designation))
     }
     fn try_modified(&self) -> Result<Tri, Self::Error> {
-        Ok(self.base().modified())
+        Ok(self.facts().modified())
     }
-    fn try_equipped(&self) -> Result<Tri, Self::Error> {
-        Ok(self.base().equipped())
+    fn try_bears(&self, attachment: &str) -> Result<Tri, Self::Error> {
+        Ok(self.facts().bears(attachment))
+    }
+    fn try_base(&self) -> Result<Option<Cow<'_, Characteristics>>, Self::Error> {
+        Ok(self.facts().base())
     }
     fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
-        Ok(self.base().mana_value())
+        Ok(self.facts().mana_value())
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, Self::Error> {
         Ok(value.as_fixed().cloned())
@@ -193,7 +214,7 @@ impl<T: ObjectFacts + ?Sized> TryObjectFacts for InfallibleFacts<'_, T> {
     type Error = Infallible;
     type Facts = T;
 
-    fn base(&self) -> &T {
+    fn facts(&self) -> &T {
         self.0
     }
 }

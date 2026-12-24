@@ -81,6 +81,7 @@ mod player_counters;
 mod player_counts;
 mod player_rules;
 mod preparation;
+mod qualities;
 mod removal_wipes;
 mod repeat_process;
 mod replacement_prevention;

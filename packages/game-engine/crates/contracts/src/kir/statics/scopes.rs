@@ -9,12 +9,14 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::ClassLevel { .. } | Atom::FaceUp | Atom::FaceDown => false,
         atom if atom.unreadable_attack() => false,
+        Atom::Blocking {
+            attacker: Some(other),
+        }
+        | Atom::Blocked { by: Some(other) } => matches!(other, Ref::Source | Ref::AttachedTo),
         Atom::Type { .. }
         | Atom::NotType { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
@@ -23,7 +25,12 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Untapped
         | Atom::Attacking { .. }
         | Atom::Unblocked
-        | Atom::Blocking
+        | Atom::Equipped
+        | Atom::Enchanted
+        | Atom::Transformed
+        | Atom::Modified
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Token
         | Atom::NotToken
         | Atom::Keyword { .. }
@@ -48,8 +55,6 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
         Atom::Is { .. }
-        | Atom::Equipped
-        | Atom::Modified
         | Atom::ChosenValue { .. }
         | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }

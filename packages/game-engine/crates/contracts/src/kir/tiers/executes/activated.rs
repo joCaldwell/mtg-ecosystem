@@ -356,7 +356,9 @@ fn equip_filter(filter: &kir::Pred) -> bool {
     filter.0.contains(&creature)
         && filter.0.iter().any(yours)
         && rest.next().is_none_or(|atom| match atom {
-            kir::Atom::Legendary
+            kir::Atom::Supertype {
+                supertype: kir::Supertype::Legendary,
+            }
             | kir::Atom::CommanderOf {
                 player: kir::PlayerExpr::EachPlayer,
             } => true,

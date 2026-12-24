@@ -245,7 +245,7 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let ReflexiveWhen::Did { of } = when {
+            if let ReflexiveWhen::Did { of, .. } = when {
                 self.past_reads.insert(*of);
             }
             self.scan_takes(take)?;
@@ -265,21 +265,33 @@ impl Walk<'_, '_> {
             // CR 603.12: "When you do" names an earlier action, the
             // controller's own, whose result amount counts it
             // (`performed_producer`).
-            ReflexiveWhen::Did { of } => {
+            ReflexiveWhen::Did { of, filter } => {
                 if of.kept_id() != self.names.latest {
                     return unaudited("reflexive trigger producer adjacency");
                 }
                 let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
-                let (moves, singleton_move, zone) = match producer.performed {
+                let (moves, singleton, zone) = match producer.performed {
                     Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
                     Err(rejection) => return unaudited(rejection.detail()),
                 };
+                // CR 603.12a: with several, it would trigger for each. A
+                // tap keeps what was tapped before, too.
+                if !filter.is_empty() {
+                    if !singleton || !matches!(producer.verb(), Some(EvaluatedVerb::Discard)) {
+                        return unaudited("reflexive trigger about one of several objects");
+                    }
+                    self.set(&SetExpr::Past {
+                        of: *of,
+                        reached: None,
+                        filter: filter.clone(),
+                    })?;
+                }
                 // The witness carries the one movement, which must
                 // arrive in its verb's own zone (CR 400.7, 608.2c).
                 if moves {
-                    let Some(zone) = zone.filter(|_| singleton_move) else {
+                    let Some(zone) = zone.filter(|_| singleton) else {
                         return unaudited("reflexive movement requires one moved object");
                     };
                     self.set(&SetExpr::Past {

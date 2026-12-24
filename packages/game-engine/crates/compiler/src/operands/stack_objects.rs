@@ -3,6 +3,7 @@
 use super::*;
 use ast::ObjectFilterCls::{Ability, Card, Source, Spell};
 use mtg_contracts::kir::{StackPlace, TargetKind};
+use std::borrow::Cow;
 
 pub(super) fn invalid() -> Failure {
     unsupported(
@@ -16,10 +17,22 @@ pub(super) fn invalid() -> Failure {
 /// spell, activated ability or triggered ability".
 pub(crate) fn stack_kinds(
     filter: &ast::ObjectFilter,
-    context: Context,
+    reads: &TargetReads<'_>,
 ) -> Result<Vec<TargetKind>, Failure> {
     let mut found: Vec<(StackPlace, Vec<Pred>)> = vec![];
-    for (sorts, is) in sorts(filter, context, None)? {
+    let mut plain = Cow::Borrowed(filter);
+    let measures =
+        |p: &ast::PropertyConstraint| !matches!(&*p.comparison.value, ast::Amount::Fixed(_));
+    // A comparison with a computed number is about everything named.
+    let measured = if plain.properties.iter().flatten().any(measures) {
+        let measured = target_properties(filter, reads.announced, &reads.measured)?;
+        plain.to_mut().properties = None;
+        measured
+    } else {
+        vec![]
+    };
+    for (sorts, mut is) in sorts(&plain, reads.context, None)? {
+        is.0.extend(measured.iter().cloned());
         match found.iter_mut().find(|(place, _)| *place == sorts) {
             Some((_, alternatives)) => alternatives.push(is),
             None => found.push((sorts, vec![is])),

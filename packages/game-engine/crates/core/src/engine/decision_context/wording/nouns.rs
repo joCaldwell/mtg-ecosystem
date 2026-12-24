@@ -351,10 +351,8 @@ impl Parts {
             }
             Atom::NotSubtype { subtype } => before(format!("non-{subtype}")),
             Atom::NotType { kind } => before(format!("non{}", kind_name(kind))),
-            Atom::Legendary => before("legendary".into()),
-            Atom::NotLegendary => before("nonlegendary".into()),
-            Atom::Basic => before("basic".into()),
-            Atom::NotBasic => before("nonbasic".into()),
+            Atom::Supertype { supertype } => before(supertype.word().into()),
+            Atom::NotSupertype { supertype } => before(format!("non{}", supertype.word())),
             Atom::Color { color } => before(colour(color).to_lowercase()),
             Atom::NotColor { color } => before(format!("non{}", colour(color).to_lowercase())),
             Atom::NotToken => before("nontoken".into()),
@@ -362,7 +360,10 @@ impl Parts {
             Atom::FaceDown => before("face-down".into()),
             Atom::Tapped => before("tapped".into()),
             Atom::Untapped => before("untapped".into()),
-            Atom::Blocking => before("blocking".into()),
+            Atom::Blocking { attacker: None } => before("blocking".into()),
+            Atom::Blocked { by: None } => before("blocked".into()),
+            Atom::Enchanted => before("enchanted".into()),
+            Atom::Transformed => before("transformed".into()),
             Atom::Unblocked => before("unblocked".into()),
             Atom::Modified => before("modified".into()),
             Atom::Equipped => before("equipped".into()),
@@ -396,11 +397,11 @@ impl Parts {
                 self.with.push(format!("without {}", keyword_name(keyword)));
                 return Some(());
             }
-            Atom::Power { cmp, value } => {
+            Atom::Power { cmp, value, .. } => {
                 self.with.push(compared("power", *cmp, value)?);
                 return Some(());
             }
-            Atom::Toughness { cmp, value } => {
+            Atom::Toughness { cmp, value, .. } => {
                 self.with.push(compared("toughness", *cmp, value)?);
                 return Some(());
             }
@@ -442,6 +443,8 @@ impl Parts {
             | Atom::Is { .. }
             | Atom::IsNot { .. }
             | Atom::AttachedTo { .. }
+            | Atom::Blocking { attacker: Some(_) }
+            | Atom::Blocked { by: Some(_) }
             | Atom::Targets { .. }
             | Atom::From { .. } => None,
         };

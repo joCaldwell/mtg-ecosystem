@@ -92,6 +92,7 @@ fn mentor(block: u32) -> TriggeredAbility {
                     }),
                     subtrahend: Box::new(kir::Amount::fixed(1)),
                 },
+                base: false,
             },
         ]))],
     ));

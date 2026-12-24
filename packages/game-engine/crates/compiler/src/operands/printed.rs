@@ -250,14 +250,15 @@ pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<
         return Ok(pred);
     }
     let mut plain = filter.clone();
-    let all = plain.all_of.take();
-    let any = plain.any_of.take();
+    let all = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &site)?;
     if let Some(children) = all {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(lower_cost_permanent_filter(child)?.0);
         }
     }
@@ -269,6 +270,17 @@ pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<
         pred.0.push(Atom::AnyOf { alternatives });
     }
     Ok(pred)
+}
+
+/// Leaves the conjunctions and alternatives of `filter` out of its copy
+/// `plain`. They are lowered where they stand, as the account knows them.
+fn with_groups_apart<'a>(
+    plain: &mut ast::ObjectFilter,
+    filter: &'a ast::ObjectFilter,
+) -> &'a Option<Vec<ast::ObjectFilter>> {
+    plain.all_of = None;
+    plain.any_of = None;
+    &filter.all_of
 }
 
 /// CR 109.1, 201.5: "other than this" in an ability's own filter is the
@@ -286,8 +298,8 @@ pub(super) fn excludes_this(filter: &ast::ObjectFilter) -> bool {
 /// CR 109.5, 201.5: bind a live static predicate, including "other".
 pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let each = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
     plain.other = None;
     let mut other = excluded_object(filter)?;
     let chosen_color = plain.chosen_color.take();
@@ -295,6 +307,7 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
         plain.other_than = None;
         other = Some(kir::Ref::Source);
     }
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
     if let Some(chosen) = chosen_color {
         if chosen_value_bound() {
@@ -309,7 +322,7 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(lower_static_filter(child)?.0);
         }
     }
@@ -331,8 +344,8 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
 /// current object at each declaration, so any keyword may be tested.
 pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let each = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
     if plain.other.is_some() {
         return Err(operand("filter", "declaration:other"));
     }
@@ -353,6 +366,7 @@ pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pre
     if postmodified && (each.iter().flatten().any(nouns) || nouns(filter)) {
         return Err(operand("filter", "declaration:postmodified_alternatives"));
     }
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &FilterSite::new(PlayerExpr::static_controller()))?;
     for child in each.iter().flatten() {
         pred.0.extend(lower_declaration_filter(child)?.0);
@@ -401,16 +415,17 @@ pub(crate) fn lower_permanent_filter(
 
 fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let each = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
     plain.other = None;
     let other = excluded_object(filter)?;
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, site)?;
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(lower_filter_at(child, site)?.0);
         }
     }

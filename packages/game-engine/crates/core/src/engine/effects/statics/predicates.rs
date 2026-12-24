@@ -3,10 +3,10 @@
 //! ([`Holder`]), and the scopes built on both.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Scope};
+use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Scope};
 use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
 
-use crate::engine::events::{CombatBefore, ObjectBefore};
+use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
@@ -37,8 +37,11 @@ pub(in crate::engine) struct Facts<'a> {
     /// The last layer the values include.
     settled: Layer,
     keywords: Option<Cow<'a, [KeywordAbility]>>,
-    /// CR 506.4, 608.2h: its part in combat, when that is past.
-    combat: Option<&'a CombatBefore>,
+    /// CR 208.4b: base power and toughness, when `characteristics` has
+    /// others.
+    base: Option<BaseStats>,
+    /// CR 506.4, 608.2h: what it was then, when that is past.
+    before: Option<&'a ObjectBefore>,
 }
 
 impl<'a> Facts<'a> {
@@ -49,7 +52,8 @@ impl<'a> Facts<'a> {
             characteristics,
             settled: Layer::Type,
             keywords: None,
-            combat: None,
+            base: None,
+            before: None,
         }
     }
 
@@ -73,7 +77,8 @@ impl<'a> Facts<'a> {
         Self {
             settled: Layer::PowerToughnessModify,
             keywords: Some(Cow::Borrowed(&before.keywords)),
-            combat: Some(&before.combat),
+            base: Some(BaseStats::of(&before.base_characteristics())),
+            before: Some(before),
             ..Self::new(
                 Cow::Owned(before.restored_object()),
                 Cow::Borrowed(&before.characteristics),
@@ -123,11 +128,14 @@ fn facts_at<'a>(
         .then(|| txn.current_keywords_with_sources(id, sources))
         .transpose()?
         .map(Cow::Owned);
-    let (characteristics, settled) = if now && needs.waits_for(Layer::PowerToughnessSet) {
-        (
-            Cow::Owned(txn.derived_characteristics_with_sources(id, sources)?),
-            Layer::PowerToughnessModify,
-        )
+    let mut base = None;
+    let (characteristics, settled) = if reads(Layer::PowerToughnessModify) {
+        let (all, unmodified) = txn.characteristics_and_base(id, sources)?;
+        base = Some(unmodified);
+        (Cow::Owned(all), Layer::PowerToughnessModify)
+    } else if reads(Layer::PowerToughnessSet) {
+        let values = txn.base_characteristics(id, sources)?;
+        (Cow::Owned(values), Layer::PowerToughnessSet)
     } else if reads(Layer::Color) {
         (txn.color_layer_with_sources(id, sources)?, Layer::Color)
     } else {
@@ -136,6 +144,7 @@ fn facts_at<'a>(
     Ok(Facts {
         settled,
         keywords,
+        base,
         ..Facts::new(Cow::Borrowed(object), characteristics)
     })
 }
@@ -433,20 +442,26 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
         self.txn.is_live(player).into()
     }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
-        match self.facts.combat {
-            Some(combat) => Some(combat.attacked),
+        match self.facts.before {
+            Some(before) => Some(before.combat.attacked),
             None => self.live().attacked(),
         }
     }
     fn unblocked(&self) -> crate::query::Tri {
-        match self.facts.combat {
-            Some(combat) => combat.unblocked.into(),
+        match self.facts.before {
+            Some(before) => before.combat.unblocked.into(),
             None => self.live().unblocked(),
         }
     }
+    fn blocked(&self) -> crate::query::Tri {
+        match self.facts.before {
+            Some(before) => before.combat.blocked.into(),
+            None => self.live().blocked(),
+        }
+    }
     fn blocking(&self) -> crate::query::Tri {
-        match self.facts.combat {
-            Some(combat) => combat.blocking.into(),
+        match self.facts.before {
+            Some(before) => before.combat.blocking.into(),
             None => self.live().blocking(),
         }
     }
@@ -487,19 +502,32 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
             _ => Tri::Unknown,
         }
     }
-    fn attached_to_ref(&self, host: &Ref) -> crate::query::Tri {
+    fn related(&self, how: Relation, other: &Ref) -> crate::query::Tri {
         use crate::query::Tri;
-        match host {
-            // CR 301.5a, 303.4b: a permanent attached to the source.
-            Ref::Source => self.holder.source.map_or(Tri::Unknown, |source| {
-                self.target.is_attached_to(source).into()
-            }),
-            // CR 301.5, 303.4: a permanent attached to the source's host.
-            Ref::AttachedTo => self
-                .holder
-                .attached_to
-                .map_or(Tri::No, |host| self.target.is_attached_to(host).into()),
-            _ => Tri::Unknown,
+        if how != Relation::Attached && self.facts.before.is_some() {
+            return unsupplied(Tri::Unknown);
+        }
+        // CR 301.5, 303.4: the rule's source, or what that is attached to.
+        let other = match other {
+            Ref::Source => self.holder.source.ok_or(Tri::Unknown),
+            Ref::AttachedTo => self.holder.attached_to.ok_or(Tri::No),
+            _ => Err(Tri::Unknown),
+        };
+        other.map_or_else(
+            |none| none,
+            |other| self.txn.is_related(self.target, how, other).into(),
+        )
+    }
+    fn transformed(&self) -> crate::query::Tri {
+        self.live().transformed()
+    }
+    fn base(&self) -> Option<Cow<'_, Characteristics>> {
+        match &self.facts.base {
+            Some(base) => Some(Cow::Owned(base.within(&self.facts.characteristics))),
+            None if self.facts.settled == Layer::PowerToughnessSet => {
+                Some(Cow::Borrowed(&self.facts.characteristics))
+            }
+            None => unsupplied(None),
         }
     }
 }
@@ -508,7 +536,7 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
     type Error = String;
     type Facts = Self;
 
-    fn base(&self) -> &Self {
+    fn facts(&self) -> &Self {
         self
     }
     fn try_names(&self) -> Result<Option<Vec<&str>>, String> {
@@ -535,8 +563,11 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
             .is_modified(self.target, self.facts.controller)
             .map(Into::into)
     }
-    fn try_equipped(&self) -> Result<crate::query::Tri, String> {
-        self.txn.is_equipped(self.target).map(Into::into)
+    fn try_bears(&self, attachment: &str) -> Result<crate::query::Tri, String> {
+        match self.facts.before {
+            Some(before) => Ok(before.bore(attachment).into()),
+            None => self.txn.bears(self.target, attachment).map(Into::into),
+        }
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, String> {
         // CR 509.1b: a relative term reads the affected creature, or the

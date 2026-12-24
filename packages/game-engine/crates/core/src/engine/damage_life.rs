@@ -171,13 +171,21 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
 }
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
+    if o.exiled_face_down.is_some() {
+        return Err("face-down exiled card has no characteristics".into());
+    }
+    let (characteristics, base) = txn.characteristics_and_base(object, None)?;
     let attack = (txn.state.rules.combat.iter()).find(|row| row.attacker == object);
     Ok(ObjectBefore {
         combat: CombatBefore {
             attacked: attack.map(Attacker::attacked),
             unblocked: txn.unblocked_attacker(|attacker| attacker == object),
+            blocked: attack.is_some_and(|attack| attack.blocked),
             blocking: txn.state.rules.blocking_creatures.contains(&object),
         },
+        equipped: txn.bears(o, "Equipment")?,
+        enchanted: txn.bears(o, "Aura")?,
+        base: (base != BaseStats::of(&characteristics)).then_some(base),
         attacked: attack.and_then(Attacker::destination),
         entry_selection: o.entry_selection.clone(),
         completion_costs: o.completion_costs.clone(),
@@ -220,7 +228,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         tapped: o.tapped,
         marked_damage: o.marked_damage.clone(),
         attack_ready: o.attack_ready,
-        characteristics: txn.characteristics(object)?,
+        characteristics,
     })
 }
 fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId, departs: bool) -> Result<(), String> {

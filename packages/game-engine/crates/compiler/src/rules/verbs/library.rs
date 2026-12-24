@@ -171,7 +171,7 @@ pub(super) fn search(
         && matches!(
             &filter.0[..],
             [
-                kir::Atom::Basic,
+                kir::Atom::BASIC,
                 kir::Atom::Type {
                     kind: CardKind::Land
                 }
@@ -179,7 +179,7 @@ pub(super) fn search(
                 kir::Atom::Type {
                     kind: CardKind::Land
                 },
-                kir::Atom::Basic
+                kir::Atom::BASIC
             ]
         )
     {

@@ -39,8 +39,9 @@ impl RulesTxn {
         &mut self,
         task: &Task,
         step: u32,
+        filter: &Pred,
     ) -> Result<(), String> {
-        collect_reflexive_step(self, task, step)
+        collect_reflexive_step(self, task, step, filter)
     }
 
     #[inline]
@@ -162,11 +163,22 @@ fn complete_evaluated(
 /// on (`kir::performed_producer`). A declined
 /// "may" leaves no result. One instruction is one occurrence, so the trigger
 /// fires once, on the result's first event.
-fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, id: u32) -> Result<(), String> {
+fn collect_reflexive_step(
+    txn: &mut RulesTxn,
+    task: &Task,
+    id: u32,
+    filter: &Pred,
+) -> Result<(), String> {
     let Some(result) = txn.kept_result(task, id)? else {
         return Ok(());
     };
     if (result.amount.as_ref()).is_none_or(|amount| *amount <= Quantity::zero()) {
+        return Ok(());
+    }
+    // CR 603.12, 701.9c: the card that was discarded, if it was seen.
+    if !filter.is_empty()
+        && !matches!(txn.result_cards(task, id, filter, None)?, Resolved::Present(found) if !found.is_empty())
+    {
         return Ok(());
     }
     // CR 614.6: a keyword action is performed wherever a replacement sent
@@ -663,7 +675,7 @@ fn evaluated_set(
     zone: &ZoneExpr,
     filter: &Pred,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    let mut hosts = Vec::new();
+    let mut related = Vec::new();
     let mut rest = Vec::new();
     let mut filter = match txn.measured_filter(task, &super::bound_values(task, filter)?)? {
         Resolved::Present(filter) => filter,
@@ -671,16 +683,16 @@ fn evaluated_set(
     };
     let excluded = super::pool_exclusions(txn, task, &mut filter)?;
     for atom in &filter.0 {
-        match atom {
-            // CR 301.5, 303.4, 608.2c: "attached to it" reads the one
-            // object the pronoun names; a missing host names nothing.
-            Atom::AttachedTo { host } if *zone == ZoneExpr::Battlefield => {
-                match txn.evaluated_object(task, host)? {
-                    Resolved::Present(id) => hosts.push(id),
+        match atom.relation() {
+            // CR 301.5, 303.4, 509.1g, 608.2c: "attached to it" reads the
+            // one object the pronoun names; a missing one leaves nothing.
+            Some((how, other)) if *zone == ZoneExpr::Battlefield => {
+                match txn.evaluated_object(task, other)? {
+                    Resolved::Present(id) => related.push((how, id)),
                     Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
                 }
             }
-            atom => rest.push(atom.clone()),
+            _ => rest.push(atom.clone()),
         }
     }
     // CR 400.3, 404.2: the cards in one denoted player's hand or
@@ -730,9 +742,8 @@ fn evaluated_set(
     };
     objects.retain(|id| {
         !excluded.contains(id)
-            && hosts.iter().all(|host| {
-                txn.current(*id)
-                    .is_ok_and(|object| object.is_attached_to(*host))
+            && related.iter().all(|(how, other)| {
+                (txn.current(*id)).is_ok_and(|object| txn.is_related(object, *how, *other))
             })
     });
     Ok(Resolved::Present(objects))

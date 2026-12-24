@@ -387,7 +387,7 @@ fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
             !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
         }
         Node::Reflexive {
-            when: kir::ReflexiveWhen::Did { of },
+            when: kir::ReflexiveWhen::Did { of, .. },
             ..
         } => steps.contains(of),
         Node::Do(Verb::Continuous(kir::Lasting {

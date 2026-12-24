@@ -226,26 +226,20 @@ fn unmeasured_board_set(
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return lower_board_set(what, cx.context, cx.x.is_none()),
     };
-    let Some(host) = filter.attached_to.as_deref() else {
-        return lower_board_set(what, cx.context, cx.x.is_none());
-    };
-    let ast::DamageHistoryPredicateSourceTo::ObjectRef(host) = host else {
-        return Err(operand("filter", "attached_to:player"));
-    };
-    let host = permanent(cx, host)?;
+    let related = relations(filter, |other| permanent(cx, other))?;
     let mut plain = what.clone();
     match &mut plain {
-        ast::ObjectRef::All(set) => set.filter.attached_to = None,
-        ast::ObjectRef::Each(set) => set.filter.attached_to = None,
+        ast::ObjectRef::All(set) => take_relations(&mut set.filter),
+        ast::ObjectRef::Each(set) => take_relations(&mut set.filter),
         _ => unreachable!("checked set shape"),
     }
-    let SetExpr::Matching { zone, mut filter } =
-        lower_board_set(&plain, cx.context, cx.x.is_none())?
-    else {
-        unreachable!("board set lowering always matches the battlefield");
-    };
-    filter.0.push(Atom::AttachedTo { host });
-    Ok(SetExpr::Matching { zone, filter })
+    Ok(match lower_board_set(&plain, cx.context, cx.x.is_none())? {
+        SetExpr::Matching { zone, mut filter } => {
+            filter.0.extend(related);
+            SetExpr::Matching { zone, filter }
+        }
+        set => set,
+    })
 }
 
 /// CR 608.2c: the object `object` names.

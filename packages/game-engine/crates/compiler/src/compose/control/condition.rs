@@ -95,8 +95,17 @@ impl Site<'_> {
                 Ok(set)
             }
             // CR 607.2a: the cards exiled with the source.
-            None => crate::compose::linked_exile::counted(filter)?
-                .map_or_else(|| reject("count_condition"), Ok),
+            None => match crate::compose::linked_exile::counted(filter)? {
+                Some(exiled) => Ok(exiled),
+                None => {
+                    match crate::operands::lower_count_with(filter, self.context, None, |filter| {
+                        crate::operands::board_filter(filter, self.context, false)
+                    })? {
+                        kir::Amount::Count { set } => Ok(set),
+                        _ => reject("count_condition"),
+                    }
+                }
+            },
         };
         let resolved = |at: &str| {
             self.resolution

@@ -540,7 +540,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile { .. } | Destination::OwnerHand,
             ) => self
-                .resolving_board_filter(&self.without_attachment_host(filter), true, &self.bound)
+                .resolving_board_filter(&self.without_relations(filter), true, &self.bound)
                 .map(|()| Tiers::EXECUTES),
             // CR 400.3, 608.2f: all matching cards return together.
             (

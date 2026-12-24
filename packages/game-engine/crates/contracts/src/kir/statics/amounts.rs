@@ -41,12 +41,12 @@ pub(in crate::kir) fn condition_amount(amount: &Amount, site: Site<'_>) -> bool 
     }
 }
 
-/// CR 604.3, 613.4a: a count in a characteristic-defining ability, or one
-/// that changes power or toughness, is read as layer 7 begins.
-fn layer7<'a>(source: Option<&'a crate::Definition>) -> Site<'a> {
+/// CR 604.3, 613.4: a count that defines power or toughness, or changes
+/// them, is read as its layer begins.
+fn as_begins<'a>(layer: Layer, source: Option<&'a crate::Definition>) -> Site<'a> {
     Site {
         chooser: source,
-        ..Site::permanents(Moment::Below(Layer::PowerToughnessSet))
+        ..Site::permanents(Moment::Below(layer))
     }
 }
 
@@ -88,7 +88,7 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
 #[doc(hidden)]
 pub fn cda_amount(amount: &Amount, source: Option<&crate::Definition>) -> bool {
     matches!(amount, Amount::LifeOf { player } if *player == PlayerExpr::static_controller())
-        || counted_amount(amount, layer7(source))
+        || counted_amount(amount, as_begins(Layer::PowerToughnessSet, source))
 }
 
 /// The values a layer 7 static counts from public facts: nonnegative fixed
@@ -163,9 +163,10 @@ pub(super) fn pt_operand(mut amount: &Amount) -> &Amount {
 
 #[doc(hidden)]
 pub fn pt_modifier_amount(amount: &Amount, source: Option<&crate::Definition>) -> bool {
+    let site = as_begins(Layer::PowerToughnessModify, source);
     match pt_operand(amount) {
         Amount::History { query } => query.static_read() && !query.counts_arrivals(),
-        counters @ Amount::CountersOn { .. } => condition_amount(counters, layer7(source)),
+        counters @ Amount::CountersOn { .. } => condition_amount(counters, site),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
         // CR 607.2a, 613.4c, 613.8a: an exiled card's stats read no other
         // permanent's layer-7 result.
@@ -173,7 +174,7 @@ pub fn pt_modifier_amount(amount: &Amount, source: Option<&crate::Definition>) -
             set: SetExpr::LinkedExile { filter },
             ..
         } => filter.is_empty(),
-        other => counted_amount(other, layer7(source)),
+        other => counted_amount(other, site),
     }
 }
 

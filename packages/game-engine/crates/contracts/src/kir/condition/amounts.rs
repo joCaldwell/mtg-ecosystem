@@ -9,6 +9,14 @@ use super::predicates::{
 };
 use super::{Checker, CondSite, designation_domain, require, trigger_source, unread};
 
+/// CR 601.2c, 608.2b: a number a target's description compares with, read
+/// from the public game with the ability's controller as "you".
+pub(in crate::kir) fn reads_the_table(amount: &Amount) -> bool {
+    let site = CondSite::Activation { source: false };
+    let vars = vec![];
+    matches!(Checker { site, vars }.amount(amount), Ok(false))
+}
+
 impl Checker<'_> {
     /// Whether the amount can read as absent, or why the site can't read it.
     pub(super) fn amount(&self, amount: &Amount) -> Result<bool, KirError> {

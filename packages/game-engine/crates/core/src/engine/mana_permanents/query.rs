@@ -422,6 +422,7 @@ fn mana_receipt_tap_matches(
                 before
             };
             let facts = super::triggers::Frozen {
+                game: txn,
                 names: None,
                 facts: before,
                 token: txn.is_token_card(before.components()),

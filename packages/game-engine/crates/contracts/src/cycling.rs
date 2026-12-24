@@ -62,7 +62,7 @@ pub(crate) fn typecycling_activation(a: &ActivatedAbility) -> bool {
                 Atom::Type {
                     kind: CardKind::Land,
                 },
-                Atom::Basic,
+                Atom::BASIC,
             ] => true,
             [Atom::Subtype { subtype }] => matches!(
                 subtype.as_str(),

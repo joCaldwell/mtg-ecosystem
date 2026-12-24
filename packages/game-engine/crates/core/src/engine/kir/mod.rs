@@ -601,6 +601,7 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
             .iter()
             .filter(|facts| {
                 let card = triggers::Frozen {
+                    game: txn,
                     names: None,
                     facts,
                     token: false,

@@ -206,7 +206,10 @@ pub(super) fn pilot_filter_relative(
         }
         None => measured_properties(cx, printed, &mut filter, relative_player)?,
     };
+    let related = crate::operands::relations(printed, |other| referent::permanent(cx, other))?;
+    crate::operands::take_relations(&mut filter);
     let mut result = lower_filter(&filter, cx.context)?;
+    result.0.extend(related);
     result.0.extend(relation);
     result.0.extend(entered);
     result.0.extend(measured);

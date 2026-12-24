@@ -244,10 +244,8 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             Atom::ClassLevel { .. } => false,
             Atom::Type { .. }
             | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
+            | Atom::Supertype { .. }
+            | Atom::NotSupertype { .. }
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => true,
@@ -255,6 +253,7 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)
             }
+            atom if atom.reads_base() && subject != Subject::Board => false,
             Atom::Power { value, .. } | Atom::Toughness { value, .. }
                 if subject == Subject::EventObject =>
             {
@@ -289,12 +288,21 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
                 false
             }
             atom if atom.unreadable_attack() => false,
+            // Bound by `attachment_hosts`.
+            Atom::AttachedTo { .. } => {
+                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
+            }
+            atom if atom.relation().is_some() => false,
+            Atom::Equipped | Atom::Enchanted | Atom::Transformed => {
+                matches!(subject, Subject::Board | Subject::Source)
+            }
             Atom::Designated { .. }
             | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking { .. }
             | Atom::Unblocked
-            | Atom::Blocking
+            | Atom::Blocking { .. }
+            | Atom::Blocked { .. }
             | Atom::Token
             | Atom::NotToken
             | Atom::Keyword { .. }
@@ -324,14 +332,9 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
                 matches!(subject, Subject::DurationBoard { source: true, .. })
                     && *object == Ref::Source
             }
-            // Bound by `attachment_hosts`.
-            Atom::AttachedTo { .. } => {
-                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
-            }
             Atom::OwnedBy { .. }
             | Atom::SharesValue { .. }
             | Atom::Counters { .. }
-            | Atom::Equipped
             | Atom::Modified
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
@@ -349,7 +352,10 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
 pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
     fn combat(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
-            Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
+            Atom::Attacking { .. }
+            | Atom::Unblocked
+            | Atom::Blocking { .. }
+            | Atom::Blocked { .. } => true,
             Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
             _ => false,
         })
@@ -383,10 +389,8 @@ pub(super) fn permanent_atom(atom: &Atom) -> bool {
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }

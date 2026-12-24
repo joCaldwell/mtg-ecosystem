@@ -301,6 +301,31 @@ pub enum Supertype {
     Snow,
 }
 
+impl Supertype {
+    const ALL: [Self; 3] = [Self::Legendary, Self::Basic, Self::Snow];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Legendary => "legendary",
+            Self::Basic => "basic",
+            Self::Snow => "snow",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.word() == word)
+    }
+
+    /// CR 205.4: whether an object with these characteristics has it.
+    pub fn of(self, c: &crate::Characteristics) -> bool {
+        match self {
+            Self::Legendary => c.legendary,
+            Self::Basic => c.basic,
+            Self::Snow => c.snow,
+        }
+    }
+}
+
 /// CR 205.3: the subtypes a [`Change::Subtypes`] sets or adds.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

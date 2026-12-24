@@ -64,6 +64,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
     filter.0.push(Atom::Toughness {
         cmp: Cmp::AtMost,
         value: least,
+        base: false,
     });
     Ok(Instruction::Kernel {
         source_block: cx.source_block,

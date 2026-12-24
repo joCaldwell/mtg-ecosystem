@@ -249,7 +249,7 @@ impl Walk<'_, '_> {
                     && matches!(
                         &search.filter.0[..],
                         [
-                            Atom::Basic,
+                            Atom::BASIC,
                             Atom::Type {
                                 kind: CardKind::Land
                             }
@@ -257,7 +257,7 @@ impl Walk<'_, '_> {
                             Atom::Type {
                                 kind: CardKind::Land
                             },
-                            Atom::Basic
+                            Atom::BASIC
                         ]
                     ) =>
             {
@@ -427,10 +427,8 @@ impl Walk<'_, '_> {
             | Atom::AnyType { .. }
             | Atom::Subtype { .. }
             | Atom::NotSubtype { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
+            | Atom::Supertype { .. }
+            | Atom::NotSupertype { .. }
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}
@@ -462,7 +460,8 @@ impl Walk<'_, '_> {
             | Atom::FaceDown
             | Atom::Attacking { .. }
             | Atom::Unblocked
-            | Atom::Blocking
+            | Atom::Blocking { .. }
+            | Atom::Blocked { .. }
             | Atom::Token
             | Atom::NotToken
             | Atom::Keyword { .. }
@@ -475,6 +474,8 @@ impl Walk<'_, '_> {
             | Atom::Is { .. }
             | Atom::Counters { .. }
             | Atom::Equipped
+            | Atom::Enchanted
+            | Atom::Transformed
             | Atom::Modified
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}

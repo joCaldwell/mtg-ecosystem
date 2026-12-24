@@ -34,7 +34,9 @@ pub(super) fn described(
         announced,
         ..
     } = reads;
-    const TERMS: [&str; 33] = [
+    const TERMS: [&str; 35] = [
+        "blocking",
+        "blocked_by",
         "attacking",
         "chosen_type",
         "commander",
@@ -157,7 +159,10 @@ pub(super) fn described(
         }
     };
     for status in listed(&filter.status, "status")? {
-        atoms.push(status_atom(status)?);
+        atoms.push(
+            crate::compose::condition::status_atom(status)
+                .ok_or_else(|| operand("target_filter", format!("status:{status}")))?,
+        );
     }
     if let Some(defenders) = &filter.attacking {
         atoms.push(Atom::Attacking {
@@ -201,6 +206,7 @@ pub(super) fn described(
             player: PlayerExpr::EachPlayer,
         });
     }
+    atoms.extend(relations(filter, standing_object)?);
     atoms.extend(controller.map(|player| Atom::ControlledBy { player }));
     let other = match filter.other_than.as_deref() {
         None => excluded_object(filter)?,
@@ -439,52 +445,23 @@ pub(super) fn combat_history(
     Ok(declared(Some(lower_card_filter(filter)?)))
 }
 
-/// CR 110.5, 506.4, 509.1g: a permanent's current status term.
-fn status_atom(status: &str) -> Result<Atom, Failure> {
-    Ok(match status {
-        "tapped" => Atom::Tapped,
-        "untapped" => Atom::Untapped,
-        "face-up" => Atom::FaceUp,
-        "face-down" => Atom::FaceDown,
-        "attacking" => Atom::Attacking { defender: None },
-        "blocking" => Atom::Blocking,
-        "unblocked" => Atom::Unblocked,
-        "modified" => Atom::Modified,
-        "goaded" => Atom::Designated {
-            designation: kir::ObjectDesignation::Goaded,
-        },
-        "monstrous" => Atom::Designated {
-            designation: kir::ObjectDesignation::Monstrous,
-        },
-        other => return Err(operand("target_filter", format!("status:{other}"))),
-    })
-}
-
 /// Supertype, subtype, color, token and keyword terms, each one conjunct
 /// (CR 105, 111.1, 205.3-4, 702).
 fn target_characteristic_atoms(
     filter: &ast::ObjectFilter,
     atoms: &mut Vec<Atom>,
 ) -> Result<(), Failure> {
-    for (list, field, legendary, basic) in [
-        (
-            &filter.supertypes,
-            "supertypes",
-            Atom::Legendary,
-            Atom::Basic,
-        ),
-        (
-            &filter.non_supertypes,
-            "non_supertypes",
-            Atom::NotLegendary,
-            Atom::NotBasic,
-        ),
+    for (list, field, has) in [
+        (&filter.supertypes, "supertypes", true),
+        (&filter.non_supertypes, "non_supertypes", false),
     ] {
-        for supertype in listed(list, field)? {
-            atoms.push(match supertype.as_str() {
-                "legendary" => legendary.clone(),
-                "basic" => basic.clone(),
-                other => return Err(operand("target_filter", format!("{field}:{other}"))),
+        for name in listed(list, field)? {
+            let supertype = kir::Supertype::named(name)
+                .ok_or_else(|| operand("target_filter", format!("{field}:{name}")))?;
+            atoms.push(if has {
+                Atom::Supertype { supertype }
+            } else {
+                Atom::NotSupertype { supertype }
             });
         }
     }

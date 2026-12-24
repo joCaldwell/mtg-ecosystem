@@ -73,13 +73,19 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
     view: PlayerView,
     atom: &Atom,
 ) -> Result<Tri, F::Error> {
-    let base = object.base();
+    let base = object.facts();
     let you = view.you;
     let stat = |select: fn(&Characteristics) -> Option<&Quantity>,
                 cmp: Cmp,
-                value: &Amount|
+                value: &Amount,
+                unmodified: bool|
      -> Result<Tri, F::Error> {
-        let Some(c) = base.derived() else {
+        let values = if unmodified {
+            object.try_base()?
+        } else {
+            base.derived()
+        };
+        let Some(c) = values else {
             return Ok(Tri::Unknown);
         };
         let Some(bound) = object.try_stat_bound(value)? else {
@@ -99,10 +105,8 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic => known(object.try_structural()?, |c| {
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. } => known(object.try_structural()?, |c| {
             atom.matches_characteristics(c).unwrap()
         }),
         // CR 202.1, 613.2a: the mana cost is a copiable value.
@@ -156,13 +160,14 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Untapped => base.tapped().negate(),
         Atom::Attacking { defender } => attacking_matches(base.attacked(), defender.as_ref(), you),
         Atom::Unblocked => base.unblocked(),
-        Atom::Blocking => base.blocking(),
+        Atom::Blocking { attacker: None } => base.blocking(),
+        Atom::Blocked { by: None } => base.blocked(),
         Atom::Token => base.is_token(),
         Atom::NotToken => base.is_token().negate(),
         Atom::Keyword { keyword } => base.has_keyword(*keyword),
         Atom::NotKeyword { keyword } => base.has_keyword(*keyword).negate(),
-        Atom::Power { cmp, value } => stat(|c| c.power.as_ref(), *cmp, value)?,
-        Atom::Toughness { cmp, value } => stat(|c| c.toughness.as_ref(), *cmp, value)?,
+        Atom::Power { cmp, value, base } => stat(|c| c.power.as_ref(), *cmp, value, *base)?,
+        Atom::Toughness { cmp, value, base } => stat(|c| c.toughness.as_ref(), *cmp, value, *base)?,
         Atom::ManaValue { cmp, value } => object
             .try_mana_value()?
             .map_or(Tri::Unknown, |v| compare(Some(&v), *cmp, value).into()),
@@ -176,10 +181,16 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
                 compare_quantities(&actual, *cmp, value).into()
             }),
         Atom::Modified => object.try_modified()?,
-        Atom::Equipped => object.try_equipped()?,
+        Atom::Equipped => object.try_bears("Equipment")?,
+        Atom::Enchanted => object.try_bears("Aura")?,
+        Atom::Transformed => base.transformed(),
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
-        Atom::AttachedTo { host } => base.attached_to_ref(host),
+        Atom::AttachedTo { .. }
+        | Atom::Blocking { attacker: Some(_) }
+        | Atom::Blocked { by: Some(_) } => {
+            (atom.relation()).map_or(Tri::Unknown, |(how, other)| base.related(how, other))
+        }
         // CR 608.2h: these compare the object with something else, which
         // whoever asks answers first.
         Atom::SharesValue { .. }

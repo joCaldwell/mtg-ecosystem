@@ -950,7 +950,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
+    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"supertype","supertype":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"supertype","supertype":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
     let cat = edit_def(W, "Llanowar Elves", |p| {
         p.mana_abilities[0].spend_restriction = Some(j(rest_r))
     });

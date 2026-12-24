@@ -206,7 +206,7 @@ pub(super) fn equip_spelling(
         {
             (
                 "Equip legendary creature".into(),
-                Some(kir::Atom::Legendary),
+                Some(kir::Atom::LEGENDARY),
             )
         }
         Some(filter) if present_fields(filter) == ["subtypes"] => {
@@ -347,7 +347,7 @@ pub(in crate::compose) fn typecycling(
                 Atom::Type {
                     kind: CardKind::Land,
                 },
-                Atom::Basic,
+                Atom::BASIC,
             ],
         )
     } else {

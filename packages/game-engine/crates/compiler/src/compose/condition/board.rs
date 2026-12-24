@@ -17,7 +17,10 @@ pub(super) fn compare(
 ) -> Result<Cond, Failure> {
     let reject = |what: &str| (site.reject)(what);
     let ast::ConditionCompare { value, comparison } = compare;
-    let (cmp, n) = compared(site, comparison)?;
+    let (cmp, n) = match compared(site, comparison) {
+        Ok(fixed) => fixed,
+        Err(refused) => return between(site, path, compare).map_err(|_| refused),
+    };
     match value.as_ref() {
         // CR 208.1, 107.4: "if this creature's power is N or greater".
         ast::Amount::Attribute(attribute) => {
@@ -32,18 +35,32 @@ pub(super) fn compare(
                 return Ok(Cond::Satisfies {
                     object: object(&format!("{path}/value/of"), of, Read::Now)?,
                     filter: kir::Pred(vec![match attribute {
-                        ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
-                        ast::PropertyConstraintProperty::Toughness => {
-                            Atom::Toughness { cmp, value }
-                        }
+                        ast::PropertyConstraintProperty::Power => Atom::Power {
+                            cmp,
+                            value,
+                            base: false,
+                        },
+                        ast::PropertyConstraintProperty::Toughness => Atom::Toughness {
+                            cmp,
+                            value,
+                            base: false,
+                        },
                         _ => return Err(reject("attribute")),
                     }]),
                 });
             }
             require(site, crate::references::names_source(of), "attribute")?;
             Ok(source(kir::Pred(vec![match attribute {
-                ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
-                ast::PropertyConstraintProperty::Toughness => Atom::Toughness { cmp, value },
+                ast::PropertyConstraintProperty::Power => Atom::Power {
+                    cmp,
+                    value,
+                    base: false,
+                },
+                ast::PropertyConstraintProperty::Toughness => Atom::Toughness {
+                    cmp,
+                    value,
+                    base: false,
+                },
                 _ => return Err(reject("attribute")),
             }])))
         }
@@ -53,6 +70,48 @@ pub(super) fn compare(
             n,
         )),
     }
+}
+
+/// CR 107.1b, 608.2h: "if its power is less than the number of ...": both
+/// read as the condition is.
+fn between(site: &Site<'_>, path: &str, compare: &ast::ConditionCompare) -> Result<Cond, Failure> {
+    use ast::ComparisonOp::{Eq, Ge, Gt, Le, Lt};
+    let reject = |what: &str| (site.reject)(what);
+    let ast::ConditionCompare { value, comparison } = compare;
+    require(site, site.at == ReadAt::Resolution, "comparison")?;
+    let side = |path: String, value: &ast::Amount| match (value, site.object) {
+        (ast::Amount::Attribute(attribute), Some(object)) => {
+            let ast::AmountAttribute { of, attribute } = attribute.as_ref();
+            let object = if crate::references::names_source(of) {
+                Ref::Source
+            } else {
+                object(&format!("{path}/of"), of, Read::Now)?
+            };
+            Ok(kir::Amount::StatOf {
+                object,
+                stat: match attribute {
+                    ast::PropertyConstraintProperty::Power => kir::Stat::Power,
+                    ast::PropertyConstraintProperty::Toughness => kir::Stat::Toughness,
+                    ast::PropertyConstraintProperty::ManaValue => kir::Stat::ManaValue,
+                    _ => return Err(reject("attribute")),
+                },
+            })
+        }
+        _ => amount(site, &path, value),
+    };
+    let left = side(format!("{path}/value"), value)?;
+    let right = side(format!("{path}/comparison/value"), &comparison.value)?;
+    let after = |amount| kir::Amount::Sum {
+        terms: vec![amount, kir::Amount::fixed(1)],
+    };
+    let (left, cmp, right) = match comparison.op {
+        Ge => (left, Cmp::AtLeast, right),
+        Gt => (left, Cmp::AtLeast, after(right)),
+        Le => (left, Cmp::AtMost, right),
+        Lt => (after(left), Cmp::AtMost, right),
+        Eq => (left, Cmp::Exactly, right),
+    };
+    Ok(Cond::Compare { left, cmp, right })
 }
 
 /// CR 201.2, 208.3, 613.4: a controlled group can share one name
@@ -340,10 +399,12 @@ pub(super) fn strict_extremum(
             Attribute::Power => Atom::Power {
                 cmp,
                 value: stat(kir::Stat::Power),
+                base: false,
             },
             Attribute::Toughness => Atom::Toughness {
                 cmp,
                 value: stat(kir::Stat::Toughness),
+                base: false,
             },
         },
     ]);
@@ -551,20 +612,29 @@ pub(super) fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     status_atom(status)
 }
 
+/// CR 110.5, 506.4, 509.1g-h, 701.27h: a permanent's status, its part in
+/// combat, or what is attached to it.
 pub(crate) fn status_atom(status: &str) -> Option<Atom> {
-    match status {
-        "monstrous" => Some(Atom::Designated {
+    Some(match status {
+        "monstrous" => Atom::Designated {
             designation: kir::ObjectDesignation::Monstrous,
-        }),
-        "goaded" => Some(Atom::Designated {
+        },
+        "goaded" => Atom::Designated {
             designation: kir::ObjectDesignation::Goaded,
-        }),
-        "attacking" => Some(Atom::Attacking { defender: None }),
-        "blocking" => Some(Atom::Blocking),
-        "tapped" => Some(Atom::Tapped),
-        "untapped" => Some(Atom::Untapped),
+        },
+        "attacking" => Atom::Attacking { defender: None },
+        "blocking" => Atom::Blocking { attacker: None },
+        "blocked" => Atom::Blocked { by: None },
+        "unblocked" => Atom::Unblocked,
+        "tapped" => Atom::Tapped,
+        "untapped" => Atom::Untapped,
+        "face-up" => Atom::FaceUp,
+        "face-down" => Atom::FaceDown,
         // CR 700.9.
-        "modified" => Some(Atom::Modified),
-        _ => None,
-    }
+        "modified" => Atom::Modified,
+        "equipped" => Atom::Equipped,
+        "enchanted" => Atom::Enchanted,
+        "transformed" => Atom::Transformed,
+        _ => return None,
+    })
 }

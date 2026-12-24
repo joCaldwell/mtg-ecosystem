@@ -7,6 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
+use crate::rules::card_result::{ResultFamily, ThisWay, this_way};
 use kir::{DelayedEvent, NamedTurn, Node, PlayerExpr};
 use mtg_contracts::BeginningStep;
 use std::rc::Rc;
@@ -304,11 +305,17 @@ pub(crate) fn reflexive(
     cx: &mut crate::rules::StepCx<'_>,
     trigger: &ast::EffectCreateReflexiveTrigger,
 ) -> Result<Instruction, Failure> {
-    let you = reflexive_actor(trigger)?;
+    let (you, this_way) = reflexive_event(trigger)?;
     let when = match crate::references::performed_producer(you) {
-        Some((_, at)) => kir::ReflexiveWhen::Did {
-            of: performed_step(cx, at)?,
-        },
+        Some((_, at)) => {
+            let of = performed_step(cx, at)?;
+            let filter = match this_way {
+                Some(way) => performed_card(cx, &way, of)?,
+                None => kir::Pred::default(),
+            };
+            kir::ReflexiveWhen::Did { of, filter }
+        }
+        None if this_way.is_some() => return Err(reject("preceding_action")),
         None => kir::ReflexiveWhen::Paid,
     };
     for sentence in &trigger.effects {
@@ -346,22 +353,65 @@ pub(crate) fn reflexive(
     })
 }
 
-/// The "you" whose preceding action a reflexive trigger reads, once its body
-/// is admitted.
-fn reflexive_actor(
+/// "When you discard a nonland card this way": what of the preceding action
+/// the event is about.
+pub(crate) fn discarded_this_way(
     trigger: &ast::EffectCreateReflexiveTrigger,
-) -> Result<&ast::PlayerRef, Failure> {
-    let ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action) = trigger.event.as_ref()
-    else {
-        return Err(reject("preceding_action"));
+) -> Option<(&ast::PlayerRef, ThisWay<'_>)> {
+    let ast::EffectCreateReflexiveTriggerEvent::EventResult(result) = trigger.event.as_ref() else {
+        return None;
     };
-    if !performed_by_you(trigger) {
-        return Err(reject("preceding_action"));
-    }
+    let one = result.comparison.op == ast::ComparisonOp::Ge
+        && crate::operands::fixed_positive_amount(&result.comparison.value)
+            .is_ok_and(|n| n == mtg_contracts::Quantity::from(1));
+    let way = this_way(&result.of).ok()??;
+    let who = way.who?;
+    (one && way.family == ResultFamily::Discard && matches!(who, ast::PlayerRef::You(_)))
+        .then_some((who, way))
+}
+
+/// The "you" whose preceding action a reflexive trigger reads, and the
+/// card it says of it, once its body is admitted.
+fn reflexive_event(
+    trigger: &ast::EffectCreateReflexiveTrigger,
+) -> Result<(&ast::PlayerRef, Option<ThisWay<'_>>), Failure> {
+    let event = match trigger.event.as_ref() {
+        ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
+            if performed_by_you(trigger) =>
+        {
+            Some((&*action.who, None))
+        }
+        _ => discarded_this_way(trigger).map(|(who, way)| (who, Some(way))),
+    };
+    let event = event.ok_or_else(|| reject("preceding_action"))?;
     if trigger.effects.is_empty() {
         return Err(reject("body"));
     }
-    Ok(&action.who)
+    Ok(event)
+}
+
+/// CR 603.12a: what `way` says of the one card the step kept as `of`
+/// discarded.
+fn performed_card(
+    cx: &crate::rules::StepCx<'_>,
+    way: &ThisWay<'_>,
+    of: kir::Past,
+) -> Result<kir::Pred, Failure> {
+    let Some(Instruction::Kernel { node, .. }) = cx.program.instructions.last() else {
+        return Err(reject("producer"));
+    };
+    let one = matches!(kir::performed_producer(node.unnamed()), Ok(kir::Verb::Discard {
+        amount: Some(amount),
+        ..
+    }) if amount.as_fixed() == Some(&mtg_contracts::Quantity::from(1)));
+    if !one {
+        return Err(reject("several_cards"));
+    }
+    let you = Some(PlayerExpr::you(cx.context));
+    match way.members(node, of, you, cx.context, false)? {
+        kir::SetExpr::Past { filter, .. } => Ok(filter),
+        _ => Err(reject("producer")),
+    }
 }
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's

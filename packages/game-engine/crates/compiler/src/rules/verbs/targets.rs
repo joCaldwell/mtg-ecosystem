@@ -99,13 +99,15 @@ fn picked(cx: &StepCx<'_>, player: PlayerExpr) -> PlayerExpr {
 
 /// CR 601.2c, 608.2b: what a target's printed description reads. "That
 /// spell" resolves through the block account, so `printed` is the account's
-/// own node; another object's stat is not read when targets are chosen.
+/// own node; another object's stat is not read when targets are chosen. A
+/// number the sentence computes is read then, and again as they are checked.
 pub(super) fn target_reads<'a>(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     printed: &ast::ObjectFilter,
     controller: Option<&'a PlayerExpr>,
 ) -> TargetReads<'a> {
-    let event_stat = |amount: &ast::Amount| match crate::operands::measured_attribute(amount)? {
+    let (context, announced) = (cx.context, cx.x.is_none());
+    let named = |cx: &StepCx<'_>, amount: &_| match crate::operands::measured_attribute(amount)? {
         (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
             let role = references::object(object)?.event_object_role()?;
             (cx.event.supplies_object(role)).then_some(Amount::StatOf {
@@ -115,15 +117,23 @@ pub(super) fn target_reads<'a>(
         }
         _ => None,
     };
+    let mut bound = |amount: &ast::Amount| match amount {
+        ast::Amount::X(_) if announced => None,
+        ast::Amount::X(_)
+        | ast::Amount::Count(_)
+        | ast::Amount::LifeTotal(_)
+        | ast::Amount::CounterCount(_) => pilot_amount(cx, amount).ok(),
+        _ => named(cx, amount),
+    };
     TargetReads {
         controller,
         measured: printed
             .properties
             .iter()
             .flatten()
-            .map(|property| event_stat(&property.comparison.value))
+            .map(|property| bound(&property.comparison.value))
             .collect(),
-        ..TargetReads::new(cx.context, cx.x.is_none())
+        ..TargetReads::new(context, announced)
     }
 }
 

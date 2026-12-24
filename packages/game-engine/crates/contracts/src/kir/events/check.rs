@@ -39,10 +39,8 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         Atom::ClassLevel { .. } => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
@@ -64,6 +62,8 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
                 && (you || *player == PlayerExpr::opponents(Context::Triggered)))
                 || (reads.token_owner && you)
         }
+        Atom::Equipped | Atom::Enchanted | Atom::Transformed => reads.permanent,
+        atom if atom.reads_base() && !reads.permanent => false,
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
@@ -98,8 +98,8 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::SharesValue { .. }
         | Atom::Attacking { .. }
         | Atom::Unblocked
-        | Atom::Blocking
-        | Atom::Equipped
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Modified
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }

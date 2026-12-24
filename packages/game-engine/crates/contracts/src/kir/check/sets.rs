@@ -111,14 +111,14 @@ impl Walk<'_, '_> {
             SetExpr::Matching { zone, filter } => {
                 self.zone(zone)?;
                 for atom in &filter.0 {
-                    if let Atom::AttachedTo { host } = atom {
+                    if let Some((_, other)) = atom.relation() {
                         if *zone != ZoneExpr::Battlefield {
-                            return unaudited("attachment host outside the battlefield");
+                            return unaudited("a relation outside the battlefield");
                         }
-                        self.expect(host, &[RefKind::Object], "attachment host")?;
+                        self.expect(other, &[RefKind::Object], "related object")?;
                     }
                 }
-                self.pred(&without_attachment_host(filter))
+                self.pred(&without_relations(filter))
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
             // CR 115.3: every pick of distinct announced groups.
@@ -403,8 +403,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => self.resolving_board_filter(
-                self.comparison_terms(&Self::battlefield_count_terms(filter), true)?
-                    .as_ref(),
+                self.comparison_terms(filter, true)?.as_ref(),
                 false,
                 &self.bound,
             ),

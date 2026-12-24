@@ -966,7 +966,7 @@ impl crate::query::TryObjectFacts for MoveSubjectFacts<'_> {
     type Error = String;
     type Facts = Self;
 
-    fn base(&self) -> &Self {
+    fn facts(&self) -> &Self {
         self
     }
     fn try_structural(&self) -> Result<Option<std::borrow::Cow<'_, Characteristics>>, String> {

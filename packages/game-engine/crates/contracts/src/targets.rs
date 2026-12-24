@@ -333,10 +333,8 @@ impl TargetSpec {
             match atom {
                 Atom::Type { kind: k } | Atom::NotType { kind: k } => kind(k),
                 Atom::AnyType { kinds } => kinds.iter().all(kind),
-                Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Basic
-                | Atom::NotBasic
+                Atom::Supertype { .. }
+                | Atom::NotSupertype { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
                 | Atom::Subtype { .. }

@@ -136,10 +136,10 @@ fn enchant_phrase(filter: &kir::Pred) -> Option<String> {
     let mut controller = "";
     for atom in &filter.0 {
         match atom {
-            kir::Atom::Legendary => supertypes.push("legendary".to_owned()),
-            kir::Atom::NotLegendary => supertypes.push("nonlegendary".to_owned()),
-            kir::Atom::Basic => supertypes.push("basic".to_owned()),
-            kir::Atom::NotBasic => supertypes.push("nonbasic".to_owned()),
+            kir::Atom::Supertype { supertype } => supertypes.push(supertype.word().to_owned()),
+            kir::Atom::NotSupertype { supertype } => {
+                supertypes.push(format!("non{}", supertype.word()));
+            }
             kir::Atom::Color { color: c } => colors.push(color(c)?),
             kir::Atom::NotSubtype { subtype } => qualities.push(format!("non-{subtype}")),
             kir::Atom::NotType { kind: k } => qualities.push(format!("non{}", kind(k)?)),

@@ -127,11 +127,7 @@ impl Walk<'_, '_> {
             } => {
                 let ordinary = self.battlefield_set_history(filter)?;
                 let ordinary = self.comparison_terms(&ordinary, false)?;
-                self.resolving_board_filter(
-                    &self.without_attachment_host(&ordinary),
-                    true,
-                    &self.bound,
-                )?;
+                self.resolving_board_filter(&self.without_relations(&ordinary), true, &self.bound)?;
                 Ok(if *filter == Pred::creatures() && !regeneration_forbidden {
                     Tiers::HOSTING
                 } else {

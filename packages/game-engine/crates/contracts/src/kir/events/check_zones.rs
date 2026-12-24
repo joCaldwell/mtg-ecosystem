@@ -115,10 +115,8 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
                     | Atom::NotSubtype { .. }
                     | Atom::Color { .. }
                     | Atom::NotColor { .. }
-                    | Atom::Legendary
-                    | Atom::NotLegendary
-                    | Atom::Basic
-                    | Atom::NotBasic
+                    | Atom::Supertype { .. }
+                    | Atom::NotSupertype { .. }
                     | Atom::ManaCostX {}
                     | Atom::ManaValue { .. }
                     | Atom::AnyOf { .. }

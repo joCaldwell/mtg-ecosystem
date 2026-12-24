@@ -6,7 +6,7 @@
 use super::*;
 use crate::query::Tri;
 use mtg_contracts::kir::{
-    AbsentReason, Amount, Atom, EventObjectRole, Place, PlayerExpr, Pred, Ref, Resolved,
+    AbsentReason, Amount, Atom, EventObjectRole, Place, PlayerExpr, Pred, Ref, Relation, Resolved,
     StackPlace, Stat, TargetKind, ZoneExpr,
 };
 use targets::Targeting;
@@ -95,17 +95,7 @@ impl<'a> Binder<'a> {
         Ok(Some(match reference {
             Ref::Source => (self.source == Some(object)).into(),
             // CR 301.5, 303.4: "enchanted creature".
-            Ref::AttachedTo => {
-                let host = match (self.entry, self.source) {
-                    (Some(entry), _) => txn.source_host(entry)?,
-                    (None, Some(source)) => {
-                        let source = txn.current_source_facts(source)?;
-                        source.attached_to.and_then(AttachmentHost::object)
-                    }
-                    (None, None) => None,
-                };
-                (host == Some(object)).into()
-            }
+            Ref::AttachedTo => (self.host(txn)? == Some(object)).into(),
             // CR 400.7e, 603.3d, 608.2b: the exact object the trigger's event
             // named, even if it has moved again. With none known, neither
             // "that" nor "other than that" is answered.
@@ -151,7 +141,43 @@ impl<'a> Binder<'a> {
             },
             Atom::Is { object } => self.names(txn, object, row.id)?,
             Atom::IsNot { object } => self.names(txn, object, row.id)?.map(Tri::negate),
-            _ => None,
+            atom => match atom.relation() {
+                Some((how, other)) => self.stands(txn, row, how, other)?,
+                None => None,
+            },
+        })
+    }
+
+    /// CR 301.5, 303.4, 509.1g-h: whether `row` stands so to what `other`
+    /// names here.
+    fn stands(
+        &self,
+        txn: &RulesTxn,
+        row: &Object,
+        how: Relation,
+        other: &Ref,
+    ) -> Result<Option<Tri>, String> {
+        let others = match other {
+            Ref::Source => Vec::from_iter(self.source),
+            Ref::AttachedTo => Vec::from_iter(self.host(txn)?),
+            Ref::EventObject { role } => (self.event())
+                .map(|event| event.captured_objects_at_match(*role))
+                .unwrap_or_default(),
+            _ => return Ok(None),
+        };
+        let stands = |other: &ObjectId| txn.is_related(row, how, *other);
+        Ok(Some(others.iter().any(stands).into()))
+    }
+
+    /// CR 301.5, 303.4: what the source is attached to.
+    fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
+        Ok(match (self.entry, self.source) {
+            (Some(entry), _) => txn.source_host(entry)?,
+            (None, Some(source)) => {
+                let source = txn.current_source_facts(source)?;
+                source.attached_to.and_then(AttachmentHost::object)
+            }
+            (None, None) => None,
         })
     }
 
@@ -312,15 +338,10 @@ impl RulesTxn {
         };
         let binder = Binder::targeting(by, pick);
         for kind in &spec.things {
-            let known;
-            let kind = match measured(self, by, source, &kind.is)? {
-                Measured::Same => kind,
-                Measured::Fixed(is) => {
-                    known = TargetKind { is, ..kind.clone() };
-                    &known
-                }
-                Measured::Absent => continue,
+            let Some(kind) = measured(self, by, source, kind)? else {
+                continue;
             };
+            let kind = &*kind;
             // CR 702.11b, 702.16b, 702.18a: read only of what fits.
             if binder.is_kind(self, object, kind)?.is_yes() {
                 return Ok(self.protected_from(object, source) == Ok(false)
@@ -356,9 +377,13 @@ impl RulesTxn {
         entry: &StackInstance,
         pick: Option<PlayerId>,
     ) -> Result<bool, String> {
+        let Some(source) = by.characteristics.as_deref() else {
+            return Ok(false);
+        };
         let binder = Binder::targeting(by, pick);
         for kind in &spec.things {
             if let Place::Stack { holds } = &kind.place
+                && let Some(kind) = measured(self, by, source, kind)?
                 && binder.is_stack_object(self, entry, holds, &kind.is)?
             {
                 return Ok(true);
@@ -373,27 +398,23 @@ impl RulesTxn {
     }
 }
 
-/// A description with its computed numbers read.
-enum Measured {
-    Same,
-    Fixed(Pred),
-    /// A number it needs does not exist, so nothing meets it.
-    Absent,
-}
-
-fn measured(
+/// A description with its computed numbers read; `None` when a number it
+/// needs does not exist, so nothing meets it.
+fn measured<'k>(
     txn: &RulesTxn,
     by: &Targeting<'_>,
     source: &Characteristics,
-    is: &Pred,
-) -> Result<Measured, String> {
+    kind: &'k TargetKind,
+) -> Result<Option<std::borrow::Cow<'k, TargetKind>>, String> {
+    let is = &kind.is;
     if is.computed_bounds().next().is_none() && !is.reads_source_type() {
-        return Ok(Measured::Same);
+        return Ok(Some(std::borrow::Cow::Borrowed(kind)));
     }
     let stats = BoundSource {
         facts: source,
         object: by.source,
         entry: by.entry,
+        you: by.controller,
     };
     let chosen = (is.reads_source_type())
         .then(|| linked_type(txn, by.source, by.entry))
@@ -401,8 +422,10 @@ fn measured(
     let linked = is.with_source_choice(chosen.as_ref());
     Ok(
         match linked.measured(&mut |value| target_bound(txn, stats, by.x, value))? {
-            Resolved::Present(is) => Measured::Fixed(is),
-            Resolved::Absent(_) => Measured::Absent,
+            Resolved::Present(is) => {
+                Some(std::borrow::Cow::Owned(TargetKind { is, ..kind.clone() }))
+            }
+            Resolved::Absent(_) => None,
         },
     )
 }
@@ -432,6 +455,7 @@ struct BoundSource<'a> {
     facts: &'a Characteristics,
     object: Option<ObjectId>,
     entry: Option<&'a StackInstance>,
+    you: PlayerId,
 }
 
 /// CR 601.2b-c, 608.2b: a target bound read when the target is chosen and
@@ -516,7 +540,16 @@ fn target_bound(
         Amount::CommanderIdentityColors { .. } => {
             return Err("commander identity colors outside an activation's life cost".into());
         }
-        _ => return Err("unaudited target bound".into()),
+        // CR 113.7a, 122.1: as last known once the source has left.
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter,
+        } => match source.entry {
+            Some(entry) => txn.source_facts(entry)?,
+            None => txn.current_source_facts(source.object.ok_or("a bound's missing source")?)?,
+        }
+        .counter_balance(counter.as_ref()),
+        value => txn.table_amount(source.you, value)?,
     })))
 }
 

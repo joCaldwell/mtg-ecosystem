@@ -49,6 +49,7 @@ mod amounts;
 mod history;
 mod predicates;
 
+pub(super) use amounts::reads_the_table;
 pub(crate) use predicates::object_facts_pred;
 
 /// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The

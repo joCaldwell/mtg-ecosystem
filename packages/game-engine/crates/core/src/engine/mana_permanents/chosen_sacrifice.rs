@@ -155,6 +155,7 @@ impl ChosenSacrifice {
             return false;
         };
         let facts = triggers::Frozen {
+            game: txn,
             names: None,
             facts: self.before(receipt),
             token: txn.is_token_card(self.before(receipt).components()),

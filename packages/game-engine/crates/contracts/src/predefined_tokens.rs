@@ -572,7 +572,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 kir::Atom::Type {
                                     kind: CardKind::Land,
                                 },
-                                kir::Atom::Basic,
+                                kir::Atom::BASIC,
                             ]),
                             maximum: Amount::fixed(1),
                             to: kir::Destination::Battlefield {

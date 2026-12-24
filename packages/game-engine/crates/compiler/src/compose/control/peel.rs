@@ -353,8 +353,11 @@ fn peel_capped<'e>(
         {
             let producer = index
                 .checked_sub(1)
-                .filter(|_| reflexive_reader(sentence))
-                .filter(|before| sole_action(&effects[*before], governed.is_some()));
+                .filter(|_| reflexive_reader(sentence) || reads_discard(sentence))
+                .filter(|before| {
+                    sole_action(&effects[*before], governed.is_some())
+                        || reads_discard(sentence) && ends_in_action(&effects[*before])
+                });
             let Some(before) = producer else {
                 return Err(unsupported(
                     "effects.steps",
@@ -363,7 +366,10 @@ fn peel_capped<'e>(
             };
             crate::references::performed_reflexive(
                 format!("{root}/effects/{index}/steps/0"),
-                format!("{root}/effects/{before}/steps/0"),
+                format!(
+                    "{root}/effects/{before}/steps/{}",
+                    effects[before].steps.len() - 1
+                ),
             );
         }
         if voted {
@@ -507,7 +513,11 @@ fn governs(
         !prefix_inspections(&effects[first..index]).is_empty()
             && crate::references::names_remainder(sentence)
     };
-    if reflexive_reader(sentence) || crate::references::names_result(sentence, made) || rest() {
+    if reflexive_reader(sentence)
+        || reads_discard(sentence)
+        || crate::references::names_result(sentence, made)
+        || rest()
+    {
         Ok(true)
     } else if sentence.after_conditional.is_none() || effects[first].condition_position.is_some() {
         Ok(false)
@@ -748,6 +758,23 @@ pub(in super::super) fn pays_defined_x(sentence: &ast::Sentence, next: &ast::Sen
 /// A sentence that is only "When you do, ...": a reflexive trigger whose
 /// event is the preceding action of "you" (CR 603.12).
 fn reflexive_reader(sentence: &ast::Sentence) -> bool {
+    creates_reflexive(
+        sentence,
+        crate::compose::resolution_triggers::performed_by_you,
+    )
+}
+
+/// A sentence that is only "When you discard a card this way, ...".
+fn reads_discard(sentence: &ast::Sentence) -> bool {
+    creates_reflexive(sentence, |trigger| {
+        crate::compose::resolution_triggers::discarded_this_way(trigger).is_some()
+    })
+}
+
+fn creates_reflexive(
+    sentence: &ast::Sentence,
+    about: impl Fn(&ast::EffectCreateReflexiveTrigger) -> bool,
+) -> bool {
     matches!(sentence, ast::Sentence {
         condition: None,
         condition_kind: None,
@@ -757,7 +784,19 @@ fn reflexive_reader(sentence: &ast::Sentence) -> bool {
         after_conditional: _,
         steps,
     } if matches!(steps.as_slice(), [ast::Effect::CreateReflexiveTrigger(trigger)]
-        if crate::compose::resolution_triggers::performed_by_you(trigger)))
+        if about(trigger)))
+}
+
+/// "Draw a card, then discard a card": unconditional actions, the last of
+/// which a following "this way" names.
+fn ends_in_action(sentence: &ast::Sentence) -> bool {
+    matches!(sentence, ast::Sentence {
+        condition: None,
+        otherwise: None,
+        bindings: None,
+        steps,
+        ..
+    } if matches!(steps.last(), Some(ast::Effect::Discard(_))))
 }
 
 /// A sentence that is one action, which a following "When you do" can read

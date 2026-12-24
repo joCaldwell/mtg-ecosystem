@@ -62,6 +62,7 @@ pub(super) fn bind_stack_target(
     if fixed_count(count) != Some(1) {
         return Err(occurrence());
     }
-    let things = crate::operands::stack_kinds(filter, cx.context)?;
+    let things =
+        crate::operands::stack_kinds(filter, &super::targets::target_reads(cx, filter, None))?;
     bind_target(cx.program, cx.slots, selection_id, things)
 }

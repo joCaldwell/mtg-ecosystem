@@ -574,8 +574,13 @@ pub enum ReflexiveWhen {
     Paid,
     /// CR 603.12, 603.12a: the action saved as `of` was performed: its
     /// result amount is positive ([`super::performed_producer`]). A move's
-    /// destination is its own verb's.
-    Did { of: Past },
+    /// destination is its own verb's. With a `filter`, "When you discard a
+    /// nonland card this way": its one object was such a card.
+    Did {
+        of: Past,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
 }
 
 /// The child edges of a [`Node`] a walk follows. Every walk enters each

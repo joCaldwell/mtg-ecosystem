@@ -320,10 +320,8 @@ fn valid_predicate_at(pred: &Pred, linked: bool, commander: bool) -> bool {
             Atom::Color { color } | Atom::NotColor { color } => *color != Color::C,
             Atom::Type { .. }
             | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
+            | Atom::Supertype { .. }
+            | Atom::NotSupertype { .. }
             | Atom::ManaCostX {} => true,
             Atom::SourceChosenCreatureType {} => linked,
             Atom::CommanderOf { player } => commander && player.is_you(),
