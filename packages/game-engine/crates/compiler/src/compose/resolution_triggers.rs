@@ -80,7 +80,7 @@ fn takes(cx: &mut crate::rules::StepCx<'_>, taken: Vec<(u32, Source)>) -> Vec<ki
             }
             Source::Event(role) => kir::TakeFrom::Event { role },
             Source::Target(slot) => kir::TakeFrom::Target { slot },
-            Source::SourceSuccessor => kir::TakeFrom::SourceSuccessor,
+            Source::Successor => kir::TakeFrom::SourceSuccessor,
         };
         kir::Take { id, from }
     };

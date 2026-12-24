@@ -392,13 +392,19 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
         Some(Node::Choose {
             domain:
                 ChoiceDomain::Objects {
-                    set: SetExpr::Matching { filter, zone },
+                    set:
+                        SetExpr::Matching {
+                            filter,
+                            zone:
+                                ZoneExpr::Graveyards
+                                | ZoneExpr::Graveyard { .. }
+                                | ZoneExpr::Hand { .. }
+                                | ZoneExpr::Command { .. },
+                        },
                     ..
                 },
             ..
-        }) if matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Hand { .. }) => {
-            ("card", Some(filter))
-        }
+        }) => ("card", Some(filter)),
         Some(Node::Choose {
             domain:
                 ChoiceDomain::Objects {

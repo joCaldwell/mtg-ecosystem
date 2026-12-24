@@ -37,9 +37,12 @@ const LIBRARY: &[Place] = &[
 ];
 const EXILES: &[Place] = &[Place::Exile, Place::ExileUntil];
 
+/// What is named, where it is, and the places it can't go yet.
+type Closed = (&'static [Named], &'static [At], &'static [&'static [Place]]);
+
 /// The pairs no rule forbids that nothing executes yet. A pair leaves this
 /// list in the change that gives the engine the same origin.
-const CLOSED: &[(&[Named], &[At], &[&[Place]])] = {
+const CLOSED: &[Closed] = {
     use At::{
         Battlefield, Command, Exile, Graveyard, Hand, Hidden, Public, Stack, StackObject, Unproven,
     };

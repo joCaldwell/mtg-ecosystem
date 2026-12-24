@@ -22,7 +22,7 @@ pub(crate) enum Source {
     /// The creator's target slot.
     Target(u32),
     /// The card the creator's own Aura became.
-    SourceSuccessor,
+    Successor,
 }
 
 /// What an ability offers the trigger it creates.
@@ -126,7 +126,7 @@ impl Takes {
     /// CR 400.7f, 603.7c: the card its creator's own Aura became. `None` for
     /// a text no other ability creates.
     pub(crate) fn source_successor(&self) -> Option<u32> {
-        (self.creator.as_ref()).map(|_| self.take(Source::SourceSuccessor))
+        (self.creator.as_ref()).map(|_| self.take(Source::Successor))
     }
 
     /// The creator's slot for `selection`, and whether it is a permanent.
