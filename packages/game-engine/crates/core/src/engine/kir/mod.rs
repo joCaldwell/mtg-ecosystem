@@ -220,7 +220,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn kernel_amount(
+    pub(in crate::engine) fn kernel_amount(
         &self,
         frame: &Resolving,
         amount: &Amount,

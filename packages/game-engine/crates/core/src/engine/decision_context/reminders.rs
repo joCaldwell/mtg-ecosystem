@@ -6,6 +6,15 @@ use std::borrow::Cow;
 /// `#`: the keyword's number as a count in words, `N`: as digits, `~`: "s"
 /// for more than one, `@`: the rest of the line (a cost or a quality).
 const REMINDERS: &[(&str, &str)] = &[
+    // Asked as the permanent enters.
+    (
+        "riot",
+        "This creature enters with your choice of a +1/+1 counter or haste.",
+    ),
+    (
+        "unleash",
+        "You may have this creature enter with a +1/+1 counter on it. It can't block as long as it has a +1/+1 counter on it.",
+    ),
     (
         "afflict",
         "Whenever this creature becomes blocked, defending player loses N life.",

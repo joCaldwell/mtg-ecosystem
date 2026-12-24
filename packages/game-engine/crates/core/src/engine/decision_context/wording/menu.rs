@@ -728,7 +728,7 @@ fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
 
 /// What an instruction makes, gives or takes, with its number; `None` when
 /// the number or a part of it has no words.
-fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
+pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
     let number = |amount: &Amount| amount.as_fixed()?.to_u32();
     let counted = |noun: &str, n: u32| nouns::Noun::plain(noun).counted(Some(n), false);
     let counters = |kind: &str, n: u32| counted(&format!("{kind} counter"), n);

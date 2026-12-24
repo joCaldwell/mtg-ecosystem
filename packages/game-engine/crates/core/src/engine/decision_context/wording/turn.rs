@@ -1,12 +1,43 @@
 //! Priority, opening-hand setup, commander return, legend rule, untap, discard, and triggers.
 
-use super::{Prompt, choices, counted};
+use super::{Prompt, choices, counted, menu, nouns, offers};
+use crate::engine::display::capital;
+use crate::engine::kir;
 use crate::engine::decision_context::{departed_label, object_candidate_text};
 use crate::engine::{
     Candidate, Decision, DecisionContext, Flag, Frame, OrderDirection, Reason, Rules, RulesTxn,
-    UntapQuestion, Viewer,
+    Shape, UntapQuestion, Viewer,
 };
+use mtg_contracts::kir::{Cond, Node, Past, SetExpr};
 use std::borrow::Cow;
+
+/// CR 608.2c: "A nonland card: Create …" when the next step asks what kind of
+/// card this discard moved.
+fn discard_reward(txn: &RulesTxn, task: &kir::Task) -> Option<String> {
+    let (root, _) = txn.resolving_node(txn.kernel_root().ok()?).ok()?;
+    let Node::If {
+        condition:
+            Cond::Exists {
+                set:
+                    SetExpr::Past {
+                        of: Past::Kept { id },
+                        reached: None,
+                        filter,
+                    },
+            },
+        then,
+        otherwise: None,
+    } = offers::next_step(txn, task)?.unnamed()
+    else {
+        return None;
+    };
+    if root.kept_at(task.path()) != Some(*id) {
+        return None;
+    }
+    let card = nouns::object_noun(filter, "card")?.one(false);
+    let words = menu::counted_words(then.verb()?, &[])?;
+    Some(format!("{}: {words}", capital(&card)))
+}
 
 fn describe_setup(
     txn: &RulesTxn,
@@ -194,20 +225,25 @@ pub(super) fn describe(
                     "Hand {hand} · Discard to {}",
                     hand.saturating_sub(n as usize)
                 ));
-            } else if let Frame::Kernel { task } = frame
+            } else if let Frame::Kernel { task } = frame {
+                ctx.detail = discard_reward(txn, task);
                 // A player action (e.g. Tempt) has no object binding.
-                && let Some(binding) = task.action_parent(txn).ok().flatten()
-                && binding.action == mtg_contracts::kir::KeywordAction::Connive
-            {
-                let id = binding.participant.object;
-                if txn.current(id).is_err() {
-                    name = Some(departed_label(txn, &binding.participant).text);
-                } else if let Ok(handle) = txn.handle_for(viewer, id) {
-                    name = Some(object_candidate_text(txn, viewer, &handle, false));
-                    ctx.about = Some(handle);
+                if let Some(binding) = task.action_parent(txn).ok().flatten()
+                    && binding.action == mtg_contracts::kir::KeywordAction::Connive
+                {
+                    let id = binding.participant.object;
+                    if txn.current(id).is_err() {
+                        name = Some(departed_label(txn, &binding.participant).text);
+                    } else if let Ok(handle) = txn.handle_for(viewer, id) {
+                        name = Some(object_candidate_text(txn, viewer, &handle, false));
+                        ctx.about = Some(handle);
+                    }
                 }
             }
-            ("Discard", counted("Discard", n, "card"))
+            let may_keep = matches!(&d.shape, Shape::Pick { slots, .. }
+                if slots.first().is_some_and(|slot| slot.min == 0));
+            let verb = if may_keep { "Discard up to" } else { "Discard" };
+            ("Discard", counted(verb, n, "card"))
         }
         OrderTriggers => {
             commit = Some("Stack");

@@ -7,7 +7,7 @@ use super::{
 use crate::engine::decision_context::player_name;
 use crate::engine::{
     Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
-    Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
+    Quantity, Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
@@ -267,10 +267,53 @@ fn rest(node: &Node) -> Option<String> {
     })
 }
 
+/// CR 701.68a: "Put 2 −1/−1 counters on a creature": a choice whose one
+/// action puts counters on the object it chooses.
+pub(super) fn counters_on_chosen(node: &Node) -> Option<String> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { player },
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                maximum,
+                ..
+            },
+        body,
+    } = node
+    else {
+        return None;
+    };
+    let verb @ Verb::PutCounters { parts } = sole_action(body)? else {
+        return None;
+    };
+    if !player.is_you()
+        || maximum.as_fixed().and_then(Quantity::to_u32) != Some(1)
+        || !parts.iter().all(|part| moves_chosen(&part.on, *var))
+    {
+        return None;
+    }
+    // "You control" goes without saying for the one who pays with their own.
+    let kinds = filter.0.iter().filter(|atom| {
+        !matches!(atom, Atom::ControlledBy { player } if player.is_you())
+    });
+    let noun = nouns::object_noun(&Pred(kinds.cloned().collect()), "permanent")?;
+    let words = menu::counted_words(verb, &[])?;
+    Some(format!("{words} on {}", noun.one(false)))
+        .filter(|words| words.chars().count() < PROMPT_LIMIT)
+}
+
 /// CR 608.2c-d: "Untap up to 3 lands": how many of what your choice's own
 /// action takes, when the filter has words and the whole question fits. The
 /// words say "you" for the controller, so another player's choice has none.
 fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
+    if let Some(words) = counters_on_chosen(node) {
+        return Some(words);
+    }
     let Node::Choose {
         var,
         chooser: ChoiceBy::Decision { player },

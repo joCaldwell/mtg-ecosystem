@@ -4,7 +4,9 @@ use super::{
     PROMPT_LIMIT, casting, choices, counter_name, decline, nouns, payment, replacement,
     source_name, targets,
 };
-use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
+use crate::engine::decision_context::{
+    identified_candidate_object, object_candidate_text, reminders,
+};
 use crate::engine::{
     Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
     ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir,
@@ -13,7 +15,8 @@ use crate::engine::{
 use mtg_contracts::{
     CostTerm, Keyword,
     kir::{
-        Atom, AttackEntry, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry,
+        Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
+        CombatSays, CombatScope, Destination, EntryFace, FaceDownEntry,
         KeywordAction, LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
         ZoneExpr,
     },
@@ -360,6 +363,7 @@ fn named_step(verb: &Verb) -> Option<String> {
 pub(super) fn action_words(step: &Node) -> Option<(String, &'static str, &'static str)> {
     let (prompt, yes, no) = plain_words(step)?;
     let named = step.verb().and_then(named_step);
+    let named = named.or_else(|| Some(choices::counters_on_chosen(step)? + "?"));
     Some((named.unwrap_or_else(|| prompt.into()), yes, no))
 }
 
@@ -411,6 +415,21 @@ fn plain_words(step: &Node) -> Option<Selection> {
         }) => ("Sacrifice it?", "Sacrifice", "Skip sacrifice"),
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
+        // CR 509.1c, 702.39a: the target must block the source if able.
+        Some(SetCombatRules { rules, .. })
+            if matches!(
+                rules.as_slice(),
+                [CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other: CombatOther::Creature {
+                        object: Ref::Source
+                    },
+                    says: CombatSays::Must { .. },
+                }]
+            ) =>
+        {
+            ("Make it block?", "Force block", "Skip block")
+        }
         Some(Tap { .. }) => ("Tap?", "Tap", "Skip tapping"),
         Some(GainLife { .. }) => ("Gain life?", "Gain life", "Skip life gain"),
         Some(LoseLife { .. }) => ("Have them lose life?", "Lose life", "Skip life loss"),
@@ -442,6 +461,9 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(CopyCard { .. } | CopyStackObject { .. }) => ("Make a copy?", "Copy", "Don't copy"),
         Some(ChangeFace { .. }) => ("Transform it?", "Transform", "Keep this face"),
         _ if step.proliferate_choice() => ("Proliferate?", "Proliferate", "Skip proliferate"),
+        _ if choices::counters_on_chosen(step).is_some() => {
+            ("Put counters on it?", "Put counters", "Skip counters")
+        }
         _ if matches!(
             step,
             Node::Choose {
@@ -478,8 +500,18 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
     if let Node::Optional { node, .. } = step {
         return matches!(first_step(node).verb(), Some(Verb::Draw { .. })).then(draw);
     }
+    if let Some(words) = choices::counters_on_chosen(step).filter(|_| payer.is_you()) {
+        return Some(("Pay this cost?", words));
+    }
     let words = match step.verb()? {
         Verb::Draw { .. } => return Some(draw()),
+        Verb::Sacrifice {
+            player,
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            ..
+        } if player == payer => "Sacrifice it".into(),
         Verb::Discard {
             player,
             amount,
@@ -605,7 +637,7 @@ pub(in crate::engine) fn answer_words(
         (node, Some(x)) if node.payer_chooses_x() => return Some(format!("X = {x}")),
         _ => {}
     }
-    if let Some((_, yes, no)) = payment_offer(task, node) {
+    if let Some((_, yes, no)) = payment_offer(txn, task, node) {
         return Some(if accepted { yes } else { no });
     }
     let (words, no) = optional_words(txn, task, node);
@@ -771,9 +803,10 @@ fn named_prompt(
 ) -> Option<String> {
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
-    let verb = step
-        .verb()
-        .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
+    let verb = step.verb().filter(|verb| {
+        matches!(verb, Verb::SetCombatRules { .. })
+            || action_words(step).is_some_and(|words| words.0 == prompt)
+    })?;
     if let Verb::Move { what, to } = verb {
         // Two joined moves can share these words.
         if matches!(node, Node::Optional { node, .. } if !moves_one(node)) {
@@ -799,7 +832,10 @@ fn named_prompt(
     }
     // CR 115.1, 400.7: the pronoun names the verb's own announced
     // operand, never a host or another target of the same instruction.
-    let stem = prompt.strip_suffix(" it?")?;
+    let (stem, rest) = prompt.split_once(" it")?;
+    if !rest.starts_with([' ', '?']) {
+        return None;
+    }
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
             object: Ref::Target { slot },
@@ -809,6 +845,10 @@ fn named_prompt(
     };
     let slot = match verb {
         Verb::Destroy { what, .. } => target_slot(what)?,
+        Verb::SetCombatRules {
+            affects: CombatScope::Target { target },
+            ..
+        } => target_slot(target)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
             what: Ref::Target { slot },
@@ -835,7 +875,16 @@ fn named_prompt(
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;
-    prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
+    let name = object_candidate_text(txn, viewer, &handle, false);
+    let named = format!("{stem} {name}{rest}");
+    // What else the step does stays on the button when the name leaves no room.
+    let short = rest
+        .split_once(" and ")
+        .map(|(first, _)| format!("{stem} {name}{first}?"));
+    [Some(named), short]
+        .into_iter()
+        .flatten()
+        .find(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
 /// Whether every move in `node` is of one card: a later move may only take
@@ -880,7 +929,7 @@ fn question_subject(
     txn.handle_for(viewer, id).ok()
 }
 
-fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
+fn payment_offer(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer> {
     let payment = match node {
         node if node.payer_chooses_x() => {
             return Some(offer("Pay X?", "Choose X", "Don't pay"));
@@ -918,12 +967,57 @@ fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
         None
     };
     let (prompt, decline) = alternative.unwrap_or_else(|| ("Pay this cost?", skip.into()));
+    let each = paid_per_counter(txn, node);
     let Some(cost) = action else {
-        return Some((prompt.into(), verb.into(), decline));
+        let prompt = each.unwrap_or_else(|| prompt.into());
+        return Some((prompt, verb.into(), decline));
     };
-    let prompt = format!("{cost}?");
+    let prompt = each.unwrap_or_else(|| format!("{cost}?"));
     let commit = if object.is_some() { verb.into() } else { cost };
     Some((prompt, commit, decline))
+}
+
+/// CR 702.24a: "Pay for 3 age counters?" when the cost is paid once each.
+fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
+    let Node::UnlessPays {
+        times:
+            Some(
+                times @ Amount::CountersOn {
+                    counter: Some(counter),
+                    ..
+                },
+            ),
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let count = txn.kernel_amount(txn.kernel_root().ok()?, times).ok()?;
+    let noun = format!("{} counter", counter_name(counter));
+    let words = nouns::Noun::plain(&noun).counted(count.to_u32(), false);
+    Some(format!("Pay for {words}?")).filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 702.98a, 702.136a: the keyword that offers the counter, and which of
+/// several this one is. Only riot and unleash offer one.
+fn entry_keyword(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    entrant: ObjectId,
+    otherwise: &[Keyword],
+    instance: u32,
+) -> String {
+    let keyword = if otherwise.is_empty() {
+        "Unleash"
+    } else {
+        "Riot"
+    };
+    let line = reminders::with_reminder(keyword.into());
+    let asks = battlefield_entry::entry_counter_asks(txn, entrant, viewer).unwrap_or_default();
+    match asks.iter().position(|&asked| asked == instance) {
+        Some(at) if asks.len() > 1 => format!("{} of {} · {line}", at + 1, asks.len()),
+        _ => line.into_owned(),
+    }
 }
 
 pub(super) fn optional(
@@ -962,7 +1056,7 @@ pub(super) fn optional(
                 mana = Some(payment.cost.clone());
                 if let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume)
                     && let Ok((node, _)) = txn.node_at(task)
-                    && let Some(offer) = payment_offer(task, node)
+                    && let Some(offer) = payment_offer(txn, task, node)
                 {
                     if node.payer_chooses_x() {
                         mana = None;
@@ -997,7 +1091,7 @@ pub(super) fn optional(
                         };
                         (prompt, yes, no.clone())
                     } else {
-                        let (prompt, yes, no) = payment_offer(task, node)
+                        let (prompt, yes, no) = payment_offer(txn, task, node)
                             .unwrap_or_else(|| use_source(txn, d.player, ctx));
                         (prompt, yes, decline.unwrap_or(no))
                     }
@@ -1017,12 +1111,14 @@ pub(super) fn optional(
                 Some(ReplacementChoice::EntryQuestion {
                     question:
                         kir::EntryQuestion::Counters {
+                            entrant,
                             counter,
                             count,
                             otherwise,
-                            ..
+                            instance,
                         },
                 }) => {
+                    ctx.detail = Some(entry_keyword(txn, d.player, *entrant, otherwise, *instance));
                     let counters = match count.to_u32() {
                         Some(1) => format!("a {} counter", counter_name(counter)),
                         _ => format!("{count} {} counters", counter_name(counter)),

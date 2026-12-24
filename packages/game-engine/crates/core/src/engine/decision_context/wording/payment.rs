@@ -12,12 +12,12 @@ use crate::engine::{
     Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
     CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
     KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
-    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment, face_down,
-    payments,
+    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment,
+    battlefield_entry, face_down, payments,
 };
 use mtg_contracts::{
     CostCardZone, CostTerm,
-    kir::{CounterKind, Node, Pred, SetExpr, Verb},
+    kir::{CounterKind, Node, Pred, SetExpr, StaticEffect, Verb},
 };
 use std::borrow::Cow;
 
@@ -59,6 +59,22 @@ fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<Stri
     };
     let offer = Candidate::Action { action };
     Some(txn.candidate_label(viewer, &offer, None).text)
+}
+
+/// CR 702.82a: what each object given to an entrant is worth to it.
+fn each_given(txn: &RulesTxn, frame: &Frame) -> Option<String> {
+    replacement::entry_gift(frame)?;
+    let entrant = txn.current(replacement::holder(frame)?).ok()?;
+    let definition = battlefield_entry::entry_definition(txn, entrant, None).ok()?;
+    let each = (definition.static_abilities.iter()).find_map(|ability| match &ability.effect {
+        StaticEffect::GiveToEnter {
+            each: Some(each), ..
+        } => Some(each),
+        _ => None,
+    })?;
+    let noun = format!("{} counter", counter_name(&each.counter));
+    let counters = Noun::plain(&noun).counted(each.amount.as_fixed()?.to_u32(), false);
+    Some(format!("It enters with {counters} for each one you sacrifice"))
 }
 
 fn describe_sacrifice(
@@ -141,6 +157,7 @@ pub(super) fn describe(
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
     if matches!(d.reason, Sacrifice | ForcedSacrifice | SacrificeCost) {
+        ctx.detail = each_given(txn, frame).or(ctx.detail.take());
         return describe_sacrifice(txn, viewer, frame, node, n, name);
     }
     let mut commit = None;
@@ -371,8 +388,14 @@ fn chosen<C: PartialEq>(
         ReturnToHand => ("Return a permanent to hand", "Return"),
         Sacrifice => ("Sacrifice a permanent", "Sacrifice"),
         PlaceCounters { counter, amount } => {
+            // CR 701.68a: the asked term also says what may take them.
+            let words = (txn.asked_term().ok())
+                .filter(|term| matches!(term, CostTerm::PlaceCounters { .. }))
+                .and_then(|term| cost_term_words(&term));
             return (
-                format!("Place {amount} {} counters", format_counter(counter)),
+                words.unwrap_or_else(|| {
+                    format!("Place {amount} {} counters", format_counter(counter))
+                }),
                 "Place counters",
                 Some("Place none"),
             );
