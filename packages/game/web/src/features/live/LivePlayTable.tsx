@@ -452,7 +452,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
   const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && handles.every((handle) => ownField.has(handle)));
   const partner = partnerBoard(pairing, state.armed, opponentCards);
-  useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
+  boardFocus.aims.current = pickBoards;
+  useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer,
+    !!request && request.player !== view.viewer || current && asked?.reason.reason === 'priority', current && asked?.reason.reason === 'attackers', boardFocus);
 
   // While the same request waits for its answer, keep its mat in view.
   const needed = current ? partner ?? form.splitBoard ?? pickBoard ?? null
