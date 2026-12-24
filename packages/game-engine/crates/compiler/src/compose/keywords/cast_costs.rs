@@ -675,7 +675,7 @@ pub(crate) fn given_option(
             None,
             vec![sacrifice_power(amount(keyword).ok_or_else(refuse)?)],
         )),
-        (CastKeyword::Replicate, []) if own_mana => Ok(Cost::default()),
+        (CastKeyword::Replicate, []) if own_mana => Ok(Cost::mana(ManaPrice::own())),
         (CastKeyword::Replicate, ["cost"]) => match keyword.cost.as_deref() {
             Some([ast::Cost::Mana(mana)]) => Ok(Cost::mana(
                 mana_cost(&printed_mana(&mana.symbols)).map_err(|_| refuse())?,
@@ -693,7 +693,6 @@ pub(crate) fn given_option(
         kir::SpellOptionGift {
             trigger: Some(triggered_cast::given_copies(&option, block)),
             option: Box::new(option),
-            own_mana,
             limit: None,
         }
     }))

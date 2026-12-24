@@ -155,7 +155,7 @@ pub const TEST_OPT_LEVEL: &str = env!("MTG_CORE_OPT_LEVEL");
 pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
 use described::{Binder, XBound};
 pub use effects::*;
-use mtg_contracts::kir::PlayCost;
+use mtg_contracts::kir::PlayPrice;
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{

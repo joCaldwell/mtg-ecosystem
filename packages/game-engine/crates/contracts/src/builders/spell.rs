@@ -284,7 +284,7 @@ impl kir::Node {
             what: kir::SetExpr::kept(0),
             action: kir::PlayAction::Cast,
             spell: kir::Pred::default(),
-            cost: kir::PlayCost::Free,
+            cost: Some(kir::PlayPrice::free()),
             any_number: false,
             graveyard_exile: false,
         });

@@ -91,7 +91,7 @@ pub(super) fn lower(
             what,
             action: kir::PlayAction::Cast,
             holder: kir::PlayHolder::You,
-            cost: Some(kir::PermissionCost::granted_flashback()),
+            cost: Some(kir::PlayPrice::granted_flashback()),
             spend: None,
             until: kir::Until::EndOfTurn,
         }));

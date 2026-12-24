@@ -211,7 +211,7 @@ impl Walk<'_, '_> {
             matches!(symbol.colors[..], [HybridPayment::Mana(a), HybridPayment::Mana(b)]
                 if a != b && a != crate::Color::C && b != crate::Color::C)
         };
-        if !mana.hybrid.iter().all(two) {
+        if mana.own || !mana.hybrid.iter().all(two) {
             return unaudited("invalid hybrid resolution payment");
         }
         if mana.base.generic.is_negative() || !mana.base.colored.is_empty() && mana.plus.is_some() {

@@ -220,7 +220,7 @@ impl Definition {
     }
 
     /// CR 118.9, 601.2f-h: the costs this face's play permissions state.
-    pub fn play_permission_costs(&self) -> impl Iterator<Item = &kir::PermissionCost> {
+    pub fn play_permission_costs(&self) -> impl Iterator<Item = &kir::PlayPrice> {
         self.play_permission_rules().filter_map(|rule| match rule {
             kir::StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
             _ => None,

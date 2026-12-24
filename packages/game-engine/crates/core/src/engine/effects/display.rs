@@ -2282,7 +2282,7 @@ where
             let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
             let price = cost
                 .as_ref()
-                .filter(|cost| **cost != mtg_contracts::kir::PermissionCost::free())
+                .filter(|cost| **cost != mtg_contracts::kir::PlayPrice::free())
                 .and_then(|cost| cost.stated_mana())
                 .map_or_else(String::new, |mana| {
                     format!(" for {}", decision_context::mana_symbols(mana))

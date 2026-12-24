@@ -116,6 +116,19 @@ pub struct ManaPrice {
     /// generic mana, and for no other.
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub by_tapping: bool,
+    /// CR 118.9: "equal to its mana cost": the mana cost of what is cast, its
+    /// {X} and hybrid symbols too.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub own: bool,
+}
+
+impl ManaPrice {
+    pub fn own() -> Self {
+        Self {
+            own: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// CR 107.3: who says what X is. No other part of a cost does.

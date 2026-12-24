@@ -288,7 +288,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     // CR 400.7h: the live spell can receive a grant, but the move
     // executor cannot yet retire it through a step result.
     run_table(
-        r#"ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"play","what":$SRC,"action":"play","cost":{"cost":"free"}}}}},{"do":{"verb":"move","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"stack"}},"to":{"to":"owner_hand"}}}]}"#,
+        r#"ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"play","what":$SRC,"action":"play","cost":{"role":"instead","price":[{"mana":{"base":{"generic":"0","colored":[]}}}]}}}}},{"do":{"verb":"move","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"stack"}},"to":{"to":"owner_hand"}}}]}"#,
         &Env {
             source_zone: FZ::Exile,
             ..trig(&[], None)

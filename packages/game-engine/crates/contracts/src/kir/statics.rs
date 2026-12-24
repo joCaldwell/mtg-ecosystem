@@ -298,7 +298,7 @@ pub enum StaticRule {
         use_limit: Option<TurnUseLimit>,
         /// CR 118.9, 601.2f-h: what a cast under it pays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PermissionCost>,
+        cost: Option<PlayPrice>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         riders: Vec<PermissionRider>,
     },

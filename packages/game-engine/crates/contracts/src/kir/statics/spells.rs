@@ -277,9 +277,6 @@ impl SpellRuleGift {
 #[serde(deny_unknown_fields)]
 pub struct SpellOptionGift {
     pub option: Box<crate::CastOption>,
-    /// CR 702.56a: the option's mana is the spell's own mana cost.
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub own_mana: bool,
     /// CR 702.78a, 702.153a: the keyword's trigger on the spell's own cast.
     /// It triggers only if this gift's option was paid, so it states no
     /// condition.
@@ -305,9 +302,9 @@ impl SpellOptionGift {
             && option.completion.is_none()
             && self.trigger.as_ref().is_none_or(cast_trigger_admitted)
             && self.limit.is_none_or(|limit| limit.maximum > 0)
-            && crate::kir::tiers::given_cost_admitted(option, self.own_mana)
+            && crate::kir::tiers::given_cost_admitted(option)
             && match option.role {
-                crate::CastRole::Instead => self.trigger.is_none() && !self.own_mana,
+                crate::CastRole::Instead => self.trigger.is_none() && !option.cost().own_mana(),
                 crate::CastRole::Extra { .. } => {
                     option.optional() && self.trigger.is_some() && self.limit.is_none()
                 }

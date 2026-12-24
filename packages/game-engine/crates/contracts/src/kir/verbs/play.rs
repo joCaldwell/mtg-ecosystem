@@ -1,4 +1,5 @@
 use super::*;
+use crate::kir::{Act, Cost, CostTerm, ManaPrice, Price};
 
 /// CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
 #[derive(
@@ -25,98 +26,113 @@ pub enum SpendAs {
     AnyType,
 }
 
-/// CR 118.9: the mana a permission's alternative cost pays instead of the
-/// card's mana cost.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum PermissionMana {
-    /// "equal to that card's mana cost": the cast face's own mana cost.
-    OwnManaCost,
-    /// A stated cost; {0} when the alternative names only other terms.
-    Cost(crate::ManaCost),
-}
-
-/// CR 118.9, 601.2f-h: what a cast from its owner's graveyard, library top or
-/// exile, or a free one ([`PermissionCost::free`]), pays under a play permission. An
-/// `alternative` replaces the mana cost; without one, `terms` are paid in
-/// addition to it. CR 702.34a: `exile_on_leave` exiles the spell whenever it
-/// would leave the stack.
+/// CR 118.8-9, 601.2f-h: what a cast pays that an effect or a permission lets
+/// a player make. Any alternative excludes every other one (CR 118.9a);
+/// additional costs and increases still apply (CR 118.9d), and an X is 0
+/// unless its cost has one (CR 107.3b).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionCost {
+pub struct PlayPrice {
+    /// In place of the mana cost, or in addition to it.
+    pub role: crate::CastRole,
+    pub price: Price,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alternative: Option<PermissionMana>,
-    #[serde(default, skip_serializing_if = "crate::kir::Terms::none")]
-    pub terms: crate::kir::Terms,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub exile_on_leave: bool,
+    pub then: Option<crate::CastDeparture>,
 }
 
-impl PermissionCost {
+impl PlayPrice {
+    pub fn instead(price: impl Into<Price>) -> Self {
+        Self {
+            role: crate::CastRole::Instead,
+            price: price.into(),
+            then: None,
+        }
+    }
+
+    /// "In addition to paying its other costs."
+    pub fn extra(price: impl Into<Price>) -> Self {
+        Self {
+            role: crate::CastRole::Extra {
+                required: true,
+                repeat: false,
+            },
+            ..Self::instead(price)
+        }
+    }
+
+    pub fn cost(&self) -> &Cost {
+        self.price.first()
+    }
+
+    /// CR 118.9: it stands in place of the mana cost.
+    pub fn replaces(&self) -> bool {
+        self.role == crate::CastRole::Instead
+    }
+
+    /// CR 118.9: "equal to its mana cost".
+    pub fn own_mana(&self) -> bool {
+        self.replaces() && self.cost().own_mana()
+    }
+
+    /// CR 702.34a: the spell is exiled whenever it would leave the stack.
+    pub fn exiles(&self) -> bool {
+        self.then == Some(crate::CastDeparture::Exile)
+    }
+
     /// CR 118.9, 601.2f-h: own or stated mana (no X, hybrid or {C}), or
     /// added terms only; then at most one positive life payment and one
     /// chosen sacrifice or discard, the terms such a cast pays. Only
     /// an alternative exiles the spell (CR 702.34a).
     pub(crate) fn valid(&self) -> bool {
-        let mana = match &self.alternative {
-            None => !self.terms.is_empty() && !self.exile_on_leave,
-            Some(PermissionMana::OwnManaCost) => true,
-            Some(PermissionMana::Cost(mana)) => {
-                !mana.generic.is_negative() && !mana.colored.contains(&crate::Color::C)
-            }
+        let Some(cost) = self.price.sole() else {
+            return false;
         };
-        let (mut life, mut chosen) = (0, 0);
-        mana && self.terms.iter().all(|term| match term {
-            crate::kir::CostTerm::Life(n) => {
-                life += 1;
-                n.fixed().is_some_and(crate::Quantity::is_positive)
-            }
-            crate::kir::CostTerm::Things(cost) => {
-                chosen += 1;
-                cost.valid()
-                    && !cost.excludes_source()
-                    && cost.together.is_none()
-                    && matches!(
-                        cost.act,
-                        crate::kir::Act::Sacrifice | crate::kir::Act::Discard
-                    )
+        let mana = match (&cost.mana, self.replaces()) {
+            (None, false) => *self == Self::extra(cost.clone()) && !cost.terms.is_empty(),
+            (Some(mana), true) if mana.own => *mana == ManaPrice::own(),
+            (Some(mana), true) => {
+                *mana == ManaPrice::from(mana.base.clone())
+                    && !mana.base.generic.is_negative()
+                    && !mana.base.colored.contains(&crate::Color::C)
             }
             _ => false,
-        }) && life <= 1
+        };
+        let (mut life, mut chosen) = (0, 0);
+        mana && self.then.is_none_or(|_| self.exiles())
+            && cost.terms.iter().all(|term| match term {
+                CostTerm::Life(n) => {
+                    life += 1;
+                    n.fixed().is_some_and(crate::Quantity::is_positive)
+                }
+                CostTerm::Things(things) => {
+                    chosen += 1;
+                    things.valid()
+                        && !things.excludes_source()
+                        && things.together.is_none()
+                        && matches!(things.act, Act::Sacrifice | Act::Discard)
+                }
+                _ => false,
+            })
+            && life <= 1
             && chosen <= 1
     }
 
     /// CR 702.34a, 118.9: flashback for the recipient's own mana cost.
     pub fn granted_flashback() -> Self {
         Self {
-            alternative: Some(PermissionMana::OwnManaCost),
-            terms: crate::kir::Terms::default(),
-            exile_on_leave: true,
+            then: Some(crate::CastDeparture::Exile),
+            ..Self::instead(ManaPrice::own())
         }
     }
 
     /// CR 118.9: "without paying its mana cost".
     pub fn free() -> Self {
-        Self::mana(crate::ManaCost::default())
-    }
-
-    /// CR 118.9: "for [mana] rather than its mana cost".
-    pub fn mana(cost: crate::ManaCost) -> Self {
-        Self {
-            alternative: Some(PermissionMana::Cost(cost)),
-            terms: crate::kir::Terms::default(),
-            exile_on_leave: false,
-        }
+        Self::instead(crate::ManaCost::default())
     }
 
     /// The mana paid in place of the mana cost, when that is all it states.
     pub fn stated_mana(&self) -> Option<&crate::ManaCost> {
-        match &self.alternative {
-            Some(PermissionMana::Cost(mana)) if self.terms.is_empty() && !self.exile_on_leave => {
-                Some(mana)
-            }
-            _ => None,
-        }
+        (self.price.fixed_mana()).filter(|_| self.replaces() && self.then.is_none())
     }
 
     /// CR 702.34a: the granted flashback, "equal to that card's mana cost".
@@ -162,31 +178,5 @@ pub struct TurnUseLimit {
 impl PlayZone {
     pub fn is_exile(&self) -> bool {
         *self == Self::Exile
-    }
-}
-
-/// CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its
-/// mana cost. Any alternative excludes every other alternative cost
-/// (CR 118.9a); additional costs and increases still apply (CR 118.9d).
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "cost", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PlayCost {
-    #[default]
-    Printed,
-    /// "Without paying its mana cost": X is 0 (CR 107.3b).
-    Free,
-    /// "By paying [mana] rather than its mana cost"; the alternative
-    /// includes no X, so X is 0 (CR 107.3b).
-    Alternative { mana: crate::ManaCost },
-}
-
-impl PlayCost {
-    pub fn is_printed(&self) -> bool {
-        *self == Self::Printed
-    }
-
-    pub fn is_free(&self) -> bool {
-        *self == Self::Free
     }
 }

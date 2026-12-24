@@ -5,10 +5,10 @@ use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
     CardFace, CardId, CastRole, CastZone, Definition, FaceDownCast, Frame, ManaCost, ObjectId,
-    PlayCost, PlayerId, Quantity, RulesTxn, StackInstance, Zone, cast, casting, optional_costs,
+    PlayPrice, PlayerId, Quantity, RulesTxn, StackInstance, Zone, cast, casting, optional_costs,
     stack_costs, zero_mana_cost,
 };
-use mtg_contracts::{SpendOnly, kir::PermissionMana};
+use mtg_contracts::SpendOnly;
 
 impl RulesTxn {
     /// CR 601.2c, 601.2f, 115.3: the total the top spell would lock at if
@@ -98,7 +98,7 @@ pub(in crate::engine) fn base_price(
     source: ObjectId,
     from: Zone,
     permission: Option<&casting::PlayPermissionId>,
-    effect: &PlayCost,
+    effect: Option<&PlayPrice>,
     chosen: &[cast::ChosenOption],
 ) -> Result<BasePrice, String> {
     let face_down = txn.is_face_down(source);
@@ -130,18 +130,20 @@ pub(in crate::engine) fn base_price(
         option,
     });
     let second = || Err("a second alternative cost for one cast".to_owned());
-    if taken.next().is_some() || alternative.is_some() && (face_down || !effect.is_printed()) {
+    if taken.next().is_some() || alternative.is_some() && (face_down || effect.is_some()) {
         return second();
     }
+    if let Some(effect) = effect {
+        return Ok(BasePrice::Effect(effect.clone()));
+    }
     Ok(match from {
-        _ if !effect.is_printed() => BasePrice::Effect(effect.clone()),
         _ if face_down => BasePrice::FaceDown,
         // CR 118.9, 118.9a, 702.34a: a permission's own alternative cost
         // replaces the mana cost and excludes every other.
         _ if permission_cost.is_some()
             || (matches!(from, Zone::Graveyard { .. }) && permission.is_some()) =>
         {
-            match permission_cost.and_then(|cost| cost.alternative.as_ref()) {
+            match permission_cost.filter(|cost| cost.replaces()) {
                 None => alternative.unwrap_or_default(),
                 Some(_) if alternative.is_some() => return second(),
                 Some(_) => BasePrice::Permission,
@@ -212,8 +214,7 @@ fn base_mana(
         BasePrice::Effect(_) if txn.is_face_down(source) || !no_mana_x => {
             return Err("a resolution cast's alternative pays no X or face-down cost".into());
         }
-        BasePrice::Effect(PlayCost::Alternative { mana }) => mana.clone(),
-        BasePrice::Effect(_) => zero_mana_cost(),
+        BasePrice::Effect(price) => price.cost().base_mana(),
         BasePrice::FaceDown if !no_mana_x => {
             return Err("a face-down cast announces no X".into());
         }
@@ -222,20 +223,18 @@ fn base_mana(
         BasePrice::Permission => {
             let cost = (cast.permission.as_ref())
                 .and_then(|id| txn.permission_cost(id))
-                .and_then(|cost| cost.alternative.as_ref())
+                .filter(|cost| cost.replaces())
                 .ok_or("missing permission price")?;
-            match cost {
-                PermissionMana::OwnManaCost
-                    if definition.characteristics.front_face_mana_value.is_some() =>
-                {
-                    return Err("a face without a mana cost pays none".into());
-                }
-                PermissionMana::OwnManaCost => printed(),
-                PermissionMana::Cost(_) if !no_mana_x => {
+            if !cost.own_mana() {
+                if !no_mana_x {
                     return Err("a stated alternative cost announces no X".into());
                 }
-                PermissionMana::Cost(mana) => mana.clone(),
+                return Ok(cost.cost().base_mana());
             }
+            if definition.characteristics.front_face_mana_value.is_some() {
+                return Err("a face without a mana cost pays none".into());
+            }
+            printed()
         }
         BasePrice::Option { .. } if !no_mana_x => {
             return Err("a stated alternative cost announces no X".into());
@@ -342,7 +341,7 @@ pub(crate) fn price_cast(
     caster: PlayerId,
     from: Zone,
     permission: Option<&casting::PlayPermissionId>,
-    effect: &PlayCost,
+    effect: Option<&PlayPrice>,
     declared: &cast::Declaration,
 ) -> Result<(BasePrice, ManaCost), String> {
     let base = base_price(txn, source, from, permission, effect, declared.chosen())?;

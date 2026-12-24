@@ -259,7 +259,7 @@ fn route_keyword(
     entry: &StackInstance,
 ) -> Result<Option<CastKeyword>, String> {
     if let Some(cost) = (entry.permission()).and_then(|id| txn.permission_cost(id)) {
-        return Ok(cost.exile_on_leave.then_some(CastKeyword::Flashback));
+        return Ok(cost.exiles().then_some(CastKeyword::Flashback));
     }
     let from = entry.cast_facts()?.from;
     Ok(costs::opened_or_transformed(txn, source, from, None)?

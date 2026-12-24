@@ -10,7 +10,7 @@ mod permissions;
 
 use super::*;
 use mtg_contracts::kir::{
-    PermissionCost, PermissionRider, PlayAction, PlayZone, Pred, SetExpr, StaticRule, TurnUseLimit,
+    PermissionRider, PlayAction, PlayPrice, PlayZone, Pred, SetExpr, StaticRule, TurnUseLimit,
 };
 
 pub(super) use announcement::{
@@ -105,7 +105,7 @@ pub(super) struct SpellAnnouncement {
     pub face_down: bool,
     pub play_permission: Option<PlayPermissionId>,
     /// CR 608.2g: what an instruction casting it asks instead of its cost.
-    pub price: PlayCost,
+    pub price: Option<PlayPrice>,
     /// CR 601.3b: only [`proposals::timed_option`] allows it now.
     pub late: bool,
     /// [`cast::CastFacts::as_printed`].
@@ -172,7 +172,7 @@ impl RulesTxn {
         owner: StackId,
         scope: &[ObjectId],
         spell: Option<&Pred>,
-        price: PlayCost,
+        price: Option<PlayPrice>,
     ) -> Result<Option<SpellAnnouncement>, String> {
         announcement::resolution_spell_announcement(self, player, arg1, owner, scope, spell, price)
     }
@@ -247,7 +247,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn permission_cost(&self, permission: &PlayPermissionId) -> Option<&PermissionCost> {
+    pub(super) fn permission_cost(&self, permission: &PlayPermissionId) -> Option<&PlayPrice> {
         permissions::permission_cost(self, permission)
     }
 
@@ -290,7 +290,7 @@ impl RulesTxn {
         what: &SetExpr,
         player: PlayerId,
         kind: &ResolvedEffectKind,
-        printed_cost: Option<&PermissionCost>,
+        printed_cost: Option<&PlayPrice>,
         printed_spend: Option<mtg_contracts::kir::SpendAs>,
         live: bool,
     ) -> bool {

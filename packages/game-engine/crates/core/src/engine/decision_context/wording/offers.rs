@@ -14,7 +14,7 @@ use mtg_contracts::{
     Keyword,
     kir::{
         Atom, AttackEntry, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry,
-        KeywordAction, LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        KeywordAction, LibraryPlace, Node, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
         ZoneExpr,
     },
 };
@@ -978,9 +978,8 @@ pub(super) fn optional(
                     ..
                 }) = node.verb()
                 {
-                    if let PlayCost::Alternative { mana: cost } = cost {
-                        mana = Some(cost.clone());
-                    }
+                    let stated = cost.as_ref().and_then(PlayPrice::stated_mana);
+                    mana = stated.filter(|mana| !mana.is_zero()).cloned();
                     casting::play_offer(txn, task, d, ctx, *action, *any_number)
                 } else {
                     let (words, decline) = optional_words(txn, task, node);

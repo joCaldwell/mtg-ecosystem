@@ -123,7 +123,7 @@ impl SpellPayer {
                 self.player,
                 from,
                 permission,
-                &cast.price,
+                cast.price.as_ref(),
                 none,
             )?
             .1

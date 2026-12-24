@@ -8,8 +8,8 @@ use crate::engine::{
     tokens,
 };
 use mtg_contracts::kir::{
-    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayHolder, PlayZone, Pred, Scope,
-    SetExpr, StaticRule, TurnUseLimit,
+    PermissionRider, PlayAction, PlayHolder, PlayPrice, PlayZone, Pred, Scope, SetExpr, StaticRule,
+    TurnUseLimit,
 };
 
 pub(super) enum PlayScope<'a> {
@@ -413,7 +413,7 @@ fn static_permission_rule<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Optio
 pub(super) fn permission_cost<'a>(
     txn: &'a RulesTxn,
     permission: &PlayPermissionId,
-) -> Option<&'a PermissionCost> {
+) -> Option<&'a PlayPrice> {
     match permission {
         PlayPermissionId::Static { .. } => match static_permission_rule(txn, permission)? {
             StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
@@ -433,8 +433,7 @@ pub(super) fn permission_cost<'a>(
         }
         // CR 702.170d.
         PlayPermissionId::Exile(ExileDesignation::Plotted) => {
-            static FREE: std::sync::LazyLock<PermissionCost> =
-                std::sync::LazyLock::new(PermissionCost::free);
+            static FREE: std::sync::LazyLock<PlayPrice> = std::sync::LazyLock::new(PlayPrice::free);
             Some(&FREE)
         }
         _ => None,
@@ -474,7 +473,9 @@ pub(super) fn route_terms(
     permission: Option<&PlayPermissionId>,
 ) -> Vec<LockedTerm> {
     match permission {
-        Some(id) => (txn.permission_cost(id)).map_or_else(Vec::new, |cost| cost.terms.fixed().0),
+        Some(id) => {
+            (txn.permission_cost(id)).map_or_else(Vec::new, |cost| cost.cost().terms.fixed().0)
+        }
         None if matches!(from, Zone::Graveyard { .. }) => (definition.opening(CastZone::Graveyard))
             .map_or_else(Vec::new, |(_, option)| option.fixed_terms().0),
         None => vec![],
@@ -490,8 +491,7 @@ pub(in crate::engine) fn permission_mana_payable(
     !permission
         .and_then(|id| txn.permission_cost(id))
         .is_some_and(|cost| {
-            cost.alternative == Some(PermissionMana::OwnManaCost)
-                && definition.characteristics.front_face_mana_value.is_some()
+            cost.own_mana() && definition.characteristics.front_face_mana_value.is_some()
         })
 }
 /// CR 119.4, 601.2f-h: a route's life payment needs that much life, which
@@ -518,7 +518,7 @@ pub(super) fn valid_play_scope(
     what: &SetExpr,
     player: PlayerId,
     kind: &ResolvedEffectKind,
-    printed_cost: Option<&PermissionCost>,
+    printed_cost: Option<&PlayPrice>,
     printed_spend: Option<mtg_contracts::kir::SpendAs>,
     live: bool,
 ) -> bool {
@@ -619,7 +619,7 @@ pub(in crate::engine) fn casts_face_down(
         PlayPermissionId::Static { .. }
         | PlayPermissionId::Resolved(_)
         | PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Warped) => {
-            (txn.permission_cost(id)).is_none_or(|cost| cost.alternative.is_none())
+            (txn.permission_cost(id)).is_none_or(|cost| !cost.replaces())
         }
         // The foretell cost, no cost, or what the resolving instruction says.
         PlayPermissionId::Exile(ExileDesignation::Foretold | ExileDesignation::Plotted)

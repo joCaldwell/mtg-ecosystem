@@ -134,7 +134,7 @@ impl Definition {
         let may_order = |mode: usize| {
             let count = self.required_terms().count() + announced + mode;
             let route = (self.play_permission_costs())
-                .map(|cost| cost.terms.len())
+                .map(|cost| cost.cost().terms.len())
                 .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
         };

@@ -70,8 +70,7 @@ pub(super) fn alternative_cost_in_zone<'d>(
     zone: Zone,
     permission: Option<&casting::PlayPermissionId>,
 ) -> Option<PrintedOption<'d>> {
-    let own = (permission.and_then(|id| txn.permission_cost(id)))
-        .is_some_and(|cost| cost.alternative.is_some());
+    let own = (permission.and_then(|id| txn.permission_cost(id))).is_some_and(PlayPrice::replaces);
     definition.alternative().filter(|(_, cost)| {
         matches!(zone, Zone::Hand { .. })
             || cost.usable_from.is_empty()
@@ -674,8 +673,8 @@ pub(super) fn announced_base(
 ) -> Result<cast::BasePrice, String> {
     let cast = entry.cast_facts()?;
     let effect = match &cast.base {
-        cast::BasePrice::Effect(cost) => cost,
-        _ => &PlayCost::Printed,
+        cast::BasePrice::Effect(cost) => Some(cost),
+        _ => None,
     };
     costs::base_price(
         txn,

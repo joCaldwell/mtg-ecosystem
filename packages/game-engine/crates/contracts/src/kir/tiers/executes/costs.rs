@@ -57,13 +57,13 @@ fn optional_cost_terms(option: &CastOption) -> bool {
 }
 
 /// CR 118.8-9: what a cast option another permanent gives costs. The spell's
-/// own mana cost stands for the mana `own_mana` leaves out.
-pub(in crate::kir) fn given_cost_admitted(option: &CastOption, own_mana: bool) -> bool {
+/// own mana cost is one of them (CR 702.56a).
+pub(in crate::kir) fn given_cost_admitted(option: &CastOption) -> bool {
     if option.cost().announces_mana() {
         return false;
     }
-    if own_mana {
-        return option.cost().mana.is_none() && option.cost().terms.is_empty();
+    if option.cost().own_mana() {
+        return option.price == ManaPrice::own().into();
     }
     match option.role {
         CastRole::Instead => {

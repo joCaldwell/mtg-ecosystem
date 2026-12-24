@@ -2,7 +2,6 @@
 //! it owes and paid, and the facts only a cast has. The announcement steps
 //! and settlement are the only writers.
 use super::*;
-use mtg_contracts::kir::PermissionMana;
 
 /// CR 601.2b, 702.33c-d: an option announced for a spell, and how often.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,7 +281,7 @@ pub enum BasePrice {
     /// CR 118.9: the price its permission states.
     Permission,
     /// CR 608.2g: the price the effect casting it states.
-    Effect(PlayCost),
+    Effect(PlayPrice),
     /// CR 702.37a, c.
     FaceDown,
 }
@@ -303,7 +302,7 @@ impl BasePrice {
             Self::Printed => true,
             Self::Permission => permission
                 .and_then(|id| txn.permission_cost(id))
-                .is_some_and(|cost| matches!(cost.alternative, Some(PermissionMana::OwnManaCost))),
+                .is_some_and(PlayPrice::own_mana),
             Self::Option { .. } | Self::Effect(_) | Self::FaceDown => false,
         }
     }

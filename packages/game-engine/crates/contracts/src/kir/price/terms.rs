@@ -729,6 +729,11 @@ impl Cost {
         self.xs() > 0 || self.terms.announces_x()
     }
 
+    /// CR 118.9: its mana is the mana cost of what is cast.
+    pub fn own_mana(&self) -> bool {
+        self.mana.as_ref().is_some_and(|mana| mana.own)
+    }
+
     pub fn by_tapping(&self) -> bool {
         self.mana.as_ref().is_some_and(|mana| mana.by_tapping)
     }

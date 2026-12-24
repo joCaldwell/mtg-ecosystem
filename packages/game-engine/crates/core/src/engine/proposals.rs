@@ -324,7 +324,7 @@ fn live_options<'d>(
         txn.evaluate_condition(&context, condition)
     })?;
     // CR 118.9a: an instruction's own price is the one alternative.
-    options.retain(|(_, option)| cast.price.is_printed() || !option.alternative());
+    options.retain(|(_, option)| cast.price.is_none() || !option.alternative());
     if spell_gifts::any_static(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
         let reads = |aura| {
@@ -337,7 +337,7 @@ fn live_options<'d>(
         };
         // CR 118.9a: beside no other alternative.
         let instead = !cast.face_down
-            && costs::base_price(txn, source, from, permission, &cast.price, &[])?
+            && costs::base_price(txn, source, from, permission, cast.price.as_ref(), &[])?
                 == cast::BasePrice::Printed;
         let forms = spell_gifts::Forms::open(definition, cast.late, &options);
         let given = spell_gifts::GivenOptions::read(txn, definition, forms, instead, reads)?;
@@ -398,7 +398,7 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
             player,
             from,
             permission,
-            &cast.price,
+            cast.price.as_ref(),
             &declared,
         )
     };
@@ -489,7 +489,7 @@ fn with_symbols<T>(
         .map(ChosenOption::once)
         .collect();
     let (from, price) = (cast.cast_from, &cast.price);
-    let base = costs::base_price(txn, source, from, permission, price, &needs)?;
+    let base = costs::base_price(txn, source, from, permission, price.as_ref(), &needs)?;
     read(costs::base_symbols(
         txn, source, definition, &base, permission,
     )?)
@@ -592,7 +592,7 @@ fn propose_by(
         face: action.face,
         face_down: action.face_down,
         play_permission,
-        price: PlayCost::Printed,
+        price: None,
         late: start.late,
         as_printed: start.as_printed,
     };

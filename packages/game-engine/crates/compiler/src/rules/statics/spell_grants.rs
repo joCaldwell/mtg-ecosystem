@@ -256,7 +256,6 @@ fn instead(mana: ManaCost, limit: Option<kir::TurnUseLimit>) -> SpellRuleGift {
     option.price = mana.into();
     SpellRuleGift::Option(kir::SpellOptionGift {
         option: Box::new(option),
-        own_mana: false,
         trigger: None,
         limit,
     })

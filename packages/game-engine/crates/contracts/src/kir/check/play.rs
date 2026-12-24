@@ -177,6 +177,10 @@ impl VerbDesc for Play {
                 spell,
                 ..
             } if !spell.is_empty() => unaudited("resolution play quality"),
+            // CR 118.9: it replaces the mana cost with stated mana.
+            Evaluated::Play {
+                cost: Some(cost), ..
+            } if !cost.valid() || cost.stated_mana().is_none() => unaudited("resolution play cost"),
             Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
                     SetExpr::Past {
