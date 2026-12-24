@@ -1,7 +1,7 @@
 //! Decided object choices (`ChoiceDomain::Objects`) and bound audits.
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
 use crate::kir::{
-    Amount, Atom, CardPick, Node, PlayerExpr, SetExpr, ZoneExpr, damage_source_pred_valid,
+    Amount, Atom, CardPick, Node, PlayerExpr, Ref, SetExpr, ZoneExpr, damage_source_pred_valid,
 };
 use crate::{Capability, Quantity};
 
@@ -30,7 +30,7 @@ impl Walk<'_, '_> {
             self.choose_objects_source(chooser, from)?;
         }
         self.nonnegative_control_amount(minimum)?;
-        if matches!(from, SetExpr::Union { .. })
+        if (matches!(from, SetExpr::Union { .. }) || node.separated().is_some())
             && matches!(maximum, Amount::Count { set } if set == from)
         {
             self.amount(maximum)?;
@@ -38,27 +38,22 @@ impl Walk<'_, '_> {
             self.nonnegative_control_amount(maximum)?;
         }
         let revealed = matches!(from, SetExpr::Revealed { .. });
-        let partition = node.pile_partition();
         if !self.scan {
-            if let Some((pool, _)) = partition {
-                if !self.public_prefix.is_some_and(|(prefix, count)| {
-                    prefix == pool && *maximum == Amount::fixed(i64::from(count))
-                }) {
-                    return unaudited("pile choice needs the full public prefix");
-                }
-            } else if let SetExpr::Revealed { var: pool, .. } = from
+            if let SetExpr::Revealed { var: pool, .. } = from
                 && !self.dread_actor(chooser)
                 && !match self
                     .inspected_zone(*pool)
                     .and_then(|zone| zone.viewer.as_ref())
                 {
                     Some(viewer) => viewer == chooser,
-                    None => chooser.is_you(),
+                    None => chooser.is_you() || node.separated().is_some(),
                 }
             {
                 return unaudited("inspected choice by a player who can't see it");
             }
-            Self::audit_choice(from, minimum, maximum)?;
+            if node.separated().is_none() {
+                Self::audit_choice(from, minimum, maximum)?;
+            }
             if !revealed {
                 self.out.capabilities.insert(if cards.is_some() {
                     Capability::ResolutionCardChoiceV1
@@ -67,6 +62,47 @@ impl Walk<'_, '_> {
                 });
             }
         }
+        self.picked_from(
+            var,
+            chooser,
+            from,
+            (minimum, maximum),
+            cards,
+            attachment.is_some(),
+            body,
+        )
+    }
+
+    /// CR 700.3: `chooser` picks one of the two piles `set` was separated
+    /// into, which `body` then reads as a pick from `set`.
+    pub(super) fn choose_pile(
+        &mut self,
+        var: u32,
+        chooser: &PlayerExpr,
+        set: &SetExpr,
+        first: u32,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.control_player(chooser, true)?;
+        self.reference(&Ref::BoundVar { id: first })?;
+        self.set(set)?;
+        let any = (&Amount::fixed(0), &Amount::Count { set: set.clone() });
+        self.picked_from(var, chooser, set, any, None, false, body)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// `body`, performed once on what `chooser` picked from `from`.
+    fn picked_from(
+        &mut self,
+        var: u32,
+        chooser: &PlayerExpr,
+        from: &SetExpr,
+        (minimum, maximum): (&Amount, &Amount),
+        cards: Option<CardPick<'_>>,
+        binding_attachment: bool,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        let revealed = matches!(from, SetExpr::Revealed { .. });
         self.bind(
             var,
             if revealed {
@@ -110,7 +146,6 @@ impl Walk<'_, '_> {
                 creature: matches!(from, SetExpr::Matching { filter, .. } if filter.only_creatures()),
             });
         }
-        let binding_attachment = attachment.is_some();
         if binding_attachment {
             self.attachment_choices.push(var);
         }
@@ -131,14 +166,12 @@ impl Walk<'_, '_> {
         }
         // A single attachment choice only binds an operand of
         // this action. Its host can read the enclosing token step.
-        let outer = std::mem::replace(&mut self.partition, partition);
         let result = if binding_attachment {
             self.control_body(body, true)
         } else {
             // CR 608.2d: one choice performs its body once.
             self.nested_with(body, true, false)
         };
-        self.partition = outer;
         self.inspected_zones.truncate(zones);
         if looked {
             self.looked.pop();

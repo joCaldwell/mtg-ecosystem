@@ -147,7 +147,7 @@ pub(super) fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
         Some(Binding::Inspected {
             shown_to: Shown::All,
             ..
-        }) => node.pile_partition().is_some(),
+        }) => node.separated().is_some(),
         _ => false,
     }
 }
@@ -249,7 +249,7 @@ pub(super) fn step_pick_inspected_answer(
     let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(pool) else {
         return Err("missing inspected pool binding".into());
     };
-    if asked && node.pile_partition().is_some() {
+    if asked && node.separated().is_some() {
         publish::table_events::push_piles(txn, chooser, *shown_to, &offered, &chosen)?;
     }
     // CR 701.20e: the chosen cards stay shown as their pool was, in

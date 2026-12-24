@@ -188,9 +188,11 @@ impl Named {
 /// What the steps after a choice of objects can name.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct ChosenObjects {
-    /// The battlefield objects the choice was made among: "the rest" is
-    /// this pool without the chosen ones. `None` when no such set is named.
-    pub(crate) rest: Option<Pred>,
+    /// The objects the choice was made among: "the rest" is this set without
+    /// the chosen ones. `None` when no such set is named.
+    pub(crate) rest: Option<SetExpr>,
+    /// CR 700.3: the chosen objects are one of two piles.
+    pub(crate) pile: bool,
     /// Whose permanents the pool is, when not every player had a choice.
     pub(crate) whose: Option<PlayerExpr>,
     /// The archive path of the choice, by which the block account names
@@ -541,14 +543,21 @@ pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
 /// choice): `pool` without the kept objects. None when no pick is in scope.
 pub(crate) fn kept_rest(pool: Pred) -> Option<SetExpr> {
     let (var, _) = read_objects()?;
-    Some(without_chosen(pool, var))
+    without_chosen(SetExpr::battlefield(pool), var)
 }
 
-fn without_chosen(mut pool: Pred, var: u32) -> SetExpr {
-    pool.0.push(Atom::IsNot {
-        object: Ref::BoundVar { id: var },
-    });
-    SetExpr::battlefield(pool)
+fn without_chosen(mut set: SetExpr, var: u32) -> Option<SetExpr> {
+    match &mut set {
+        SetExpr::Matching { filter, .. } => filter.0.push(Atom::IsNot {
+            object: Ref::BoundVar { id: var },
+        }),
+        SetExpr::Revealed {
+            except: except @ None,
+            ..
+        } => *except = Some(var),
+        _ => return None,
+    }
+    Some(set)
 }
 
 /// CR 608.2c: "the rest" after a random pick or a choice of objects: the
@@ -562,10 +571,12 @@ pub(crate) fn picked_rest(what: &ast::ObjectRef, sacrificed: bool) -> Option<Set
     }
     let (var, chosen) = read_objects()?;
     let mut pool = chosen.rest?;
-    if let Some(player) = chosen.whose.filter(|_| !sacrificed) {
-        pool.0.push(Atom::ControlledBy { player });
+    if let Some(player) = chosen.whose.filter(|_| !sacrificed)
+        && let SetExpr::Matching { filter, .. } = &mut pool
+    {
+        filter.0.push(Atom::ControlledBy { player });
     }
-    Some(without_chosen(pool, var))
+    without_chosen(pool, var)
 }
 
 /// CR 608.2c: the objects the enclosing choice chose, when the block account
@@ -574,10 +585,30 @@ pub(crate) fn chosen_objects(what: &ast::ObjectRef) -> Option<SetExpr> {
     if !names_chosen(what) {
         return None;
     }
-    let (var, _) = read_objects()?;
+    let (var, chosen) = read_objects()?;
+    if let Some(SetExpr::Revealed { .. }) = chosen.rest {
+        return Some(SetExpr::Revealed {
+            var,
+            filter: Pred::default(),
+            except: None,
+        });
+    }
     Some(SetExpr::Pool {
         pool: Ref::BoundVar { id: var },
     })
+}
+
+/// Whether `what` names the open choice's pile.
+pub(crate) fn is_pile(what: &ast::ObjectRef) -> bool {
+    pile(what) && names_chosen(what)
+}
+
+/// CR 700.3: the pile `what` names, the chosen one or the other, with the
+/// set the two were made of.
+pub(crate) fn pile_set(what: &ast::ObjectRef) -> Option<(SetExpr, SetExpr)> {
+    let of = open_objects(|chosen| chosen.rest.clone().filter(|_| chosen.pile))??;
+    let named = picked_rest(what, false).or_else(|| chosen_objects(what))?;
+    Some((named, of))
 }
 
 /// CR 608.2c: "each of those creatures" names "those creatures", one by one.
@@ -590,9 +621,25 @@ pub(crate) fn each_of(what: &ast::ObjectRef) -> Option<&ast::ObjectRef> {
     }
 }
 
+/// CR 700.3: "that pile", or everything in it: "all creatures in the pile of
+/// that player's choice" when only creatures were separated.
+fn pile(what: &ast::ObjectRef) -> bool {
+    match what {
+        ast::ObjectRef::Variant(_) => true,
+        ast::ObjectRef::All(all) => {
+            matches!(all.filter.from_among.as_deref(), Some(ast::ObjectRef::Variant(_)))
+                && present_fields(&all.filter).len() == 2
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
     use crate::resolution::vocabulary::StepResultRole;
 
+    if pile(what) {
+        return open_objects(|chosen| chosen.pile) == Some(true);
+    }
     let what = each_of(what).unwrap_or(what);
     matches!(
         what,

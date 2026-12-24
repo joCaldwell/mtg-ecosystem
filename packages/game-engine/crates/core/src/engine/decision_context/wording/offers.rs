@@ -91,9 +91,19 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         {
             return (prompt, "Choose", "Choose none");
         }
-        Some(split) if split.pile_partition().is_some() => {
+        Some(split) if split.separates() => {
+            let permanents = matches!(
+                split.separated(),
+                Some(SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                })
+            );
             return (
-                "Choose cards for the first pile",
+                match permanents {
+                    true => "Choose permanents for the first pile",
+                    false => "Choose cards for the first pile",
+                },
                 "Make pile",
                 "Leave pile empty",
             );
@@ -129,9 +139,9 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 };
                 return (prompt, "Create", "Create none");
             }
-            let prompt = if action.is_some_and(|node| node.pile_partition().is_some()) {
+            let prompt = if action.is_some_and(|node| node.separates()) {
                 "Choose an opponent to make the piles"
-            } else if action.is_some_and(|node| node.pile_pair().is_some()) {
+            } else if action.is_some_and(|node| node.pile_first().is_some()) {
                 "Choose an opponent to pick a pile"
             } else if matches!(players, PlayerExpr::OpponentsOf { .. }) {
                 "Choose an opponent"

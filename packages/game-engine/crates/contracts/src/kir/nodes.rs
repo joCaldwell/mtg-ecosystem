@@ -248,6 +248,10 @@ pub enum ChoiceDomain {
         #[serde(default, skip_serializing_if = "is_false")]
         may_be_impossible: bool,
     },
+    /// CR 700.3: one of the two piles `set` was separated into: the objects
+    /// the enclosing choice `first` picked, or the others. Either may be
+    /// empty (CR 700.3d). The pile is bound as a set.
+    Pile { set: SetExpr, first: u32 },
     /// One member of `set` with each of `types`, picked in that order
     /// (CR 101.4c); a type no member has is skipped, and a member already
     /// picked may be picked again for a later type (Tragic Arrogance and

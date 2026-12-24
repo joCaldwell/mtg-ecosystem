@@ -49,7 +49,7 @@ pub fn optional_feasible(node: &Node) -> bool {
         }),
         // CR 700.3, 701.20a: an optional split or the reveal and
         // split together depends only on a nonempty public prefix.
-        node if node.pile_source().is_some() => true,
+        node if node.separated().is_some() => true,
         // CR 701.20a, 701.20e: a look or a reveal needs only a card to show,
         // whatever it is.
         Node::Inspect {

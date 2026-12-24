@@ -95,6 +95,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     if let Some(counters) = counters {
         return with_counters(cx, what, optional.is_some(), counters);
     }
+    if let (None, None, Some((what, _))) = (who, optional, crate::operands::pile_set(what)) {
+        let to = Destination::exile();
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {

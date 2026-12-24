@@ -110,7 +110,7 @@ impl Walk<'_, '_> {
                     Tiers::EXECUTES
                 },
             ),
-            _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
+            what if self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
             // CR 400.7, 608.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
             SetExpr::Targets { slots } if !regeneration_forbidden => {
@@ -156,7 +156,7 @@ impl Walk<'_, '_> {
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
             _ => {}
         }
-        if count.is_none() && self.earlier_permanents(what) {
+        if count.is_none() && (self.earlier_permanents(what) || self.chosen_permanents(what)) {
             return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);

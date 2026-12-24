@@ -105,6 +105,15 @@ fn offer(txn: &RulesTxn, task: &Task, choice: &Choice<'_>, asked: Asked) -> Resu
         ChoiceDomain::Instructions { .. } => {
             ask(!txn.possible_options(task, choice.domain)?.is_empty())
         }
+        // CR 700.3d: either pile may be empty; only when both are is there
+        // nothing to choose.
+        ChoiceDomain::Pile { set, .. } => {
+            if txn.control_objects(task, set)?.is_empty() {
+                Offer::Only(Picked::Nothing)
+            } else {
+                Offer::Ask
+            }
+        }
         // CR 608.2d: a member who can't act is not offered the action.
         ChoiceDomain::Players { .. } if choice.yes_or_no() => {
             let mut acting = task.child(0);
@@ -534,9 +543,20 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
         txn.keep_choice(source, link, answer.clone());
     }
     let mut child = task.child(0);
-    child
-        .bindings
-        .insert(choice.var, Binding::Answers { answers, vote });
+    let picked: Vec<_> = (answers.iter())
+        .flat_map(|answer| answer.picked.objects().to_vec())
+        .collect();
+    let mut binding = Binding::Answers { answers, vote };
+    // CR 701.20a: a pile of revealed cards stays revealed.
+    if let ChoiceDomain::Pile { first, .. } = choice.domain
+        && let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(first)
+    {
+        binding = Binding::Inspected {
+            cards: picked,
+            shown_to: *shown_to,
+        };
+    }
+    child.bindings.insert(choice.var, binding);
     txn.install_kernel(child);
     Ok(())
 }
@@ -615,12 +635,23 @@ fn picked(
             if !txn.possible_options(task, choice.domain)?.contains(&index) {
                 return Err("instruction option not possible".into());
             }
-            if node.pile_pair().is_some()
+            Ok(Picked::Option(u32::from(index)))
+        }
+        ChoiceDomain::Pile { set, .. } => {
+            let Candidate::Instruction { index } = *input.one()? else {
+                return Err("expected one of the piles".into());
+            };
+            let [first, second] = txn.piles(task, choice.domain)?;
+            if matches!(set, SetExpr::Revealed { .. })
                 && let Some(events) = &mut txn.table_events
             {
                 events.push(publish::table_events::Beat::PileChosen(asked.by, index));
             }
-            Ok(Picked::Option(u32::from(index)))
+            match index {
+                0 => Ok(Picked::things(first)),
+                1 => Ok(Picked::things(second)),
+                _ => Err("expected one of two piles".into()),
+            }
         }
         ChoiceDomain::Players { .. } if choice.yes_or_no() => {
             let yes = input.flag(Flag::Accept)?;
@@ -690,7 +721,8 @@ pub(super) fn request(
     match choice.domain {
         ChoiceDomain::Value { .. }
         | ChoiceDomain::Words { .. }
-        | ChoiceDomain::Instructions { .. } => {
+        | ChoiceDomain::Instructions { .. }
+        | ChoiceDomain::Pile { .. } => {
             return queries::value_choice_request(txn, task, player);
         }
         // CR 608.2d: the member says whether they act.
@@ -876,7 +908,9 @@ pub(super) fn fits(answer: &ChoiceAnswer, domain: &ChoiceDomain) -> bool {
             }
             (
                 Picked::Things(_) | Picked::Nothing,
-                ChoiceDomain::Objects { .. } | ChoiceDomain::PerType { .. },
+                ChoiceDomain::Objects { .. }
+                | ChoiceDomain::PerType { .. }
+                | ChoiceDomain::Pile { .. },
             )
             | (Picked::Players(_) | Picked::Nothing, ChoiceDomain::Players { .. }) => true,
             _ => false,

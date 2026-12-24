@@ -845,6 +845,10 @@ pub(super) fn describe(
                     "Choose colours"
                 }
                 ChooseValueKind::Colors => "Choose a colour",
+                ChooseValueKind::Instruction if pile_choice && !txn.pile_goes_to_hand() => {
+                    commit = Some("Choose");
+                    "Choose a pile"
+                }
                 ChooseValueKind::Instruction if pile_choice => {
                     commit = Some("Put in hand");
                     ctx.detail = Some("The other pile goes to the graveyard.".into());

@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{
     Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node,
-    PlayerExpr, Pred, SetExpr, ValueDomain, Verb, ZoneExpr,
+    PlayerExpr, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
 use super::super::{
@@ -506,9 +506,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         node if node.proliferate_choice() => true,
         // CR 700.3, 701.20a: before the reveal only existence matters,
         // never a hidden characteristic. Afterwards read the public set.
-        node if let Some(pool) = node.pile_source() => !txn
-            .revealed_objects(task, pool, &Pred::default(), None)?
-            .is_empty(),
+        node if let Some(set) = node.separated() => !txn.control_objects(task, set)?.is_empty(),
         Node::Inspect {
             viewer,
             source: source @ (InspectSource::LibraryTop { .. } | InspectSource::Hand { .. }),

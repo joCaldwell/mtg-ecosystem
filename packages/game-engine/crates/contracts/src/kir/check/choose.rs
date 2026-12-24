@@ -183,7 +183,7 @@ impl Walk<'_, '_> {
                     },
                 body,
                 ..
-            } => self.choose_instructions(node, chooser, options, *may_be_impossible, body),
+            } => self.choose_instructions(chooser, options, *may_be_impossible, body),
             Node::Choose {
                 var,
                 chooser: ChoiceBy::Decision { player: chooser },
@@ -196,6 +196,13 @@ impl Walk<'_, '_> {
                 body,
                 ..
             } => self.choose_objects(node, *var, chooser, from, minimum, maximum, body),
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Decision { player: chooser },
+                domain: ChoiceDomain::Pile { set, first },
+                body,
+                ..
+            } => self.choose_pile(*var, chooser, set, *first, body),
             // CR 608.2d: players chosen together as the instruction
             // resolves, bound as one set the body reads by `var`.
             Node::Choose {

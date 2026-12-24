@@ -245,6 +245,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             domain:
                 ChoiceDomain::Value { .. }
                 | ChoiceDomain::Instructions { .. }
+                | ChoiceDomain::Pile { .. }
                 | ChoiceDomain::Players { .. },
             ..
         } => return choosing::begin(txn, task, &node),

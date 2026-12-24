@@ -88,6 +88,16 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if decided_by.is_some() {
         return Err(step("move-zone", "optional"));
     }
+    if let Some((set, of)) = crate::operands::pile_set(what) {
+        let to = match of {
+            SetExpr::Revealed { var, .. } => super::selection::destination(cx, movement, var)?,
+            _ if order.is_some() || who.is_some() || controller.is_some() => {
+                return Err(step("move-zone", "mover"));
+            }
+            _ => own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?,
+        };
+        return Ok(cx.act(Verb::Move { what: set, to }));
+    }
     if let Some(entry) = entry.as_deref().filter(|e| e.face_down.is_some()) {
         let ast::BattlefieldEntryModifiers {
             face_down: Some(face),

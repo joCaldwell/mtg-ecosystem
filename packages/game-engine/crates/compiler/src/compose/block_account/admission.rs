@@ -359,40 +359,32 @@ fn entry_choice(path: &str, effect: &ast::Effect) -> bool {
             if matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_)))
 }
 
-/// CR 700.3a: the paired moves read the preceding split, possibly via
-/// an explicit pile choice. Follow siblings only, including across sentences.
+/// CR 700.3a: the separation whose pile, or other pile, the mention at `path`
+/// names: the one before its instruction, in its sentence or an earlier one.
 pub(super) fn pile_operand(
     paths: &AbilityPaths<'_>,
     path: &str,
 ) -> Option<(String, StepResultRole)> {
-    let (group, role) = if let Some(group) = path.strip_suffix("/steps/0/what") {
-        (group, StepResultRole::Selection)
-    } else {
-        (
-            path.strip_suffix("/steps/1/what")?,
-            StepResultRole::Remainder,
-        )
+    let role = match paths.object(path)? {
+        ast::ObjectRef::Rest(_) => StepResultRole::Remainder,
+        _ => StepResultRole::Selection,
     };
-    if !matches!(paths.effect(group), Some(ast::Effect::Simultaneous(_)))
-        || !matches!(
-            paths.object(&format!("{group}/steps/0/what")),
-            Some(ast::ObjectRef::Variant(_))
-        )
-    {
-        return None;
-    }
-    let previous = |step: &str| {
-        previous_step(step).or_else(|| {
-            let prior = prior_sentence(step.strip_suffix("/steps/0")?)?;
+    let mut step = discourse::mode_step(path)?.to_owned();
+    loop {
+        step = previous_step(&step).or_else(|| {
+            let outer = step.strip_suffix("/steps/0")?;
+            // A step of several done together is preceded by what they are.
+            if paths.effect(outer).is_some() {
+                return Some(outer.to_owned());
+            }
+            let prior = prior_sentence(outer)?;
             let last = paths.sentence(&prior)?.steps.len().checked_sub(1)?;
             Some(format!("{prior}/steps/{last}"))
-        })
-    };
-    let mut split = previous(group)?;
-    if matches!(paths.effect(&split), Some(ast::Effect::ChoosePile(_))) {
-        split = previous(&split)?;
+        })?;
+        if matches!(paths.effect(&step), Some(ast::Effect::SeparatePiles(_))) {
+            return Some((step, role));
+        }
     }
-    matches!(paths.effect(&split), Some(ast::Effect::SeparatePiles(_))).then_some((split, role))
 }
 
 /// A reveal or look whose cards are one whole hand.

@@ -36,7 +36,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             reads_only(s, &["who", "what"])?;
             let path = crate::references::player_path(who).ok_or_else(|| reject("player"))?;
             return Ok(Instruction::Kernel {
-                node: decide(cx, who, Some(&path), |_| Ok(kir::Node::Seq(vec![])))?,
+                node: decide(cx, who, Some(&path), |_, _| Ok(kir::Node::Seq(vec![])))?,
                 source_block: cx.source_block,
             });
         }
@@ -252,7 +252,7 @@ pub(super) fn keep(
             kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain,
             crate::operands::ChosenObjects {
-                rest: Some(pool),
+                rest: Some(SetExpr::battlefield(pool)),
                 step,
                 ..Default::default()
             },
@@ -280,7 +280,7 @@ pub(super) fn keep(
         },
         domain,
         crate::operands::ChosenObjects {
-            rest,
+            rest: rest.map(SetExpr::battlefield),
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step,
             ..Default::default()
@@ -417,14 +417,14 @@ pub(super) fn selected(
 /// chosen player by that path, and the inspection fold moves them in
 /// (`compose::inspection`).
 pub(super) fn decide(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     block: Option<&str>,
-    body: impl FnOnce(PlayerExpr) -> Result<kir::Node, Failure>,
+    body: impl FnOnce(&mut StepCx<'_>, PlayerExpr) -> Result<kir::Node, Failure>,
 ) -> Result<kir::Node, Failure> {
     let you = PlayerExpr::you(cx.context);
     match who {
-        ast::PlayerRef::You(_) => body(you),
+        ast::PlayerRef::You(_) => body(cx, you),
         ast::PlayerRef::AnOpponent(_) => {
             let chosen = cx.vars.bind();
             let named = PlayerExpr::Is {
@@ -438,7 +438,7 @@ pub(super) fn decide(
                     minimum: kir::Amount::fixed(1),
                     maximum: kir::Amount::fixed(1),
                 },
-                body: Box::new(body(named)?),
+                body: Box::new(body(cx, named)?),
                 keep: None,
             };
             if let Some(path) = block {

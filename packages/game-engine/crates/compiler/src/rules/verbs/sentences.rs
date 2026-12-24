@@ -240,7 +240,6 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
     // block, whose readers fold into its body.
     let _inspections = vars.scope();
-    let mut split = None;
     let mut sentences = effects.iter().peekable();
     let mut declared = declaration::announce(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
@@ -270,7 +269,6 @@ pub(crate) fn append_spell_effects(
             effects,
             sentence,
             &mut sentences,
-            &mut split,
             block,
             source_block,
             slots,
@@ -278,9 +276,6 @@ pub(crate) fn append_spell_effects(
             context,
             vars,
         )?;
-    }
-    if split.is_some() {
-        return Err(step("separate-piles", "missing_disposition"));
     }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).
@@ -293,7 +288,6 @@ fn lower_sentence_steps<'a>(
     effects: &'a [ast::Sentence],
     sentence: &ast::Sentence,
     sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
-    split: &mut Option<piles::Split>,
     block: usize,
     source_block: u32,
     slots: &mut BTreeMap<String, u32>,
@@ -320,9 +314,18 @@ fn lower_sentence_steps<'a>(
     let mut at = 0;
     while let Some(s) = sentence.steps.get(at) {
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
-        if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
-            piles::lower(&mut cx, split, s)?;
-            at += 1;
+        let taken = piles::lower(
+            &mut cx,
+            s,
+            sentence,
+            at,
+            sentences,
+            |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            },
+        )?;
+        if taken > 0 {
+            at += taken;
             continue;
         }
         if let Some((range, subjects)) = &member_sequence

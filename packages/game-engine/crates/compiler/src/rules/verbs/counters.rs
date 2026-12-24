@@ -113,7 +113,8 @@ pub(super) fn member_choice(
         kir::ChoiceBy::each(member.hold(), players.clone()),
         domain,
         crate::operands::ChosenObjects {
-            rest,
+            rest: rest.map(SetExpr::battlefield),
+            pile: false,
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step: crate::references::step_path(s),
             placed: None,

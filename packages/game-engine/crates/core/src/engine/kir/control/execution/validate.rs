@@ -205,7 +205,9 @@ fn validate_pick_inspected_stage(
             .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
         || txn.control_objects(task, from)? != txn.inspected_offer(eligible)
         || bound(txn.control_amount(task, admitted_minimum)?) != minimum
-        || bound(txn.control_amount(task, admitted_maximum)?) != maximum
+        // Any number of them is as many as there were when it was asked.
+        || !(node.separates() && maximum == eligible.len())
+            && bound(txn.control_amount(task, admitted_maximum)?) != maximum
         || minimum > maximum
     {
         return Err("invalid inspected choice".into());

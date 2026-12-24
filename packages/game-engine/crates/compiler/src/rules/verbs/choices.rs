@@ -60,7 +60,7 @@ fn match_resolution_choice(
                 chooser: kir::ChoiceBy::Random { player },
                 domain,
                 chosen: Named::Objects(crate::operands::ChosenObjects {
-                    rest: Some(pool),
+                    rest: Some(SetExpr::battlefield(pool)),
                     ..Default::default()
                 }),
                 places: None,
@@ -275,25 +275,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         read(cx, &mut body, s)?;
     }
     if encloses {
-        let from = cx.program.instructions.len();
-        let later: Vec<_> = sentences.by_ref().collect();
-        let mut copy = vec![];
-        if !steps.is_empty() {
-            copy.push(crate::compose::core_sentence(steps.to_vec(), None));
-        }
-        let first = copy.len();
-        copy.extend(later.iter().copied().cloned());
-        let mut copy = crate::references::Copied::new(copy);
-        for (index, step) in steps.iter().enumerate() {
-            copy.register(step, |copy| &copy[0].steps[index]);
-        }
-        for (index, next) in later.into_iter().enumerate() {
-            copy.register(next, |copy| &copy[first + index]);
-        }
-        rest(cx.program, cx.slots, &copy)?;
-        let enclosed = cx.program.instructions.drain(from..);
-        body.extend(enclosed.map(|Instruction::Kernel { node, .. }| node));
-        crate::references::enclosed(from);
+        body.extend(enclosed(cx, steps, sentences, rest)?);
         taken = sentence.steps.len() - at;
     }
     while let Some(next) = sentence
@@ -356,6 +338,40 @@ pub(super) fn try_lower_resolution_choice<'a>(
     let source_block = cx.source_block;
     (cx.program.instructions).push(Instruction::Kernel { node, source_block });
     Ok(taken)
+}
+
+/// The nodes of the rest of a block, `steps` and every sentence after them,
+/// that a choice made before them encloses.
+pub(super) fn enclosed<'a>(
+    cx: &mut StepCx<'_>,
+    steps: &[ast::Effect],
+    sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
+    rest: impl FnOnce(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<Vec<kir::Node>, Failure> {
+    let from = cx.program.instructions.len();
+    let later: Vec<_> = sentences.by_ref().collect();
+    let mut copy = vec![];
+    if !steps.is_empty() {
+        copy.push(crate::compose::core_sentence(steps.to_vec(), None));
+    }
+    let first = copy.len();
+    copy.extend(later.iter().copied().cloned());
+    let mut copy = crate::references::Copied::new(copy);
+    for (index, step) in steps.iter().enumerate() {
+        copy.register(step, |copy| &copy[0].steps[index]);
+    }
+    for (index, next) in later.into_iter().enumerate() {
+        copy.register(next, |copy| &copy[first + index]);
+    }
+    rest(cx.program, cx.slots, &copy)?;
+    let enclosed = cx.program.instructions.drain(from..);
+    let nodes = enclosed.map(|Instruction::Kernel { node, .. }| node).collect();
+    crate::references::enclosed(from);
+    Ok(nodes)
 }
 
 fn option_duration(option: &ast::Effect) -> Option<&ast::Duration> {

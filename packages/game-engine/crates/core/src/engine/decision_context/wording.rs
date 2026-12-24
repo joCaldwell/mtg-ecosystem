@@ -533,7 +533,7 @@ pub(super) fn describe(
         ChooseValue {
             kind: ChooseValueKind::Instruction
         }
-    ) && node.is_some_and(|n| n.pile_pair().is_some());
+    ) && node.is_some_and(|n| n.pile_first().is_some());
 
     let part = dispatch_reason(
         txn,

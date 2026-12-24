@@ -53,7 +53,7 @@ pub(crate) use scope::{
     CHOSEN_TERMS, ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, as_member,
     chosen_card_type, chosen_color, chosen_number, chosen_objects, chosen_player, chosen_subtype,
     chosen_terms, counters_put_set, each_of, is_set, kept_link, kept_rest, kept_word, names_chosen,
-    next_link, open_choice, open_kept, picked_rest, read_die_result, read_vote_count, reads_chosen,
+    next_link, open_choice, open_kept, is_pile, picked_rest, pile_set, read_die_result, read_vote_count, reads_chosen,
     the_chosen_player,
 };
 pub(crate) use stack_objects::stack_kinds;

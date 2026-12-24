@@ -130,12 +130,17 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             Ok(node)
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    if nodes.iter().all(|n| {
+    // CR 700.3, 608.2c, f: "that pile ... and the other": one event for each
+    // pile, in the order written.
+    let piles = crate::rules::acted_operand(&members[0]).is_some_and(crate::operands::is_pile);
+    if piles
+        || nodes.iter().all(|n| {
         matches!(
             n,
             kir::Node::Do(Verb::InstallRule { .. } | Verb::GrantPlay { .. })
         )
-    }) {
+    })
+    {
         return Ok(Instruction::Kernel {
             node: kir::Node::Seq(nodes),
             source_block: cx.source_block,

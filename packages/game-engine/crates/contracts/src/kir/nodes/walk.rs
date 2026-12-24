@@ -323,7 +323,10 @@ impl Node {
                 // option chosen between instructions.
                 Self::Choose {
                     chooser: ChoiceBy::Random { .. } | ChoiceBy::Decision { .. },
-                    domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
+                    domain:
+                        ChoiceDomain::Value { .. }
+                        | ChoiceDomain::Instructions { .. }
+                        | ChoiceDomain::Pile { .. },
                     ..
                 } => true,
                 // CR 701.38a: one vote performs its body once; CR 101.4:

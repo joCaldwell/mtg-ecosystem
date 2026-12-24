@@ -37,7 +37,6 @@ impl Walk<'_, '_> {
 
     pub(super) fn choose_instructions(
         &mut self,
-        node: &Node,
         chooser: &PlayerExpr,
         options: &[Node],
         may_be_impossible: bool,
@@ -60,13 +59,6 @@ impl Walk<'_, '_> {
         // The choice binds nothing a body could read.
         if !matches!(body, Node::Seq(nodes) if nodes.is_empty()) {
             return kind("instruction choice has no body");
-        }
-        // CR 700.3d: either pile may be empty. Both options move
-        // exactly the same set of cards, in complementary groups.
-        if let Some(pair) = node.pile_pair()
-            && self.partition == Some(pair)
-        {
-            return Ok(());
         }
         // CR 608.2d: an option that is impossible now cannot be
         // chosen, so the resolving evaluator reads each option's

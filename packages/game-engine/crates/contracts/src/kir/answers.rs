@@ -201,6 +201,7 @@ impl ChoiceDomain {
             Self::Words { .. } => Some(RefKind::Word),
             Self::Objects { .. }
             | Self::PerType { .. }
+            | Self::Pile { .. }
             | Self::Division { .. }
             | Self::Instructions { .. } => None,
         }

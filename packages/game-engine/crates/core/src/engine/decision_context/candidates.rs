@@ -431,20 +431,23 @@ fn instruction_candidate_label(
             let cards = txn.instruction_option_objects(index)?;
             let handles = cards
                 .iter()
-                .map(|&id| {
-                    identified_candidate_object(txn, viewer, id)?;
-                    txn.handle_for(viewer, id).ok()
-                })
+                .map(|&id| txn.handle_for(viewer, id).ok())
                 .collect::<Option<Vec<_>>>()?;
             let names = cards
                 .iter()
-                .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+                .map(|&id| match identified_candidate_object(txn, viewer, id) {
+                    Some(object) => txn.card_definition(object.id.card).ok()?.name.as_str().into(),
+                    None => Some("a face-down card"),
+                })
                 .collect::<Option<Vec<_>>>()?;
             objects = Some(handles);
-            Some(if names.is_empty() {
-                "Hand: empty pile".into()
-            } else {
-                format!("Hand: {}", names.join(", "))
+            let names = match names.is_empty() {
+                true => "empty pile".into(),
+                false => names.join(", "),
+            };
+            Some(match txn.pile_goes_to_hand() {
+                true => format!("Hand: {names}"),
+                false => format!("Pile: {names}"),
             })
         })
         .or_else(|| txn.instruction_option_label(index))

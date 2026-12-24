@@ -139,6 +139,12 @@ pub(in crate::engine::kir::control) fn value_choice_request(
                 1,
             )
         }
+        ChoiceDomain::Pile { .. } => (
+            ValueKind::Instruction.into(),
+            (0..2).map(|index| Candidate::Instruction { index }).collect(),
+            1,
+            1,
+        ),
         domain if let Some(shape) = kept::number_shape(domain) => {
             let kind = ValueKind::Number.into();
             let reason = Reason::ChooseValue { kind };
@@ -218,7 +224,7 @@ fn pick_inspected_request(
     Ok(Some(
         txn.pick(
             player,
-            if txn.node_at(task)?.0.pile_partition().is_some() {
+            if txn.node_at(task)?.0.separated().is_some() {
                 Reason::SeparatePiles
             } else {
                 Reason::ChooseInspected
@@ -267,7 +273,9 @@ fn object_pick_request(
         } else {
             Some(txn.pick(
                 player,
-                if cards.is_some() {
+                if node.separated().is_some() {
+                    Reason::SeparatePiles
+                } else if cards.is_some() {
                     Reason::ResolveCardChoice
                 } else if minimum == 1 && maximum == 1 {
                     Reason::ResolveObjectChoice

@@ -1,7 +1,7 @@
 //! Choice-shape queries on [`Node`] (one chosen player and pile partitions).
 use crate::TokenRecipe;
 use crate::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Destination, Node, PlayerExpr, Ref, SetExpr, TokenPart,
+    Amount, ChoiceBy, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, TokenPart,
     TokenSpec, Verb,
 };
 
@@ -88,78 +88,36 @@ impl Node {
         }
     }
 
-    /// The pool to be divided, including when its separator is a chosen opponent.
-    pub fn pile_source(&self) -> Option<u32> {
-        self.for_chosen_player()
-            .pile_partition()
-            .map(|(pool, _)| pool)
-    }
-
-    /// CR 700.3a,c,d: the entire revealed set and the subset chosen in place.
-    pub fn pile_partition(&self) -> Option<(u32, u32)> {
+    /// CR 700.3a: the set this choice separates into two piles, of which its
+    /// body has a player choose one, also when an opponent chosen first is
+    /// the one who separates or chooses.
+    pub fn separated(&self) -> Option<&SetExpr> {
         let Node::Choose {
             var,
-            domain:
-                ChoiceDomain::Objects {
-                    set:
-                        SetExpr::Revealed {
-                            var: pool,
-                            filter,
-                            except: None,
-                        },
-                    minimum,
-                    ..
-                },
+            domain: ChoiceDomain::Objects { set, .. },
             body,
             ..
-        } = self
+        } = self.for_chosen_player()
         else {
             return None;
         };
-        let disposition = body.for_chosen_player();
-        let pair = (*pool, *var);
-        (filter.is_empty() && *minimum == Amount::fixed(0) && disposition.pile_pair() == Some(pair))
-            .then_some(pair)
+        (body.for_chosen_player().pile_first()? == *var).then_some(set)
     }
 
-    /// CR 700.3a: exchange which group goes to hand, always moving the
-    /// complement to the graveyard second (CR 608.2c,f).
-    pub fn pile_pair(&self) -> Option<(u32, u32)> {
-        let Node::Choose {
-            domain: ChoiceDomain::Instructions { options, .. },
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let [Node::Seq(first), Node::Seq(second)] = options.as_slice() else {
-            return None;
-        };
-        let group = |node: &Node, destination| {
-            let Verb::Move {
-                what:
-                    SetExpr::Revealed {
-                        var,
-                        filter,
-                        except,
-                    },
-                to,
-            } = node.verb()?
-            else {
-                return None;
-            };
-            (filter.is_empty() && *to == destination).then_some((*var, *except))
-        };
-        let moves = |steps: &[Node]| {
-            let [hand, grave] = steps else { return None };
-            Some((
-                group(hand, Destination::OwnerHand)?,
-                group(grave, Destination::OwnerGraveyard)?,
-            ))
-        };
-        let (a @ (subset, None), b @ (pool, Some(except))) = moves(first)? else {
-            return None;
-        };
-        (subset == except && moves(second)? == (b, a)).then_some((pool, subset))
+    /// Whether this choice separates objects into two piles.
+    pub fn separates(&self) -> bool {
+        self.separated().is_some()
+    }
+
+    /// CR 700.3: the choice whose objects are the first pile, when this is a
+    /// choice between two piles.
+    pub fn pile_first(&self) -> Option<u32> {
+        match self {
+            Node::Choose {
+                domain: ChoiceDomain::Pile { first, .. },
+                ..
+            } => Some(*first),
+            _ => None,
+        }
     }
 }

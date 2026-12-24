@@ -39,6 +39,18 @@ pub(super) fn lower(
     {
         return Ok(instruction);
     }
+    if let Some((what, _)) = crate::operands::pile_set(what) {
+        return Ok(wrap(
+            cx,
+            Verb::Sacrifice {
+                player,
+                count: None,
+                up_to: false,
+                what,
+            },
+            optional.is_some(),
+        ));
+    }
     if let ast::ObjectRef::All(set) = what.as_ref() {
         if optional.is_some()
             || set.filter.zone.is_some()

@@ -1020,10 +1020,36 @@ impl RulesTxn {
         possible_options(self, task, domain)
     }
 
-    /// CR 700.3d: the cards this option puts in hand, even for an empty pile.
+    #[inline]
+    fn piles(&self, task: &Task, domain: &ChoiceDomain) -> Result<[Vec<ObjectId>; 2], String> {
+        piles(self, task, domain)
+    }
+
+    /// CR 700.3d: the objects of this pile, even of an empty one.
     #[inline]
     pub(in crate::engine) fn instruction_option_objects(&self, index: u8) -> Option<Vec<ObjectId>> {
         instruction_option_objects(self, index)
+    }
+
+    /// Whether the pile being chosen is put into a hand first.
+    pub(in crate::engine) fn pile_goes_to_hand(&self) -> bool {
+        let Frame::Kernel { task } = &self.state.rules.frame else {
+            return false;
+        };
+        let Ok((Node::Choose { body, .. }, _)) = self.node_at(task) else {
+            return false;
+        };
+        let first = match body.unnamed() {
+            Node::Seq(steps) => steps.first(),
+            step => Some(step),
+        };
+        matches!(
+            first.and_then(Node::verb),
+            Some(Verb::Move {
+                to: mtg_contracts::kir::Destination::OwnerHand,
+                ..
+            })
+        )
     }
 
     /// The pending instruction choice's option in plain words, or `None`
@@ -1050,26 +1076,29 @@ fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Resul
     }
     Ok(possible)
 }
+/// CR 700.3a: the two piles of a choice between them.
+fn piles(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Result<[Vec<ObjectId>; 2], String> {
+    let ChoiceDomain::Pile { set, first } = domain else {
+        return Err("the choice is not between piles".into());
+    };
+    let picked = match task.bindings.get(first) {
+        Some(Binding::Inspected { cards, .. }) => std::borrow::Cow::Borrowed(&cards[..]),
+        _ => task.objects(*first).ok_or("missing first pile")?,
+    };
+    let (first, second) =
+        (txn.control_objects(task, set)?.into_iter()).partition(|object| picked.contains(object));
+    Ok([first, second])
+}
+
 fn instruction_option_objects(txn: &RulesTxn, index: u8) -> Option<Vec<ObjectId>> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (node, _) = txn.node_at(task).ok()?;
-    node.pile_pair()?;
-    let Node::Choose {
-        domain: ChoiceDomain::Instructions { options, .. },
-        ..
-    } = node
-    else {
+    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
-    let Node::Seq(steps) = options.get(usize::from(index))? else {
-        return None;
-    };
-    let Verb::Move { what, .. } = steps.first()?.verb()? else {
-        return None;
-    };
-    txn.control_objects(task, what).ok()
+    let piles = piles(txn, task, domain).ok()?;
+    piles.into_iter().nth(usize::from(index))
 }
 
 fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {

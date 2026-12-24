@@ -290,10 +290,11 @@ fn validate_choose_binding(
             {
                 return Err("invalid random pick binding".into());
             }
-            // CR 700.3a,c: the saved subset must be drawn entirely
+            // CR 700.3a,c: the saved pile must be drawn entirely
             // from the public reveal, including after a move has begun.
-            if let Some((pool, subset)) = node.pile_partition()
-                && !matches!((task.bindings.get(&pool), task.bindings.get(&subset)),
+            if node.separated().is_some()
+                && let SetExpr::Revealed { var: pool, .. } = from
+                && !matches!((task.bindings.get(pool), task.bindings.get(var)),
                     (Some(Binding::Inspected { cards, shown_to: Shown::All }),
                      Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
                     if chosen.iter().all(|id| cards.contains(id)))
@@ -304,6 +305,17 @@ fn validate_choose_binding(
                 kir::RefKind::Inspected
             } else {
                 kir::RefKind::Pool
+            };
+            scope.insert(*var, kind);
+        }
+        Node::Choose {
+            var,
+            domain: ChoiceDomain::Pile { set, .. },
+            ..
+        } => {
+            let kind = match set {
+                SetExpr::Revealed { .. } => kir::RefKind::Inspected,
+                _ => kir::RefKind::Pool,
             };
             scope.insert(*var, kind);
         }

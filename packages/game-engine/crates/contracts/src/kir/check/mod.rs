@@ -321,9 +321,6 @@ struct Walk<'a, 'e> {
     /// controller looked at, and choices among them. The controller may go on
     /// looking at one exiled face down.
     looked: Vec<u32>,
-    /// CR 700.3: public prefix and the partition in scope (pool, subset).
-    public_prefix: Option<(u32, u32)>,
-    partition: Option<(u32, u32)>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -474,8 +471,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             attachment_choices: vec![],
             inspected_zones: vec![],
             looked: vec![],
-            public_prefix: None,
-            partition: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
