@@ -91,7 +91,7 @@ import { type Actor, requireUi } from "../actor.ts";
 import { type CardRow, CardResolutionError, isNearMiss, type ResolutionFailure, tryResolveCard } from "../cards.ts";
 import { type Change, applyChanges } from "./membership.ts";
 import { commanderPair, isBackground } from "./roles.ts";
-import { type Role, findDeckCard, getDeck, shortlistCard } from "./service.ts";
+import { type Role, findDeckCard, getDeck } from "./service.ts";
 import { publicDeckState } from "../state.ts";
 
 // Categories we emit for cards that aren't in a user slot. "Commander" is
@@ -475,6 +475,8 @@ export const importChoices = z.strictObject({
   /** A written name whose line cannot be used as it stands, to the name or
    * oracle_id used for it; null leaves the line out. */
   fixes: z.record(z.string().max(MAX_LINE_LENGTH), z.string().max(MAX_LINE_LENGTH).nullable()).optional(),
+  /** Lines (from 1) left out, whatever their name's fix. */
+  left_out: z.array(z.int().positive()).max(MAX_LIST_LINES).optional(),
   /** The whole command zone, in place of what the list or the deck says. */
   commanders: z.array(z.string().max(80)).max(2).optional(),
 });
@@ -594,10 +596,11 @@ function diffAgainst(
 
   const choice = (name: string) => choices.fixes && Object.hasOwn(choices.fixes, name) ? choices.fixes[name] : undefined;
   // `total` is the card's count with this line. A preview reports a bad one on
-  // its line; applying refuses the list.
+  // its line; applying refuses the list until that line is left out.
+  const leftOut = new Set(choices.left_out);
   const miscounts = ({ line_no, name, quantity }: ParsedLine, total: number) => {
-    if (total >= 1 && total <= MAX_COPIES) return false;
-    const left_out = choice(name) === null;
+    const left_out = leftOut.has(line_no);
+    if (!left_out && total >= 1 && total <= MAX_COPIES) return false;
     if (!propose && !left_out) checkCopies(total);
     miscounted.push({ line_no, name, quantity, left_out });
     return true;
@@ -724,7 +727,9 @@ function diffAgainst(
     ...roleChanges.map((c) => [c.oracle_id, c.to] as const),
   ]);
   const listed = [...pasted.values()];
-  const leaders = listed.filter((p) => p.card.is_commander);
+  // A companion is not the commander, even when nothing else could be.
+  const leaders = listed.filter((p) => p.card.is_commander && roleOf.get(p.card.oracle_id) !== "companion"
+    && !p.categories.some((c) => c.toLowerCase() === "companion"));
   let commanders = listed.filter((p) => roleOf.get(p.card.oracle_id) === "commander");
   if (propose && !zone && !commanders.length && leaders.length === 1) {
     commanders = leaders;
@@ -794,16 +799,19 @@ function diffAgainst(
 }
 
 export interface ImportResult {
-  applied: { added: number; cut: number; quantity_changed: number; role_changed: number };
-  // Null when the list matched the deck exactly — nothing was written.
+  /** `shortlisted`: cards new to the maybe list, those moved out of the deck included. */
+  applied: { added: number; cut: number; quantity_changed: number; role_changed: number; shortlisted: number };
+  // Null when nothing was written.
   log_id: number | null;
   diff: ImportDiff;
 }
 
 function changesFor(diff: ImportDiff): Change[] {
+  // A card the list only moves to the maybe list keeps its slots and tags there.
+  const aside = new Set(diff.set_aside.map((c) => c.oracle_id));
   // Cuts first, so a commander leaving frees its seat before one arrives.
   return [
-    ...diff.cuts.map((c) => ({ action: "cut" as const, oracle_id: c.oracle_id, quantity: "all" as const })),
+    ...diff.cuts.map((c) => ({ action: "cut" as const, oracle_id: c.oracle_id, quantity: "all" as const, park: aside.has(c.oracle_id) })),
     ...diff.quantity_changes
       .filter((q) => q.to < q.from)
       .map((q) => ({ action: "cut" as const, oracle_id: q.oracle_id, quantity: q.from - q.to })),
@@ -837,17 +845,17 @@ function land(
     cut: diff.cut_count,
     quantity_changed: diff.quantity_changes.length,
     role_changed: diff.role_changes.length,
+    shortlisted: diff.set_aside.filter((c) => !findDeckCard(db, actor, deckId, c.oracle_id)?.maybe).length,
   };
   const summary =
     note?.trim() ||
     `Imported a list at revision ${diff.revision}: +${applied.added}/−${applied.cut}` +
       (applied.quantity_changed ? `, ${applied.quantity_changed} quantity change(s)` : "") +
-      (applied.role_changed ? `, ${applied.role_changed} role change(s)` : "");
-  const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary });
-  for (const c of diff.set_aside) {
-    const existing = findDeckCard(db, actor, deckId, c.oracle_id);
-    if (!existing) shortlistCard(db, actor, deckId, c.oracle_id, `From the pasted list's ${c.category}`);
-  }
+      (applied.role_changed ? `, ${applied.role_changed} role change(s)` : "") +
+      (applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : "");
+  const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary,
+    shortlist: diff.set_aside.map((c) => ({ oracle_id: c.oracle_id, note: `From the pasted list's ${c.category}` })),
+  });
   return { applied, log_id: logId, diff };
 }
 

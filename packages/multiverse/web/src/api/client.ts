@@ -460,15 +460,16 @@ const accountApi = {
   },
   previewImport: (deckId: number | null, text: string, choices?: ImportChoices, signal?: AbortSignal) =>
     request<ImportDiff>("POST", deckId === null ? "/api/decks/import/preview" : `/api/decks/${deckId}/import/preview`, { text, choices }, signal),
-  importList: (deckId: number, text: string, note?: string, choices?: ImportChoices) =>
+  /** `revision` is the previewed deck's; a deck changed since refuses (409). */
+  importList: (deckId: number, text: string, revision: number, note?: string, choices?: ImportChoices) =>
     request<{
       import: {
-        applied: { added: number; cut: number; quantity_changed: number; role_changed: number };
+        applied: { added: number; cut: number; quantity_changed: number; role_changed: number; shortlisted: number };
         log_id: number | null;
         diff: ImportDiff;
       };
       state: DeckState;
-    }>("POST", `/api/decks/${deckId}/import`, { text, note, choices }),
+    }>("POST", `/api/decks/${deckId}/import`, { text, note, choices, expected_revision: revision }),
 
   // ---------- card search ----------
   resolveCard: (name: string) =>

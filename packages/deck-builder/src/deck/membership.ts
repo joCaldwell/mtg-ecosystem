@@ -23,6 +23,8 @@ import {
   requireEditableDeck,
   requireDirectCardEdit,
   organizeCard,
+  shortlistCard,
+  unshortlistCard,
   validateSlotAssignments,
 } from "./service.ts";
 
@@ -57,6 +59,8 @@ export interface ChangeEntry {
   decision_reason?: string;
   proposal_id?: number;
   undo_of?: number;
+  /** Cards for the maybe list, as part of the same act. One already held stays as it is. */
+  shortlist?: Array<{ oracle_id: string; note: string }>;
 }
 
 // What a cut removed, so undo can put it back as it was.
@@ -267,11 +271,16 @@ export function applyChanges(
               : applyRole(db, actor, deckId, c);
         if (row) logged.push(row);
       }
-      if (!logged.length) return null;
+      const shortlisted = (entry.shortlist ?? []).filter(c => !findDeckCard(db, actor, deckId, c.oracle_id));
+      for (const c of shortlisted) shortlistCard(db, actor, deckId, c.oracle_id, c.note);
+      if (!logged.length && !shortlisted.length) return null;
 
-      // Any of these can move a card into or out of the command zone.
-      recomputeIdentity(db, actor, deckId);
-      db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
+      // The maybe list is outside the deck, so it alone makes no new revision.
+      if (logged.length) {
+        // Any of these can move a card into or out of the command zone.
+        recomputeIdentity(db, actor, deckId);
+        db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
+      }
       return writeLog(
         db,
         actor,
@@ -282,6 +291,7 @@ export function applyChanges(
           decision_reason: entry.decision_reason,
           proposal_id: entry.proposal_id,
           undo_of: entry.undo_of,
+          shortlisted: shortlisted.map(c => c.oracle_id),
         },
         logged,
       );
@@ -339,7 +349,9 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     quantity: number;
     before_json: string | null;
   }>;
-  if (!rows.length) throw new ServiceError("This entry changed no cards, so there is nothing to undo");
+  const { shortlisted } = db.prepare("SELECT shortlisted FROM log WHERE id = ?").get(logId) as { shortlisted: string };
+  const added = JSON.parse(shortlisted) as string[];
+  if (!rows.length && !added.length) throw new ServiceError("This entry changed no cards, so there is nothing to undo");
 
   const inverse: Change[] = [];
   const skipped: string[] = [];
@@ -394,6 +406,13 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     }
   }
 
+  const unlist = added.filter((id) => {
+    const current = findDeckCard(db, actor, deckId, id);
+    if (current?.maybe) return true;
+    skipped.push(`${requireCardById(db, id).name} is ${current ? "now in the deck" : "no longer on the maybe list"}`);
+    return false;
+  });
+
   // Demotions before promotions, so a swapped commander frees its seat first.
   roles.sort(
     (a, b) =>
@@ -402,8 +421,9 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
 
   return withTransaction(db, () => {
     const log = { deck_id: deckId, kind: "undo" as const, summary: `Undo of #${logId}: ${entry.summary}`, undo_of: logId };
+    for (const id of unlist) unshortlistCard(db, actor, deckId, id);
     const undoId = applyChanges(db, actor, deckId, [...inverse, ...roles], log)
-      ?? (options.partial ? writeLog(db, actor, log) : null);
+      ?? (options.partial || unlist.length ? writeLog(db, actor, log) : null);
     if (undoId == null)
       throw new ServiceError(
         `Nothing left to undo: ${skipped.join("; ") || "the deck already matches"}`,

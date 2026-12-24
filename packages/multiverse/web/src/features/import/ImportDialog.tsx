@@ -2,7 +2,7 @@ import { importGuest } from "../../api/guest-client.ts";
 import { guestMode } from "../../api/guest-mode.ts";
 import { useDestination } from "../../app/Folders.tsx";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, errorWords, type DeckCategory, type Envelope, type ImportChoices, type ImportDiff } from "../../api/client.ts";
+import { api, ApiError, errorWords, type DeckCategory, type Envelope, type ImportChoices, type ImportDiff } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { canApply, importName, shownChoices } from "../../domain/import.ts";
@@ -21,7 +21,6 @@ const TYPING_PAUSE_MS = 300;
 /** One screen (§12): the list on the left, what it makes on the right. */
 export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCreated }: ImportDialogProps) {
   const { toast } = useToast();
-  const destination = useDestination(folder);
   const formId = useId();
   const [name, setName] = useState<string | null>(null);
   const [category, setCategory] = useState<DeckCategory>("theorycrafted");
@@ -30,6 +29,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   const [choices, setChoices] = useState<ImportChoices>({});
   const [shown, setShown] = useState<{ diff: ImportDiff; paste: string; choices: ImportChoices } | null>(null);
   const [busy, setBusy] = useState(false);
+  const destination = useDestination(folder, busy);
   const [unread, setUnread] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -56,6 +56,11 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
     return () => { clearTimeout(timer); abort.abort(); };
   }, [deckId, paste, choices]);
 
+  function write(text: string) {
+    setPaste(text);
+    // Line numbers mean other lines once the list is edited.
+    if (choices.left_out) setChoices({ ...choices, left_out: undefined });
+  }
   function close() {
     if (busy) return;
     onClose();
@@ -71,15 +76,16 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
     setBusy(true); setError(null);
     try {
       const settled = shownChoices(diff);
-      const result = guestMode ? await importGuest(deckId, deckName, category, paste, note, settled) : await applyImportDraft(api, {
-        deckId: deckId ?? created.current, name: deckName, category, paste, note, choices: settled,
+      const result = guestMode ? await importGuest(deckId, deckName, category, paste, diff.revision, note, settled) : await applyImportDraft(api, {
+        deckId: deckId ?? created.current, name: deckName, category, paste, note, choices: settled, revision: diff.revision,
       }, id => { created.current = id; setName(deckName); });
       const id = result.state.deck.id;
-      if (deckId === null) await destination.file(id);
+      // The import is in: a folder that can't take the deck is no reason to send it again.
+      if (deckId === null) await destination.file(id).catch(e => toast(`Couldn't file the deck. ${errorWords(e)}`, { tone: "error" }));
       onApplied?.(result); onClose();
       if (deckId === null) { if (onCreated) onCreated(id); else navigate({ page: "deck", deckId: id }); }
       const { applied, log_id } = result.import;
-      toast(`Imported: ${applied.added} added, ${applied.cut} cut.`, {
+      toast(`Imported: ${applied.added} added, ${applied.cut} cut${applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : ""}.`, {
         duration: 12000,
         ...(log_id === null ? {} : { action: {
           label: "Undo",
@@ -93,6 +99,12 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       });
     } catch (e) {
       const message = errorWords(e);
+      if (e instanceof ApiError && e.status === 409 && (deckId ?? created.current) !== null) {
+        // Nothing was written. The owner approves the result for the deck as it is now.
+        setError("This deck changed after the list was read. Check the new result, then import again.");
+        setChoices({ ...choices });
+        return;
+      }
       setError(created.current === null ? `Couldn't apply the import. ${message}` : `The deck was created, but its cards weren't added. ${message}`);
     } finally { setBusy(false); }
   }
@@ -121,15 +133,15 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
     <form id={formId} className={styles.form} onSubmit={submit}
       onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.requestSubmit(); } }}>
       <TextArea ref={textarea} data-autofocus aria-label="List to import" value={paste} disabled={busy} spellCheck={false}
-        onChange={e => setPaste(e.target.value)} placeholder="Paste your deck list…" className={styles.paste} />
-      <div className={styles.side}>
+        onChange={e => write(e.target.value)} placeholder="Paste your deck list…" className={styles.paste} />
+      <fieldset className={styles.side} disabled={busy}>
         {deckId === null && <div className={styles.metadata}>
           <Field label="Deck name"><TextField value={name ?? deckName} placeholder={deckName} disabled={busy || created.current !== null} onChange={e => setName(e.target.value)} /></Field>
           <Field label="Lifecycle"><Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} disabled={busy || created.current !== null} onChange={value => setCategory(value as DeckCategory)} /></Field>
           {destination.field}
         </div>}
-        {diff && <ImportResult diff={diff} fresh={deckId === null} choices={choices} onChoose={setChoices} onLine={showLine} />}
-      </div>
+        {diff && <ImportResult diff={diff} fresh={deckId === null} choices={choices} onChoose={next => { if (!busy) setChoices(next); }} onLine={showLine} />}
+      </fieldset>
     </form>
   </Dialog>;
 }

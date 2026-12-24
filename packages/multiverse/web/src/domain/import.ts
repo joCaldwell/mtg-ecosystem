@@ -14,10 +14,8 @@ export function canApply(diff: ImportDiff): boolean {
 /** Everything the shown result settled, proposals included, so applying it guesses nothing. */
 export function shownChoices(diff: ImportDiff): ImportChoices {
   return {
-    fixes: Object.fromEntries([
-      ...diff.miscounted.filter(line => line.left_out).map(line => [line.name, null]),
-      ...[...diff.unresolved, ...diff.ambiguous].map(line => [line.name, line.used?.oracle_id ?? null]),
-    ]),
+    fixes: Object.fromEntries([...diff.unresolved, ...diff.ambiguous].map(line => [line.name, line.used?.oracle_id ?? null])),
+    left_out: diff.miscounted.filter(line => line.left_out).map(line => line.line_no),
     commanders: diff.commanders,
   };
 }

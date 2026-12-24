@@ -41,6 +41,28 @@ try {
     await tab.getByText("Sol Ring", { exact: true }).first().waitFor();
   }
 
+  // A card added in another tab after the list was read is shown before it is cut.
+  await page.goto(url);
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: /^Import/ }).click();
+  const list = page.getByRole("dialog");
+  await list.locator("textarea").fill("1 Sol Ring\n59 Forest");
+  await list.getByRole("button", { name: "Import", exact: true }).click();
+  await list.getByText("Cut 1 card?").waitFor();
+  await other.goto(url);
+  const adding = other.getByPlaceholder("Card name or query…");
+  await adding.fill('!"Lightning Bolt"');
+  await other.getByRole("option").first().waitFor();
+  await adding.press("Enter");
+  await page.getByText("61 / 100 cards").or(page.getByText("Lightning Bolt", { exact: true })).first().waitFor({ state: "attached" });
+  await list.getByRole("button", { name: "Import", exact: true }).click();
+  await list.getByText(/^This deck changed/).waitFor();
+  await list.getByText("Lightning Bolt", { exact: true }).waitFor();
+  await list.getByRole("button", { name: "Import", exact: true }).click();
+  await list.getByText("Cut 2 cards?").waitFor();
+  await list.getByRole("button", { name: "Go back" }).click();
+  await list.getByRole("button", { name: "Cancel" }).click();
+
   // Moves stay in this browser, reload resumes them, and a second tab follows.
   const turn = (tab, number) => tab.getByText(`Turn ${number}`, { exact: true }).first().waitFor();
   const table = `${url}/playtest`;

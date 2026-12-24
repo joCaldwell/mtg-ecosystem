@@ -8,7 +8,7 @@ import { acceptItems, applyReview, createProposal, undoReview, getProposal, list
 import { ingestCards, toRow } from "../src/ingest.ts";
 import { applyImport, previewImport } from "../src/deck/interop.ts";
 import { commanderPair } from "../src/deck/roles.ts";
-import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
+import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory, shortlistCard } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
 import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
@@ -191,14 +191,15 @@ test("an import proposes a lone near name and a lone possible commander, and app
   assert.deepEqual([shown.card_count, shown.commanders], [2, ["id-golos"]]);
   assert.equal(previewImport(db, OWNER, null, typo, { fixes: { "Sol Rng": null } }).card_count, 1, "left out");
   assert.deepEqual(previewImport(db, OWNER, null, `${typo}\n1 Kenrith, the Returned King`).commanders, [], "two could lead: ask");
+  assert.deepEqual(previewImport(db, OWNER, null, "1 Golos, Tireless Pilgrim [Companion]\n1 Forest").commanders, [], "a companion is not the commander");
 
   // One bad count stays on its line; the list applies only once it is left out.
   const counts = "600 Forest\n600 Forest\n0 Sol Ring\n1 Golos, Tireless Pilgrim";
   const bad = previewImport(db, OWNER, null, counts);
   assert.deepEqual([bad.card_count, bad.miscounted.map(l => l.line_no)], [601, [2, 3]]);
   const some = newDeck(db);
-  assert.throws(() => applyImport(db, OWNER, some, counts, undefined, { fixes: { Forest: null } }), { status: 400 });
-  assert.equal(applyImport(db, OWNER, some, counts, undefined, { fixes: { Forest: null, "Sol Ring": null } }).applied.added, 601);
+  assert.throws(() => applyImport(db, OWNER, some, counts, undefined, { left_out: [2] }), { status: 400 });
+  assert.equal(applyImport(db, OWNER, some, counts, undefined, { left_out: [2, 3] }).applied.added, 601, "the good line stays");
 
   const deck = newDeck(db);
   const roles = () => Object.fromEntries(getDeck(db, OWNER, deck).cards.map(c => [c.oracle_id, c.role]));
@@ -208,6 +209,22 @@ test("an import proposes a lone near name and a lone possible commander, and app
   assert.deepEqual(roles(), { "id-golos": "card", "id-kenrith": "commander", "id-solring": "card" });
   undo(db, OWNER, swap.log_id!);
   assert.deepEqual(roles(), { "id-forest": "card", "id-golos": "commander" });
+
+  // Undo takes off only what the import shortlisted, and returns what it moved out whole.
+  const board = newDeck(db), slot = createSlot(db, OWNER, board, "Ramp"), tag = createTag(db, OWNER, board, "rock");
+  add(db, board, "id-solring", { slotId: slot });
+  add(db, board, "id-forest", { quantity: 7 });
+  organizeCard(db, OWNER, board, "id-solring", { tagIds: [tag] });
+  shortlistCard(db, OWNER, board, "id-kenrith", "mine");
+  const held = () => getDeck(db, OWNER, board).cards.map(c => [c.oracle_id, c.quantity, c.maybe, c.maybe_note, c.slot_id, c.tag_ids]).sort();
+  const before = held(), aside = "1 Sol Ring\n1 Forest\n1 Kenrith, the Returned King\n1 Golos, Tireless Pilgrim";
+  const moved = applyImport(db, OWNER, board, `Maybeboard\n${aside}`);
+  assert.deepEqual([moved.applied.shortlisted, held().filter(c => c[2]).length], [3, 4]);
+  undo(db, OWNER, moved.log_id!);
+  assert.deepEqual(held(), before);
+  const only = applyImport(db, OWNER, some, "Maybeboard\n1 Kenrith, the Returned King");
+  assert.deepEqual(undo(db, OWNER, only.log_id!).skipped, []);
+  assert.equal(getDeck(db, OWNER, some).cards.some(c => c.maybe), false, "an import of maybes alone undoes too");
 });
 
 test("a review applies kept and skipped changes across proposals in one act, and one undo puts them all back", () => {
