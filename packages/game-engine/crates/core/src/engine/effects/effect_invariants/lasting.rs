@@ -2,7 +2,7 @@
 use super::continuous::acted_on_by_step;
 use super::names_several;
 use crate::engine::{
-    BoundPlayer, CondCtx, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect,
+    Binder, BoundPlayer, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect,
     ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, StackId, history_query,
 };
 use mtg_contracts::kir::{
@@ -251,7 +251,7 @@ pub(super) fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let holds = |effect: &ResolvedEffect| match &effect.duration.until {
         Until::AsLongAs { cond } => txn
-            .evaluate_condition(&CondCtx::duration(effect), cond)
+            .evaluate_condition(&Binder::lasting(effect), cond)
             .map(Some),
         _ => Ok(None),
     };

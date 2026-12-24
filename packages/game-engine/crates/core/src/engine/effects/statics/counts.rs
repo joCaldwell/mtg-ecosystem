@@ -3,7 +3,7 @@ use mtg_contracts::kir::{Atom, Cond, Layer, PlayerExpr, Pred, Ref, SetExpr, Zone
 use mtg_contracts::{Color, Quantity};
 
 use crate::engine::described::Named;
-use crate::engine::{CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::engine::{Binder, Object, ObjectId, PlayerId, RulesTxn, Zone};
 
 use super::{Holder, ReadAt};
 
@@ -167,7 +167,7 @@ fn devotion(txn: &RulesTxn, player: PlayerId, colors: &[Color]) -> Result<Quanti
 }
 
 fn entry_condition(txn: &RulesTxn, entrant: &Object, condition: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(&CondCtx::Entry { entrant }, condition)
+    txn.evaluate_condition(&Binder::entering(entrant), condition)
 }
 
 fn entry_candidates(
@@ -194,5 +194,5 @@ fn static_condition(
     condition: &Cond,
     at: ReadAt<'_>,
 ) -> Result<bool, String> {
-    txn.evaluate_condition(&CondCtx::Static { source, at }, condition)
+    txn.evaluate_condition(&Binder::holding(source, at), condition)
 }

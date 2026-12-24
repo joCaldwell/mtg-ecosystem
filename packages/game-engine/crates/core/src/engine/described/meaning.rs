@@ -341,7 +341,7 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 608.2h: one named object, as it is or as it last was.
-    pub(super) fn measured(
+    pub(in crate::engine) fn measured(
         &self,
         txn: &RulesTxn,
         object: &Ref,
@@ -362,7 +362,7 @@ impl<'a> Binder<'a> {
                 None => Ok(None),
             },
             (None, Ref::Source) => match (self.trigger, self.entry, self.source) {
-                (Some(read), ..) => Ok(condition::trigger_source_facts(txn, read)),
+                (Some(read), ..) => Ok(condition::trigger_source_facts(txn, &read)),
                 (None, Some(entry), _) => txn.source_facts(entry).map(Some),
                 (None, None, Some(source)) => {
                     let here = txn.current(source).is_ok_and(|row| {

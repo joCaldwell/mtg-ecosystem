@@ -429,7 +429,7 @@ impl<'a> Binder<'a> {
 
     /// CR 601.2f, 611.2c: the one object an effect is on, an instruction acts
     /// on or a price is for.
-    pub(super) fn recipient(&self) -> Option<ObjectId> {
+    pub(in crate::engine) fn recipient(&self) -> Option<ObjectId> {
         match self.recipients {
             [one] => Some(*one),
             _ => None,
@@ -535,7 +535,7 @@ impl<'a> Binder<'a> {
                 if !matches!(read.witness, TriggerEventWitness::SpellCast { .. })
                     && let Some(PaidOptions::Own(options)) = query.paid_options()
                 {
-                    return condition::entry_paid_cost(txn, read, options);
+                    return condition::entry_paid_cost(txn, &read, options);
                 }
                 condition::witnessed_cast(txn, read.source, read.witness)
             }

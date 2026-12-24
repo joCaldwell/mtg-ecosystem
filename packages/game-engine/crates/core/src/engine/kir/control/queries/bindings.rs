@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mtg_contracts::kir::{Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr};
 
 use super::super::{Binding, Task};
-use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone, condition::CondCtx};
+use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone};
 
 impl RulesTxn {
     #[inline]
@@ -476,5 +476,8 @@ fn chooser(
 }
 
 fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(&CondCtx::Resolution { task }, cond)
+    txn.evaluate_condition(
+        &Binder::resolving(txn, txn.kernel_root()?, Some(task))?,
+        cond,
+    )
 }

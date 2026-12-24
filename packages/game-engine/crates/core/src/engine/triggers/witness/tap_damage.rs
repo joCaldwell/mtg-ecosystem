@@ -1,7 +1,7 @@
 //! Tap-damage prediction for mana-production triggers.
 use crate::engine::triggers::{TriggerEventWitness, holds};
 use crate::engine::{
-    AttachmentHost, Color, CondCtx, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
+    AttachmentHost, Binder, Color, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
 };
 use crate::query::{PlayerView, player_in};
@@ -173,11 +173,7 @@ pub(in crate::engine) fn tap_effects(
             // CR 603.4: whether its condition holds; none when that can't be told.
             let holds = match ability.condition.intervening_if() {
                 Some(condition) => {
-                    let ctx = CondCtx::Activation {
-                        player: object.controller,
-                        source: Some(holder),
-                        spell: None,
-                    };
+                    let ctx = Binder::sourced(object.controller, Some(holder));
                     txn.evaluate_condition(&ctx, condition).ok()
                 }
                 None => Some(true),

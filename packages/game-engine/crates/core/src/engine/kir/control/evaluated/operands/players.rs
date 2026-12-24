@@ -9,8 +9,8 @@ use mtg_contracts::kir::{
 use super::super::super::{Binding, Task};
 use super::measured_object;
 use crate::engine::{
-    AttackDefender, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance, TargetUse,
-    condition, history_query,
+    AttackDefender, Binder, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance,
+    TargetUse, history_query,
 };
 
 impl RulesTxn {
@@ -296,9 +296,7 @@ pub(in crate::engine) fn denoted_players_in_frame(
             let mut selected = Vec::new();
             for player in players {
                 if txn.evaluate_condition(
-                    &condition::CondCtx::Resolution {
-                        task: &task.with_player(*var, player)?,
-                    },
+                    &Binder::resolving(txn, frame, Some(&task.with_player(*var, player)?))?,
                     condition,
                 )? {
                     selected.push(player);

@@ -125,12 +125,8 @@ fn active_mana_production<'p>(
     Ok(production)
 }
 
-fn context(reader: ManaReader<'_>) -> CondCtx<'static> {
-    CondCtx::Activation {
-        player: reader.player,
-        source: reader.source,
-        spell: None,
-    }
+fn context(reader: ManaReader<'_>) -> Binder<'static> {
+    Binder::sourced(reader.player, reader.source)
 }
 
 fn mana_made(

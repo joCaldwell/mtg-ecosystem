@@ -265,11 +265,7 @@ fn activation_condition_check(
     condition: &KirCond,
 ) -> Result<ConditionEvidence, String> {
     check_cond(CondSite::Activation { source: true }, condition).map_err(|e| e.to_string())?;
-    let ctx = CondCtx::Activation {
-        player,
-        source: Some(source),
-        spell: None,
-    };
+    let ctx = Binder::sourced(player, Some(source));
     let evidence = txn.condition_evidence(&ctx, condition)?;
     if !evidence.passed {
         return Err("activation condition is not met".into());
@@ -290,11 +286,7 @@ fn validate_activation_condition_check(
         _ => return Err(invalid()),
     };
     check_cond(CondSite::Activation { source: true }, condition).map_err(|_| invalid())?;
-    let ctx = CondCtx::Activation {
-        player,
-        source: Some(source),
-        spell: None,
-    };
+    let ctx = Binder::sourced(player, Some(source));
     if !check.passed
         || txn
             .validate_condition_evidence(&ctx, condition, check)

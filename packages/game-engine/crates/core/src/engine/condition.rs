@@ -6,15 +6,11 @@
 //! information about an object that left its zone). Pinned rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! Modules:
-//! - `current`: the binder of each site, and the measure readers.
-//! - `leaves`: site-specific leaf readers.
-//!
 //! The evaluator owns the condition's structure (`Not`, `All`, `AnyPlayer`,
-//! `Compare`) and the leaves that aren't amounts. Each site reads its
-//! operands through one reader, the [`Binder`] its moment builds.
+//! `Compare`) and the leaves that aren't amounts. Every place reads through
+//! one reader, the [`Binder`] its moment builds.
 //!
-//! An operand the site can't supply reads as absent. A leaf with an absent
+//! What the moment doesn't have reads as absent. A leaf with an absent
 //! operand is unsatisfied, and `Not` never turns it into true.
 //!
 //! Trigger and activation checks record what they read as
@@ -24,15 +20,13 @@
 //! that can only have grown since it was read, and the result must
 //! reproduce `passed`. Committed spell facts are re-derived from the
 //! triggering cast or exact entry and checked against the recorded value.
-use super::described::Named;
 use super::*;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
     Amount, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
-    HistoryWindow, Measure, PlayerExpr, Ref, SetExpr, ZoneExpr,
+    HistoryWindow, Measure, PlayerExpr, Ref, Resolved, SetExpr, ZoneExpr,
 };
 
-mod current;
 mod leaves;
 pub(super) use leaves::{entry_paid_cost, trigger_source_facts};
 
@@ -64,6 +58,7 @@ pub(super) enum TriggerStage {
 }
 
 /// The bindings a triggered ability's condition reads.
+#[derive(Clone, Copy)]
 pub(super) struct TriggerRead<'a> {
     pub controller: PlayerId,
     pub source: ObjectId,
@@ -76,90 +71,6 @@ pub(super) struct TriggerRead<'a> {
     pub stage: TriggerStage,
 }
 
-/// The site a condition is read at, with the bindings that site supplies.
-pub(super) enum CondCtx<'a> {
-    /// CR 604.1: a static's condition, read as its effect's first layer
-    /// begins (CR 613.6), or as a cost it changes is determined.
-    Static {
-        source: &'a Object,
-        at: effects::ReadAt<'a>,
-    },
-    Trigger(TriggerRead<'a>),
-    Resolution {
-        task: &'a kir::Task,
-    },
-    /// An activation (CR 602.5) or a mana replacement read with the
-    /// activation's state (CR 605.3a, 614.15). `source` is `None` when the
-    /// condition can't name the source; `spell` is the one announcing its
-    /// own condition (CR 601.2b).
-    Activation {
-        player: PlayerId,
-        source: Option<ObjectId>,
-        spell: Option<&'a Characteristics>,
-    },
-    /// CR 604.1, 611.3a: a static rule's condition, read on the current,
-    /// fully layered game as the rule applies, with the static's controller
-    /// as "you". `source` is the permanent of a battlefield static; a
-    /// spell's own or a graveyard static reads none.
-    Rule {
-        controller: PlayerId,
-        source: Option<ObjectId>,
-    },
-    /// CR 614.12: read against the battlefield before `entrant` enters,
-    /// with its controller as "you".
-    Entry {
-        entrant: &'a Object,
-    },
-    /// CR 611.2b: an "as long as" duration's bound, read after an event
-    /// batch with the effect's source incarnation and the controller fixed
-    /// when the effect was created (CR 109.5). The source is absent once it
-    /// has left the battlefield, phased out (CR 702.26d) or its owner has
-    /// left the game (CR 800.4a). `recipients` is the effect's captured
-    /// recipient record (CR 611.2c), filled only by [`CondCtx::duration`].
-    Effect {
-        source: ObjectId,
-        controller: PlayerId,
-        recipients: &'a [ObjectId],
-    },
-}
-
-impl<'a> CondCtx<'a> {
-    /// CR 611.2b-c: the reader of `effect`'s "as long as" bound. Its
-    /// recipients are the incarnations the effect captured as it began,
-    /// the same record its changes apply to; a recipient that has since
-    /// changed zones is a new object (CR 400.7) and is never looked up.
-    pub(super) fn duration(effect: &'a ResolvedEffect) -> Self {
-        let recipients = match &effect.kind {
-            ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-            ResolvedEffectKind::Combat {
-                affects: mtg_contracts::kir::CombatScope::Target { target },
-                ..
-            } => std::slice::from_ref(target),
-            _ => &[],
-        };
-        Self::Effect {
-            source: effect.origin.source,
-            controller: effect.origin.controller,
-            recipients,
-        }
-    }
-}
-
-impl CondCtx<'_> {
-    /// The player "you" denotes.
-    fn you(&self, txn: &RulesTxn) -> Result<PlayerId, String> {
-        Ok(match self {
-            Self::Static { source, .. } => source.controller,
-            Self::Trigger(read) => read.controller,
-            Self::Resolution { .. } => txn.entry(txn.kernel_root()?.stack_id)?.controller,
-            Self::Activation { player, .. } => *player,
-            Self::Rule { controller, .. } => *controller,
-            Self::Entry { entrant } => entrant.controller,
-            Self::Effect { controller, .. } => *controller,
-        })
-    }
-}
-
 pub(super) fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
     match cmp {
         Cmp::AtLeast => left >= right,
@@ -168,80 +79,84 @@ pub(super) fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
     }
 }
 
+fn present<T>(read: Resolved<T>) -> Option<T> {
+    match read {
+        Resolved::Present(value) => Some(value),
+        Resolved::Absent(_) => None,
+    }
+}
+
 fn flag(value: bool) -> Quantity {
     Quantity::from(i64::from(value))
 }
 
 enum Mode<'r> {
-    Live(Option<&'r mut Vec<Observed>>),
+    Live(Option<Vec<Observed>>),
     Replay(std::slice::Iter<'r, Observed>),
 }
 
 struct Walk<'t, 'c, 'r> {
     txn: &'t RulesTxn,
-    ctx: &'c CondCtx<'c>,
+    asked: Binder<'c>,
     mode: Mode<'r>,
-    vars: Vec<(u32, Named)>,
 }
 
 impl RulesTxn {
-    /// Whether `cond` holds at `ctx`. An absent read never holds.
+    /// Whether `cond` holds at `asked`. An absent read never holds.
     #[inline]
     pub(super) fn evaluate_condition(
         &self,
-        ctx: &CondCtx<'_>,
+        asked: &Binder<'_>,
         cond: &Cond,
     ) -> Result<bool, String> {
-        evaluate_condition(self, ctx, cond)
+        evaluate_condition(self, asked, cond)
     }
 
-    /// Read `cond` at `ctx` and record what it read.
+    /// Read `cond` at `asked` and record what it read.
     #[inline]
     pub(super) fn condition_evidence(
         &self,
-        ctx: &CondCtx<'_>,
+        asked: &Binder<'_>,
         cond: &Cond,
     ) -> Result<ConditionEvidence, String> {
-        condition_evidence(self, ctx, cond)
+        condition_evidence(self, asked, cond)
     }
 
     /// Snapshot validation: `evidence` is what `cond` could have read at
-    /// `ctx` within bounds that only grow, and it reproduces `passed`.
+    /// `asked` within bounds that only grow, and it reproduces `passed`.
     #[inline]
     pub(super) fn validate_condition_evidence(
         &self,
-        ctx: &CondCtx<'_>,
+        asked: &Binder<'_>,
         cond: &Cond,
         evidence: &ConditionEvidence,
     ) -> Result<(), String> {
-        validate_condition_evidence(self, ctx, cond, evidence)
-    }
-
-    #[inline]
-    fn walk<'t, 'c, 'r>(&'t self, ctx: &'c CondCtx<'c>, mode: Mode<'r>) -> Walk<'t, 'c, 'r> {
-        walk(self, ctx, mode)
+        validate_condition_evidence(self, asked, cond, evidence)
     }
 }
 
-fn evaluate_condition(txn: &RulesTxn, ctx: &CondCtx<'_>, cond: &Cond) -> Result<bool, String> {
-    Ok(txn.walk(ctx, Mode::Live(None)).holds(cond)? == Some(true))
+fn evaluate_condition(txn: &RulesTxn, asked: &Binder<'_>, cond: &Cond) -> Result<bool, String> {
+    Ok(walk(txn, asked, Mode::Live(None)).holds(cond)? == Some(true))
 }
 fn condition_evidence(
     txn: &RulesTxn,
-    ctx: &CondCtx<'_>,
+    asked: &Binder<'_>,
     cond: &Cond,
 ) -> Result<ConditionEvidence, String> {
-    let mut observed = Vec::new();
-    let passed = txn.walk(ctx, Mode::Live(Some(&mut observed))).holds(cond)? == Some(true);
+    let mut walk = walk(txn, asked, Mode::Live(Some(Vec::new())));
+    let passed = walk.holds(cond)? == Some(true);
+    let Mode::Live(Some(observed)) = walk.mode else {
+        unreachable!("a recorded read")
+    };
     Ok(ConditionEvidence { passed, observed })
 }
 fn validate_condition_evidence(
     txn: &RulesTxn,
-    ctx: &CondCtx<'_>,
+    asked: &Binder<'_>,
     cond: &Cond,
     evidence: &ConditionEvidence,
 ) -> Result<(), String> {
-    let mut walk = txn.walk(ctx, Mode::Replay(evidence.observed.iter()));
+    let mut walk = walk(txn, asked, Mode::Replay(evidence.observed.iter()));
     let passed = walk.holds(cond)? == Some(true);
     let Mode::Replay(rest) = &walk.mode else {
         unreachable!("replay mode")
@@ -251,16 +166,11 @@ fn validate_condition_evidence(
     }
     Ok(())
 }
-fn walk<'t, 'c, 'r>(
-    rules_txn: &'t RulesTxn,
-    ctx: &'c CondCtx<'c>,
-    mode: Mode<'r>,
-) -> Walk<'t, 'c, 'r> {
+fn walk<'t, 'c, 'r>(txn: &'t RulesTxn, asked: &Binder<'c>, mode: Mode<'r>) -> Walk<'t, 'c, 'r> {
     Walk {
-        txn: rules_txn,
-        ctx,
+        txn,
+        asked: *asked,
         mode,
-        vars: Vec::new(),
     }
 }
 
@@ -287,11 +197,6 @@ impl Walk<'_, '_, '_> {
                 players,
                 condition,
             } => {
-                // Keep this site list aligned with the KIR CondSite check:
-                // CondCtx::Effect is the reader for Duration.
-                if matches!(self.ctx, CondCtx::Effect { .. }) {
-                    return Err("player domain has no reader at this site".into());
-                }
                 let members = self.members(players)?;
                 let mut any = Some(false);
                 for member in members {
@@ -314,31 +219,17 @@ impl Walk<'_, '_, '_> {
                 cmp,
                 value,
             } => self
-                .value(&Bound::of_measure(measure), |walk| walk.measured(measure))?
+                .value(&Bound::of_measure(measure), |walk| {
+                    walk.asked.of_measure(walk.txn, measure).map(Some)
+                })?
                 .map(|observed| compare(&observed, *cmp, value)),
             // CR 603.4, 603.10a: both checks read the same occurrence facts.
             // Restore can verify this leaf exactly, even after history expires.
             Cond::Satisfies {
-                object: Ref::EventObject { role },
+                object: object @ Ref::EventObject { role },
                 filter,
-            } if let CondCtx::Trigger(read) = self.ctx
-                && triggers::frozen_role(*role) =>
-            {
-                // CR 109.5, 400.7: "other than this" names the trigger's
-                // source incarnation, even after either has changed zones.
-                let identity = |r: &Ref| (*r == Ref::Source).then_some(read.source);
-                let held = match read.binding.departure_facts(*role) {
-                    Some(facts) => Some(triggers::holds(
-                        filter,
-                        Some(&self.txn.frozen_event_fact(facts)),
-                        read.controller.into(),
-                        facts.object,
-                        &identity,
-                    )),
-                    // CR 701.54d: an action that chose nothing binds no object.
-                    None if !read.binding.binds(*role) => Some(false),
-                    None => None,
-                };
+            } if self.asked.trigger.is_some() && triggers::frozen_role(*role) => {
+                let held = self.asked.satisfies(self.txn, object, filter)?;
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
             }
@@ -351,9 +242,12 @@ impl Walk<'_, '_, '_> {
                 cmp,
                 count,
             } => {
-                let you = self.ctx.you(self.txn)?;
+                let you = self.asked.you;
                 let declared = *read == AttackRead::Declared
-                    || matches!(self.ctx, CondCtx::Trigger(read) if read.stage == TriggerStage::Match);
+                    || self
+                        .asked
+                        .trigger
+                        .is_some_and(|read| read.stage == TriggerStage::Match);
                 let held = |walk: &Self| {
                     let attacks = walk
                         .declaration()?
@@ -388,7 +282,9 @@ impl Walk<'_, '_, '_> {
             | Cond::Past { .. }
             | Cond::DayNight { .. }
             | Cond::CurrentPhase { .. } => self
-                .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
+                .value(&Bound::Flag, |walk| {
+                    Ok(walk.asked.leaf(walk.txn, cond)?.map(flag))
+                })?
                 .map(|value| value != Quantity::zero()),
         })
     }
@@ -396,13 +292,9 @@ impl Walk<'_, '_, '_> {
     /// CR 508.1m: the creatures of the declaration that triggered the
     /// ability, each with its destination.
     fn declaration(&self) -> Result<&[triggers::DeclaredAttacker], String> {
-        let witness = match self.ctx {
-            CondCtx::Trigger(read) => Some(read.witness),
-            CondCtx::Resolution { .. } => self
-                .txn
-                .entry(self.txn.kernel_root()?.stack_id)?
-                .trigger_witness(),
-            _ => None,
+        let witness = match (self.asked.trigger, self.asked.entry) {
+            (Some(read), _) => Some(read.witness),
+            (None, entry) => entry.and_then(StackInstance::trigger_witness),
         };
         match witness {
             Some(TriggerEventWitness::AttackDeclared { attackers, .. }) => Ok(attackers),
@@ -416,17 +308,15 @@ impl Walk<'_, '_, '_> {
         member: PlayerId,
         cond: &Cond,
     ) -> Result<Option<bool>, String> {
-        if let CondCtx::Resolution { task } = self.ctx {
-            // Resolution shares the quantifier's lexical binding with its
-            // operand reader, including any nested player filter.
-            let task = task.with_player(var, member)?;
-            let ctx = CondCtx::Resolution { task: &task };
-            return self.txn.walk(&ctx, Mode::Live(None)).holds(cond);
-        }
-        self.vars.push((var, Named::Player(member)));
-        let held = self.holds(cond);
-        self.vars.pop();
-        held
+        let txn = self.txn;
+        let mode = std::mem::replace(&mut self.mode, Mode::Live(None));
+        let (held, mode) = self.asked.for_each(var, member, |asked| {
+            let mut walk = walk(txn, asked, mode);
+            let held = walk.holds(cond)?;
+            Ok((held, walk.mode))
+        })?;
+        self.mode = mode;
+        Ok(held)
     }
 
     /// One recorded operand: read and recorded live, or replayed within
@@ -468,7 +358,7 @@ impl Walk<'_, '_, '_> {
         if let Amount::Fixed { value } = amount {
             return Ok(Some(value.clone()));
         }
-        if let CondCtx::Trigger(read) = self.ctx
+        if let Some(read) = self.asked.trigger
             && let Amount::CountersOn {
                 object: Ref::EventObject { role },
                 counter,
@@ -482,15 +372,17 @@ impl Walk<'_, '_, '_> {
                 .map(|facts| facts.counter_balance(counter.as_ref()));
             return self.departure_value(&Bound::Count, value);
         }
-        if let CondCtx::Trigger(read) = self.ctx
+        if let Some(read) = self.asked.trigger
             && amount.is_announced_x()
         {
             // CR 107.3m, 603.4: both reads see the same entry's X.
-            let value = super::kir::entry_x(self.txn, read.source, read.witness)?;
+            let value = kir::entry_x(self.txn, read.source, read.witness)?;
             return self.departure_value(&Bound::Any, value);
         }
         let bound = Bound::of_amount(amount);
-        self.value(&bound, |walk| walk.number(amount))
+        self.value(&bound, |walk| {
+            Ok(present(walk.asked.number(walk.txn, amount)?))
+        })
     }
 
     /// A trigger keeps the same departure facts from collection through
@@ -507,12 +399,17 @@ impl Walk<'_, '_, '_> {
         Ok(observed)
     }
 
+    /// The players `of` names; none for one who is missing.
+    fn players(&self, of: &PlayerExpr) -> Result<Vec<PlayerId>, String> {
+        Ok(present(self.asked.named(self.txn, of)?).unwrap_or_default())
+    }
+
     /// The players a domain denotes, in seat order, recorded as members
     /// (CR 102.2-102.3, 800.4a). Replay checks they are distinct, in seat
     /// order and consistent with the domain.
     fn members(&mut self, players: &PlayerExpr) -> Result<Vec<PlayerId>, String> {
         let Mode::Replay(observed) = &mut self.mode else {
-            let members = self.read_players(players)?;
+            let members = self.players(players)?;
             if let Mode::Live(Some(rec)) = &mut self.mode {
                 rec.push(Observed::Members(members.clone()));
             }
@@ -532,12 +429,12 @@ impl Walk<'_, '_, '_> {
                 .ok_or_else(invalid)?;
             seat += found + 1;
         }
-        let you = self.ctx.you(self.txn)?;
+        let you = self.asked.you;
         let consistent = match players {
             player if player.is_opponents_of_you() => members.iter().all(|p| *p != you),
             PlayerExpr::EachPlayer => true,
             one => {
-                let bound = self.read_players(one)?;
+                let bound = self.players(one)?;
                 members.len() <= 1 && members.iter().all(|p| bound.contains(p))
             }
         };
@@ -620,7 +517,7 @@ impl Walk<'_, '_, '_> {
                     HistoryWindow::CommittedCast | HistoryWindow::EventPrefix
                 ) =>
             {
-                *value == self.asked()?.history(txn, query)?
+                *value == self.asked.history(txn, query)?
             }
             // CR 800.4a: the live defender count may shrink as players leave.
             Bound::History(query)
@@ -630,9 +527,11 @@ impl Walk<'_, '_, '_> {
                     txn.state.rules.original_seating.len() as u64
                 ))
             }
-            Bound::History(query) => at_most(self.asked()?.history(txn, query)?),
+            Bound::History(query) => at_most(self.asked.history(txn, query)?),
             Bound::OwnedCards(of) => {
-                let owner = self.one_player(of)?;
+                let [owner] = self.players(of)?[..] else {
+                    return Err("condition reads one player".into());
+                };
                 let owned = txn
                     .state
                     .rules
@@ -647,7 +546,7 @@ impl Walk<'_, '_, '_> {
             }
             Bound::CardTypes => at_most(Quantity::from(Kind::CARD_TYPES.len() as i64)),
             Bound::Upkeeps => at_most(Quantity::from_u64(
-                txn.state.rules.players[self.ctx.you(txn)?.0 as usize]
+                txn.state.rules.players[self.asked.you.0 as usize]
                     .steps
                     .upkeeps(),
             )),

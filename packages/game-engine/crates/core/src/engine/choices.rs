@@ -110,7 +110,7 @@ impl RulesTxn {
         &'a self,
         instance: &TriggerInstance<'a>,
         stage: TriggerStage,
-    ) -> Result<CondCtx<'a>, String> {
+    ) -> Result<Binder<'a>, String> {
         trigger_ctx(self, instance, stage)
     }
 
@@ -171,14 +171,11 @@ fn trigger_ctx<'a>(
     _txn: &'a RulesTxn,
     instance: &TriggerInstance<'a>,
     stage: TriggerStage,
-) -> Result<CondCtx<'a>, String> {
+) -> Result<Binder<'a>, String> {
     if matches!(instance.ability, EffectiveTriggerAbility::Emblem { .. }) {
-        return Ok(CondCtx::Rule {
-            controller: instance.controller,
-            source: None,
-        });
+        return Ok(Binder::sourced(instance.controller, None));
     }
-    Ok(CondCtx::Trigger(TriggerRead {
+    Ok(Binder::triggered(TriggerRead {
         controller: instance.controller,
         source: instance.source.ok_or("missing trigger source")?,
         key: instance.key,

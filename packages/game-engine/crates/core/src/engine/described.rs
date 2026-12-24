@@ -14,6 +14,7 @@ use targets::Targeting;
 
 mod meaning;
 mod number;
+pub(super) use meaning::Found;
 pub(super) use number::Named;
 
 /// CR 601.2b-c: how a target bound reads X.
@@ -30,40 +31,40 @@ pub(super) enum XBound<'a> {
 /// pick is made for.
 #[derive(Clone, Copy)]
 pub(super) struct Binder<'a> {
-    you: PlayerId,
-    source: Option<ObjectId>,
+    pub(super) you: PlayerId,
+    pub(super) source: Option<ObjectId>,
     /// The owner of a spell copy that has no identity yet.
-    owner: Option<PlayerId>,
-    entry: Option<&'a StackInstance>,
-    pick: Option<PlayerId>,
+    pub(super) owner: Option<PlayerId>,
+    pub(super) entry: Option<&'a StackInstance>,
+    pub(super) pick: Option<PlayerId>,
     /// How a target's bound reads X, and the source's characteristics.
-    x: Option<(XBound<'a>, &'a Characteristics)>,
+    pub(super) x: Option<(XBound<'a>, &'a Characteristics)>,
     /// The resolving instruction, and the step being performed.
-    frame: Option<&'a Resolving>,
-    task: Option<&'a kir::Task>,
+    pub(super) frame: Option<&'a Resolving>,
+    pub(super) task: Option<&'a kir::Task>,
     /// CR 613: when it reads the board.
-    at: ReadAt<'a>,
+    pub(super) at: ReadAt<'a>,
     /// The object that asks, where it is read as it is: a static ability's
     /// source, one with a price, or one about to enter.
-    holder: Option<&'a Object>,
+    pub(super) holder: Option<&'a Object>,
     /// CR 614.12: only what is there before `holder` enters counts.
-    entering: bool,
+    pub(super) entering: bool,
     /// A triggered ability whose "if" is read.
-    trigger: Option<&'a condition::TriggerRead<'a>>,
+    pub(super) trigger: Option<condition::TriggerRead<'a>>,
     /// CR 611.2c: what an effect is on, or the one an instruction acts on.
-    recipients: &'a [ObjectId],
+    pub(super) recipients: &'a [ObjectId],
     /// CR 611.2b: read for "as long as" a resolved effect lasts.
-    lasting: bool,
+    pub(super) lasting: bool,
     /// CR 601.2b: the spell being announced.
-    spell: Option<&'a Characteristics>,
+    pub(super) spell: Option<&'a Characteristics>,
     /// The source as it last was, and the counters its cost removed, for one
     /// that made mana (CR 113.7a, 608.2h).
-    last: Option<&'a ObjectBefore>,
-    removed: Option<&'a Quantity>,
+    pub(super) last: Option<&'a ObjectBefore>,
+    pub(super) removed: Option<&'a Quantity>,
     /// CR 601.2f: how many targets were announced.
-    targets: Option<u32>,
+    pub(super) targets: Option<u32>,
     /// What the quantifiers around the read name.
-    vars: &'a [(u32, Named)],
+    pub(super) vars: &'a [(u32, Named)],
 }
 
 impl<'a> Binder<'a> {
@@ -154,19 +155,28 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 603.4: a triggered ability's "if".
-    pub(super) fn triggered(read: &'a condition::TriggerRead<'a>) -> Self {
+    pub(super) fn triggered(read: condition::TriggerRead<'a>) -> Self {
         Self {
             trigger: Some(read),
             ..Self::sourced(read.controller, Some(read.source))
         }
     }
 
-    /// CR 611.2b-c: "as long as", for an effect on `recipients`.
-    pub(super) fn lasting(you: PlayerId, source: ObjectId, recipients: &'a [ObjectId]) -> Self {
+    /// CR 611.2b-c, 109.5: "as long as", for `effect`, with the controller and
+    /// the recipients it had as it began. One that has changed zones since is
+    /// a new object (CR 400.7) and is never looked up.
+    pub(super) fn lasting(effect: &'a ResolvedEffect) -> Self {
         Self {
-            recipients,
+            recipients: match &effect.kind {
+                ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
+                ResolvedEffectKind::Combat {
+                    affects: mtg_contracts::kir::CombatScope::Target { target },
+                    ..
+                } => std::slice::from_ref(target),
+                _ => &[],
+            },
             lasting: true,
-            ..Self::sourced(you, Some(source))
+            ..Self::sourced(effect.origin.controller, Some(effect.origin.source))
         }
     }
 
@@ -208,7 +218,7 @@ impl<'a> Binder<'a> {
     }
 
     /// The triggered ability's frozen event.
-    fn event(&self) -> Option<&'a triggers::EventBinding> {
+    pub(super) fn event(&self) -> Option<&'a triggers::EventBinding> {
         if let Some(read) = self.trigger {
             return Some(read.binding);
         }
@@ -224,7 +234,7 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 301.5, 303.4: what the source is attached to.
-    fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
+    pub(super) fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
         Ok(match (self.entry, self.source) {
             (Some(entry), _) => txn.source_host(entry)?,
             (None, Some(source)) => {
