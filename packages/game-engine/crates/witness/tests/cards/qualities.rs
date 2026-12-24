@@ -23,6 +23,8 @@ const TINDER_WALL: &str = record!("dd2f698c-b3b4-4dc8-9950-9be03ca7dc9e");
 const WYLETH: &str = record!("35bef4d3-4473-4265-86b0-f1393c82fd1d");
 const SUN_CLASP: &str = record!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
 const RUNED_STALACTITE: &str = record!("1c169307-71f5-4679-8b5a-d60c1109b9db");
+const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
+const COILS: &str = record!("02a8a4e6-2081-4903-81ad-96e5a949dff8");
 
 #[test]
 fn qualities_and_relations_are_read_where_things_are_described() {
@@ -110,6 +112,20 @@ fn qualities_and_relations_are_read_where_things_are_described() {
             "any; 0B Wyleth, Soul of Steel; 0H Sun Clasp; 0B Runed Stalactite; 0B Plains*4; 1H Murder; 1B Swamp*3; libs Island*6",
             "play 1 t=0 pay=3,4; act 2; t 0; pay 5,6; settle; atk 0->1; req; chk stack=1; pass 1; cast 7; t 0; pay 8,9,10; settle",
             "zone 0=G0; zone 1=G0; attach 2=-; hand 0=2",
+        ),
+        (
+            "CR 702.26b, 608.2h: what was attached to a creature that phased out is still counted",
+            &[WYLETH, RUNED_STALACTITE, REALITY_RIPPLE],
+            "any; 0B Wyleth, Soul of Steel; 0B Runed Stalactite; 0B Plains*2; 0H Reality Ripple; 0B Island*2; libs Island*6",
+            "act 1; t 0; pay 2,3; settle; atk 0->1; req; chk stack=1; cast 4; t 0; pay 5,6; settle",
+            "phased 0=y; hand 0=1",
+        ),
+        (
+            "CR 608.2h: what blocked an enchanted creature that has left since",
+            &[COILS],
+            "any; 0B Grizzly Bears; 0H Coils of the Medusa; 0B Swamp*2; 1B Grizzly Bears; 1H Murder; 1B Swamp*3; libs Island*6",
+            "play 1 t=0 pay=2,3; atk 0->1; blk 4->0; act 1; pass 1; cast 5; t 0; pay 6,7,8; settle",
+            "zone 0=G0; zone 4=G1",
         ),
         (
             "CR 708.2, 201.2a: a face-down creature shares no name",

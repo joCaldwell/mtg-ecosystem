@@ -66,6 +66,9 @@ fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
     };
     for part in &hit.to {
         match part {
+            kir::DamageTo::Objects {
+                set: SetExpr::Targets { .. },
+            } => return None,
             kir::DamageTo::Objects { set } => damage.sets.push(set),
             kir::DamageTo::Players {
                 players: kir::PlayerExpr::EachPlayer,
@@ -224,13 +227,55 @@ pub(super) fn scored_wipe(i: &I) -> Option<&SetExpr> {
     }
 }
 
-/// The slot of one announced target the instruction destroys or exiles.
+/// The one target group a set names, whole or by its only member.
+pub(super) fn group_slot(set: &SetExpr) -> Option<u32> {
+    match set {
+        target_object!(slot) => Some(*slot),
+        SetExpr::Targets { slots } => match slots.as_slice() {
+            [slot] => Some(*slot),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The picks of one target group. The view lists the picks of all groups in
+/// order, so it tells whose a pick is only beside groups of exactly one.
+pub(super) fn group_picks<'e>(
+    p: &SpellProgram,
+    entry: &'e VisibleStackEntry,
+    slot: u32,
+) -> &'e [VisibleStackTarget] {
+    let start = slot as usize;
+    let one = |group: &mtg_contracts::TargetSpec| group.number.is_one();
+    let picks = || {
+        let (group, later) = p.targets.get(start..)?.split_first()?;
+        if !p.targets[..start].iter().all(one) {
+            return None;
+        }
+        let end = if one(group) {
+            start + 1
+        } else if later.iter().all(one) {
+            entry.targets.len().checked_sub(later.len())?
+        } else {
+            return None;
+        };
+        entry.targets.get(start..end)
+    };
+    picks().unwrap_or_default()
+}
+
+/// The target group the instruction destroys or exiles.
 fn removal_target(i: &I) -> Option<u32> {
     match i.verb() {
         kernel!(Move {
-            what: target_object!(slot),
+            what,
             to: kir::Destination::Exile { .. }
-        }) => Some(*slot),
+        })
+        | kernel!(Destroy {
+            what: what @ SetExpr::Targets { .. },
+            ..
+        }) => group_slot(what),
         _ => i.target_destroy().map(|(slot, ..)| slot),
     }
 }
@@ -280,9 +325,9 @@ impl Strategy<'_> {
                         ],
                         fixed!(amount),
                     ) => {
-                        if s.targets
-                            .get(*target_slot as usize)
-                            .is_some_and(|t| entity_matches(t, target))
+                        if group_picks(p, s, *target_slot)
+                            .iter()
+                            .any(|t| entity_matches(t, target))
                         {
                             damage.add(amount);
                         }
@@ -290,12 +335,14 @@ impl Strategy<'_> {
                     (
                         [
                             kir::DamageTo::Objects {
-                                set: SetExpr::Targets { .. },
+                                set: SetExpr::Targets { slots },
                             },
                         ],
                         fixed!(amount),
                     ) => {
-                        if s.targets.iter().any(|t| entity_matches(t, target)) {
+                        if (slots.iter().flat_map(|slot| group_picks(p, s, *slot)))
+                            .any(|t| entity_matches(t, target))
+                        {
                             damage.add(amount);
                         }
                     }
@@ -406,10 +453,11 @@ impl Strategy<'_> {
         v.stack.iter().filter(|s| s.cast_complete).any(|s| {
             self.entry_program(v, s, None).is_some_and(|(_, p)| {
                 p.instructions.iter().any(|i| match i {
-                    i if let Some(target_slot) = removal_target(i) => s
-                        .targets
-                        .get(target_slot as usize)
-                        .is_some_and(|t| t.current_object() == Some(&o.handle)),
+                    i if let Some(target_slot) = removal_target(i) => {
+                        group_picks(p, s, target_slot)
+                            .iter()
+                            .any(|t| t.current_object() == Some(&o.handle))
+                    }
                     i if scored_wipe(i).is_some() => {
                         scored_wipe(i).is_some_and(|what| self.in_kernel_set(v, o, what))
                     }

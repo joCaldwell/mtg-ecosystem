@@ -262,7 +262,8 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     let rules = txn.rules_mut();
     // CR 608.2h: pooled trigger mana and convoked spells read a departed
     // permanent as it last existed.
-    if departs && last_known::is_named(rules, object) {
+    // What was attached to it reads it so once it phased out too.
+    if departs && last_known::is_named(rules, object) || last_known::is_host(rules, object) {
         last_known::remember(rules, fact.clone());
     }
     if !rules.resolution_triggers.is_empty() {

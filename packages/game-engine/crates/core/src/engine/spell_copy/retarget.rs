@@ -157,7 +157,16 @@ fn retarget_request(
         return Err("retarget needs exactly one announced target".into());
     }
     let by = Targeting::entry(txn, entry);
-    let options = alternatives(txn, &by, program, &original)?;
+    let mut options = alternatives(txn, &by, program, &original)?;
+    // CR 115.7a: the one target changes only to one its group allows.
+    if mode == RetargetMode::ChangeAll {
+        let spec = (program.targets.get(original[0].0 as usize)).ok_or("missing target group")?;
+        for candidate in std::mem::take(&mut options[0]) {
+            if txn.holds_together(&by, spec, vec![candidate.clone()])? {
+                options[0].push(candidate);
+            }
+        }
+    }
     if !can_change_targets(program, &original, &options) {
         return Ok(None);
     }

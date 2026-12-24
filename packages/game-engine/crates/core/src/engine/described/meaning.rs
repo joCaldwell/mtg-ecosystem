@@ -288,9 +288,15 @@ impl<'a> Binder<'a> {
     /// it has left.
     fn departed(&self, txn: &RulesTxn, other: &Ref) -> Result<Option<Box<ObjectBefore>>, String> {
         let here = |id| {
+            // CR 702.26b: a phased-out permanent is read as it last was.
             txn.current(id)
-                .is_ok_and(|row| row.zone == Zone::Battlefield)
+                .is_ok_and(|row| row.present_on_battlefield())
         };
+        if matches!(other, Ref::AttachedTo) && self.entry.is_some() {
+            let host = self.host(txn)?.filter(|host| !here(*host));
+            let last = host.and_then(|host| last_known::departed(txn, host));
+            return Ok(last.cloned().map(Box::new));
+        }
         let kept = match other {
             Ref::Source if self.source.is_some_and(here) => false,
             // Only something on the stack keeps what its source was.

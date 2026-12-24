@@ -559,8 +559,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_commander_state()?;
     txn.validate_actions_state()?;
 
-    // CR 608.2h: a retained row is an earlier incarnation's, last seen on
-    // the battlefield.
+    // CR 608.2h, 702.26b: a retained row is an earlier incarnation's or a
+    // phased-out permanent's, last seen on the battlefield.
     let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
@@ -574,7 +574,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             || s.rules
                 .objects
                 .get(&object.card)
-                .is_some_and(|o| o.id == object)
+                .is_some_and(|o| o.id == object && o.phased_out.is_none())
         {
             return Err("snapshot departed facts invariant".into());
         }

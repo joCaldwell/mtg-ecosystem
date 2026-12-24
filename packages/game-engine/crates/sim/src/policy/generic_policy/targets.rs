@@ -1,7 +1,8 @@
 //! Target legality, value ranking, defensive untap, stack targeting, and target-count pricing.
 
 use super::{
-    contains_untap, defensive_untap_spell, tap_source_creature_untap, tapped_destroy_program,
+    contains_untap, defensive_untap_spell, scoring::group_slot, tap_source_creature_untap,
+    tapped_destroy_program,
 };
 use crate::policy::{
     CardKind, JointRule, ManaCost, ObjectHandle, PlayerId, Quantity, Strategy, mana_policy,
@@ -162,7 +163,7 @@ impl Strategy<'_> {
         p.instructions.iter().any(|i| match i.verb() {
             // CR 122.1a: a -1/-1 counter shrinks its recipient.
             kernel!(PutCounters { parts }) => parts.iter().any(|part| {
-                matches!(part.on, target_object!(target_slot) if target_slot == slot)
+                group_slot(&part.on) == Some(slot)
                     && !matches!(
                         part.counter,
                         kir::CounterKind::MinusOneMinusOne | kir::CounterKind::Stun
@@ -178,14 +179,16 @@ impl Strategy<'_> {
                 |(what, _)| matches!(what, kir::Ref::Target { slot: target, .. } if *target == slot),
             ),
             verb if let Some((
-                target_object!(target_slot),
+                what,
                 kir::Change::PowerToughness {
                     power: fixed!(power),
                     toughness: fixed!(toughness),
                 },
             )) = verb.and_then(kir::Verb::temporary_modification) =>
             {
-                *target_slot == slot && !power.is_negative() && !toughness.is_negative()
+                group_slot(what) == Some(slot)
+                    && !power.is_negative()
+                    && !toughness.is_negative()
             }
             kernel!(GainLife {
                 player: target_player!(target_slot),
@@ -205,7 +208,8 @@ impl Strategy<'_> {
 
     // Core decides legality; this ranks only objects of the kinds described
     // under the shared evaluators. An unknown answer is
-    // settled by core's own candidate list, never by a guess.
+    // settled by core's own candidate list, never by a guess. A graveyard card
+    // whose mana value is held to X fits, as X is chosen to reach it.
     pub(super) fn object_matches(
         &self,
         v: &PermittedView,
@@ -218,7 +222,13 @@ impl Strategy<'_> {
         }
         let facts = query::in_view(v, o);
         t.things.iter().any(|kind| {
-            let fits = match query::matches_target_kind(&facts, v.viewer, kind) {
+            let mut kind = std::borrow::Cow::Borrowed(kind);
+            if t.announced_x_mana_value().is_some() {
+                (kind.to_mut().is.0).retain(|atom| {
+                    !matches!(atom, kir::Atom::ManaValue { value, .. } if value.is_announced_x())
+                });
+            }
+            let fits = match query::matches_target_kind(&facts, v.viewer, &kind) {
                 Tri::Yes => true,
                 Tri::No => false,
                 Tri::Unknown => authoritative_candidate,
