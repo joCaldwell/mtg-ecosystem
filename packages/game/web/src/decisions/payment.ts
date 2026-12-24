@@ -22,7 +22,7 @@ export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceRespon
 type View = Observation['view'];
 export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
 /** Mana as core lists it, in a player's pool or in what a payment may spend. */
-type ManaPool = View['players'][number]['mana'];
+export type ManaPool = View['players'][number]['mana'];
 /** A `ReservePick` by its mana's key: its place in the pool can change between two decisions of one payment. */
 export type HeldMana = Omit<ReservePick, 'group'> & { readonly key: string };
 type Produce = Extract<PayShape['step'], { step: 'produce' }>;
@@ -94,6 +94,43 @@ export function heldMana(rows: readonly PaidRow[], pool: ManaPool, made?: Produc
     return paysPart(pays) ? [{ key, amount, pays: { use: 'part', part: pays } }]
       : pool.find(mana => mana.key === key)?.rule ? [] : [{ key, amount, pays: { use: 'source', source: pays.source } }];
   });
+}
+/** Which of a by-hand payment's uses happened before core stopped the run with a question (which
+ * creature to sacrifice): a use whose mana is new in the pool (`before` the run, `now`) becomes that
+ * mana, paying what it paid; null stays picked, so a source used several times (Phyrexian Altar)
+ * keeps the uses still to come. A source no longer offered, and the one that asked, were used. */
+export function spentUses(uses: readonly Production[], rows: readonly PaidRow[], before: ManaPool, now: ManaPool,
+  offered: (source: string) => boolean, asker: string | null | undefined): (HeldMana[] | null)[] {
+  const fresh = new Map<string, bigint>();
+  const count = (pool: ManaPool, sign: bigint) => pool.forEach(({ key, amount }) => fresh.set(key, (fresh.get(key) ?? 0n) + sign * BigInt(amount)));
+  count(now, 1n);
+  count(before, -1n);
+  const unpaid = rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
+  const spent: (HeldMana[] | null)[] = uses.map(() => null);
+  const keyOf = (use: Production, color: ManaColor) => use.ability.kinds?.[color] ?? color;
+  const take = (use: Production, at: number, surely: boolean) => {
+    const found = use.mana.length > 0 && use.mana.every((color) =>
+      (fresh.get(keyOf(use, color)) ?? 0n) >= BigInt(use.mana.filter((other) => keyOf(use, other) === keyOf(use, color)).length));
+    if (!found && !surely) return false;
+    // Mana chosen on activation is known only by what core counted for the source.
+    spent[at] = use.mana.length ? use.mana.flatMap((color): HeldMana[] => {
+      const key = keyOf(use, color), left = fresh.get(key) ?? 0n;
+      if (left < 1n) return [];
+      fresh.set(key, left - 1n);
+      const mine = unpaid.filter((row) => row.amount > 0n && row.from.from === 'step' && row.from.source === use.plan.source && row.color === color);
+      const row = mine.find((r) => use.plan.pays && paysPart(r.pays) && samePart(r.pays, use.plan.pays)) ?? mine[0];
+      if (!row) return [];
+      row.amount -= 1n;
+      if (paysPart(row.pays)) return [{ key, amount: '1', pays: { use: 'part', part: row.pays } }];
+      return now.find((mana) => mana.key === key)?.rule ? [] : [{ key, amount: '1', pays: { use: 'source', source: row.pays.source } }];
+    }) : heldMana(rows, now, use);
+    return true;
+  };
+  const at = (of: (source: string) => boolean) => uses.flatMap((use, i) => spent[i] === null && of(use.plan.source) ? [{ use, i }] : []);
+  for (const { use, i } of at((source) => !offered(source))) take(use, i, true);
+  at((source) => source === asker).forEach(({ use, i }, n) => take(use, i, n === 0));
+  for (const { use, i } of at((source) => source !== asker)) take(use, i, false);
+  return spent;
 }
 /** Core's own picks from `pool`, held by key. */
 export const heldPicks = (picks: readonly ReservePick[], pool: ManaPool): HeldMana[] =>
@@ -312,10 +349,11 @@ export function productions(source: PaymentSource, name: string): Production[] {
 export function planEffects(plan: readonly Production[]): string[] {
   const totals = new Map<string, bigint>(), gone = new Map<string, number>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
-    if (e.effect === 'sacrifice' && e.source) {
-      const n = gone.get(p.name) ?? 0;
-      gone.set(p.name, n + 1);
-      return n ? [] : [() => `${effectText(e, p.name)}${gone.get(p.name)! > 1 ? ` ×${gone.get(p.name)}` : ''}`];
+    if (e.effect === 'sacrifice') {
+      // A source that goes counts under its name, anything else it takes as one count.
+      const key = e.source ? p.name : '', n = gone.get(key) ?? 0;
+      gone.set(key, n + 1);
+      return n ? [] : [() => `${effectText(e, p.name)}${gone.get(key)! > 1 ? ` ×${gone.get(key)}` : ''}`];
     }
     if ((e.effect !== 'damage' && e.effect !== 'life' && e.effect !== 'energy') || !e.amount) return [() => effectText(e, p.name)];
     const { effect } = e, sum = totals.get(effect);

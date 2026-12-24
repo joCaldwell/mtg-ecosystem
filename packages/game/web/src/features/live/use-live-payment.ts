@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, spentUses, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana, type ManaPool } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
@@ -125,8 +125,8 @@ export function useLivePayment({
     setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => isProduction(p) ? available.has(p.plan.source)
       : !isReserve(p) || p.pays.use !== 'source' || available.has(p.pays.source)) ?? null, chooser: null } : null);
   // A question inside a payment (which creature to tap or sacrifice) ends the run: core asks for the rest anew. The picks come
-  // back, a source used since as the mana it made. One that asked may still be offered, and is not used twice.
-  const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; asker?: string } | null>(null);
+  // back, a use made since as the mana it made. One that asked may still be offered for its later uses.
+  const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; pool: ManaPool; asker?: string } | null>(null);
   const asker = resume && asked && !produce ? explanation?.source?.object : null;
   if (resume && asker && asker !== resume.asker) setResume({ ...resume, asker });
   // Its payment is over once priority or a declaration is asked: a special action's anchor names the next one too.
@@ -135,8 +135,10 @@ export function useLivePayment({
     const unused = (id: string) => available.has(id) && id !== resume.asker;
     const inReserve = (p: HeldMana) => BigInt(shape.pool.find(mana => mana.key === p.key)?.amount ?? 0) >= BigInt(p.amount) && (p.pays.use !== 'source' || unused(p.pays.source));
     setResume(null);
+    const uses = resume.picks.filter(isProduction), spent = spentUses(uses, resume.rows, resume.pool, shape.pool, (id) => available.has(id), resume.asker);
+    let use = 0;
     if (resume.key === carryKey) setEdit({ key: identity, chooser: null, picks: resume.picks.flatMap((p): readonly HandPick[] =>
-      isProduction(p) ? unused(p.plan.source) ? [p] : heldMana(resume.rows, shape.pool, p).filter(inReserve)
+      isProduction(p) ? spent[use++]?.filter(inReserve) ?? [p]
         : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p]) });
   }
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
@@ -443,7 +445,7 @@ export function useLivePayment({
     if (!ready || !asked) return;
     if (pilot && payAnchor) {
       const proposal = useFill && answered ? staging : null;
-      setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows } : null);
+      setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows, pool: shape?.pool ?? [] } : null);
       runPlan({ anchor: payAnchor, resolving: payResolving, token: asked.token,
         plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve }, true);
     } else {

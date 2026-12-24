@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
-import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions, spentUses } from '../web/src/decisions/payment.ts';
 import { lateSpace } from '../web/src/decisions/late-space.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
@@ -705,6 +705,16 @@ test('Pay totals the damage and the life its sources name, apart', () => {
   assert.deepEqual(planEffects([source(damage), source(life), source(damage, { effect: 'sacrifice', source: true }), source(life), source(damage)]), ['3 damage', '2 life', 'sacrifice Treasure']);
   const gone = source({ effect: 'sacrifice', source: true });
   assert.deepEqual(planEffects([gone, gone, gone]), ['sacrifice Treasure ×3']);
+});
+
+test('a source used several times keeps its later uses after core asks which creature the first takes', () => {
+  const use = (handle: string) => productions({ handle, options: [{ outputs: [['B']], reversible: false }] } as never, handle)[0]!;
+  const altar = use('altar'), swamp = use('swamp');
+  const paid = (source: string, pays: object) => ({ color: 'B', amount: '1', from: { from: 'step', source }, pays }) as never;
+  const rows = [paid('altar', { color: 'B' }), paid('altar', 'generic'), paid('altar', 'generic'), paid('swamp', 'generic')];
+  // One creature sacrificed: one black mana is new, and it pays the black symbol the Altar was picked for.
+  assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
+    [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
 });
 
 test('one Space late for a payment that ran by itself does nothing', () => {
