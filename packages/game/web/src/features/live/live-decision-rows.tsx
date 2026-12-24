@@ -16,7 +16,7 @@ import { commandMessage } from '../opening/CommandStatus.tsx';
 import { answersSoFar, waitingTitle } from './choosing.ts';
 import { liveForm } from './live-form.tsx';
 import { livePicture, liveThumb } from './live-media.tsx';
-import { listNames, PAIR_WORDS, sourceName, type BrowseState, type DraftState, type DraftStep } from './live-table-model.ts';
+import { listNames, PAIR_WORDS, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep } from './live-table-model.ts';
 import { PaymentCost } from './PaymentStrip.tsx';
 import type { StackDecision } from './StackDecision.tsx';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
@@ -261,7 +261,7 @@ export function useDecisionRow({
     if (armed && !stage.galleryOpen) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
       id: `pair:${armed.slot}:${end.index}`, label: `${gesture.partner}: ${end.label}`, disabled: !current,
       pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
-      onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
+      onSelect: () => { const all = state.pack && end.handle ? pairChoose(pairing, asked, state, end.handle) : null; if (all) draftStep(all); else set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot); },
     })));
     const most = tableMost(asked);
     const commits: RowAction[] = [

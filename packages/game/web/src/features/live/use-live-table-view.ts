@@ -8,7 +8,7 @@ import { seatForecasts, type CombatForecast } from '../../presentation/combat-fo
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withCuts, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withCuts, withFights, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -100,7 +100,7 @@ export function useLiveTableView({
         const bottom = current && bottoming && pick ? new Set(picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
         return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
       })();
-    const marked = withSlotMarks(withReasons(base, choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
+    const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const paying = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
   }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);

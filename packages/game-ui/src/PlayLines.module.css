@@ -1,0 +1,27 @@
+/* Lines over the whole table: 2px in their colour over a 5px dark halo, ending
+   in a haloed head. A target's arrow is dashed to a gone or illegal target;
+   a solid one draws in from the stack, then its head and ring settle. */
+.arrows { position: absolute; inset: 0; z-index: 25; pointer-events: none; }
+.arrows > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
+.arrows path, .arrows rect { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.arrows .seen { fill: #fff; }
+.arrows .unseen { fill: #000; }
+.halo { stroke: rgb(0 0 0 / .7); stroke-width: 5px; }
+.line, .ring { stroke: var(--game-line); stroke-width: 2px; }
+.arrows .head { fill: var(--game-line); stroke: rgb(0 0 0 / .7); stroke-width: 1.5px; paint-order: stroke; }
+[data-gone] > .line, [data-illegal] > .line, [data-illegal] > .ring { stroke-dasharray: 5 4; }
+.draw[pathLength] { stroke-dasharray: 1; animation: draw 260ms cubic-bezier(.2, .7, .3, 1) backwards; }
+.settle { animation: fade 160ms 200ms ease-out backwards; }
+/* Who blocks whom: under the bar, the notices and the preview, there at once
+   as a fight may pass in a moment. While one creature is pointed at, the
+   lines that are not its own step back. */
+.arrows.blocks { z-index: 5; }
+.blocks .halo { stroke-width: 7px; }
+.blocks .line { stroke-width: 3px; }
+.blocks .ring, .blocks .ring.halo { stroke-width: 3px; }
+.blocks :is(.head, .dot) { fill: var(--game-line); stroke: rgb(0 0 0 / .8); stroke-width: 1.5px; }
+.blocks :is(.draw, .settle) { stroke-dasharray: none; animation: fade 90ms ease-out backwards; }
+.blocks [data-back] { opacity: .3; }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .arrows :is(.draw, .settle) { animation: none; } }
