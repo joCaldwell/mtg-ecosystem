@@ -1,5 +1,5 @@
 import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
-import type { AccountApi, DeckState, DeckSummary, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
+import type { AccountApi, DeckState, DeckSummary, ImportChoices, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
 import { ApiError, localError, request } from "./transport.ts";
 import {
   changeGuestSleeves, createGuestDeck, deleteGuestDeck, guestLayout, guestLooks, listGuestDecks, readGuestDeck, saveGuestDeck, saveGuestLook,
@@ -189,11 +189,11 @@ export async function copyPublicDeck(shared: PublicDeckState, name: string) {
   return create(await send<Reply>(deck, { kind: "read" }));
 }
 
-export async function importGuest(id: number | null, name: string, category: GuestSnapshot["category"], text: string, note?: string) {
+export async function importGuest(id: number | null, name: string, category: GuestSnapshot["category"], text: string, note?: string, choices?: ImportChoices) {
   return serial(id ?? 0, async (): Promise<Imported> => {
     if (id && pending.has(id)) throw new ApiError(0, "Resolve the unsaved change first.");
     const previous = id ? await current(id) : undefined;
-    const reply = await send<Reply & Imported>(previous ?? { ...blank(name), category }, { kind: "import", text, note });
+    const reply = await send<Reply & Imported>(previous ?? { ...blank(name), category }, { kind: "import", text, note, choices });
     const result = previous ? await commit({ ...previous, ...contents(reply, previous) }, reply.state) : await create(reply);
     return { ...result, import: reply.import };
   });
@@ -266,8 +266,8 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     updateSlot: (id, key, patch) => edit(id, { kind: "slot", key, patch }),
     deleteSlot: (id, key) => edit(id, { kind: "deleteSlot", key }),
     exportDeck: async (id, options = {}) => send(pending.get(id)?.edit ?? await current(id), { kind: "export", options }),
-    previewImport: async (id, text) => send<ImportDiff>(id ? await current(id) : blank("Import"), { kind: "preview", text }),
-    importList: (id, text, note) => importGuest(id, "", "theorycrafted", text, note),
+    previewImport: async (id, text, choices, signal) => send<ImportDiff>(id ? await current(id) : blank("Import"), { kind: "preview", text, choices }, signal),
+    importList: (id, text, note, choices) => importGuest(id, "", "theorycrafted", text, note, choices),
     search: async (query, id, filter = true, signal, tokens = false) => id === undefined
       ? account.search(query, undefined, filter, signal, tokens)
       : send(await current(id), { kind: "search", query, filter, tokens }, signal),

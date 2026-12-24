@@ -1,17 +1,21 @@
-.body { display: flex; min-height: 0; overflow: hidden; }
-.content { display: flex; flex-direction: column; gap: var(--s-4); width: 100%; height: var(--sheet-content-h); min-height: 0; }
-/* A preview whose change sections are all closed keeps no empty height. */
-.content:has([data-import-collapsed]) { height: auto; max-height: var(--sheet-content-h); }
-.form { display: flex; flex-direction: column; gap: var(--s-5); flex: 1; min-height: 0; overflow: auto; }
-.metadata { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--s-5); }
-.source { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.paste { flex: 1; min-height: var(--h-lg); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre; }
-.formats { color: var(--muted); font-size: var(--text-sm); }
-.formats summary { width: fit-content; }
-.formats p { padding-top: var(--s-3); }
-.footer { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--s-5); width: 100%; flex-wrap: wrap; }
+.body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.form { display: grid; grid-template-columns: minmax(16rem, 23.75rem) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--s-7); width: 100%; height: var(--sheet-content-h); min-height: 0; }
+.paste { height: 100%; resize: none; font-family: var(--font-mono); font-size: var(--text-sm); line-height: var(--leading-prose); white-space: pre; }
+.side { display: flex; flex-direction: column; gap: var(--s-6); min-width: 0; min-height: 0; }
+.metadata { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-columns: 12.5rem; grid-auto-flow: column; gap: var(--s-5); }
+.footer { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--s-4); width: 100%; flex-wrap: wrap; }
+.footer > :global(span) { align-self: center; }
 .error { flex-basis: 100%; }
 .note { flex: 1; }
+@media (max-width: 1099px) {
+  .form { gap: var(--s-6); }
+  .metadata { grid-auto-columns: 9rem; }
+}
+/* A phone reads down the page: the list, then what it makes. */
+@media (max-width: 719px) {
+  .form { grid-template: 30dvh auto / minmax(0, 1fr); overflow: auto; }
+  .metadata { grid-auto-flow: row; }
+}
 @media (pointer: coarse) and (max-width: 1099px) {
-  .footer button, .metadata input, .metadata button, .note input, .formats summary { min-height: var(--tap); }
+  .footer button, .metadata input, .metadata button, .note input { min-height: var(--tap); }
 }

@@ -60,6 +60,10 @@
   max-width: var(--measure-wide);
 }
 
+.xl {
+  max-width: var(--measure-xl);
+}
+
 /* The art column widens the dialog, so the form keeps its own width. */
 .withArt.md {
   max-width: calc(var(--panel-w) + var(--s-8) * 4 + var(--dialog-art-w));

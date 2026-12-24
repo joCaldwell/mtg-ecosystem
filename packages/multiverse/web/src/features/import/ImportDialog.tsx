@@ -1,62 +1,79 @@
 import { importGuest } from "../../api/guest-client.ts";
 import { guestMode } from "../../api/guest-mode.ts";
 import { useDestination } from "../../app/Folders.tsx";
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import { api, errorWords, type DeckCategory, type Envelope, type ImportDiff } from "../../api/client.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { api, errorWords, type DeckCategory, type Envelope, type ImportChoices, type ImportDiff } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { Button, Dialog, ErrorLine, Field, Row, Select, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
-import { ImportPreview } from "./ImportPreview.tsx";
+import { hasImportChanges, importName, shownChoices } from "../../domain/import.ts";
+import { Button, Dialog, ErrorLine, Field, Select, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
+import { ImportResult } from "./ImportResult.tsx";
 import { applyImportDraft } from "./workflow.ts";
-import { importName, hasImportChanges } from "../../domain/import.ts";
 import styles from "./ImportDialog.module.css";
 
-/** Both entry points share the preview and apply steps (§12). */
-export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCreated }: {
+export interface ImportDialogProps {
   onCreated?: (id: number) => void;
   folder?: string; deckId?: number | null; onClose: () => void; onApplied?: (result: Envelope) => void;
-}) {
+}
+
+const TYPING_PAUSE_MS = 300;
+
+/** One screen (§12): the list on the left, what it makes on the right. */
+export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCreated }: ImportDialogProps) {
   const { toast } = useToast();
   const destination = useDestination(folder);
   const formId = useId();
-  const [name, setName] = useState("");
+  const [name, setName] = useState<string | null>(null);
   const [category, setCategory] = useState<DeckCategory>("theorycrafted");
   const [paste, setPaste] = useState("");
   const [note, setNote] = useState("");
-  const [diff, setDiff] = useState<ImportDiff | null>(null);
+  const [choices, setChoices] = useState<ImportChoices>({});
+  const [shown, setShown] = useState<{ diff: ImportDiff; paste: string; choices: ImportChoices } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unread, setUnread] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   // Retry after a failed apply must reuse the deck that was just created.
   const created = useRef<number | null>(null);
-  const body = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (diff) body.current?.querySelector<HTMLElement>("[data-import-summary]")?.focus();
-    else textarea.current?.focus();
-  }, [diff]);
+  const diff = shown?.diff ?? null;
+  const current = shown?.paste === paste && shown.choices === choices;
+  const deckName = name?.trim() || (diff ? importName(diff) : "");
+  const ready = !!diff && current && !busy && hasImportChanges(diff);
   useLayoutEffect(() => { if (confirming) back.current?.focus(); }, [confirming]);
+
+  useEffect(() => {
+    setConfirming(false); setUnread(null);
+    if (!paste.trim()) { setShown(null); return; }
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      api.previewImport(deckId ?? created.current, paste, choices, abort.signal).then(
+        diff => { if (!abort.signal.aborted) setShown({ diff, paste, choices }); },
+        e => { if (!abort.signal.aborted) setUnread(`Couldn't read this list. ${errorWords(e)}`); },
+      );
+    }, shown?.paste === paste ? 0 : TYPING_PAUSE_MS);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [deckId, paste, choices]);
 
   function close() {
     if (busy) return;
     onClose();
     if (created.current !== null) navigate({ page: "deck", deckId: created.current });
   }
-  async function preview() {
-    if (busy || !paste.trim()) return;
-    setBusy(true); setError(null); setConfirming(false);
-    try { setDiff(await api.previewImport(deckId ?? created.current, paste)); }
-    catch (e) { setError(`Couldn't read this list. ${errorWords(e)}`); }
-    finally { setBusy(false); }
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready) return;
+    if (diff.cut_count > 0 && !confirming) setConfirming(true);
+    else void commit(diff);
   }
-  async function commit() {
-    if (!diff || busy) return;
+  async function commit(diff: ImportDiff) {
     setBusy(true); setError(null);
     try {
-      const result = guestMode ? await importGuest(deckId, importName(name, diff), category, paste, note) : await applyImportDraft(api, {
-        deckId: deckId ?? created.current, name: importName(name, diff), category, paste, note,
-      }, id => { created.current = id; setName(importName(name, diff)); });
+      const settled = shownChoices(diff);
+      const result = guestMode ? await importGuest(deckId, deckName, category, paste, note, settled) : await applyImportDraft(api, {
+        deckId: deckId ?? created.current, name: deckName, category, paste, note, choices: settled,
+      }, id => { created.current = id; setName(deckName); });
       const id = result.state.deck.id;
       if (deckId === null) await destination.file(id);
       onApplied?.(result); onClose();
@@ -79,38 +96,40 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       setError(created.current === null ? `Couldn't apply the import. ${message}` : `The deck was created, but its cards weren't added. ${message}`);
     } finally { setBusy(false); }
   }
+  /** Selects a line of the list, so a line number leads to its text. */
+  function showLine(line: number) {
+    const area = textarea.current;
+    if (!area) return;
+    const lines = paste.split("\n"), start = lines.slice(0, line - 1).join("\n").length + Number(line > 1);
+    area.focus();
+    area.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+    area.scrollTop = area.scrollHeight * (line - 1) / lines.length - area.clientHeight / 2;
+  }
 
-  return <Dialog title={deckId === null ? "Import deck" : "Import"} width={diff ? "wide" : "lg"} onClose={close} bodyClassName={styles.body}
+  const total = diff?.card_count ?? 0;
+  return <Dialog title={deckId === null ? "Import deck" : "Import"} width="xl" busy={busy} onClose={close} bodyClassName={styles.body}
     footer={<div className={styles.footer}>
-      {diff && <Field label="Note for History (optional)" className={styles.note}><TextField value={note} disabled={busy} onChange={e => setNote(e.target.value)} /></Field>}
-      {error && <ErrorLine className={styles.error}>{error}</ErrorLine>}
-      <Row gap={4} wrap>
-        {confirming && <Text tone="cut">Cut {diff?.cut_count} cards?</Text>}
-        <Button ref={back} variant="ghost" disabled={busy} onClick={confirming ? () => setConfirming(false) : close}>{confirming ? "Go back" : "Cancel"}</Button>
-        <Button variant="primary" tone={confirming ? "cut" : undefined} disabled={busy || (diff ? !hasImportChanges(diff) : !paste.trim())}
-          type={diff ? "button" : "submit"} form={diff ? undefined : formId}
-          onClick={diff ? () => diff.cut_count > 0 && !confirming ? setConfirming(true) : void commit() : undefined}>
-          {busy ? diff ? "Applying…" : "Reading…" : diff ? "Apply the import" : "Preview"}
-        </Button>
-      </Row>
+      {deckId !== null && <Field label="Note for History (optional)" className={styles.note}><TextField form={formId} value={note} disabled={busy} onChange={e => setNote(e.target.value)} /></Field>}
+      {unread ? <ErrorLine className={styles.error} action={{ label: "Try again", onAction: () => setChoices({ ...choices }) }}>{unread}</ErrorLine>
+        : error && <ErrorLine className={styles.error}>{error}</ErrorLine>}
+      {confirming && <Text tone="cut">Cut {diff?.cut_count} {diff?.cut_count === 1 ? "card" : "cards"}?</Text>}
+      <Button ref={back} variant="ghost" disabled={busy} onClick={confirming ? () => setConfirming(false) : close}>{confirming ? "Go back" : "Cancel"}</Button>
+      <Button variant="primary" tone={confirming ? "cut" : undefined} type="submit" form={formId} disabled={!ready}>
+        {busy ? "Importing…" : deckId === null && total ? `Import ${total} ${total === 1 ? "card" : "cards"}` : "Import"}
+      </Button>
     </div>}>
-    <div ref={body} className={styles.content}>
-      {diff ? <>
-        <Row justify="between" wrap>
-          <Text as="h3" size="lg" weight="medium">{deckId === null ? importName(name, diff) : "Review changes"}{deckId === null && <Text tone="muted" weight="normal">, {category === "paper" ? "paper" : "theorycrafted"}</Text>}</Text>
-          <Button size="touch" variant="ghost" disabled={busy} onClick={() => { setDiff(null); setConfirming(false); setError(null); }}>Edit list</Button>
-        </Row>
-        <ImportPreview diff={diff} />
-        {!hasImportChanges(diff) && <Text tone="muted">Nothing to apply: this list would not change any card.</Text>}
-      </> : <form id={formId} className={styles.form} onSubmit={e => { e.preventDefault(); void preview(); }}>
+    <form id={formId} className={styles.form} onSubmit={submit}
+      onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.requestSubmit(); } }}>
+      <TextArea ref={textarea} data-autofocus aria-label="List to import" value={paste} disabled={busy} spellCheck={false}
+        onChange={e => setPaste(e.target.value)} placeholder="Paste your deck list…" className={styles.paste} />
+      <div className={styles.side}>
         {deckId === null && <div className={styles.metadata}>
-          <Field label="Deck name (optional)"><TextField value={name} placeholder="Use commander name" disabled={busy || created.current !== null} onChange={e => setName(e.target.value)} /></Field>
+          <Field label="Deck name"><TextField value={name ?? deckName} placeholder={deckName} disabled={busy || created.current !== null} onChange={e => setName(e.target.value)} /></Field>
           <Field label="Lifecycle"><Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} disabled={busy || created.current !== null} onChange={value => setCategory(value as DeckCategory)} /></Field>
+          {destination.field}
         </div>}
-        {deckId === null && destination.field}
-        <Field label="List to import" className={styles.source}><TextArea ref={textarea} data-autofocus value={paste} rows={12} disabled={busy} onChange={e => setPaste(e.target.value)} placeholder="Paste your deck list…" className={styles.paste} /></Field>
-        <details className={styles.formats}><summary>Formats</summary><Text as="p" tone="muted" size="sm">Moxfield: Export → Copy Plain Text includes the commander. Archidekt text exports and quantity-and-name lists also work. Sideboard and Maybeboard go to the maybe list. Paste up to {guestMode ? "350 lines and 300 distinct cards" : "5,000 lines"}.</Text></details>
-      </form>}
-    </div>
+        {diff && <ImportResult diff={diff} fresh={deckId === null} choices={choices} onChoose={setChoices} onLine={showLine} />}
+      </div>
+    </form>
   </Dialog>;
 }

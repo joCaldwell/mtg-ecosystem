@@ -300,6 +300,8 @@
   --measure: 720px;
   /* One and a half measures: wide enough for a table, narrow enough to read. */
   --measure-wide: calc(var(--measure) * 1.5);
+  /* A two-pane dialog, which takes more columns on a larger window. */
+  --measure-xl: clamp(1240px, 62vw, 1760px);
   /* The inbox's proposal detail: the changes, impact and decision row stay
      together instead of spreading across a wide window. */
   --inbox-detail-w: 780px;

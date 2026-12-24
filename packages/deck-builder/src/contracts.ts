@@ -20,7 +20,7 @@ export type { CardRow } from "./cards.ts";
 export type { EngineView } from "./deck/brief.ts";
 export type { Finding } from "./deck/checks.ts";
 export type { DeckComparison } from "./deck/fork.ts";
-export type { ExportOptions, ExportResult, ImportDiff } from "./deck/interop.ts";
+export type { ExportOptions, ExportResult, ImportChoices, ImportDiff } from "./deck/interop.ts";
 export type { OwnershipEvidence } from "./deck/sourcing.ts";
 export type { CardDecision, LogEntry } from "./deck/log.ts";
 export type { ProposalView } from "./deck/proposals.ts";

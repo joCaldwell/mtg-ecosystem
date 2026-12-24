@@ -6,6 +6,7 @@ import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { ingestCards, toRow } from "../src/ingest.ts";
+import { applyImport, previewImport } from "../src/deck/interop.ts";
 import { commanderPair } from "../src/deck/roles.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
@@ -180,6 +181,25 @@ test("commander pairs need a shared partner ability, each other's name, a Backgr
     commanderPair(c("A", "Choose a Background"), c("B", "", "Legendary Enchantment — Background")),
     commanderPair(c("A", "Doctor’s companion"), c("B", "", "Legendary Creature — Time Lord Doctor")),
   ], ["partner", null, "partner_with", null, "background", "doctors_companion"]);
+});
+
+test("an import proposes a lone near name and a lone possible commander, and applies only what it is sent", () => {
+  const db = testDb();
+  const typo = "1 Sol Rng\n1 Golos, Tireless Pilgrim";
+  const shown = previewImport(db, OWNER, null, typo);
+  assert.equal(shown.unresolved[0].used?.name, "Sol Ring");
+  assert.deepEqual([shown.card_count, shown.commanders], [2, ["id-golos"]]);
+  assert.equal(previewImport(db, OWNER, null, typo, { fixes: { "Sol Rng": null } }).card_count, 1, "left out");
+  assert.deepEqual(previewImport(db, OWNER, null, `${typo}\n1 Kenrith, the Returned King`).commanders, [], "two could lead: ask");
+
+  const deck = newDeck(db);
+  const roles = () => Object.fromEntries(getDeck(db, OWNER, deck).cards.map(c => [c.oracle_id, c.role]));
+  assert.equal(applyImport(db, OWNER, deck, "1 Sol Rng\n1 Forest").applied.added, 1, "nothing is corrected silently");
+  add(db, deck, "id-golos", { role: "commander" });
+  const swap = applyImport(db, OWNER, deck, `${typo}\n1 Kenrith, the Returned King`, undefined, { fixes: { "Sol Rng": "id-solring" }, commanders: ["id-kenrith"] });
+  assert.deepEqual(roles(), { "id-golos": "card", "id-kenrith": "commander", "id-solring": "card" });
+  undo(db, OWNER, swap.log_id!);
+  assert.deepEqual(roles(), { "id-forest": "card", "id-golos": "commander" });
 });
 
 test("a review applies kept and skipped changes across proposals in one act, and one undo puts them all back", () => {

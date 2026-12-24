@@ -12,7 +12,7 @@ import { Button, ButtonLink, IconButton, Dot, EmptyState, ErrorLine, Loading, Pa
 import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
 import { RenameGame } from "./Recap.tsx";
-import { ImportDialog } from "../import/index.ts";
+import { ImportDialog } from "../import/index.tsx";
 import { Lobby } from "./Lobby.tsx";
 import styles from "./PlayPage.module.css";
 
