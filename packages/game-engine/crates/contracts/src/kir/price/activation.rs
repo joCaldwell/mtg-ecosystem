@@ -1,5 +1,5 @@
 //! CR 602.2b, 605.3: the terms an activation can pay.
-use super::{Act, CostCardZone, CostN, CostNumber, CostTerm, On, Terms};
+use super::{Act, CostCardZone, CostN, CostNumber, CostTerm, On, Terms, split_source};
 use crate::kir::{PlayerCounterKind, Ref, cost_characteristic_predicate};
 use crate::{FunctioningZone, Quantity};
 
@@ -47,7 +47,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                     },
             ),
             // CR 605.1a: no mana ability moves a card out of a library.
-            CostTerm::Mill(n) => (8, !immediate && positive(n)),
+            CostTerm::Top { n, .. } => (8, !immediate && positive(n)),
             // CR 602.2b, 601.2h: a hand or graveyard source pays with
             // permanents (CR 702.49a), and a graveyard one with any objects.
             CostTerm::Things(cost) => (
@@ -71,7 +71,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                 3,
                 (battlefield || zone == FunctioningZone::Graveyard && !immediate && alone)
                     && *kind == PlayerCounterKind::Energy
-                    && positive(n)
+                    && (positive(n) || !immediate && matches!(n, CostN::X))
                     && (!immediate || terms.taps_source())
                     && terms.iter().all(|term| {
                         matches!(term, CostTerm::Tap | CostTerm::Player { .. })
@@ -89,9 +89,13 @@ pub(super) fn valid_terms<A: CostNumber>(
                 4,
                 matches!(n, CostN::Is(life) if life.admitted() && (!immediate || life.known().is_some())),
             ),
-            CostTerm::Loyalty { n, .. } => (
+            CostTerm::Loyalty { up, n } => (
                 5,
-                battlefield && !immediate && alone && n.fixed().is_some_and(|n| !n.is_negative()),
+                battlefield
+                    && !immediate
+                    && alone
+                    && (!up && matches!(n, CostN::X)
+                        || n.fixed().is_some_and(|n| !n.is_negative())),
             ),
             CostTerm::Counters {
                 put,
@@ -112,7 +116,8 @@ pub(super) fn valid_terms<A: CostNumber>(
                                 || terms.len() + usize::from(mana) == 2
                                     && (terms.taps_source() || mana))
                         }
-                        CostN::UpTo(_) | CostN::All => false,
+                        CostN::All => !put && !immediate,
+                        CostN::UpTo(_) => false,
                     },
             ),
             CostTerm::Counters {
@@ -124,27 +129,33 @@ pub(super) fn valid_terms<A: CostNumber>(
                 2,
                 battlefield
                     && !immediate
-                    && cost_characteristic_predicate(filter, true)
+                    && cost_characteristic_predicate(&split_source(filter).1, true)
                     && match kind {
                         Some(kind) => kind.admitted() && positive(n),
                         None => !put && n.fixed() == Some(&Quantity::from(1)),
                     },
             ),
         };
-        if !valid || std::mem::replace(&mut seen[slot], true) {
+        // CR 118.10: several chosen things, each of a stated number.
+        let several = |cost: &super::Things| {
+            !immediate && !cost.random && cost.count().is_some() && cost.together.is_none()
+        };
+        let again =
+            seen[slot] && !(slot == 2 && terms.iter().all(|t| t.things().is_none_or(several)));
+        seen[slot] = true;
+        if !valid || again {
             return false;
         }
     }
-    let Some(cost) = terms.things() else {
-        return true;
-    };
-    // CR 601.2h: the source's own departure can't also be one of "all".
-    if terms.source_acts().any(|act| cost.all_disturbed_by(act)) {
-        return false;
-    }
+    let takes_source = terms.source_act(Act::Sacrifice);
+    let mut chosen = terms.all_things();
+    chosen.all(|cost| {
+        // CR 601.2h: the source's own departure can't also be one of "all".
+        !terms.source_acts().any(|act| cost.all_disturbed_by(act))
     // CR 601.2h, 701.21a: the source is sacrificed once, so a chosen
     // sacrifice beside its own takes only other permanents.
-    !(cost.act == Act::Sacrifice
-        && terms.source_act(Act::Sacrifice)
-        && (immediate || !cost.excludes_source()))
+            && !(cost.act == Act::Sacrifice
+                && takes_source
+                && (immediate || !cost.excludes_source()))
+    })
 }

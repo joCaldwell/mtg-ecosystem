@@ -62,6 +62,7 @@ fn kernel_change_faces(
             .map(|object| ProposedEvent::ChangeFace {
                 object,
                 change: FaceChange::OtherPrintedFace,
+                x: None,
             })
             .collect();
         txn.commit_batch(

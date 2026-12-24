@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 mod order;
 pub(super) mod paying;
-mod price;
+pub(super) mod price;
 mod purpose;
 mod stack;
 
@@ -73,7 +73,6 @@ fn can_pay_counters(
     amount: &Quantity,
 ) -> bool {
     counter == mtg_contracts::kir::PlayerCounterKind::Energy
-        && *amount > Quantity::zero()
         && txn.player_counter_total(player, Some(counter)) >= *amount
 }
 
@@ -194,9 +193,7 @@ fn check_cost_term<A: LifeQuote>(
 ) -> Result<(), String> {
     match term {
         CostTerm::Tap if !txn.source_tap_payable(player, source)? => Err(ILLEGAL_ORDER.into()),
-        CostTerm::Player { kind, n }
-            if !(n.fixed()).is_some_and(|n| txn.can_pay_counters(player, *kind, n)) =>
-        {
+        CostTerm::Player { kind, n } if !txn.can_pay_counters(player, *kind, &n.least()) => {
             Err(ILLEGAL_ORDER.into())
         }
         // CR 601.2h, 903.4f: a computed amount pays what it reads now.
@@ -218,14 +215,17 @@ fn check_cost_term<A: LifeQuote>(
         }
         CostTerm::Counters { put, on, .. } => {
             let payable = match on {
-                On::The(_) => txn.counter_cost_recipient(player, source, None),
+                On::The(_) => txn.counter_cost_recipient(player, source, None, None),
                 On::One(filter) if *put => !txn.counter_cost_choices(player, filter).is_empty(),
-                On::One(_) => !chosen_cost::counter_term_choices(txn, player, term).is_empty(),
+                On::One(_) => {
+                    !chosen_cost::counter_term_choices(txn, player, term, Some(source)).is_empty()
+                }
             };
             payable.then_some(()).ok_or_else(|| ILLEGAL_ORDER.into())
         }
+        // CR 606.6, 107.3a: before the announcement X may still be 0.
         CostTerm::Loyalty { .. } => txn
-            .loyalty_after_cost(player, source, &term.loyalty().ok_or(ILLEGAL_ORDER)?)
+            .loyalty_after_cost(player, source, &term.loyalty().unwrap_or_default())
             .map(|_| ())
             .map_err(|_| ILLEGAL_ORDER.into()),
         CostTerm::The { act, .. } => {
@@ -248,7 +248,9 @@ fn check_cost_term<A: LifeQuote>(
             }
             Ok(())
         }
-        CostTerm::Mill(n) if !(n.fixed()).is_some_and(|n| can_mill(txn, player, n)) => {
+        CostTerm::Top { n, .. }
+            if !(n.fixed()).is_some_and(|n| has_cards_on_top(txn, player, n)) =>
+        {
             Err(ILLEGAL_ORDER.into())
         }
         _ => Ok(()),
@@ -354,7 +356,7 @@ fn paid_action(
 }
 
 /// CR 701.17b: a player can't pay by milling more cards than they have.
-pub(super) fn can_mill(txn: &RulesTxn, player: PlayerId, n: &Quantity) -> bool {
+pub(super) fn has_cards_on_top(txn: &RulesTxn, player: PlayerId, n: &Quantity) -> bool {
     let library = txn.state.rules.libraries.get(&player);
     Quantity::from(library.map_or(0, |cards| cards.len() as i64)) >= *n
 }

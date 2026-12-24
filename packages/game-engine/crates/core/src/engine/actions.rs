@@ -470,7 +470,7 @@ fn validate_activation(
         return Err("activation restriction is not met".into());
     }
     activation_life::check_offered_terms(txn, player, object, ability)?;
-    if let Some(cost) = ability.cost().terms.things() {
+    for cost in ability.cost().terms.all_things() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
         // or one a reduction lowers only once targets are chosen.
@@ -497,6 +497,9 @@ fn validate_activation(
                 return Err("no payable chosen-object cost".into());
             }
         }
+    }
+    if !chosen_cost::apart(txn, player, object, &ability.cost().terms)? {
+        return Err("no payable chosen-object costs".into());
     }
     let source = txn.color_layer(object)?;
     if !match &ability.modal {

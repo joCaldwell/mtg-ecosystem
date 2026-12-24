@@ -331,6 +331,7 @@ fn row(name: K) -> Option<Row> {
         | K::Retrace => casting(NONE),
         K::Casualty | K::Teamwork => casting(NUMBER),
         K::Gift => casting(&[&["gift"]]),
+        K::Kicker => casting(&[&["cost"], &["additionalCosts"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),
         K::Bestow
@@ -349,7 +350,6 @@ fn row(name: K) -> Option<Row> {
         | K::Foretell
         | K::Freerunning
         | K::Harmonize
-        | K::Kicker
         | K::Madness
         | K::Mayhem
         | K::Megamorph
@@ -546,7 +546,7 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     // bloodthirst, or the line itself, defines it as.
     if keyword.amount.is_some()
         && keyword.bindings.is_none()
-        && !(name == K::Bloodthirst && is_x(keyword))
+        && !(matches!(name, K::Bloodthirst | K::Reinforce) && is_x(keyword))
     {
         instance.n()?;
     }

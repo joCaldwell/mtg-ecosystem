@@ -53,16 +53,28 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         Some(true) if act != Discard => true,
         _ => return Err(gap()),
     };
-    // "Another creature or an artifact" excludes the source only from
-    // the creature branch. R7 attaches `other` to the whole object union,
-    // while the cost's `another` would apply it to both branches.
+    // "Another creature or an artifact" excludes the source only from the
+    // creature branch; the parser keeps "another creature or artifact" apart,
+    // as one alternative inside `allOf`.
     // Throne of Eldraine Release Notes, Elite Headhunter:
     // https://magic.wizards.com/en/news/feature/throne-eldraine-release-notes-2019-09-20
-    if act == Sacrifice && another && filter.any_of.is_some() {
-        return Err(unsupported(
-            "cost",
-            "unresolved source exclusion across sacrifice alternatives",
-        ));
+    if act == Sacrifice
+        && another
+        && let Some(branches) = filter.any_of.take()
+    {
+        if !present_fields(&filter).is_empty() {
+            return Err(gap());
+        }
+        let mut any_of = vec![];
+        for (at, branch) in branches.iter().enumerate() {
+            any_of.push(kir::Part {
+                filter: crate::operands::lower_cost_permanent_filter(branch)?,
+                zone: CostCardZone::Battlefield,
+                another: at == 0,
+            });
+        }
+        let things = Things::new(act, Pred::default(), 1).number(count);
+        return Ok(Things { any_of, ..things });
     }
     // The action binds the candidate's zone, controller and tap state.
     let battlefield = matches!(act, Return | Sacrifice | Tap | Untap);
@@ -96,6 +108,11 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         {
             crate::operands::lower_card_filter(&filter)?
         }
+        Exile if filter.cls.is_none() && filter.control == Some(ast::ObjectFilterControl::You) => {
+            filter.control = None;
+            from = CostCardZone::Battlefield;
+            crate::operands::lower_cost_permanent_filter(&filter)?
+        }
         Exile if filter.cls == Some(Card) => {
             from = match filter.zone.take().as_deref() {
                 Some(zone) if your_graveyard(zone) => CostCardZone::Graveyard,
@@ -106,7 +123,10 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         }
         _ => return Err(gap()),
     };
-    if !kir::cost_characteristic_predicate(&filter, battlefield) {
+    if !kir::cost_characteristic_predicate(
+        &filter,
+        battlefield || from == CostCardZone::Battlefield,
+    ) {
         return Err(gap());
     }
     let mut things = Things::new(act, filter, 1).number(count).another(another);

@@ -334,9 +334,13 @@ fn counters_on_target(timing: SpellTiming, amount: Amount, block: u32) -> SpellP
     program
 }
 
-/// CR 702.77a: "Reinforce N—[cost]" puts N counters at instant speed.
+/// CR 702.77a: "Reinforce N—[cost]" puts N counters at instant speed; "X" is
+/// the one its cost announces (CR 107.3a).
 pub(super) fn reinforce(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    let amount = Amount::fixed(i64::from(i.n()?));
+    let amount = match super::is_x(i.keyword) && i.cost()?.announces_x() {
+        true => Amount::announced_x(),
+        false => Amount::fixed(i64::from(i.n()?)),
+    };
     let program = counters_on_target(SpellTiming::Instant, amount, i.block);
     discard_this(i, "Reinforce", program)
 }

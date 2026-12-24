@@ -77,7 +77,7 @@ fn that_many() -> ast::ModalCount {
 fn this_spell_paid(condition: &ast::Condition) -> Option<(CastKeyword, &'static str)> {
     use ast::LinkedChoiceKeyword as Linked;
     let (what, keyword) = match condition {
-        ast::Condition::Kicked(kicked) => {
+        ast::Condition::Kicked(kicked) if kicked.kicker_cost.is_none() => {
             turn_facts::kicked_cost(kicked)?;
             (kicked.what.as_ref(), CastKeyword::Kicker)
         }

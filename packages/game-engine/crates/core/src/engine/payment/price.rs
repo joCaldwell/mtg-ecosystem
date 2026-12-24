@@ -80,6 +80,27 @@ pub(super) fn lock(
     Ok(Some(locked))
 }
 
+/// CR 116.2, 118.3: whether `player` can take a special action with `object`
+/// that costs `cost`; its mana may still be made.
+pub(in crate::engine) fn can_do(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    cost: &Cost,
+) -> Result<bool, String> {
+    let Some(locked) = lock(txn, None, cost, None, None)? else {
+        return Ok(false);
+    };
+    // CR 400.2: only the player is told what they can do with their hand.
+    for things in locked.terms.iter().filter_map(CostTerm::things) {
+        let found = txn.eligible_cost_objects(player, object, things, false)?;
+        if found.len() < things.least_count() {
+            return Ok(false);
+        }
+    }
+    can_pay(txn, player, Some(object), cost, &locked)
+}
+
 /// CR 118.3, 118.12: whether `payer` may be asked for `cost`. Mana says "no"
 /// only when nothing could make it. A cost paid from a hand that holds a card
 /// is always asked, since only its payer knows whether one fits (CR 402.3).
@@ -135,7 +156,9 @@ pub(super) fn can_pay(
                 }
                 chosen_cost::coverable(&groups)
             }
-            CostTerm::Mill(CostN::Is(n)) => super::can_mill(txn, payer, n),
+            CostTerm::Top {
+                n: CostN::Is(n), ..
+            } => super::has_cards_on_top(txn, payer, n),
             _ => return Err("unsupported term in a resolution price".into()),
         };
         if !payable {

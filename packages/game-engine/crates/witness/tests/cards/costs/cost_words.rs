@@ -64,3 +64,116 @@ fn named_costs() {
         ),
     ]);
 }
+
+#[test]
+fn several_things_in_one_cost() {
+    run_cases(&[
+        (
+            "one creature of all three colors is only one of the three to sacrifice",
+            &[
+                record!("9e4db334-4698-4986-820f-1daf1bffda83"),
+                record!("3a105959-dfce-4202-b37f-ae635dfcb30b"),
+            ],
+            "any; 0B Angel's Herald; 0B Empyrial Archangel; 0H Grizzly Bears; 0B Plains*3; 0B Forest*2; libs Forest*9",
+            "chk can_act 0=n; play 2 pay=6,7; settle_stack; act 0; pay 3,4,5; pickc 2; pickc 0; pickc 1; pick 0; req; recover",
+            "zone 0=G0; zone 1=G0; zone 2=G0",
+        ),
+        (
+            "another creature or an artifact",
+            &[record!("fad0118b-d046-4ee7-87d9-e6799f70a7a8")],
+            "any; 0B Elite Headhunter; 0B Mountain*6; 0B Sol Ring; 1B Grizzly Bears; libs Forest*9",
+            "act 0; hyb R,R,R; t 8; pay 1,2,3; pickc 7; settle_stack; chk can_act 0=n",
+            "zone 0=B; zone 7=G0; zone 8=G1",
+        ),
+        (
+            "turned face up by returning two Islands",
+            &[record!("ee042d57-dfca-4639-aa3f-7c7c9336ff57")],
+            "any; 0H Fathom Seer; 0B Island*3; 0B Forest; libs Forest*9",
+            "cast_down 0; pay 1,2,3; settle_stack; face_up 0; pickc 1,2; settle_stack",
+            "zone 1=H0; zone 2=H0; zone 3=B; pt 0=1/3; hand 0=4",
+        ),
+        (
+            "kicked with the second of its two kickers only",
+            &[record!("e96e68b4-cb32-4b75-a885-e1781f4b74ab")],
+            "any; 0H Nightscape Battlemage; 0B Swamp*3; 0B Mountain*3; 1B Forest; 1B Grizzly Bears; libs Forest*9",
+            "cast 0; add_cost 1; pay 1..=6; to_choice; t 7; settle_stack",
+            "zone 7=G1; zone 8=B",
+        ),
+        (
+            "either of two costs of one ability is paid",
+            &[record!("db81c783-a622-41e1-9dd6-47fab1d76967")],
+            "any; 0B Granite Shard*2; 0B Forest*3; 0B Mountain; libs Forest*9",
+            "act 0.0; t p1; pay 2,3,4; settle_stack; act 1.1; t p1; pay 5; settle_stack",
+            "life 1=38",
+        ),
+        (
+            "the top cards of the library are exiled once, and must be there",
+            &[record!("0987b5e9-0012-4189-8745-45f10e9557f3")],
+            "any; 0B Whirling Catapult; 0B Forest*4; 0L Island*3; 1L Forest*9",
+            "act 0; pay 1,2; settle_stack; chk exile 0=2; chk can_act 0=n",
+            "life 0=39; life 1=39; lib 0=1",
+        ),
+        (
+            "a counter of any kind on the creature itself pays",
+            &[record!("ce009bd4-5ffb-46a4-a9dd-b9c060926467")],
+            "any; 0H Moonlit Lamenter; 0B Plains*5; libs Forest*9",
+            "play 0 pay=1,2,3; settle_stack; chk can_act 0=y; act 0; pay 4,5; settle_stack; chk can_act 0=n",
+            "ctr 0:-1=0; hand 0=1",
+        ),
+    ]);
+}
+
+/// CR 107.3a: X announced in any part of a cost is one number everywhere.
+#[test]
+fn x_in_any_cost() {
+    run_cases(&[
+        (
+            "cycling pays X, and the trigger reads it",
+            &[record!("8c0520fa-276b-4d21-b4a9-dce1fce59f6b")],
+            "any; 0H Shark Typhoon; 0B Island*5; libs Forest*9",
+            "act 0; x 2; pay 1,2,3,4; settle_stack",
+            "zone 0=G0; hand 0=1",
+        ),
+        (
+            "turned face up for X, and the trigger reads it",
+            &[record!("c99e4768-192c-49bf-8f51-c204a2248326")],
+            "any; 0H Bane of the Living; 0B Swamp*7; 1B Grizzly Bears; libs Forest*9",
+            "cast_down 0; pay 1,2,3; settle_stack; face_up 0; x 2; pay 4,5,6,7; settle_stack",
+            "pt 0=2/1; zone 8=G1",
+        ),
+        (
+            "a loyalty ability removes X counters of those there are",
+            &[record!("0c2a9131-f3d7-4f71-8bcc-3c169574b2e3")],
+            "any; 0B Chandra, Flamecaller; 1B Grizzly Bears; libs Forest*9",
+            "act 0.2; x 3; settle_stack",
+            "ctr 0:loyalty=1; zone 1=G1",
+        ),
+        (
+            "X energy, which may be none before it is announced",
+            &[
+                record!("9b8f6c6a-49a1-4061-a2c4-5be612e138fa"),
+                record!("30870ee5-6ad7-48a9-983e-d3b018f2344f"),
+            ],
+            "any; 0B Sphinx of the Revelation; 0H Sacred Nectar; 0B Plains*3; 0B Island*2; libs Forest*9",
+            "play 1 pay=2,3; act 0; x 3; pay 4,5,6; settle_stack",
+            "energy 0=1; hand 0=3",
+        ),
+        (
+            "all the counters go, and nothing asks how many",
+            &[record!("b3998d9c-56b1-486c-818c-a6882e999d54")],
+            "any; 0B Relic Amulet; 0H Lightning Bolt*2; 0B Mountain*4; 1B Grizzly Bears; libs Forest*9",
+            "play 1 t=p1 pay=3; settle_stack; play 2 t=p1 pay=4; settle_stack; act 0; t 7; pay 5,6; settle_stack",
+            "ctr 0:charge=0; zone 7=G1",
+        ),
+        (
+            "a target with mana value X, as announced",
+            &[
+                record!("2496424b-2312-40d9-acbf-e22272d90bad"),
+                record!("b3998d9c-56b1-486c-818c-a6882e999d54"),
+            ],
+            "any; 0B Hearth Kami; 0B Mountain*3; 1B Sol Ring; 1B Relic Amulet; libs Forest*9",
+            "act 0; x 2; chk offer_objs=5; t 5; pay 1,2; settle_stack",
+            "zone 0=G0; zone 5=G1; zone 4=B",
+        ),
+    ]);
+}

@@ -140,6 +140,25 @@ fn lower_casting_keyword(
         }
         "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty"
         | "conspire" | "buyback" | "bargain" | "teamwork" => {
+            // CR 702.33b: "Kicker [A] and/or [B]" is two kickers.
+            if let Some([left, right]) = one.additional_costs.as_deref()
+                && definition.spell.is_some()
+                && !cast_options::has_keyword(definition, CastKeyword::Kicker)
+            {
+                let texts = text.strip_prefix("Kicker ");
+                let texts = texts.and_then(|text| text.split_once(" and/or "));
+                let texts =
+                    texts.ok_or_else(|| unsupported("keyword", "keyword:kicker:printed"))?;
+                for (cost, text) in [(left, texts.0), (right, texts.1)] {
+                    let (mut one, mut line) = (one.clone(), line.clone());
+                    one.cost = Some(cost.clone());
+                    one.additional_costs = None;
+                    line.text = format!("Kicker {text}");
+                    let (_, option) = keywords::optional_cost(&one, &line)?;
+                    definition.cast_options.push(option);
+                }
+                return Ok(());
+            }
             let (keyword, option) = keywords::optional_cost(one, line)?;
             let source = match keyword {
                 CastKeyword::Squad | CastKeyword::Offspring => !spell_kind,
@@ -393,7 +412,7 @@ fn lower_casting_keyword(
             if spell_kind || definition.face_down.is_some() {
                 return Err(unsupported("keyword", "keyword:morph:source"));
             }
-            definition.face_down = Some(keywords::face_down(one, text)?);
+            definition.face_down = Some(keywords::face_down(one, line)?);
         }
         name => return Err(unsupported("keyword", format!("keyword:{name}"))),
     }

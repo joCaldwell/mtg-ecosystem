@@ -225,7 +225,24 @@ impl Definition {
         let Some(pattern) = ability.condition.event() else {
             return false;
         };
-        self.entry_trigger_reads_x(ability)
+        // CR 107.3a: "when this is turned face up" or "when you cycle this"
+        // reads the X announced for that cost.
+        let turned = kir::EventPattern::BecomesStatus {
+            object: kir::Pred::source(),
+            status: kir::ObjectStatus::FaceUp,
+        };
+        let paid_x = match pattern {
+            kir::EventPattern::Discards {
+                card, cycled: true, ..
+            } if *card == kir::Pred::source() => (self.activated.iter())
+                .any(|a| a.counts_as(crate::KeywordAbility::Cycling) && a.cost().announces_x()),
+            pattern if *pattern == turned => {
+                (self.face_down.as_ref()).is_some_and(|cast| cast.cost.xs() > 0)
+            }
+            _ => false,
+        };
+        paid_x
+            || self.entry_trigger_reads_x(ability)
             || (self.cost_announces_x()
                 && ability.functioning_zone == FunctioningZone::Stack
                 && pattern.casts_source())

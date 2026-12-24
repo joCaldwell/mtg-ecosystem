@@ -63,14 +63,41 @@ pub(in crate::engine) fn pay_chosen_costs(
         take_all(txn, entry, &mut selected)?;
         return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
     }
-    let asked: Vec<_> = (terms.into_iter().take(cast.picks.len()))
-        .map(|(term, _)| term)
-        .collect();
-    if !picks_payable(txn, entry, &asked, &cast.picks, None)? {
+    let terms: Vec<_> = terms.into_iter().map(|(term, _)| term).collect();
+    let asked = &terms[..cast.picks.len()];
+    if !picks_payable(txn, entry, asked, &cast.picks, None)? {
         return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
+    }
+    // Its source is what the next cost names; only the kind may be asked.
+    if (terms.get(cast.picks.len())).is_some_and(CostTerm::counters_on_source) {
+        let source = entry.source_id()?;
+        return take_counter_from(txn, cast, source);
     }
     txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
     Ok(())
+}
+
+/// CR 122.1, 601.2h: a counter of any kind comes off `object`; which kind is
+/// asked when it has several.
+fn take_counter_from(
+    txn: &mut RulesTxn,
+    mut cast: Casting,
+    object: ObjectId,
+) -> Result<(), String> {
+    let kinds: Vec<_> = txn.current(object)?.counter_kinds().collect();
+    let only = match kinds.as_slice() {
+        [] => return reverse_unpayable_choice(txn, cast, "counter cost no longer payable"),
+        [only] => only.clone(),
+        _ => {
+            txn.rules_mut().frame = Frame::ChosenObjectCost {
+                cast,
+                counter_source: Some(object),
+            };
+            return Ok(());
+        }
+    };
+    cast.picks.push(vec![object]);
+    pay_chosen_costs(txn, cast, Some(only))
 }
 
 /// The question that asks for the objects of a cost.
@@ -107,13 +134,13 @@ fn chosen_cost_frame(cast: Casting) -> Frame {
 /// require another decision. Rebuild this same offer for a saved counter source.
 fn counter_cost_request(
     txn: &RulesTxn,
-    player: PlayerId,
+    (player, source): (PlayerId, Option<ObjectId>),
     term: &LockedTerm,
     counter_source: Option<ObjectId>,
 ) -> Result<Option<Decision<Rules>>, String> {
     if let Some(object) = counter_source
         && matches!(term, CostTerm::Counters { kind: None, .. })
-        && counter_term_recipient(txn, player, object, term, None)
+        && counter_term_recipient(txn, player, object, term, None, source)
     {
         let candidates: Vec<_> = txn
             .current(object)?
@@ -135,7 +162,7 @@ fn counter_cost_request(
     if counter_source.is_some() {
         return Ok(None);
     }
-    let eligible = counter_term_choices(txn, player, term);
+    let eligible = counter_term_choices(txn, player, term, source);
     let CostTerm::Counters {
         put,
         kind,
@@ -276,7 +303,7 @@ fn chosen_cost_request(
         .get(cast.picks.len())
         .ok_or("missing chosen-object cost")?;
     let Some(cost) = term.things() else {
-        return counter_cost_request(txn, player, term, counter_source);
+        return counter_cost_request(txn, (player, entry.source), term, counter_source);
     };
     let eligible = open_choices(
         txn,
@@ -315,25 +342,8 @@ fn chosen_cost_step(
     } else {
         let object = match (pending.one()?, term) {
             (Candidate::Object { object }, CostTerm::Counters { kind: None, .. }) => {
-                let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
-                match kinds.as_slice() {
-                    [] => {
-                        return reverse_unpayable_choice(
-                            txn,
-                            cast,
-                            "counter cost no longer payable",
-                        );
-                    }
-                    [only] => counter = Some(only.clone()),
-                    _ => {
-                        txn.rules_mut().frame = Frame::ChosenObjectCost {
-                            cast,
-                            counter_source: Some(*object),
-                        };
-                        return Ok(());
-                    }
-                }
-                *object
+                let object = *object;
+                return take_counter_from(txn, cast, object);
             }
             (Candidate::Object { object }, _) => *object,
             (Candidate::CounterKind { counter: kind }, _) => {

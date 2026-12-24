@@ -428,6 +428,15 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
             witness: TriggerEventWitness::ResolutionPaid { x, .. },
             ..
         } => Ok(x.clone()),
+        // CR 107.3a: the X of the cost that turned its source face up or
+        // cycled it.
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Intrinsic { .. },
+            witness:
+                TriggerEventWitness::BecameStatus { x: Some(x), .. }
+                | TriggerEventWitness::Discarded { x: Some(x), .. },
+            ..
+        } => Ok(Some(x.clone())),
         StackKind::Triggered { witness, .. } => match entry.source {
             Some(source) => entry_x(txn, source, witness),
             None => Ok(None),

@@ -928,7 +928,7 @@ fn apply_occurrence_leaf(
         } => merge::apply(_txn, *object, *spell, *over, movement)?,
         // CR 701.27a, 708.8, 712.15: the same permanent changes face.
         // CR 613.7f-g,m: both operations refresh its keyword timestamp.
-        ProposedEvent::ChangeFace { object, change } => {
+        ProposedEvent::ChangeFace { object, change, .. } => {
             let prior = _txn.current(*object)?;
             if !prior.present_on_battlefield() {
                 return Err("face change requires a present permanent".into());

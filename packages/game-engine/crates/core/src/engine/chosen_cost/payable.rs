@@ -96,7 +96,7 @@ impl SpellPayer {
             }
         }
         let placeable = |term: &CostTerm| {
-            !term.places_on_one() || !counter_term_choices(txn, self.player, term).is_empty()
+            !term.places_on_one() || !counter_term_choices(txn, self.player, term, None).is_empty()
         };
         Ok(option.cost().terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
     }
@@ -299,4 +299,30 @@ impl SpellPayer {
         };
         Ok(Some(u32::try_from(payments).unwrap_or(u32::MAX)))
     }
+}
+
+/// CR 118.10, 601.2h: whether the chosen things of an activation's `terms` can
+/// each have objects of their own. A cost short of objects now is judged by
+/// what the others may bring ([`reach::count_in_reach`]).
+pub(in crate::engine) fn apart(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &Terms<Amount>,
+) -> Result<bool, String> {
+    if terms.all_things().nth(1).is_none() {
+        return Ok(true);
+    }
+    let mut costs = vec![];
+    for cost in terms.all_things() {
+        let pool = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
+        if pool.len() >= cost.least_count() {
+            costs.push((cost, (pool, cost.least_count())));
+        }
+    }
+    Ok((0..costs.len()).all(|first| {
+        let rival = |(cost, _): &&(&Things, _)| rivals(costs[first].0, cost);
+        let groups = costs[first..].iter().filter(rival);
+        coverable(&groups.map(|(_, group)| group.clone()).collect::<Vec<_>>())
+    }))
 }

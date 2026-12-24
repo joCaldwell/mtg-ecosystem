@@ -232,6 +232,12 @@ pub(crate) fn amount(node: &ast::Amount) -> Option<Resolved> {
     lookup(Node::Amount(node))
 }
 
+/// CR 107.3a: whether the account reads this X as the announced one.
+pub(crate) fn announced_x(node: &ast::Amount) -> bool {
+    matches!(amount(node).map(|found| found.entry), Some(RefEntry::Ref(row))
+        if matches!(*row.r#ref, ResolvedRef::AnnouncedX(_)))
+}
+
 /// The account's entry for the player a filter of the block lowering now
 /// prints as "that player" in its `control` word.
 pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {

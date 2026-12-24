@@ -414,7 +414,7 @@ pub(super) fn term_words(terms: &[LockedTerm]) -> Option<Vec<String>> {
                 ..
             } => format!("Place {n} {} counters", counter_name(kind)),
             CostTerm::Things(chosen) => object_cost_name(chosen),
-            CostTerm::Mill(n) => mill_words(n),
+            CostTerm::Top { exile, n } => top_words(*exile, n),
             // Never show a partial cost for an unsupported activation term.
             _ => return None,
         });
@@ -482,7 +482,7 @@ pub(in crate::engine::decision_context) fn payment_order(
             }
             CostTerm::Player { n, .. } => format!("Pay {n} energy"),
             CostTerm::Life(n) => format!("Pay {n} life"),
-            CostTerm::Mill(n) => mill_words(n),
+            CostTerm::Top { exile, n } => top_words(*exile, n),
             CostTerm::Counters { put, on, kind, n } => {
                 let object = match on {
                     On::The(_) => source(),
@@ -640,10 +640,14 @@ pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> St
 }
 
 /// CR 701.17a: "Mill a card", "Mill four cards".
-fn mill_words<A: mtg_contracts::kir::CostNumber>(n: &CostN<A>) -> String {
-    match n.fixed() {
-        Some(n) if *n != Quantity::from(1) => format!("Mill {n} cards"),
-        _ => "Mill a card".into(),
+fn top_words<A: mtg_contracts::kir::CostNumber>(exile: bool, n: &CostN<A>) -> String {
+    match (exile, n.fixed()) {
+        (false, Some(n)) if *n != Quantity::from(1) => format!("Mill {n} cards"),
+        (false, _) => "Mill a card".into(),
+        (true, Some(n)) if *n != Quantity::from(1) => {
+            format!("Exile the top {n} cards of your library")
+        }
+        (true, _) => "Exile the top card of your library".into(),
     }
 }
 
@@ -676,20 +680,17 @@ pub(super) fn object_action(action: Act) -> (&'static str, &'static str) {
 fn object_terms(cost: &Things, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.act);
     // CR 701.4a: "a Dragon" is one word for the permanent and for the card.
-    let one = match cost.act {
-        Act::Behold => cost.filters().next(),
-        _ => cost.filter(),
+    let kinds = match cost.act {
+        Act::Behold => &cost.any_of[..1],
+        _ => &cost.any_of[..],
     };
-    let item = choices::noun(
-        one.unwrap_or(const { &Pred(vec![]) }),
-        if cost.takes_permanents() {
-            "permanent"
-        } else {
-            "card"
-        },
-        single,
-    );
-    (verb, skip, item)
+    let plain = if cost.takes_permanents() {
+        "permanent"
+    } else {
+        "card"
+    };
+    let items = (kinds.iter()).map(|part| choices::noun(&part.filter, plain, single));
+    (verb, skip, items.collect::<Vec<_>>().join(" or "))
 }
 
 /// The same ordered choices and output quotes as the mana window, including costs and steps.
@@ -833,7 +834,7 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
         CostTerm::The {
             act: Act::Untap, ..
         } => "{Q}".into(),
-        CostTerm::Mill(n) => mill_words(n),
+        CostTerm::Top { exile, n } => top_words(*exile, n),
         CostTerm::The { act, .. } => format!("{} this", object_action(*act).0),
         CostTerm::Things(cost) => {
             let mut name = object_cost_name(cost);
@@ -842,7 +843,8 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
                 Some(CostCardZone::Graveyard) => " from your graveyard",
                 Some(CostCardZone::BattlefieldOrGraveyard) => " you control or from your graveyard",
                 Some(CostCardZone::Hand) => " from your hand",
-                Some(CostCardZone::Battlefield) | None => "",
+                Some(CostCardZone::Battlefield) => " you control",
+                None => "",
             });
             name
         }
@@ -856,6 +858,7 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
                 (None, Some(kind)) => {
                     let count = match n {
                         CostN::Any => "one or more",
+                        CostN::All => "all",
                         _ => "any number of",
                     };
                     format!("{count} {} counters", counter_name(kind))
@@ -869,6 +872,7 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
                 (false, On::One(filter)) => format!("Remove {counters} from {}", permanent(filter)),
             }
         }
+        CostTerm::Loyalty { n: CostN::X, .. } => "-X".into(),
         CostTerm::Loyalty { .. } => menu::loyalty(&term.loyalty()?),
     })
 }

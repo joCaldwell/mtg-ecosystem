@@ -323,12 +323,17 @@ impl SpecialAction {
         now.as_ref() == Ok(&self.price)
     }
 
-    pub(super) fn completes(&self, player: PlayerId) -> (BatchCause, Vec<ProposedEvent>) {
+    pub(super) fn completes(
+        &self,
+        player: PlayerId,
+        x: Option<&Quantity>,
+    ) -> (BatchCause, Vec<ProposedEvent>) {
         let &Self { kind, object, .. } = self;
         let event = match kind {
             SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
                 object,
                 change: FaceChange::RevealFront,
+                x: x.cloned(),
             },
             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                 object,
@@ -468,7 +473,7 @@ fn special_action_cost(
                     if face_up.printed_abilities_lost(object)? {
                         return Err("its face-up permanent would have no turn-up ability".into());
                     }
-                    Ok(Cost::mana(morph.cost.clone()))
+                    Ok(morph.cost.clone())
                 }
                 // CR 701.40b, 701.58b, 107.3g: a manifested or cloaked creature card's mana cost,
                 // each X zero.
@@ -535,7 +540,12 @@ fn validate_special_action(
     if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
         return Err("a special action requires priority".into());
     }
-    txn.special_action_cost(kind, player, object).map(|_| ())
+    let cost = txn.special_action_cost(kind, player, object)?;
+    // CR 118.3: the mana may still be made; the rest has to be there.
+    if !cost.terms.is_empty() && !payment::price::can_do(txn, player, object, &cost)? {
+        return Err("a cost of the special action can't be paid".into());
+    }
+    Ok(())
 }
 fn begin_special_action(
     txn: &mut RulesTxn,

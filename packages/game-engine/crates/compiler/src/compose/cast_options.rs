@@ -12,15 +12,18 @@ thread_local! {
     static FACE: RefCell<Vec<Place>> = const { RefCell::new(vec![]) };
     /// What the face's optional behold cost asks for.
     static BEHELD: RefCell<Option<ast::ObjectFilter>> = const { RefCell::new(None) };
+    /// CR 702.33b: the costs of the face's "Kicker [A] and/or [B]".
+    static KICKERS: RefCell<Vec<Vec<ast::Cost>>> = const { RefCell::new(vec![]) };
 }
 
 /// Restores the enclosing face's options when a face is done.
-pub(super) struct Face(Vec<Place>, Option<ast::ObjectFilter>);
+pub(super) struct Face(Vec<Place>, Option<ast::ObjectFilter>, Vec<Vec<ast::Cost>>);
 
 impl Drop for Face {
     fn drop(&mut self) {
         FACE.set(std::mem::take(&mut self.0));
         BEHELD.set(self.1.take());
+        KICKERS.set(std::mem::take(&mut self.2));
     }
 }
 
@@ -32,7 +35,10 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
             ast::Ability::Keywords(listed) => listed
                 .keywords
                 .iter()
-                .filter_map(|one| keyword_place(&one.keyword))
+                .flat_map(|one| {
+                    let times = one.additional_costs.as_ref().map_or(1, Vec::len);
+                    std::iter::repeat_n(keyword_place(&one.keyword), times).flatten()
+                })
                 .collect(),
             ast::Ability::AdditionalCost(cost) => match cost.costs.as_slice() {
                 [ast::Cost::Choice(_)] => vec![(2, None, false)],
@@ -58,7 +64,17 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
         }
         _ => None,
     });
-    Face(FACE.replace(places), BEHELD.replace(beheld))
+    let kickers = blocks.iter().find_map(|block| match block {
+        ast::Ability::Keywords(listed) => {
+            (listed.keywords.iter()).find_map(|one| one.additional_costs.clone())
+        }
+        _ => None,
+    });
+    Face(
+        FACE.replace(places),
+        BEHELD.replace(beheld),
+        KICKERS.replace(kickers.unwrap_or_default()),
+    )
 }
 
 /// CR 701.4a, 701.59a: the keyword action that is an optional cost, which the
@@ -144,6 +160,12 @@ fn keys(read: impl Fn(&Place) -> bool) -> Vec<CastOptionKey> {
 /// leaves an empty list, which the condition's check refuses.
 pub(crate) fn own(keyword: CastKeyword) -> Vec<CastOptionKey> {
     keys(|(_, printed, _)| *printed == Some(keyword))
+}
+
+/// CR 702.33f: this face's kicker with exactly this cost.
+pub(super) fn own_kicker(cost: &[ast::Cost]) -> Option<CastOptionKey> {
+    let at = KICKERS.with_borrow(|costs| costs.iter().position(|one| one == cost))?;
+    own(CastKeyword::Kicker).get(at).copied()
 }
 
 /// CR 701.4a-b: whether this face's own "you may behold" names `quality`.

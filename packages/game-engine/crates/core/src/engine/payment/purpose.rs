@@ -125,7 +125,7 @@ impl Paying {
                 let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
                 (cause, vec![])
             }
-            PayFor::Action(action) => action.completes(self.payer),
+            PayFor::Action(action) => action.completes(self.payer, self.x.as_ref()),
             PayFor::Declaration(declaration) => {
                 (BatchCause::Combat, declaration.events(txn, self.payer)?)
             }

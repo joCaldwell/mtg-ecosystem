@@ -1,4 +1,4 @@
-use super::costs::{alternative_mana, fixed_mana, printed_alternative_terms};
+use super::costs::{alternative_mana, face_up_cost, fixed_mana, printed_alternative_terms};
 use super::{cell, name};
 use crate::*;
 
@@ -249,14 +249,10 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             },
         );
     }
-    // CR 702.37a-b: a permanent card of one face with a fixed mana morph
-    // cost. An instant or sorcery cast face down would be a creature spell
+    // CR 702.37a-b: a permanent card of one face with a morph cost. An instant or sorcery cast face down would be a creature spell
     // with no permanent to become afterwards.
     if let Some(face_down) = &d.face_down
-        && (instant_or_sorcery
-            || d.back_face.is_some()
-            || face_down.cost.generic.is_negative()
-            || face_down.cost.colored.contains(&Color::C))
+        && (instant_or_sorcery || d.back_face.is_some() || !face_up_cost(&face_down.cost))
     {
         return cell("keyword", "morph");
     }

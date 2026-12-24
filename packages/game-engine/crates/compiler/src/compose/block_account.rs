@@ -171,7 +171,7 @@ use tree::{
     reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
 };
 use trigger_players::trigger_player_mentions;
-use walker::{Payer, Walker, You, refs};
+use walker::{Payer, Walker, XCosts, You, refs};
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
@@ -243,6 +243,22 @@ fn face_account(
                         if bend.symbols.iter().any(|symbol| symbol == "X"))
             }))
         });
+    // CR 107.3a: X announced for a cost of the card's own keyword, which its
+    // trigger for paying it reads.
+    let keyword_x = |named: &[&str]| {
+        typed.iter().any(|ability| {
+            matches!(ability, ast::Ability::Keywords(block) if block.keywords.iter().any(|one| {
+                named.contains(&one.keyword.as_str())
+                    && one.cost.as_deref().is_some_and(|cost| matches!(cost,
+                        [ast::Cost::Mana(mana)] if mana.symbols.iter().any(|s| s == "X")))
+            }))
+        })
+    };
+    let x_cost = XCosts {
+        cast: x_cost,
+        cycled: keyword_x(&["cycling"]),
+        turned_up: keyword_x(&["morph", "megamorph", "disguise"]),
+    };
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
         .collect();
@@ -606,7 +622,7 @@ pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
         return false;
     };
     let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
-        return false;
+        return matches!(*cost.amount, ast::Amount::X(_)) && body == "X {E}";
     };
     let Some((word, rest)) = body.split_once("{E}") else {
         return false;

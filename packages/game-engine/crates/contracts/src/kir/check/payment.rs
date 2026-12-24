@@ -236,7 +236,9 @@ impl Walk<'_, '_> {
                     false => unaudited("unsupported resolution payment"),
                 }
             }
-            CostTerm::Mill(n) if !must && n.fixed().is_some_and(Quantity::is_positive) => Ok(()),
+            CostTerm::Top { n, .. } if !must && n.fixed().is_some_and(Quantity::is_positive) => {
+                Ok(())
+            }
             CostTerm::The {
                 act,
                 what: Ref::Source,

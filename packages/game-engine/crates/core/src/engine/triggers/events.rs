@@ -124,6 +124,9 @@ pub enum TriggerEventWitness {
         /// typecycling cost.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
+        /// CR 107.3a: the X announced for that cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
         /// CR 701.9a: who controls the spell or ability whose instruction,
         /// or cost to escape it, the discard was.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,6 +294,9 @@ pub enum TriggerEventWitness {
     BecameStatus {
         status: mtg_contracts::kir::ObjectStatus,
         object: Box<ObjectBefore>,
+        /// CR 107.3a: the X announced for turning it face up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
     },
     PermanentLeftGame {
         object: ObjectId,
@@ -687,6 +693,7 @@ impl TriggerEventWitness {
                 Self::BecameStatus {
                     status: kir::ObjectStatus::FaceUp,
                     object,
+                    ..
                 },
                 Role::TurnedFaceUp,
             )
@@ -694,10 +701,11 @@ impl TriggerEventWitness {
                 Self::BecameStatus {
                     status: kir::ObjectStatus::Transformed,
                     object,
+                    ..
                 },
                 Role::Transformed,
             ) => object,
-            (Self::BecameStatus { status, object }, Role::Subject)
+            (Self::BecameStatus { status, object, .. }, Role::Subject)
                 if !matches!(
                     status,
                     kir::ObjectStatus::FaceUp | kir::ObjectStatus::Transformed

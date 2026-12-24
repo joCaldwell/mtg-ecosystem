@@ -95,29 +95,29 @@ pub(crate) fn lower_remove_counter_cost(
             "source counter removal of any counter kind",
         ));
     };
-    let ast::CostRemoveCountersCount::Amount(count) = &**count else {
-        return Err(unsupported(
-            "cost",
-            "source counter removal of a variable count",
-        ));
+    let count = match &**count {
+        ast::CostRemoveCountersCount::Amount(count) => Some(&**count),
+        ast::CostRemoveCountersCount::All => None,
     };
-    let amount = match count.as_ref() {
-        ast::Amount::Chosen(chosen) if chosen.maximum.is_some() => {
-            return Err(operand("amount", "chosen_counter_removal_maximum"));
-        }
-        // CR 107.1c: "any number of", none too, or "one or more".
-        ast::Amount::Chosen(chosen) if chosen.minimum == 0 => kir::CostN::X,
-        ast::Amount::Chosen(chosen) if chosen.minimum == 1 => kir::CostN::Any,
-        ast::Amount::Chosen(_) => {
-            return Err(operand("amount", "chosen_counter_removal_minimum"));
-        }
-        // CR 107.3a, 602.2b: X is chosen as the cost is paid, from zero up
-        // to the counters present.
-        ast::Amount::X(_) => kir::CostN::X,
-        count => kir::CostN::of(i64::from(fixed_count(count).ok_or_else(|| {
-            unsupported("cost", "source counter removal of a variable count")
-        })?)),
-    };
+    let amount =
+        match count {
+            None => kir::CostN::All,
+            Some(ast::Amount::Chosen(chosen)) if chosen.maximum.is_some() => {
+                return Err(operand("amount", "chosen_counter_removal_maximum"));
+            }
+            // CR 107.1c: "any number of", none too, or "one or more".
+            Some(ast::Amount::Chosen(chosen)) if chosen.minimum == 0 => kir::CostN::X,
+            Some(ast::Amount::Chosen(chosen)) if chosen.minimum == 1 => kir::CostN::Any,
+            Some(ast::Amount::Chosen(_)) => {
+                return Err(operand("amount", "chosen_counter_removal_minimum"));
+            }
+            // CR 107.3a, 602.2b: X is chosen as the cost is paid, from zero up
+            // to the counters present.
+            Some(ast::Amount::X(_)) => kir::CostN::X,
+            Some(count) => kir::CostN::of(i64::from(fixed_count(count).ok_or_else(|| {
+                unsupported("cost", "source counter removal of a variable count")
+            })?)),
+        };
     if distributed.is_some() {
         return Err(unsupported("cost", "distributed source counter removal"));
     }

@@ -408,7 +408,7 @@ impl TableEvents {
             if let ProposedEvent::SetDayNight { to } = facts.proposed {
                 push(Beat::DayNight(to));
             }
-            if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
+            if let ProposedEvent::ChangeFace { object, change, .. } = facts.proposed {
                 push(Beat::Face(
                     object,
                     match change {

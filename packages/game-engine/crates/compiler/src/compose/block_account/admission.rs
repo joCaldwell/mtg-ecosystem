@@ -684,7 +684,10 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
         gift,
     } = keyword;
     for (field, printed) in [
-        ("additional-costs", additional_costs.is_some()),
+        (
+            "additional-costs",
+            additional_costs.is_some() && keyword.keyword != "kicker",
+        ),
         ("companion", companion.is_some()),
         (
             "enchant-player:attachment-host",

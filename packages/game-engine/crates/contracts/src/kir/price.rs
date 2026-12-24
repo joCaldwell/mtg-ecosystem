@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod activation;
 mod terms;
-pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, computed_life_cost};
+pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, computed_life_cost, split_source};
 
 /// CR 118.12: the payment a resolving instruction asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -201,9 +201,13 @@ pub enum CostTerm<A = Amount> {
         what: Ref,
     },
     Things(Things),
-    /// CR 701.17a-b: this many cards from the top of the payer's library, paid
-    /// after the costs that move nothing out of one (CR 601.2h).
-    Mill(CostN<A>),
+    /// CR 701.17a-b: this many cards from the top of the payer's library,
+    /// milled or exiled, paid after the costs that move nothing out of one
+    /// (CR 601.2h).
+    Top {
+        exile: bool,
+        n: CostN<A>,
+    },
 }
 
 /// The permanent whose counters pay.

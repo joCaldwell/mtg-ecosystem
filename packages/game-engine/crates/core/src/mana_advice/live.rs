@@ -1837,7 +1837,7 @@ fn cost_limit<'t, A: 't>(
             CostTerm::Tap
             | CostTerm::Life(_)
             | CostTerm::Counters { on: On::The(_), .. }
-            | CostTerm::Mill(_)
+            | CostTerm::Top { .. }
             | CostTerm::Loyalty { .. } => Limit::Plain,
             // The one counter that pays it might be the one a source removes.
             CostTerm::Counters { put: false, .. } if counters => Limit::Refuse,

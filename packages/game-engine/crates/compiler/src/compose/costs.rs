@@ -11,16 +11,37 @@ pub(crate) mod chosen;
 
 /// CR 701.17a: "Mill N cards" from the payer's own library.
 pub(super) fn mill_term(mill: &ast::CostMill) -> Result<CostTerm, Failure> {
-    Ok(CostTerm::Mill(CostN::of(fixed_positive_amount(
-        &mill.amount,
-    )?)))
+    Ok(CostTerm::Top {
+        exile: false,
+        n: CostN::of(fixed_positive_amount(&mill.amount)?),
+    })
+}
+
+/// "Exile the top N cards of your library".
+pub(super) fn exile_top(cost: &ast::Cost) -> Option<Result<CostTerm, Failure>> {
+    let ast::Cost::Exile(exile) = cost else {
+        return None;
+    };
+    let ast::ObjectRef::LibraryCards(cards) = &*exile.what else {
+        return None;
+    };
+    let top = cards.position == ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    (top && exile.from.is_none() && your_zone(&cards.of, ast::Zone::Library)).then(|| {
+        Ok(CostTerm::Top {
+            exile: true,
+            n: CostN::of(fixed_positive_amount(&cards.count)?),
+        })
+    })
 }
 
 /// CR 107.14. Energy always charges the payer, never the source.
 pub(super) fn energy(pay: &ast::CostEnergy) -> Result<CostTerm, Failure> {
     Ok(CostTerm::Player {
         kind: kir::PlayerCounterKind::Energy,
-        n: CostN::of(fixed_positive_amount(&pay.amount)?),
+        n: match &*pay.amount {
+            ast::Amount::X(_) => CostN::X,
+            fixed => CostN::of(fixed_positive_amount(fixed)?),
+        },
     })
 }
 
@@ -269,9 +290,12 @@ fn spelled(
         let term = line.text.get(start..term_end).ok_or_else(mismatch)?;
         // CR 602.1a: the second sacrifice can share the first verb.
         // Its recorded object must then occupy the entire second term.
-        let elided = joined
+        let elided = !term.starts_with("Sacrifice ")
             && matches!(cost, ast::Cost::Sacrifice(_))
-            && matches!(&costs[index - 1], ast::Cost::Sacrifice(_))
+            && matches!(
+                index.checked_sub(1).map(|prior| &costs[prior]),
+                Some(ast::Cost::Sacrifice(_))
+            )
             && line.span(index, "/what") == Some(start..term_end);
         if joined && !elided && !chosen && span != Some(start..term_end) {
             return Err(mismatch());
@@ -285,6 +309,9 @@ fn spelled(
             if !tail.is_empty() {
                 return Err(mismatch());
             }
+        } else if tail.starts_with(", and ") {
+            joined = true;
+            start = term_end + ", and ".len();
         } else if tail.starts_with(", ") {
             joined = false;
             start = term_end + 2;
@@ -352,6 +379,7 @@ fn printed_term(
         }
         ast::Cost::Discard(_) if !chosen => term == "Discard this card",
         ast::Cost::Discard(_) | ast::Cost::TapObjects(_) => chosen,
+        ast::Cost::Reveal(_) => term.starts_with("Reveal "),
         other => return Err(unread(other)),
     })
 }
@@ -556,6 +584,7 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
                 source(kir::Act::Exert)
             }
             ast::Cost::Mill(mill) => mill_term(mill)?,
+            _ if let Some(top) = exile_top(cost) => top?,
             ast::Cost::Mana(printed) => {
                 // A parser symbol is a complete symbol. Reject embedded
                 // braces instead of reinterpreting them as other terms.
@@ -581,6 +610,7 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
             | ast::Cost::UntapObjects(_)
             | ast::Cost::CollectEvidence(_)
             | ast::Cost::Behold(_)
+            | ast::Cost::Reveal(_)
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_) => CostTerm::Things(chosen::lower(cost)?),
             ast::Cost::Energy(pay) => energy(pay)?,
@@ -680,6 +710,11 @@ pub(crate) fn printed_life(cost: &Cost) -> Result<(), Failure> {
 
 /// CR 601.2h: choose one matching permanent controlled by the payer.
 fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
+    if crate::references::names_source(subject) {
+        return Ok(kir::Pred(vec![Atom::Is {
+            object: kir::Ref::Source,
+        }]));
+    }
     let Some((filter, 1)) = chosen_objects(subject) else {
         return Err(unread(cost));
     };
@@ -688,14 +723,26 @@ fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir
     }
     let mut filter = filter.clone();
     filter.control = None;
-    crate::operands::lower_cost_permanent_filter(&filter)
+    let another = filter.other.take() == Some(true);
+    let mut filter = crate::operands::lower_cost_permanent_filter(&filter)?;
+    if another {
+        filter.0.push(Atom::IsNot {
+            object: kir::Ref::Source,
+        });
+    }
+    Ok(filter)
 }
 
 /// CR 118.3, 601.2h, 602.2b: "Remove [N] [kind] counter(s) from a [quality]
 /// you control", or "a counter" of any kind. One permanent is chosen as the
 /// cost is paid; counters among several permanents are another cost.
 fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) -> Option<CostTerm> {
-    if remove.distributed.is_some() || crate::references::names_source(&remove.from) {
+    // Counters of one kind on the source are a cost of their own.
+    let any = matches!(
+        &*remove.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::Any
+    );
+    if remove.distributed.is_some() || crate::references::names_source(&remove.from) && !any {
         return None;
     }
     let filter = counter_cost_filter(cost, &remove.from).ok()?;
@@ -740,7 +787,9 @@ fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
     {
         return put == other && (*put || std::mem::discriminant(on) == std::mem::discriminant(its));
     }
-    std::mem::discriminant(left) == std::mem::discriminant(right)
+    // CR 118.10: "sacrifice a Swamp and a Forest" is two costs.
+    let discriminant = std::mem::discriminant(left);
+    left.things().is_none() && discriminant == std::mem::discriminant(right)
 }
 
 fn unread_additional(detail: &str) -> Failure {

@@ -530,8 +530,11 @@ pub(super) fn monstrosity(
         object: Ref::Source,
     };
     let designation = ObjectDesignation::Monstrous;
-    let amount = Amount::Fixed {
-        value: fixed_positive_amount(amount)?,
+    let amount = match amount {
+        ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        fixed => Amount::Fixed {
+            value: fixed_positive_amount(fixed)?,
+        },
     };
     let already = Cond::Satisfies {
         object: Ref::Source,

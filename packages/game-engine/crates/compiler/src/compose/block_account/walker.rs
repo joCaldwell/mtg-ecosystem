@@ -137,18 +137,27 @@ pub(super) struct Walker<'a> {
 
 /// The block's reference account, sorted by path.
 #[allow(clippy::too_many_arguments)]
+/// CR 107.3a: which of a face's costs announce an X.
+#[derive(Clone, Copy, Default)]
+pub(super) struct XCosts {
+    pub(super) cast: bool,
+    pub(super) cycled: bool,
+    pub(super) turned_up: bool,
+}
+
 pub(super) fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
     starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
     line: Option<&str>,
-    x_cost: bool,
+    x_costs: XCosts,
     printed: bool,
     linked: &[Choice],
     earlier: &[SpellMention<'_>],
     cost_object: Option<&CostObject>,
 ) -> Proof<Vec<RefEntry>> {
+    let x_cost = x_costs.cast;
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
     let kind = typed.tag();
     let static_effect = match typed {
@@ -205,17 +214,27 @@ pub(super) fn refs(
     };
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
+        "loyalty" => matches!(typed, ast::Ability::Loyalty(block)
+            if matches!(*block.cost.amount, ast::AbilityLoyaltyCostAmount::X)),
         "activated" => {
             evidence.x_symbols.iter().any(|carrier| {
                 carrier
                     .strip_prefix("/costs/")
                     .is_some_and(|cost| cost.parse::<usize>().is_ok())
             }) || matches!(typed, ast::Ability::Activated(block)
-                if block.costs.iter().any(super::super::costs::counts_x))
+                if block.costs.iter().any(super::super::costs::counts_x)
+                    || block.costs.iter().any(|cost| matches!(cost, ast::Cost::Energy(pay)
+                        if matches!(*pay.amount, ast::Amount::X(_)))))
         }
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {
             Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
+            Some(ast::Trigger::Cycle(_)) => self_event && x_costs.cycled,
+            Some(ast::Trigger::Variant33(turned))
+                if turned.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp =>
+            {
+                self_event && x_costs.turned_up
+            }
             Some(ast::Trigger::Cast(cast)) => {
                 (self_event && x_cost)
                     || (printed

@@ -598,26 +598,21 @@ pub(in crate::compose) fn mode_cost_instance(
     }))
 }
 
-/// CR 702.37a-b, 702.168a,e: morph, megamorph or disguise with one fixed mana
-/// cost. Nonmana morph costs (reveal, discard, life, return, sacrifice)
-/// reject under `keyword:{name}:cost`.
+/// CR 702.37a-b, 702.168a,e: morph, megamorph or disguise with one cost.
 pub(in crate::compose) fn face_down(
     keyword: &ast::KeywordInstance,
-    text: &str,
+    line: &SourceLine,
 ) -> Result<FaceDownCast, Failure> {
-    let (kind, name) = match keyword.keyword.as_str() {
-        "disguise" if text.contains("{X}") => {
-            return Err(unsupported("keyword", "keyword:disguise:x"));
-        }
-        "disguise" => (FaceDownKind::Disguise, "Disguise"),
-        "morph" => (FaceDownKind::Morph, "Morph"),
-        "megamorph" => (FaceDownKind::Megamorph, "Megamorph"),
+    let kind = match keyword.keyword.as_str() {
+        "disguise" => FaceDownKind::Disguise,
+        "morph" => FaceDownKind::Morph,
+        "megamorph" => FaceDownKind::Megamorph,
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
     };
-    Ok(FaceDownCast {
-        kind,
-        cost: keyword_mana(keyword, name, text)?,
-    })
+    let mut cost = costs::keyword_paid(keyword, Some(line))?;
+    // CR 107.3a: it is announced as the card is turned face up.
+    cost.x = (cost.xs() > 0).then_some(kir::CostX::Chosen { most: None });
+    Ok(FaceDownCast { kind, cost })
 }
 
 /// CR 702.27a, 702.33a/c, 702.56a, 702.153a, 702.157a, 702.175a: the

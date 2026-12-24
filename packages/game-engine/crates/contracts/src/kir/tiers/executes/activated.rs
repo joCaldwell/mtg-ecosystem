@@ -71,7 +71,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("cost", "competing_cost_result");
     }
-    if a.cost().terms.loyalty().is_some()
+    if a.cost().terms.is_loyalty()
         && (d.characteristics.kind != CardKind::Planeswalker
             || a.program.timing != SpellTiming::MainPhase)
     {
@@ -80,7 +80,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     // CR 605.1a: a cost that moves a card from a library makes it no mana
     // ability.
     let mills = a.price.0.iter().any(|cost| cost.terms.mills());
-    if a.cost().terms.loyalty().is_none()
+    if !a.cost().terms.is_loyalty()
         && !mills
         && (a.programs()).any(|p| kir::immediate_mana_program(p) != Some(false))
     {

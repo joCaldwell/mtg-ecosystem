@@ -1,5 +1,5 @@
 //! Binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
-use super::{ILLEGAL_ORDER, PaymentBinding, can_mill, life_cost_event, object_cost_event};
+use super::{ILLEGAL_ORDER, PaymentBinding, has_cards_on_top, life_cost_event, object_cost_event};
 use crate::engine::history_query::{HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
@@ -143,7 +143,7 @@ impl BoundCostTerm {
     /// CR 601.2h: a cost with a random element, or one that moves cards out
     /// of the library, is paid after all others.
     fn paid_last(&self) -> bool {
-        matches!(self.term, CostTerm::Mill(_))
+        matches!(self.term, CostTerm::Top { .. })
             || (self.term.things()).is_some_and(|cost| cost.random)
     }
 
@@ -180,7 +180,16 @@ impl BoundCostTerm {
                 amount: self.number()?.clone(),
             },
             CostTerm::Life(_) => life_cost_event(player, self.number()?.clone()),
-            CostTerm::Mill(_) => txn
+            CostTerm::Top { exile: true, .. } => {
+                let top = txn.library_prefix(player, self.number()?)?;
+                return Ok(EventGroup::Simultaneous {
+                    occurrences: top
+                        .iter()
+                        .map(|id| object_cost_event(txn, player, *id, Act::Exile, self.source))
+                        .collect::<Result<_, _>>()?,
+                });
+            }
+            CostTerm::Top { exile: false, .. } => txn
                 .mill_event(player, self.number()?)
                 .map_err(|error| error.to_string())?,
             CostTerm::Loyalty { .. } => ProposedEvent::PayCounterCost {
@@ -241,12 +250,15 @@ impl BoundCostTerm {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else if self.term.counters_on_one().is_some() {
-            if !matches!(self.selected.as_slice(), [id] if chosen_cost::counter_term_recipient(txn, self.player, *id, &self.term, self.counter.as_ref()))
+            if !matches!(self.selected.as_slice(), [id] if chosen_cost::counter_term_recipient(txn, self.player, *id, &self.term, self.counter.as_ref(), self.source))
             {
                 return Err(ILLEGAL_ORDER.into());
             }
-        } else if let CostTerm::Mill(n) = &self.term {
-            if !n.fixed().is_some_and(|n| can_mill(txn, self.player, n)) {
+        } else if let CostTerm::Top { n, .. } = &self.term {
+            if !n
+                .fixed()
+                .is_some_and(|n| has_cards_on_top(txn, self.player, n))
+            {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else if !matches!(&self.term, CostTerm::Life(CostN::Is(life)) if txn.can_pay_life(self.player, life)?)
@@ -385,7 +397,7 @@ impl BoundPayment {
             {
                 continue;
             }
-            if let CostTerm::Mill(_) = &term.term {
+            if let CostTerm::Top { exile: false, .. } = &term.term {
                 // CR 616.1: its payer may have to order what replaces it.
                 let settled = txn.mill_event(term.player, term.number()?);
                 txn.defer_replacement(settled)?;

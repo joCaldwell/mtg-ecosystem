@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, CostN, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -753,6 +753,16 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         .ok_or("missing announced activation")?
         .payment
         .total = total;
+    // "Remove all" leaves nothing to ask.
+    if let Some((kind, CostN::All)) = activated.cost().terms.picked_removal() {
+        let entry = txn.top()?;
+        let count = txn.counter_removal_balance(entry.controller, entry.source_id()?, kind)?;
+        let entry = txn.rules_mut().stack.last_mut();
+        entry
+            .ok_or("missing announced activation")?
+            .declaration
+            .counter_removal = Some(CounterRemoval { count, paid: None });
+    }
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.declaration.modes.is_none() {
         Frame::ChooseModes { cast }
@@ -844,7 +854,7 @@ fn validate_activated_entry(
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.payment.paid.is_some()
         && !copy
-        && activated.cost().terms.loyalty().is_some()
+        && activated.cost().terms.is_loyalty()
         && txn.current(entry.source_id()?).is_ok_and(|source| {
             source.zone == Zone::Battlefield
                 && source.loyalty_used_turn != Some(txn.state.rules.turn.number)

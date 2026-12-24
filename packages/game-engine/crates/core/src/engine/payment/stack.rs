@@ -142,11 +142,10 @@ fn stack_activation_payment(
         return Err("activation payment counter kind invariant".into());
     }
     let choosing = txn.choosing_terms(stack)?;
-    if let ([subjects], Some(chosen)) = (binding.selected.as_slice(), terms.things())
-        && chosen.act == Act::Tap
-        && terms.taps_source()
-        && subjects.contains(&source)
-    {
+    let twice = |(term, subjects): (&CostTerm<Quantity>, &Vec<ObjectId>)| {
+        term.things().is_some_and(|chosen| chosen.act == Act::Tap) && subjects.contains(&source)
+    };
+    if terms.taps_source() && choosing.iter().zip(&binding.selected).any(twice) {
         // Reserve the source for its symbol even if the written tap
         // would otherwise accept it before the symbol is attempted.
         return Err("activation's source cannot pay two tap costs".into());

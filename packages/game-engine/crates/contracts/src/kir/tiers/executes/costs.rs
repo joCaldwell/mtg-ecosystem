@@ -15,6 +15,24 @@ pub(super) fn alternative_mana(option: &CastOption) -> bool {
     })
 }
 
+/// CR 702.37a, 702.168a: what turning a card face up can cost: mana, and what
+/// its controller can give up while they have priority.
+pub(super) fn face_up_cost(cost: &Cost) -> bool {
+    let chosen = matches!(cost.x, Some(kir::CostX::Chosen { most: None }));
+    chosen == (cost.xs() > 0)
+        && (cost.mana.is_some() || !cost.terms.is_empty())
+        && (cost.mana.as_ref()).is_none_or(|mana| {
+            fixed_mana(&mana.base) && !mana.by_tapping && mana.hybrid.iter().all(hybrid_symbol)
+        })
+        && cost.terms.iter().all(|term| match term {
+            CostTerm::Life(n) => n.fixed().is_some_and(Quantity::is_positive),
+            CostTerm::Things(things) => {
+                things.valid() && !things.random && things.total().is_none()
+            }
+            _ => false,
+        })
+}
+
 /// Fixed mana that isn't {0}.
 fn some_mana(mana: &ManaCost) -> bool {
     fixed_mana(mana) && !mana.is_zero()
@@ -263,7 +281,9 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
                             required_extra(option)
                         }
                 }
+                // CR 702.33b: "Kicker [A] and/or [B]" is two kickers.
                 && (option.keyword.is_none()
+                    || option.keyword == Some(CastKeyword::Kicker) && !option.repeats()
                     || !extras().take(n).any(|o| o.keyword == option.keyword))
         })
 }

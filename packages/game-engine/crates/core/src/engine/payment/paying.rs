@@ -48,7 +48,7 @@ pub struct Paying {
     hybrid: Vec<HybridPayment>,
     /// CR 107.3: the price's X once it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    x: Option<Quantity>,
+    pub(super) x: Option<Quantity>,
     /// CR 702.24a: how many times the cost is paid, fixed as it was offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     times: Option<Quantity>,

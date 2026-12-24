@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
-    Amount, CounterKind, PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate,
+    Amount, Atom, CounterKind, PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -67,6 +67,25 @@ impl<A> FromIterator<CostTerm<A>> for Terms<A> {
     fn from_iter<T: IntoIterator<Item = CostTerm<A>>>(terms: T) -> Self {
         Self(terms.into_iter().collect())
     }
+}
+
+/// What a cost's filter says of its source, that it is it or another, and of
+/// anything else.
+pub fn split_source(filter: &Pred) -> (Option<bool>, Pred) {
+    let source = |atom: &Atom| match atom {
+        Atom::Is {
+            object: Ref::Source,
+        } => Some(true),
+        Atom::IsNot {
+            object: Ref::Source,
+        } => Some(false),
+        _ => None,
+    };
+    let rest = (filter.0.iter()).filter(|atom| source(atom).is_none());
+    (
+        filter.0.iter().find_map(source),
+        Pred(rest.cloned().collect()),
+    )
 }
 
 /// CR 119.4: a number a cost asks for, printed or computed.
@@ -176,6 +195,14 @@ impl CostN {
 }
 
 impl<A> CostTerm<A> {
+    /// CR 107.3a, 606.4: "[-X]" or "Pay X {E}".
+    pub fn announces_counter_x(&self) -> bool {
+        matches!(
+            self,
+            Self::Loyalty { n: CostN::X, .. } | Self::Player { n: CostN::X, .. }
+        )
+    }
+
     pub fn things(&self) -> Option<&Things> {
         match self {
             Self::Things(things) => Some(things),
@@ -201,6 +228,11 @@ impl<A> CostTerm<A> {
         }
     }
 
+    /// Counters that only the source can give: nobody is asked for it.
+    pub fn counters_on_source(&self) -> bool {
+        (self.counters_on_one()).is_some_and(|filter| split_source(filter).0 == Some(true))
+    }
+
     /// Counters put on a permanent the payer chooses.
     pub fn places_on_one(&self) -> bool {
         matches!(self, Self::Counters { put: true, .. }) && self.counters_on_one().is_some()
@@ -213,7 +245,7 @@ impl<A> CostTerm<A> {
             | Self::Player { n, .. }
             | Self::Loyalty { n, .. }
             | Self::Counters { n, .. }
-            | Self::Mill(n) => Some(n),
+            | Self::Top { n, .. } => Some(n),
             Self::Tap | Self::The { .. } | Self::Things(_) => None,
         }
     }
@@ -242,7 +274,10 @@ impl<A> CostTerm<A> {
                 what: what.clone(),
             },
             Self::Things(things) => CostTerm::Things(things.clone()),
-            Self::Mill(n) => CostTerm::Mill(n.map(read)),
+            Self::Top { exile, n } => CostTerm::Top {
+                exile: *exile,
+                n: n.map(read),
+            },
         }
     }
 }
@@ -262,6 +297,16 @@ impl CostTerm {
             CostTerm::Life(CostN::X) => {
                 Some(CostTerm::Life(CostN::Is(x.cloned().unwrap_or_default())))
             }
+            CostTerm::Loyalty { up, n: CostN::X } => Some(CostTerm::Loyalty {
+                up,
+                n: CostN::Is(x.cloned().unwrap_or_default()),
+            }),
+            CostTerm::Player { kind, n: CostN::X } => {
+                x.filter(|x| x.is_positive()).map(|x| CostTerm::Player {
+                    kind,
+                    n: CostN::Is(x.clone()),
+                })
+            }
             CostTerm::Things(things) => things.locked(x)?.map(CostTerm::Things),
             term => Some(term),
         })
@@ -269,7 +314,9 @@ impl CostTerm {
 
     /// CR 107.3a: the payer announces this term's X.
     pub fn announces_x(&self) -> bool {
-        matches!(self.life(), Some(CostN::X)) || self.things().is_some_and(Things::announces_x)
+        matches!(self.life(), Some(CostN::X))
+            || self.announces_counter_x()
+            || self.things().is_some_and(Things::announces_x)
     }
 }
 
@@ -486,6 +533,14 @@ impl Things {
     fn objects_valid(&self) -> bool {
         let part = match self.any_of.as_slice() {
             [part] => part,
+            // "Another creature or an artifact": each part has its own words.
+            parts @ [_, _] if self.act == Act::Sacrifice && self.together.is_none() => {
+                return !self.random
+                    && parts.iter().all(|part| {
+                        part.zone == CostCardZone::Battlefield
+                            && cost_characteristic_predicate(&part.filter, true)
+                    });
+            }
             [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
                 let fits = |part: &Part, zone| {
                     let permanent = zone == CostCardZone::Battlefield;
@@ -504,7 +559,7 @@ impl Things {
             Act::Return | Act::Sacrifice | Act::Tap | Act::Untap => {
                 part.zone == CostCardZone::Battlefield
             }
-            Act::Exile => part.zone != CostCardZone::Battlefield,
+            Act::Exile => true,
             Act::Behold | Act::Exert => false,
         };
         if !zones
@@ -563,7 +618,7 @@ impl<A> Terms<A> {
 
     /// CR 605.1a: a card leaves a library.
     pub fn mills(&self) -> bool {
-        self.iter().any(|term| matches!(term, CostTerm::Mill(_)))
+        self.iter().any(|term| matches!(term, CostTerm::Top { .. }))
     }
 
     /// The source is what this act takes.
@@ -587,13 +642,24 @@ impl<A> Terms<A> {
     }
 
     pub fn things(&self) -> Option<&Things> {
-        self.iter().find_map(CostTerm::things)
+        self.all_things().next()
     }
 
-    /// CR 107.3a, 602.2b: a term that counts chosen things asks for the
-    /// announced X.
+    pub fn all_things(&self) -> impl Iterator<Item = &Things> {
+        self.iter().filter_map(CostTerm::things)
+    }
+
+    /// CR 107.3a, 602.2b: a term that counts chosen things or loyalty
+    /// counters asks for the announced X.
     pub fn announces_x(&self) -> bool {
-        self.things().is_some_and(Things::announces_x)
+        (self.iter()).any(|term| {
+            term.announces_counter_x() || term.things().is_some_and(Things::announces_x)
+        })
+    }
+
+    /// CR 606.1: the cost is a loyalty symbol.
+    pub fn is_loyalty(&self) -> bool {
+        (self.iter()).any(|term| matches!(term, CostTerm::Loyalty { .. }))
     }
 
     pub fn life(&self) -> Option<&CostN<A>> {
@@ -614,9 +680,9 @@ impl<A> Terms<A> {
     }
 
     /// CR 107.1c, 601.2b: [`Self::removed_counters`] of a number the payer
-    /// says.
+    /// says, or of all there are.
     pub fn picked_removal(&self) -> Option<(&CounterKind, &CostN<A>)> {
-        (self.removed_counters()).filter(|(_, n)| matches!(n, CostN::X | CostN::Any))
+        (self.removed_counters()).filter(|(_, n)| matches!(n, CostN::X | CostN::Any | CostN::All))
     }
 
     pub(crate) fn can_order(&self) -> bool {

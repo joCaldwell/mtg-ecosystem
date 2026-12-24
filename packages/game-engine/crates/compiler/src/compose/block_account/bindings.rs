@@ -127,9 +127,11 @@ impl Walker<'_> {
                 step_result("/trigger".to_owned(), StepResultRole::Quantity),
             );
         }
-        // CR 702.54b: bloodthirst defines its own X.
+        // CR 702.54b, 702.77a: bloodthirst defines its own X, and reinforce's
+        // cost announces it.
         let defined = tree.nodes(path).any(|node| {
-            matches!(node, AbilityNode::Keyword(keyword) if keyword.keyword == "bloodthirst")
+            matches!(node, AbilityNode::Keyword(keyword)
+                if matches!(keyword.keyword.as_str(), "bloodthirst" | "reinforce"))
         });
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || !defined

@@ -321,6 +321,9 @@ fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidO
 /// CR 707.10. Copy the entire original total-power cohort, never a source tap.
 fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObject>, String> {
     let activated = entry.kind.activated().is_some();
+    if activated && paid_object_costs(txn, entry)?.len() > 1 {
+        return Ok(vec![]);
+    }
     let cost = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.printed_cost_object().cloned(),
         StackKind::Activated { .. } => txn.paid_object_cost(entry)?,
@@ -362,12 +365,17 @@ fn paid_object_costs(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<Things
             .into_iter()
             .collect());
     }
-    Ok((txn.choosing_terms(entry)?.into_iter())
+    let costs: Vec<_> = (txn.choosing_terms(entry)?.into_iter())
         .filter_map(|term| match term {
             CostTerm::Things(cost) => Some(cost),
             _ => None,
         })
-        .collect())
+        .collect();
+    // An ability copy has none of several: no text reads them.
+    Ok(match entry.copy_of {
+        Some(_) if costs.len() > 1 => vec![],
+        _ => costs,
+    })
 }
 
 fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {

@@ -559,7 +559,7 @@ impl Strategy<'_> {
                 continue;
             };
             let (cost, symbols) = match (route, d.face_down.as_ref()) {
-                (FaceUpRoute::Morph, Some(f)) => (f.cost.clone(), &[][..]),
+                (FaceUpRoute::Morph, Some(f)) => (f.cost.base_mana().clone(), f.cost.hybrid()),
                 (FaceUpRoute::Morph, None) => continue,
                 (FaceUpRoute::ManaCost, _) => (
                     d.characteristics.mana_cost.clone(),

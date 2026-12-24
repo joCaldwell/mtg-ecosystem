@@ -674,7 +674,7 @@ pub(crate) fn moves_no_counter(costs: &Terms) -> bool {
     costs.0.iter().all(|term| match term {
         CostTerm::Counters { .. } | CostTerm::Loyalty { .. } => false,
         CostTerm::Tap
-        | CostTerm::Mill(_)
+        | CostTerm::Top { .. }
         | CostTerm::The { .. }
         | CostTerm::Things(_)
         | CostTerm::Life(_)
