@@ -89,7 +89,6 @@ fn validate_vote_stage(
 fn validate_optional_draws_stage(
     txn: &RulesTxn,
     task: &Task,
-    root: &Resolving,
     named: &PlayerExpr,
     up_to: bool,
     remaining: &[PlayerId],
@@ -111,7 +110,8 @@ fn validate_optional_draws_stage(
             Err("invalid optional draw chooser".into())
         };
     }
-    let controller = txn.entry(root.stack_id)?.controller;
+    // CR 800.4a: a player who left since keeps the choice already made.
+    let players = txn.control_players(task, named)?;
     let mut ordered = choices
         .iter()
         .map(|(player, _)| *player)
@@ -119,7 +119,7 @@ fn validate_optional_draws_stage(
     let mut next = ordered.next();
     for player in txn
         .apnap_seats()
-        .filter(|&player| *named == PlayerExpr::EachPlayer || player != controller)
+        .filter(|&player| players.contains(&player) || !txn.is_live(player))
     {
         if next == Some(player) {
             next = ordered.next();
@@ -321,7 +321,7 @@ fn validate_ask_stage(
         ) if (named.is_group() || *up_to)
             && matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) =>
         {
-            validate_optional_draws_stage(txn, task, root, named, *up_to, remaining, choices)
+            validate_optional_draws_stage(txn, task, named, *up_to, remaining, choices)
         }
         (
             AskKind::ObjectPayment { payer },
