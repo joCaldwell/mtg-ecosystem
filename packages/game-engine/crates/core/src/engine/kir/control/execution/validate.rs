@@ -260,7 +260,6 @@ fn validate_pick_players_stage(
 fn validate_ask_stage(
     txn: &RulesTxn,
     task: &Task,
-    root: &Resolving,
     ask: &AskKind,
     node: &Node,
 ) -> Result<(), String> {
@@ -520,7 +519,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             txn.validate_moves(task, progress)
         }
-        (Stage::Ask(ask), _) => validate_ask_stage(txn, task, root, ask, node),
+        (Stage::Ask(ask), _) => validate_ask_stage(txn, task, ask, node),
         (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
             if txn.specialist_resumes(depth) =>
         {
