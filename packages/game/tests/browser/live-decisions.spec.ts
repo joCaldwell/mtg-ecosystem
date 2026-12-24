@@ -573,7 +573,7 @@ test('when core counts less mana than its own plan makes, the player can continu
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await expect(pay).toBeDisabled();
 });
-test('Pay names the creatures it taps, all but those with mana of their own, after Auto too', async ({ page }) => {
+test('Pay names the creatures it taps, all but those with mana of their own, and Auto keeps them when its mana is taken back', async ({ page }) => {
   const proof = await host(page, 'produce', { creatures: true });
   const pay = page.getByRole('button', { name: 'Pay · taps 2 creatures' });
   await expect(pay).toBeEnabled();
@@ -581,6 +581,9 @@ test('Pay names the creatures it taps, all but those with mana of their own, aft
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
   await expect(pay).toBeEnabled();
   expect(proof.payments).toEqual([]);
+  // A source taken back leaves the creature Auto taps.
+  await page.locator(`[data-play-id="${proof.names[1]}"]`).click();
+  await expect.poll(() => proof.commands).toMatchObject([{ answer: 'pay', pay: { step: 'tap', picks: [{ candidate: 2 }] } }]);
 });
 test('an attack cost paid with a land and reserve mana sends both with Space', async ({ page }) => {
   const proof = await host(page, 'produce', { declared: true, doubled: true, reserve: { R: '1' } });

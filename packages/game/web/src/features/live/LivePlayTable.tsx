@@ -487,11 +487,11 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // the table comes back to the viewer's own board when the decision moves on.
   const picking = !!current && !!pick && asked?.reason.reason !== 'priority';
   const pickBoard = picking ? boardOf(pick!.options.map((option) => option.handle)) ?? null : null;
-  // A payment, or a pick among the viewer's own permanents or those in its front row, shows the viewer's board.
+  // A payment (but not the choice of targets it went back to), or a pick among the viewer's own permanents or those in its front row, shows the viewer's board.
   const ownField = useMemo(() => new Set(view.objects.flatMap((o) => o.zone.zone === 'battlefield' && o.controller === view.viewer ? [o.handle] : [])), [view]);
   const handles = picking ? pick!.options.flatMap((o) => o.handle ? [o.handle] : []) : [];
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
-  const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && !pickBoard && [ownField, foes].some((all) => handles.every((handle) => all.has(handle))));
+  const ownBoard = !model.player.out && (!!payment.payment && asked?.reason.reason !== 'targets' || current && asked?.shape.shape === 'pay' || handles.length > 0 && !pickBoard && [ownField, foes].some((all) => handles.every((handle) => all.has(handle))));
   const partner = partnerBoard(pairing, state.armed, opponentCards);
   boardFocus.aims.current = picking ? new Set(pick!.options.map((option) => opponentCards.get(option.handle ?? '') ?? null)) : null;
   useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer,
