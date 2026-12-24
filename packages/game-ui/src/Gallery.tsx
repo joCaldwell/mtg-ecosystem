@@ -45,7 +45,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   readonly groups?: ReadonlyMap<string, readonly string[]> | undefined;
   /** A drag inside it reorders the zone (PlayPlace.ordered). */
   readonly ordered?: boolean | undefined;
-  /** A library search: it opens with the cursor in its search box. */
+  /** A library search: it opens with the cursor in its search box, on the eligible cards when there are any. */
   readonly search?: boolean | undefined;
   readonly display: GalleryDisplay;
   readonly onDisplay: (next: GalleryDisplay) => void;
@@ -56,7 +56,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   const [query, setQuery] = useState('');
   const [type, setType] = useState('');
   const [sort, setSort] = useState<Sort>('order');
-  const [only, setOnly] = useState(false);
+  const [only, setOnly] = useState(() => search && cards.some((card) => eligible?.has(card.id)));
   const [current, setCurrent] = useState<string | null>(null);
   const [end, setEnd] = useState(true);
   const [fit, setFit] = useState(7);
