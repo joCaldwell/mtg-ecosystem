@@ -11,10 +11,7 @@ const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 const BEASTMASTER_ASCENSION: &str = record!("11b5308d-5bc0-4782-875f-a28be36e665d");
 
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
-    ManaCost {
-        generic: Quantity::from(generic),
-        colored: colored.to_vec(),
-    }
+    ManaCost::new(Quantity::from(generic), colored.to_vec())
 }
 
 /// CR 508.1c, 601.2f, 604.1, 613: live static rule conditions on Bolt Bend (layer-7c power),

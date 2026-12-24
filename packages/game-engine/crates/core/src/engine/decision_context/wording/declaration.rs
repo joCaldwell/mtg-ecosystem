@@ -1,10 +1,10 @@
 //! Combat prompts, attacker/blocker requirements, and declaration refusal reasons (CR 508.1c-d, 509.1b-c).
 
-use super::Prompt;
+use super::{Prompt, nouns::number, replacement};
 use crate::engine::decision_context::{object_candidate_text, player_name};
 use crate::engine::{
-    Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, ObjectId,
-    PlayerId, Reason, RulesTxn, Shape, SlotLabel, Viewer,
+    Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, PlayerId,
+    Reason, RulesTxn, Shape, SlotLabel, Viewer,
     combat::{Asked, BoundPlayer, RuleSource},
 };
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
@@ -15,7 +15,6 @@ pub(super) fn describe_combat(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
     ctx: &mut DecisionContext,
-    object: Option<ObjectId>,
     mut name: Option<String>,
 ) -> Prompt {
     use Reason::*;
@@ -44,14 +43,16 @@ pub(super) fn describe_combat(
         }
         AttackDestination => {
             verb = Some("Attack");
+            let frame = &txn.state.rules.frame;
+            name = replacement::mover(txn, viewer, frame).or(name);
+            let entrant = replacement::entering(txn, viewer, frame);
+            let moved = replacement::holder(frame)
+                .is_some_and(|id| txn.state.rules.objects.contains_key(&id.card));
+            let unnamed = if moved { "the creature" } else { "the token" };
+            let entrant = entrant.as_deref().unwrap_or(unnamed);
             (
                 "Entering attacker",
-                if object.is_some() {
-                    "Choose what it attacks"
-                } else {
-                    "Choose what the token attacks"
-                }
-                .into(),
+                format!("Choose what {entrant} attacks"),
             )
         }
         CombatDamage { source, .. } => {
@@ -304,15 +305,6 @@ pub fn refusal_reason(
     }
     let unmet = shape.unmet_requirements(answer)?;
     Some(requirement_reason(context, problem, &unmet))
-}
-
-fn number(n: u32) -> String {
-    match n {
-        1 => "one".to_owned(),
-        2 => "two".to_owned(),
-        3 => "three".to_owned(),
-        n => n.to_string(),
-    }
 }
 
 fn creatures(n: u32) -> &'static str {

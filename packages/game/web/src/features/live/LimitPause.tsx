@@ -5,7 +5,7 @@ import type { KeptMoment, LiveBack } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
 
 /** Words over the room of all that can show there, so the bar keeps its size as they change. */
-const Held = ({ text, room }: { text: string; room: readonly string[] }) => <span className={styles.standIn}><span>{text}</span>
+export const Held = ({ text, room }: { text: string; room: readonly string[] }) => <span className={styles.standIn}><span>{text}</span>
   {room.map((words) => <span key={words} data-hold={words} aria-hidden="true" />)}</span>;
 const NONE_KEPT = 'No board kept. Goes back to the one you started from';
 

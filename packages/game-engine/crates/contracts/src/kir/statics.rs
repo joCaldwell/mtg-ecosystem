@@ -1,6 +1,7 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::{ManaPurchase, ManaTest};
 use std::borrow::Cow;
 
 mod amounts;
@@ -29,11 +30,11 @@ pub use damage::{
     DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
 };
 pub(crate) use entry::entry_choice;
-pub(super) use entry::entry_pred;
 pub use entry::{
     AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
 };
 use entry::{choice_predicate_linked, validate_entry};
+pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
 pub use grants::{
@@ -135,11 +136,15 @@ pub enum StaticEffect {
     },
     /// CR 614.1c, 614.12a, 614.13: as the source would enter, its controller
     /// sacrifices or discards what `cost` names, or may when `optional`.
-    /// Unless they do, it is put into its owner's graveyard instead.
+    /// Unless they do, it is put into its owner's graveyard instead. With
+    /// `each`, any number may be given and it enters with these counters for
+    /// each one.
     GiveToEnter {
         cost: crate::ChosenObjectCost,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        each: Option<EntryCounter>,
     },
     /// CR 122.6, 614.1c–d, 614.12: the source's own entry or a group
     /// of entrants matched by an existing permanent. One placement per kind.
@@ -147,9 +152,14 @@ pub enum StaticEffect {
         affects: Scope,
         kind: CounterKind,
         amount: Amount,
-        /// CR 400.7d, 614.12: the cast of the incoming permanent spell.
+        /// CR 400.7d, 614.12: the cast of the incoming permanent spell, or
+        /// damage dealt to opponents this turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
+        /// CR 614.12a: the entering controller may have it enter without
+        /// them. It then has these keywords for as long as it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        otherwise: Option<Vec<Keyword>>,
     },
     /// CR 107.3m, 122.6: X comes from the resolving permanent spell.
     EntersWithAnnouncedXCounters {
@@ -226,6 +236,24 @@ pub enum StaticRule {
         player: PlayerExpr,
         change: HandSizeChange,
     },
+    /// CR 106.4, 500.5: unspent mana of these players that passes the test
+    /// isn't lost as steps and phases end or, with a color, becomes that
+    /// type instead whenever they would lose it.
+    UnspentMana {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "ManaTest::is_any")]
+        mana: ManaTest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        becomes: Option<Color>,
+    },
+    /// CR 609.4b: these players may spend any mana as though it were of
+    /// another kind, on these purchases or, with none named, on anything.
+    SpendMana {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on: Vec<ManaPurchase>,
+        spend: SpendAs,
+    },
     AdditionalLandPlays {
         player: PlayerExpr,
         allowance: Allowance,
@@ -301,7 +329,7 @@ pub enum StaticRule {
         activator: PlayerExpr,
         change: SpellCostChange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyword: Option<crate::ActivationKeyword>,
+        keyword: Option<KeywordAbility>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         targets: Option<Scope>,
     },
@@ -551,6 +579,8 @@ impl StaticRule {
             Self::RestrictStackActions
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
+            | Self::UnspentMana { .. }
+            | Self::SpendMana { .. }
             | Self::LookPermission { .. }
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
@@ -910,6 +940,8 @@ fn validate_rule(
         | StaticRule::RestrictStackActions
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
+        | StaticRule::UnspentMana { .. }
+        | StaticRule::SpendMana { .. }
         | StaticRule::AdditionalLandPlays { .. }
         | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }

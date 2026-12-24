@@ -533,7 +533,14 @@ pub enum InstallableRule {
     /// installed doesn't untap during its controller's untap step. A `next`
     /// rule is spent by the first such step to begin (Vorinclex, Voice of
     /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
-    UntapSkip { affects: SetExpr, next: bool },
+    /// `yours`: the step is that of the player who installs it, whoever
+    /// controls the permanent then ("during your next untap step").
+    UntapSkip {
+        affects: SetExpr,
+        next: bool,
+        #[serde(default, skip_serializing_if = "crate::kir::is_false")]
+        yours: bool,
+    },
     /// CR 614.17, 701.19c: no effect that watches exactly this event applies:
     /// a regenerated destruction for "can't be regenerated". What the event
     /// names is bound as the rule is installed.

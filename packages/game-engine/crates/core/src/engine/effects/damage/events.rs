@@ -8,8 +8,8 @@ use crate::engine::effects::{
 };
 use crate::engine::kir::{Task, exchanged, exchanged_control};
 use crate::engine::{
-    CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, PlayerId, ProposedEvent, Quantity,
-    Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, replacement,
+    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, PlayerId, ProposedEvent,
+    Quantity, Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, replacement,
 };
 
 impl RulesTxn {
@@ -206,13 +206,17 @@ fn create_effect_event(
     let valid = valid_effect_creation(txn, frame, member, entrant, verb, effect)?;
     let valid_handles = match &txn.entry(frame.stack_id)?.kind {
         StackKind::Activated { source_handles, .. }
-        | StackKind::Triggered { source_handles, .. } => {
-            *source_handles == effect.origin.source_handles
-        }
+        | StackKind::Triggered { source_handles, .. }
+        | StackKind::Body {
+            by:
+                BodyCause::ManaAbility { source_handles, .. }
+                | BodyCause::ManaTrigger { source_handles },
+            ..
+        } => *source_handles == effect.origin.source_handles,
         StackKind::Spell => {
             txn.entry(frame.stack_id)?.effect_source_handles == effect.origin.source_handles
         }
-        StackKind::Replacement { .. } => false,
+        StackKind::Body { .. } => false,
     };
     let targets = effect.kind.bound_objects();
     let valid_target_handles = targets.len() <= txn.event_group_limit()
@@ -258,8 +262,7 @@ fn valid_effect_creation(
     Ok(match (verb, &effect.kind) {
         (Some(verb @ Verb::Move { .. }), kind) => {
             if let (Some(id), Some(changes)) = (entrant, verb.entry_changes()) {
-                effect.origin.path.is_empty()
-                    && txn.current(id)?.zone == Zone::Battlefield
+                txn.current(id)?.zone == Zone::Battlefield
                     && characteristics::entry_kind(changes, id)? == *kind
             } else {
                 false
@@ -313,16 +316,20 @@ fn valid_effect_creation(
             kernel!(GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until
             }),
             ResolvedEffectKind::PlayPermission {
-                action: granted, ..
+                action: granted,
+                holder: held,
+                ..
             },
         ) => {
             txn.is_live(effect.origin.controller)
                 && action == granted
+                && holder == held
                 && *until == effect.duration.until
                 && txn.valid_play_scope(
                     what,

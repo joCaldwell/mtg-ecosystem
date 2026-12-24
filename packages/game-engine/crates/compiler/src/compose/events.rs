@@ -476,6 +476,7 @@ pub(super) fn pattern(
         T::Cast(cast) => actions::cast(card, trigger, cast),
         T::Recipient(t) if card_crews(t) => actions::crews(card, trigger, t),
         T::TapsForMana(tapped) => actions::taps_for_mana(card, trigger, tapped),
+        T::AddsManaFromAbility(added) => actions::adds_mana(trigger, added),
         T::CounterChange(change) => actions::counter_change(card, trigger, change),
         T::DealsDamage(damage) => damage_life::deals_damage(card, trigger, damage),
         T::Attacks(attack) => combat::attacks(card, trigger, attack),

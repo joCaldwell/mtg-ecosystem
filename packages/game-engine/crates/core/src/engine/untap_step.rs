@@ -271,7 +271,14 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
         .effects
         .iter()
         .filter(|effect| match effect.kind {
-            ResolvedEffectKind::UntapSkip { target, next: true } => txn
+            ResolvedEffectKind::UntapSkip {
+                next: true,
+                of: Some(player),
+                ..
+            } => Some(player) == active,
+            ResolvedEffectKind::UntapSkip {
+                target, next: true, ..
+            } => txn
                 .current(target)
                 .is_ok_and(|o| Some(o.controller) == active),
             _ => false,

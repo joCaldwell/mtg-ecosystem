@@ -2,6 +2,7 @@
 //! named time. Event filters read the appearance belonging to the occurrence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::ManaTest;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +131,10 @@ pub struct HistoryCast {
     pub paid_cost: Option<PaidOptions>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub exclude_invocation: bool,
+    /// CR 608.2h: whose [`HistoryWindow::CommittedCast`] is read: an
+    /// announced spell's. The reader's own, or its event's, when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<super::Ref>,
 }
 
 #[derive(
@@ -191,6 +196,9 @@ pub enum HistoryAggregate {
     /// spent": the colours among the mana paid on the matched casts.
     /// Colorless is not a colour.
     Colors {},
+    /// CR 105.1, 601.2h: "mana of the same color": the most mana of one
+    /// color paid on the matched casts.
+    SameColor {},
     /// CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences
     /// are keyed to, departed players included. With no field each matched
     /// occurrence weighs one; with a field it weighs that recorded value.
@@ -234,11 +242,10 @@ pub enum HistoryCombatRole {
 pub enum HistoryField {
     Amount {},
     ManaValue {},
-    /// CR 601.2h: the mana of one type paid, or with no type every
-    /// paid mana, colorless included.
+    /// CR 601.2h: the paid mana that passes the test, colorless included.
     ManaSpent {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        color: Option<Color>,
+        #[serde(default, skip_serializing_if = "ManaTest::is_any")]
+        test: ManaTest,
     },
 }
 
@@ -530,16 +537,16 @@ impl HistoryQuery {
     pub fn colors_spent() -> Self {
         Self {
             aggregate: HistoryAggregate::Colors {},
-            ..Self::mana_spent(None)
+            ..Self::mana_spent(ManaTest::ANY)
         }
     }
 
-    /// CR 601.2h, 400.7d: the amount of this type, or of all mana, paid on
-    /// one committed cast.
-    pub fn mana_spent(color: Option<Color>) -> Self {
+    /// CR 601.2h, 400.7d: how much mana that passes the test was paid on one
+    /// committed cast.
+    pub fn mana_spent(test: ManaTest) -> Self {
         Self {
             aggregate: HistoryAggregate::Sum {
-                field: HistoryField::ManaSpent { color },
+                field: HistoryField::ManaSpent { test },
             },
             ..Self::casts(
                 HistoryWindow::CommittedCast,
@@ -549,19 +556,46 @@ impl HistoryQuery {
         }
     }
 
-    /// CR 400.7d: the supported single-symbol threshold on a self-entry.
-    pub(super) fn entry_mana_test(&self, cmp: Cmp, value: &Quantity) -> bool {
-        cmp == Cmp::AtLeast
-            && *value == Quantity::from(1)
-            && matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color: color @ Some(_) } }
-                if *self == Self::mana_spent(color))
+    /// CR 202.3: the mana value of one committed cast's spell.
+    pub fn cast_value() -> Self {
+        Self {
+            aggregate: HistoryAggregate::Sum {
+                field: HistoryField::ManaValue {},
+            },
+            ..Self::mana_spent(ManaTest::ANY)
+        }
     }
 
-    /// CR 601.2h, 608.2h: mana of one type, or all mana, paid on a cast
-    /// trigger's event spell.
-    pub(super) fn event_mana_test(&self) -> bool {
-        matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color } }
-            if *self == Self::mana_spent(color))
+    /// The same number read from the cast of the spell `object` names.
+    pub fn of_cast(mut self, object: super::Ref) -> Self {
+        if let HistoryEvent::Cast { filter } = &mut self.event {
+            filter.of = Some(object);
+        }
+        self
+    }
+
+    /// The spell a cast window names, if it isn't the reader's own.
+    pub fn named_cast(&self) -> Option<super::Ref> {
+        match &self.event {
+            HistoryEvent::Cast { filter } => filter.of,
+            _ => None,
+        }
+    }
+
+    /// CR 601.2h: a number that one cast's own record holds: the mana paid
+    /// for it, its colors, or the spell's mana value. A spell copy, or a
+    /// permanent that wasn't cast, has no record and reads 0.
+    pub fn cast_number(&self) -> bool {
+        matches!(
+            self.aggregate,
+            HistoryAggregate::Sum {
+                field: HistoryField::ManaSpent { .. } | HistoryField::ManaValue {}
+            } | HistoryAggregate::Colors {}
+                | HistoryAggregate::SameColor {}
+        ) && self.window == HistoryWindow::CommittedCast
+            && self.player == HistoryPlayer::Any
+            && matches!(&self.event, HistoryEvent::Cast { filter }
+                if *filter == HistoryCast { of: filter.of, ..HistoryCast::default() })
     }
 
     pub fn paid_cost(paid: PaidOptions) -> Self {
@@ -607,6 +641,29 @@ impl HistoryQuery {
             cmp,
             right: Amount::Fixed { value },
         }
+    }
+
+    /// CR 702.54a-b: damage from any source dealt to your opponents this turn.
+    pub fn damage_to_opponents(aggregate: HistoryAggregate) -> Self {
+        Self {
+            aggregate,
+            ..Self::count(
+                HistoryWindow::Turn,
+                HistoryEvent::Damage {
+                    source: Pred::default(),
+                    combat: false,
+                },
+                HistoryPlayer::Opponents,
+            )
+        }
+    }
+
+    /// CR 614.12: damage a permanent reads as it enters.
+    pub fn entry_damage(&self) -> bool {
+        self.window == HistoryWindow::Turn
+            && self.player == HistoryPlayer::Opponents
+            && matches!(self.event, HistoryEvent::Damage { .. })
+            && self.check().is_ok()
     }
 
     /// CR 611.3a, 903.8: a history a static reads continuously: its
@@ -763,7 +820,7 @@ impl HistoryQuery {
                 },
             )
             | (MaxPerPlayer { field: None }, _)
-            | (Colors {}, Cast { .. })
+            | (Colors {} | SameColor {}, Cast { .. })
             | (
                 Sum {
                     field: HistoryField::Amount {},
@@ -815,6 +872,7 @@ impl HistoryQuery {
                 if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
+                    || filter.of.is_some() && !self.cast_number()
                 {
                     return Err(error("cast selector is unavailable in this window"));
                 }

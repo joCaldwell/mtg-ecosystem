@@ -64,7 +64,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference, or a stack banner, row or order row
     // (its art or a thumb, never the card), shows no card, so always gets one.
-    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
+    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.limited?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length || live.covered?.length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
@@ -273,12 +273,12 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
     }
   });
   // Back from the table, or asked for again as it closes, focus returns to a
-  // search's box, else to the stage's first card, or to the Gallery.
+  // search's box, else to the stage's first card (where one must be picked), or to the Gallery.
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
     if (stageOpen && wasOpen.current === false && !writing(stageRef.current?.ownerDocument))
-      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *)') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
+      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *), [data-rests]') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
   return { stage, staged, origin, stageBarRef, stageOpenNow };

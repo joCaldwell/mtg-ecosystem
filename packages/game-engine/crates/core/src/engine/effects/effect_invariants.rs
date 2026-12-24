@@ -165,7 +165,7 @@ fn validate_effect_node_match(
             remaining.as_ref(),
         ),
         (Node::Do(verb @ Verb::Move { .. }), ResolvedEffectKind::Continuous { targets, .. }) => {
-            path.is_empty() && continuous::valid_entry_effect(txn, e, verb, targets)
+            continuous::valid_entry_effect(txn, e, verb, targets)
         }
         (
             Node::Do(Verb::ExchangeControl { what }),
@@ -215,6 +215,7 @@ fn validate_effect_node_match(
             Node::Do(Verb::GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until,
@@ -222,10 +223,12 @@ fn validate_effect_node_match(
             ResolvedEffectKind::PlayPermission {
                 objects,
                 action: granted,
+                holder: held,
                 ..
             },
         ) => {
             action == granted
+                && holder == held
                 && *until == e.duration.until
                 && txn.valid_play_scope(
                     what,
@@ -329,17 +332,19 @@ fn validate_effect_node_match(
         // out is not leaving (CR 702.26d), so the skip stays.
         (
             Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, .. },
+                rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, yours, .. },
                 until,
             }),
             ResolvedEffectKind::UntapSkip {
                 target,
                 next: saved,
+                of,
             },
         ) => {
             once && *until == e.duration.until
                 && until.admits(&Lasts::Rule(rule))
                 && next == saved
+                && *of == yours.then_some(e.origin.controller)
                 && e.target_handles.len() == 4
                 && txn
                     .current(*target)

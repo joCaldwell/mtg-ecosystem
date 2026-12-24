@@ -239,7 +239,8 @@ pub enum Ref {
     AttachedPlayer,
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left, read by the Aura's
-    /// host-departure trigger.
+    /// host-departure trigger. CR 400.7j, 702.167a: also the card in exile
+    /// a permanent became as the cost of the ability that reads it.
     #[serde(deserialize_with = "no_operands")]
     SourceSuccessor,
     EventObject {

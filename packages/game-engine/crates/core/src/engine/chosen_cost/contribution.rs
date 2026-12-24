@@ -7,7 +7,7 @@ use super::*;
 use copiable_identity::ValuesKey;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::{
-    ActivationKeyword, StaticEffect,
+    KeywordAbility, StaticEffect,
     kir::{ContributionValue, StaticRule},
 };
 
@@ -46,7 +46,7 @@ pub(in crate::engine) struct Contribution {
 fn evaluate(
     txn: &RulesTxn,
     before: &ObjectBefore,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
     suppression: &Suppression,
 ) -> Result<(Quantity, Vec<u32>), String> {
     let mut value = before
@@ -99,7 +99,7 @@ fn evaluate(
 pub(super) fn power(
     txn: &RulesTxn,
     id: ObjectId,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
 ) -> Result<Quantity, String> {
     Ok(evaluate(
         txn,
@@ -113,7 +113,7 @@ pub(super) fn power(
 pub(in crate::engine) fn bind(
     txn: &RulesTxn,
     before: &ObjectBefore,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
     activation: StackId,
     member: EventId,
 ) -> Result<Contribution, String> {
@@ -137,7 +137,7 @@ pub struct TotalPowerPayment {
     grantor: Option<ValuesKey>,
     /// The paid ability's keyword. An ability without one counts plain power.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
     minimum: u32,
     members: Vec<PaidObject>,
 }
@@ -301,7 +301,7 @@ pub(super) fn validate_receipt(
 pub struct TapWitness {
     activation: StackId,
     pub(in crate::engine) member: EventId,
-    pub(in crate::engine) keyword: ActivationKeyword,
+    pub(in crate::engine) keyword: KeywordAbility,
     pub(in crate::engine) source: ObjectBefore,
 }
 impl Contribution {

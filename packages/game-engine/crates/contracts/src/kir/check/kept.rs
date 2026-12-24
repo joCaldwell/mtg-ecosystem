@@ -632,7 +632,10 @@ impl Walk<'_, '_> {
             && matches!(
                 node,
                 Node::Do(Verb::Move {
-                    to: Destination::OwnerLibraryShuffled,
+                    to: Destination::Library {
+                        at: LibraryPlace::Shuffled { .. },
+                        ..
+                    },
                     ..
                 })
             );

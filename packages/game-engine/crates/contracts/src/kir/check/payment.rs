@@ -50,7 +50,10 @@ impl Walk<'_, '_> {
             || cost.random
             || !cost_characteristic_predicate(filter, permanents)
             || *another && !permanents
-            || *action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
+            || matches!(
+                *action,
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::EXILE_FROM_EITHER
+            )
         {
             return unaudited("unsupported resolution object payment");
         }
@@ -102,6 +105,20 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         self.control_player(payer, true)?;
+        // CR 702.24a: the whole price is asked for at once, so each kind of
+        // cost says how it is multiplied.
+        if let Node::UnlessPays {
+            times: Some(times), ..
+        } = node
+        {
+            self.nonnegative_control_amount(times)?;
+            if !matches!(
+                payment,
+                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
+            ) {
+                return unaudited("repeated resolution payment");
+            }
+        }
         // A scan has no target list or event to judge the decider against.
         // Both ordinary and counter payments read the payer, any variable
         // price and the child. Reflexive children keep their own event scope.
@@ -191,7 +208,7 @@ impl Walk<'_, '_> {
             let Some(price) = price else {
                 return unaudited("resolution payment X");
             };
-            if !payer.is_you()
+            if !(payer.is_you() || node.pays_any())
                 || reflexive.is_some() && matches!(value, PaidXValue::Defined { .. })
                 || matches!(node, Node::IfPays { required: true, .. })
             {

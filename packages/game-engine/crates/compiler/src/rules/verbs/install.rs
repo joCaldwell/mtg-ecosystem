@@ -71,13 +71,27 @@ pub(super) fn untap_skip(
     e: &ast::EffectUntapStepSuppression,
 ) -> Result<Instruction, Failure> {
     const NAME: &str = "untap-step-suppression";
-    if !matches!(
-        *e.step.owner,
-        ast::UntapStepWindowOwner::EachAffectedObjectsController
-    ) {
-        return Err(step(NAME, "owner"));
-    }
-    let affects = if let Some(set) = referent::target_group(cx, &e.what)? {
+    let next = matches!(
+        e.step.occurrence,
+        ast::EffectCreateDelayedTriggerOccurrence::Next
+    ) && e.duration.is_none();
+    let yours = match &*e.step.owner {
+        ast::UntapStepWindowOwner::EachAffectedObjectsController => false,
+        ast::UntapStepWindowOwner::PlayerRef(player)
+            if next && matches!(player.as_ref(), ast::PlayerRef::You(_)) =>
+        {
+            true
+        }
+        _ => return Err(step(NAME, "owner")),
+    };
+    let affects = if next
+        && cx.context == kir::Context::Activated
+        && crate::references::names_source(&e.what)
+    {
+        SetExpr::One {
+            object: Ref::Source,
+        }
+    } else if let Some(set) = referent::target_group(cx, &e.what)? {
         set
     } else if let Some(set) = named::live(cx, &e.what)? {
         set
@@ -108,7 +122,11 @@ pub(super) fn untap_skip(
         (_, None) => return Err(step(NAME, "occurrence")),
     };
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::UntapSkip { affects, next },
+        rule: InstallableRule::UntapSkip {
+            affects,
+            next,
+            yours,
+        },
         until,
     }))
 }
@@ -447,7 +465,7 @@ pub(super) fn modify_spells_cast(
 }
 
 /// The keyword a cast-keyword grant prints.
-pub(crate) fn cast_keyword_name(e: &ast::EffectGrantCastKeyword) -> &'static str {
+fn cast_keyword_name(e: &ast::EffectGrantCastKeyword) -> &'static str {
     match e.keyword {
         ast::LitCascade::Cascade => "cascade",
     }

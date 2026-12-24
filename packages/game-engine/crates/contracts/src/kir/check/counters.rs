@@ -557,7 +557,7 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
         }
         CounterKind::Keyword { keyword } => {
             out.insert(Capability::KeywordCountersV1);
-            out.extend(crate::intrinsic_keyword_capability(*keyword));
+            out.extend(keyword.facts().capability);
         }
         CounterKind::Loyalty => {
             out.insert(Capability::PlaneswalkerV1);

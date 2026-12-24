@@ -583,24 +583,14 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     last_known::validate_named_facts(txn)?;
     for p in &s.rules.players {
         if (p.status == PlayerStatus::Left) != p.last_known.is_some()
-            || p.last_known.as_ref().is_some_and(|last| {
-                last.life != p.life
-                    || last.mana != p.mana
-                    || last.restricted_mana != p.restricted_mana
-            })
+            || p.last_known
+                .as_ref()
+                .is_some_and(|last| last.life != p.life || last.mana != p.mana)
         {
             return Err("snapshot departed-player history invariant".into());
         }
-        if p.mana.values().any(|n| n.is_negative())
-            || !restricted_mana::valid_buckets(&p.restricted_mana)
-        {
+        if !mana_units::valid(&p.mana) {
             return Err("snapshot invalid mana pool".into());
-        }
-        // CR 106.4: the kept mark covers units already in the pool.
-        if p.kept_mana.iter().any(|(color, kept)| {
-            *kept <= Quantity::zero() || p.mana.get(color).is_none_or(|amount| amount < kept)
-        }) {
-            return Err("snapshot kept mana invariant".into());
         }
     }
     let ids: BTreeSet<_> = s.rules.stack.iter().map(|entry| entry.id).collect();

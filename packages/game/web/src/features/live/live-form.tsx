@@ -146,9 +146,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       };
       const stepper = (field: QuantityField, i: number) => {
         const { min, max: most, up } = steps[i]!;
-        const spend = shape.shape === 'pay';
-        const restricted = spend && field.id.startsWith('restricted:');
-        const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
+        const mana = shape.shape === 'pay' ? shape.pool[i] : undefined, color = mana?.color, restricted = !!mana?.rule;
         return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
           media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={min === '0' ? String(value(field.id)) : draftValue(draft, field.id)} min={min} max={most}
           up={up} disabled={disabled} blankable={min !== '0'}

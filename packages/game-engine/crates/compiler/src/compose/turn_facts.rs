@@ -15,9 +15,9 @@ use kir::{
 };
 
 pub(super) use casts::{
-    entry_mana, entry_paid, event_mana, kicked_cost, reference, spell_cast, trigger_cast,
+    entry_paid, kicked_cost, reference, spell_cast, spend_only, trigger_cast, trigger_reads_cast,
 };
-pub(crate) use casts::{own_paid, paid_cost_read};
+pub(crate) use casts::{mana_spent, own_paid, paid_cost_read, spent_amount};
 pub(crate) use history::{history_amount, player_history, reads_player_history};
 pub(crate) use moves::{departure, moves_this_turn};
 
@@ -44,6 +44,12 @@ impl Check {
             value: 1.into(),
         }
     }
+}
+
+/// CR 702.142a, 508.1a: the source was declared as an attacker this turn.
+pub(super) fn source_attacked() -> kir::Cond {
+    history::source_declared(HistoryWindow::Turn, HistoryCombatRole::Attacker)
+        .compare(Cmp::AtLeast, 1.into())
 }
 
 fn fixed_comparison(comparison: &ast::Comparison) -> Option<(Cmp, i64)> {

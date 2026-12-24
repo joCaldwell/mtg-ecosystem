@@ -2,118 +2,21 @@ use super::costs::{alternative_mana, fixed_mana, printed_alternative_terms};
 use super::{cell, name};
 use crate::*;
 
-/// The keyword row (CR 702): evergreen keywords with no parameters.
-fn keyword(d: &Definition, k: KeywordAbility) -> bool {
-    use KeywordAbility as K;
-    // CR 702.131b: spell ascend (702.131a) needs a resolving instruction.
-    // CR 702.11b, 702.12b, 702.18a: hexproof, indestructible and shroud
-    // are written for any permanent.
-    if matches!(k, K::Ascend | K::Hexproof | K::Indestructible | K::Shroud) {
-        return matches!(
-            d.characteristics.kind,
-            CardKind::Artifact
-                | CardKind::Creature
-                | CardKind::Enchantment
-                | CardKind::Land
-                | CardKind::Planeswalker
-        );
-    }
-    // CR 702.145a, d, g: the two halves of one double-faced card, each
-    // written for any permanent.
-    if matches!(k, K::Daybound | K::Nightbound) {
-        return !matches!(
-            d.characteristics.kind,
-            CardKind::Instant | CardKind::Sorcery
-        );
-    }
-    // CR 702.80c, 702.90e: either keyword works in any zone, including on
-    // an instant or another noncreature object that can deal damage.
-    if matches!(k, K::Wither | K::Infect) {
-        return true;
-    }
-    // CR 702.62a-b: suspend marks the card its time-counter exile action
-    // made suspended; every card type with a spell has one.
-    if k == K::Suspend {
-        return d.hand_exile.as_ref().is_some_and(|a| {
-            matches!(
-                a.exiled,
-                crate::HandExiled::WithCounters {
-                    counter: crate::kir::CounterKind::Time,
-                    ..
-                }
-            )
-        });
-    }
-    let kind = if d.characteristics.subtypes == ["Vehicle"] {
-        CardKind::Creature
-    } else {
-        d.characteristics.kind
-    };
-    match kind {
-        CardKind::Creature => matches!(
-            k,
-            K::Flash
-                | K::Defender
-                | K::Trample
-                | K::FirstStrike
-                | K::DoubleStrike
-                | K::Menace
-                | K::Flying
-                | K::Reach
-                | K::Vigilance
-                | K::Haste
-                | K::Lifelink
-                | K::Deathtouch
-                // CR 702.16a-f: printed protection from one fixed color.
-                | K::ProtectionFromWhite
-                | K::ProtectionFromBlue
-                | K::ProtectionFromBlack
-                | K::ProtectionFromRed
-                | K::ProtectionFromGreen
-                // CR 702.13, 702.14, 702.28, 702.31, 702.36, 702.118.
-                | K::Plainswalk
-                | K::Islandwalk
-                | K::Swampwalk
-                | K::Mountainwalk
-                | K::Forestwalk
-                | K::Intimidate
-                | K::Shadow
-                | K::Horsemanship
-                | K::Fear
-                | K::Skulk
-                // CR 702.25a, 702.147a: with their triggers.
-                | K::Flanking
-                | K::Decayed
-        ),
-        CardKind::Artifact | CardKind::Enchantment => k == K::Flash,
-        CardKind::Land
-        | CardKind::Instant
-        | CardKind::Sorcery
-        | CardKind::Planeswalker
-        | CardKind::Kindred => false,
-    }
-}
-
-/// CR 702.25a, 702.147a: on either a card face or a token recipe,
-/// the marker and the trigger defined by the keyword come together.
-pub(super) fn paired_keywords(d: &Definition) -> Result<(), String> {
-    let paired = |marker, build: fn(u32) -> TriggeredAbility| {
-        let present = d.triggered.iter().any(|ability| {
-            ability
-                .program
-                .instructions
-                .first()
-                .is_some_and(|instruction| *ability == build(instruction.source_block()))
-        });
-        d.keywords.contains(&marker) == present
-    };
-    if !paired(KeywordAbility::Flanking, TriggeredAbility::flanking) {
-        return cell("keyword", "flanking");
-    }
-    if !paired(KeywordAbility::Decayed, TriggeredAbility::decayed) {
-        return cell("keyword", "decayed");
-    }
-    Ok(())
+/// Whether a printed keyword works on this kind of object. One that brings
+/// abilities is judged by them.
+fn works_on(d: &Definition, facts: KeywordFacts) -> bool {
+    let kind = d.characteristics.kind;
+    !facts.whole
+        || match facts.holder {
+            KeywordHolder::Any => true,
+            KeywordHolder::Permanent => !matches!(
+                kind,
+                CardKind::Instant | CardKind::Sorcery | CardKind::Kindred
+            ),
+            KeywordHolder::Creature => {
+                kind == CardKind::Creature || d.characteristics.subtypes == ["Vehicle"]
+            }
+        }
 }
 
 pub(super) fn check_printed_keywords(d: &Definition) -> Result<(), String> {
@@ -123,14 +26,10 @@ pub(super) fn check_printed_keywords(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "protection quality");
     }
-    if let Some(k) = d.keywords.iter().find(|k| !keyword(d, **k)) {
-        return cell("keyword", format!("{}:{}", name(k), name(&c.kind)));
+    if let Some(k) = d.keywords.iter().find(|k| !works_on(d, k.name.facts())) {
+        return cell("keyword", format!("{}:{}", k.name.name(), name(&c.kind)));
     }
-    if d.keywords
-        .iter()
-        .enumerate()
-        .any(|(n, k)| d.keywords[..n].contains(k))
-    {
+    if !keywords_fit(&d.keywords) {
         return cell("keyword", "duplicate");
     }
     Ok(())
@@ -296,6 +195,11 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             .any(|cost| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
+    }
+    // CR 702.51a, 702.66a, 702.126a: these pay generic mana, and what "Spend
+    // only" covers of it is no plain generic mana.
+    if d.spend_only.is_some() && (d.delve || d.improvise || d.convoke) {
+        return cell("keyword", "spend-only:other-payment");
     }
     if d.improvise && d.spell.is_none() {
         return cell("keyword", "improvise");
@@ -647,7 +551,7 @@ fn alternative(
                     && d.back_face.as_ref().is_some_and(|back| {
                         (back.characteristics.kind == CardKind::Creature
                             || (back.characteristics.kind == CardKind::Enchantment
-                                && back.characteristics.subtypes == ["Aura"]))
+                                && back.characteristics.is_aura()))
                             && back.spell.is_some()
                     })
             }
@@ -691,7 +595,7 @@ fn returns_one(option: &CastOption) -> bool {
 }
 
 /// CR 702.30a: an echo trigger is exactly the keyword's own ability on a
-/// permanent card, paying one fixed mana cost.
+/// permanent card.
 pub(super) fn check_echo_triggers(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
     for t in &d.triggered {
@@ -704,24 +608,17 @@ pub(super) fn check_echo_triggers(d: &Definition) -> Result<(), String> {
         ) {
             let echo = t.program.instructions.first().and_then(|i| match i {
                 Instruction::Kernel {
-                    node:
-                        kir::Node::UnlessPays {
-                            payment: kir::ResolutionCost::Mana { cost },
-                            ..
-                        },
+                    node: kir::Node::UnlessPays { payment, .. },
                     source_block,
-                } => cost.fixed_cost().map(|mana| (*source_block, mana)),
+                } => Some((*source_block, payment.clone())),
                 _ => None,
             });
             if !matches!(
                 c.kind,
                 CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-            ) || !echo.is_some_and(|(block, mana)| {
-                !mana.generic.is_negative()
-                    && !mana.colored.contains(&Color::C)
-                    && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
-                    && *t == TriggeredAbility::echo(block, mana)
-            }) {
+            ) || !echo
+                .is_some_and(|(block, payment)| *t == TriggeredAbility::echo(block, payment))
+            {
                 return cell("keyword", "echo");
             }
         }

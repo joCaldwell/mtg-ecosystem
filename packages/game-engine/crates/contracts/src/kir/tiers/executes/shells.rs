@@ -155,8 +155,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
             let c = &back.characteristics;
             (permanent(d) || d.characteristics.kind == CardKind::Sorcery)
                 && permanent(back)
-                && c.mana_cost.generic == Quantity::zero()
-                && c.mana_cost.colored.is_empty()
+                && c.mana_cost.is_zero()
                 && c.hybrid_mana.is_empty()
                 && !back.announces_x()
                 && !d.announces_x()
@@ -184,7 +183,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.triggered.is_empty()
                 && back.mana_abilities.is_empty()
                 && back.static_abilities.is_empty()
-                && back.keywords.is_empty()
+                && named_only(&back.keywords)
                 && back.protection_qualities.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs; permanent
@@ -217,7 +216,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         && half.triggered.is_empty()
                         && half.static_abilities.is_empty()
                         && half.mana_abilities.is_empty()
-                        && half.keywords.is_empty()
+                        && named_only(&half.keywords)
                         && half.protection_qualities.is_empty()
                 })
         }
@@ -287,10 +286,7 @@ fn validate_room(d: &Definition, back: &Definition, room: &RoomStates) -> Result
         || locked.characteristics
             != (Characteristics {
                 hybrid_mana: vec![],
-                mana_cost: ManaCost {
-                    generic: Quantity::zero(),
-                    colored: vec![],
-                },
+                mana_cost: ManaCost::default(),
                 mana_cost_x: 0,
                 colors: vec![],
                 front_face_mana_value: None,
@@ -347,7 +343,10 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
         || !fused.triggered.is_empty()
         || !fused.static_abilities.is_empty()
         || !fused.mana_abilities.is_empty()
-        || !fused.keywords.is_empty()
+        || fused
+            .keywords
+            .iter()
+            .any(|k| k.name != KeywordAbility::Fuse)
         || !fused.protection_qualities.is_empty()
         || fused.only_from_graveyard
         || fused.cast_restriction.is_some()
@@ -366,7 +365,7 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
     let c = &d.characteristics;
     if d.oracle_id.is_empty()
         || d.name.is_empty()
-        || c.mana_cost.generic.is_negative()
+        || !c.mana_cost.is_valid()
         || c.colors.contains(&Color::C)
         || c.color_identity.contains(&Color::C)
         || d.capabilities != d.requirements()
@@ -524,7 +523,7 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
                     && c.subtypes == ["Room"]
                     && c.additional_types.is_empty()))
                 || (s == "Vehicle" && (c.kind != CardKind::Artifact || c.subtypes != ["Vehicle"]))
-                || (matches!(s.as_str(), "Aura" | "Curse") && !c.has_supported_aura_subtypes())
+                || (s == "Aura" && !c.has_type(CardKind::Enchantment))
                 || (s == "Equipment"
                     && (c.kind != CardKind::Artifact || c.subtypes != ["Equipment"]))
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
@@ -600,6 +599,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
             affects: kir::Scope::Source,
             amount,
             condition: None,
+            otherwise: None,
         } = &ability.effect
         {
             let Some(count) = amount.as_fixed() else {
@@ -613,8 +613,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
 
 pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
-    let cast_timing = if c.kind == CardKind::Instant || d.keywords.contains(&KeywordAbility::Flash)
-    {
+    let cast_timing = if c.kind == CardKind::Instant || d.keywords.has(KeywordAbility::Flash) {
         SpellTiming::Instant
     } else {
         SpellTiming::MainPhase
@@ -625,7 +624,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
             && p.resolution == SpellResolution::Permanent
             && !p.has_optional_targets()
             && p.variable_target_count().is_none()
-            && (if c.has_supported_aura_subtypes() {
+            && (if c.is_aura() {
                 enchant_target(&p.targets)
             } else {
                 p.targets.is_empty()
@@ -669,8 +668,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 // CR 305.9: a land may also be exactly an artifact; it is
                 // still only played, never cast.
                 && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
-                && c.mana_cost.generic == Quantity::zero()
-                && c.mana_cost.colored.is_empty()
+                && c.mana_cost.is_zero()
                 && c.power.is_none()
                 && c.toughness.is_none()
                 && d.spell.is_none()
@@ -695,4 +693,9 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         return cell("shell", name(&c.kind));
     }
     Ok(())
+}
+
+/// Keywords that bring what a spell needs, none that works on a permanent.
+fn named_only(keywords: &[Keyword]) -> bool {
+    keywords.iter().all(|k| !k.name.facts().whole)
 }

@@ -273,6 +273,8 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_color: bool,
     pub layer_ability: bool,
     pub grant_ability: bool,
+    /// CR 614.12: a static gives others an ability read as they enter.
+    pub grants_entry: bool,
     pub layer_pt_set: bool,
     pub layer_pt_mod: bool,
     pub layer_control: bool,
@@ -285,6 +287,9 @@ pub(in crate::engine) struct StaticSummary {
     pub spell_ability: bool,
     pub additional_land_plays: bool,
     pub skips: bool,
+    pub unspent_mana: bool,
+    /// Something lets a player spend mana as though it were another kind.
+    pub spend_as: bool,
     pub holds_faces: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,

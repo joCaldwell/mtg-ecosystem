@@ -13,7 +13,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn visible_trigger_ability<
+    pub(in crate::engine) fn visible_trigger_ability<
         O: for<'a> From<&'a publish::StoredObjectHandle>,
         E: for<'a> From<&'a HandleId<b'e'>>,
     >(
@@ -429,7 +429,7 @@ pub(in crate::engine::publish) fn stack_identity<
         creator_oracle_id,
     } = stack_ability_source(txn, instance)?;
     let (spell, ability, triggered) = match &instance.kind {
-        StackKind::Replacement { .. } => return Err("a replacement is not on the stack".into()),
+        StackKind::Body { .. } => return Err("a body is not on the stack".into()),
         StackKind::Spell => (
             Some(
                 txn.object_handle_id(viewer, instance.source_id()?)

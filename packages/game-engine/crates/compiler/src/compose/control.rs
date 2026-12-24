@@ -56,6 +56,7 @@ macro_rules! may_fields {
         match $step {
             E::AddMana($effect) => $fields,
             E::Attach($effect) => $fields,
+            E::Blight($effect) => $fields,
             E::CardType($effect) => $fields,
             E::Choice($effect) => $fields,
             E::Connive($effect) => $fields,
@@ -72,6 +73,7 @@ macro_rules! may_fields {
             E::GainControl($effect) => $fields,
             E::GetCounters($effect) => $fields,
             E::Goad($effect) => $fields,
+            E::LookAt($effect) => $fields,
             E::LoseAbilities($effect) => $fields,
             E::MoveCounters($effect) => $fields,
             E::MoveZone($effect) => $fields,
@@ -79,6 +81,7 @@ macro_rules! may_fields {
             E::PutCounters($effect) => $fields,
             E::RemoveCounters($effect) => $fields,
             E::ReturnToHand($effect) => $fields,
+            E::Reveal($effect) => $fields,
             E::Sacrifice($effect) => $fields,
             E::Search($effect) => $fields,
             E::Shuffle($effect) => $fields,
@@ -111,10 +114,10 @@ pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
-pub(super) use optional::{keeps_objects, optional_or};
+pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
-pub(crate) use optional::{optional, with_decider};
-pub(super) use payments::{capped_payment, payment, sentence_payment, sole_payment_x};
+pub(crate) use optional::{optional, optional_or, with_decider};
+pub(super) use payments::{capped_payment, sentence_payment, sole_payment_x};
 use payments::{payment_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;

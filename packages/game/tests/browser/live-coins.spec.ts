@@ -182,7 +182,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await panel.focus();
   publish([1, 2, 3, 5], (next) => {
     next.decision = { player: 0, token: 'v0-d2', reason: { reason: 'spend_mana', source: null }, candidates: [],
-      shape: { shape: 'pay', cost: { generic: '1', colored: [] }, pool: { unrestricted: { C: '1' } }, step: { step: 'spend', forced: null } } };
+      shape: { shape: 'pay', cost: { generic: '1', colored: [] }, pool: [{ key: 'C', color: 'C', amount: '1' }], step: { step: 'spend', forced: null } } };
     next.decision_context = { name: 'Payment', prompt: 'Pay {1}', submit: 'Pay', candidates: [] };
   });
   await expect(seat).toHaveAttribute('aria-pressed', 'false');

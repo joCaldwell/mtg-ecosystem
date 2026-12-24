@@ -28,10 +28,8 @@ fn offered_cost(g: &Game, card: u32) -> Option<ManaCost> {
 #[test]
 fn a_spell_rule_reads_the_spell_as_it_is_cast() {
     use Color::{B, G};
-    let cost = |generic: i64, colored: &[Color]| ManaCost {
-        generic: Quantity::from(generic),
-        colored: colored.to_vec(),
-    };
+    let cost =
+        |generic: i64, colored: &[Color]| ManaCost::new(Quantity::from(generic), colored.to_vec());
 
     // Goreclaw reads printed power (Dreadmaw 6, Bears 2) and CDA power (Dungrove Elder = 4 Forests).
     let g = setup(

@@ -150,3 +150,54 @@ pub(super) fn extra_turn_skip(
         None,
     ))
 }
+
+/// CR 106.4, 614.1a: "If you would lose unspent mana, that mana becomes
+/// colorless instead."
+pub(super) fn mana_kept_as(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventLoseUnspentMana,
+) -> Result<StaticAbility, Failure> {
+    let ast::ReplacementInstructionReplace::KeepMana(kept) = &*replacement.replace else {
+        return Err(gap("replacement:lose-unspent-mana:replace"));
+    };
+    if replacement.optional.is_some()
+        || replacement.condition.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+    {
+        return Err(gap("replacement:lose-unspent-mana:qualifier"));
+    }
+    let becomes = serde_json::from_value(kept.r#as.symbol.as_str().into())
+        .map_err(|_| gap("replacement:lose-unspent-mana:symbol"))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UnspentMana {
+            player: player(&event.who)?,
+            mana: ManaTest::ANY,
+            becomes: Some(becomes),
+        },
+        None,
+    ))
+}
+
+/// CR 609.4b: "You may spend mana as though it were mana of any color to
+/// [purchase]", or on anything.
+pub(super) fn mana_spending(
+    spending: &ast::StaticEffectManaSpending,
+) -> Result<StaticAbility, Failure> {
+    let spend = match &*spending.r#as {
+        _ if spending.mana.is_some() => return Err(gap("mana-spending:mana")),
+        ast::StaticEffectManaSpendingAs::AnyColor => kir::SpendAs::AnyColor,
+        ast::StaticEffectManaSpendingAs::AnyType => kir::SpendAs::AnyType,
+        ast::StaticEffectManaSpendingAs::Color(_) => return Err(gap("mana-spending:as")),
+    };
+    let on = spending.uses.as_deref().unwrap_or_default();
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::SpendMana {
+            player: player(&spending.who)?,
+            on: crate::rules::activations::spend_purchases(on)?,
+            spend,
+        },
+        None,
+    ))
+}

@@ -54,6 +54,7 @@ mod granted_triggered;
 mod impulse_draw;
 mod installed_move_replacement;
 mod installed_rules;
+mod keyword_parts;
 mod keywords;
 mod lasting_durations;
 mod library;
@@ -112,6 +113,27 @@ mod untap_step;
 mod verb_operands;
 mod votes;
 mod ward;
+
+/// Resolve the stack one step at a time until a random pick is under way.
+fn pause_at_random_pick(g: &mut mtg_core::testkit::Game) {
+    use mtg_core::testkit::*;
+    for _ in 0..4096 {
+        let frame = serde_json::to_value(&g.state.rules.frame).unwrap();
+        if frame["task"]["stage"]["progress"] == "random_choice" {
+            return;
+        }
+        match g.advance(Budget::new(1)) {
+            Advance::Suspended { .. } => {}
+            Advance::AwaitingDecision(d)
+                if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() =>
+            {
+                g.reply(&d, default_answer(&d))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("no random pick");
+}
 
 /// Index distinct-mode answers by the mask published on the stack.
 fn distinct_modes(

@@ -47,23 +47,22 @@ pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{
-    check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
-    mana_production_supported,
+    check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
 };
-pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
+pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
 use queries::scan_env;
 pub use queries::{
     amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,
     reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    reads_linked_cards, requires_target, source_free_condition, target_free_condition,
+    reads_linked_cards, reads_source, requires_target, source_free_condition, target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
 };
 use scope::{AbsentRead, bound_player, event_supplies};
-pub use target::target_filter_keyword;
+
 use target::{BoundReads, battlefield_target_atom, target_bound};
 pub(super) use target::{TargetSite, audit_target_predicate};
 #[doc(hidden)]
@@ -92,8 +91,8 @@ pub struct Env<'a> {
     /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
     /// object, which `Ref::CostResult` reads.
     pub single_cost_object: bool,
-    /// CR 113.7a, 608.2h: this activation exiles its own graveyard card as a cost.
-    pub exiles_graveyard_source: bool,
+    /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
+    pub exiles_source: bool,
     /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
     /// counter removal that records the amount paid.
     pub chosen_counter_removal: bool,
@@ -116,7 +115,8 @@ pub struct Env<'a> {
     /// may read it.
     pub linked_type: bool,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
-    /// may read [`Ref::SourceSuccessor`].
+    /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
+    /// cost exiled its permanent (CR 400.7j).
     pub aura: bool,
 }
 
@@ -232,6 +232,33 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// CR 608.2d: cards taken from a hand, a graveyard, the command zone or what
+/// an earlier step moved, so not permanents.
+struct CardPool {
+    var: u32,
+    /// They are in their owners' hands.
+    hand: bool,
+    /// CR 408.3: they are in the command zone.
+    command: bool,
+    /// CR 110.2a: the one player who took them.
+    taker: Option<PlayerExpr>,
+    /// The one player whose zone they came from.
+    owner: Option<PlayerExpr>,
+    /// Only creature cards.
+    creature: bool,
+}
+
+/// CR 401.4, 701.20e: whose cards an inspected variable shows, and to whom.
+#[derive(Clone)]
+struct InspectedZone {
+    var: u32,
+    player: PlayerExpr,
+    /// Their hand, not their library.
+    hand: bool,
+    /// The one player who sees them; `None` when every player does.
+    viewer: Option<PlayerExpr>,
+}
+
 struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
@@ -274,9 +301,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d, 707.2: the chosen set is on the battlefield. Only a
     /// mandatory singleton can also serve as a copy original.
     permanent_choices: Vec<(u32, SetExpr, bool)>,
-    /// CR 608.2d: object choices taken from the controller's graveyard, or
-    /// from cards an earlier step moved, which may be put onto the battlefield.
-    graveyard_pools: Vec<u32>,
+    /// CR 608.2d: the cards enclosing choices and counts took.
+    card_pools: Vec<CardPool>,
     /// Variables that hold at most one object, however they are chosen.
     single_vars: BTreeSet<u32>,
     /// CR 701.20a: inspected variables whose cards every player saw.
@@ -288,10 +314,9 @@ struct Walk<'a, 'e> {
     linked_pool: Option<u32>,
     /// Singleton choices binding one side of this attachment (CR 608.2d).
     attachment_choices: Vec<u32>,
-    /// Inspected variables whose cards are the controller's own library
-    /// cards: an inspection of their library's top, or a choice among one.
-    /// The controller is then the owner who orders them (CR 401.4).
-    own_library: Vec<u32>,
+    /// CR 401.4: the one player's library or hand each inspected variable
+    /// shows cards of, or a choice among them. That player owns the cards.
+    inspected_zones: Vec<InspectedZone>,
     /// CR 406.3: inspected variables whose library cards only the
     /// controller looked at, and choices among them. The controller may go on
     /// looking at one exiled face down.
@@ -447,11 +472,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             permanent_choices: vec![],
             single_vars: BTreeSet::new(),
             shown_vars: BTreeSet::new(),
-            graveyard_pools: vec![],
+            card_pools: vec![],
             counted_pool: None,
             linked_pool: None,
             attachment_choices: vec![],
-            own_library: vec![],
+            inspected_zones: vec![],
             looked: vec![],
             public_prefix: None,
             partition: None,
@@ -576,6 +601,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::UnlessPays {
                 payer,
                 payment,
+                times: None,
                 node,
             } if !self.scan && self.counter_payment(payer, payment, node)? => {
                 self.player(payer)?;
@@ -585,6 +611,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 payer,
                 payment,
                 node: body,
+                ..
             }
             | Node::IfPays {
                 payer,

@@ -99,13 +99,17 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   const f = fixture();
   try {
     const revision = f.revision();
-    const [a, b] = await Promise.all([f.coordinator.launch(OWNER, f.seats(revision), key), f.coordinator.launch(OWNER, f.seats(revision), key)]);
+    const launch = () => f.coordinator.launch(OWNER, f.seats(revision), key, undefined, " Friday ");
+    const [a, b] = await Promise.all([launch(), launch()]);
+    assert.equal((await f.coordinator.get(OWNER, a.game!.id)).title, "Friday");
+    await f.coordinator.renameGame(OWNER, a.game!.id, "Saturday");
     assert.equal(a.game!.id, b.game!.id); assert.equal(f.matches.size, 1);
     await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision + 1), key), { status: 409 });
     await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision), key + "other"), { status: 409 });
     // Original receipt remains valid after a mutable deck revision changes.
     add(f.db, f.id, "id-seedborn");
-    assert.equal((await f.coordinator.launch(OWNER, f.seats(revision), key)).game!.id, a.game!.id);
+    assert.equal((await launch()).game!.id, a.game!.id);
+    assert.equal((await f.coordinator.list(OWNER))[0]?.title, "Saturday");
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
@@ -449,19 +453,20 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const obs0 = opening.state.observation;
     const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
     const obs2 = { ...obs1, view: { ...obs1.view, turn: { ...obs1.view.turn, number: 5, round: 2 } }, decision: null, decision_context: null };
-    const pool = obs0.view.objects;
-    const idx = pool.map((_: unknown, i: number) => i);
+    const { objects, stack, players, commanders } = obs0.view;
+    const indices = (items: unknown[]) => items.map((_, i) => i);
+    const refs = { objects: indices(objects), stack: indices(stack), players: indices(players), commanders: indices(commanders) };
     const meta = { ...pres, catalog_sha256: "c".repeat(64), cards: pres.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) })) };
     const packed: StoredReplay = {
       schema_version: REPLAY_SCHEMA_VERSION,
       read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
       partial: false,
       metadata: meta,
-      pool,
+      pools: { objects, stack, players, commanders },
       steps: [
-        { cursor: "1", observation: { ...obs0, view: { ...obs0.view, objects: idx } }, events: [] },
-        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, objects: idx } }, events: [] },
-        { cursor: "3", observation: { ...obs2, view: { ...obs2.view, objects: idx } }, events: [] },
+        { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
+        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, events: [] },
+        { cursor: "3", observation: { ...obs2, view: { ...obs2.view, ...refs } }, events: [] },
       ],
       choices: [],
     };
@@ -483,6 +488,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(otherSeat), true), { status: 400 });
     const wrongWin = structuredClone(packed); (wrongWin.read as any).outcome = { outcome: "draw" };
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(wrongWin), true), { status: 400 });
+    const badIndex = structuredClone(packed);
+    Reflect.set(badIndex.steps[1]!.observation.view, "stack", [stack.length]);
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(badIndex), true), { status: 400 });
     // Late final decision updates cleanly; a partial upload cannot overwrite full replay.
     const withChoice: StoredReplay = { ...packed, choices: [["tok-final", "Pass"]] };
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(withChoice), true), { saved: true, kept: false });

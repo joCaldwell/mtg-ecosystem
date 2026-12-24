@@ -3,12 +3,11 @@
 //! CR 106.6, 601.2g-h, 605.3a, 609.4b.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
-    Answer, Candidate, CostPart, Decision, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
-    RestrictedSpend, Staging, Viewer, VisibleRestrictedMana, pay_staged::NamedColor,
-    shape::spend_answer,
+    Answer, Candidate, CostPart, Decision, GroupSpend, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
+    Staging, Viewer, VisibleMana, VisibleManaRule, pay_staged::NamedColor,
 };
-use mtg_contracts::mana_spend::{Kept, PAYMENT_ORDER, spend_keeping};
-use mtg_contracts::{Color, ManaCost, Quantity};
+use mtg_contracts::mana_spend::{Fund, Kept, PAYMENT_ORDER, pay_parts, spend_keeping};
+use mtg_contracts::{Color, ManaCost, ManaPart, Quantity, SourceMarks};
 use std::collections::BTreeMap;
 
 /// What the seat picked some mana for.
@@ -28,13 +27,17 @@ pub(crate) struct Lot {
     pub reserve: bool,
     /// The staged source that makes it, where that is known.
     pub source: Option<ObjectHandle>,
-    /// The bucket of restricted mana in the decision's pool.
-    pub bucket: Option<u32>,
-    /// The key of restricted mana.
-    pub key: Option<String>,
+    /// Its entry in the decision's pool, once it is there.
+    pub group: Option<u32>,
+    /// The key its entry has or will have; empty when that isn't known.
+    pub key: String,
+    /// It can be spent on few things (CR 106.6).
+    pub ruled: bool,
     /// This payment may spend it (CR 106.6).
     pub spendable: bool,
     pub color: Color,
+    /// What this payment asks of a mana's source that its source is.
+    pub from: SourceMarks,
     /// The seat is asked for its color as it is made (CR 605.4a), and any it
     /// may name pays as well as `color`.
     pub asked: bool,
@@ -48,57 +51,50 @@ impl Lot {
         (!self.asked).then_some(self.color)
     }
 
-    fn same_kind(&self, key: Option<&str>, color: Color) -> bool {
-        self.key.as_deref() == key && self.color == color
+    fn same_kind(&self, key: &str) -> bool {
+        self.key == key
     }
 
     /// Unrestricted reserve that the seat picked for nothing.
     fn free_reserve(&self) -> bool {
-        self.reserve && self.pick.is_none() && self.key.is_none()
+        self.reserve && self.pick.is_none() && !self.ruled
     }
 
-    pub fn from(&self) -> ManaFrom {
+    pub fn origin(&self) -> ManaFrom {
         match &self.source {
             Some(source) => ManaFrom::Step {
                 source: source.clone(),
             },
             None => ManaFrom::Pool {
-                bucket: self.bucket,
+                group: self.group.unwrap_or_default(),
             },
         }
     }
 
     /// The pool's mana as unpicked reserve.
     pub fn reserve(pool: &ManaPool) -> Vec<Self> {
-        let lot = |bucket, key, color, amount: &Quantity| Self {
-            reserve: true,
-            source: None,
-            bucket,
-            key,
-            spendable: true,
-            color,
-            asked: false,
-            amount: amount.clone(),
-            pick: None,
-        };
-        let open =
-            (pool.unrestricted.iter()).map(|(color, amount)| lot(None, None, *color, amount));
-        let scoped = (0u32..).zip(&pool.restricted);
-        open.chain(scoped.map(|(i, b)| lot(Some(i), Some(b.key.clone()), b.color, &b.amount)))
-            .filter(|lot| !lot.amount.is_zero())
+        (0u32..)
+            .zip(&pool.0)
+            .map(|(group, mana)| Self {
+                reserve: true,
+                source: None,
+                group: Some(group),
+                key: mana.key.clone(),
+                ruled: mana.rule.is_some(),
+                spendable: true,
+                color: mana.color,
+                from: mana.marks.iter().copied().collect(),
+                asked: false,
+                amount: mana.amount.clone(),
+                pick: None,
+            })
             .collect()
     }
 
     /// Moves `amount` of one kind of unpicked reserve to `pick`; false when
     /// `lots` holds less.
-    pub fn set_aside(
-        lots: &mut Vec<Self>,
-        key: Option<&str>,
-        color: Color,
-        pick: &For,
-        amount: &Quantity,
-    ) -> bool {
-        let free = |lot: &&mut Self| lot.pick.is_none() && lot.reserve && lot.same_kind(key, color);
+    pub fn set_aside(lots: &mut Vec<Self>, key: &str, pick: &For, amount: &Quantity) -> bool {
+        let free = |lot: &&mut Self| lot.pick.is_none() && lot.reserve && lot.same_kind(key);
         let Some(lot) = lots.iter_mut().find(free) else {
             return false;
         };
@@ -112,7 +108,7 @@ impl Lot {
             ..lot.clone()
         };
         // One lot for each kind and pick: that is how a run finds it again.
-        let same = |lot: &&mut Self| lot.pick == picked.pick && lot.same_kind(key, color);
+        let same = |lot: &&mut Self| lot.pick == picked.pick && lot.same_kind(key);
         match lots.iter_mut().find(same) {
             Some(lot) => lot.amount.add(amount),
             None => lots.push(picked),
@@ -142,13 +138,13 @@ pub(crate) struct Split {
 
 impl Split {
     pub fn covered(&self) -> bool {
-        self.fits && self.left.colored.is_empty() && self.left.generic.is_zero()
+        self.fits && self.left.is_zero()
     }
 }
 
-/// Splits `cost`: picks first, then its colored symbols in order, then its
-/// generic mana. Unpicked mana goes in one order: what the activations made
-/// before the reserve, restricted before the rest, then [`PAYMENT_ORDER`].
+/// Splits `cost`: picks first, then its parts with a test, its colored symbols
+/// in order, and its generic mana. Unpicked mana goes in one order: what the activations made
+/// before the reserve, mana with a rule before the rest, then [`PAYMENT_ORDER`].
 /// Without `reserve`, only picked reserve pays.
 pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
     let mut left = cost.clone();
@@ -175,13 +171,32 @@ pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
         .collect();
     free.sort_by_key(|(_, lot, _)| {
         let color = PAYMENT_ORDER.iter().position(|color| *color == lot.color);
-        (lot.reserve, lot.key.is_none(), lot.key.as_deref(), color)
+        (
+            lot.reserve,
+            !lot.ruled,
+            lot.ruled.then_some(&lot.key),
+            color,
+        )
     });
-    let mut pay = |slot, need: &mut Quantity| {
+    if !left.parts.is_empty() {
+        let funds = free.iter().map(|(_, lot, spare)| Fund {
+            color: lot.color,
+            from: lot.from,
+            amount: spare.clone(),
+        });
+        for (by, at, amount) in pay_parts(&mut left, &mut funds.collect::<Vec<_>>()) {
+            free[at].2.subtract(&amount);
+            shares.push(Share {
+                lot: free[at].0,
+                slot: CostPart::Only(by),
+                label: None,
+                amount,
+            });
+        }
+    }
+    let mut pay = |slot: CostPart, need: &mut Quantity| {
         for (at, lot, spare) in &mut free {
-            if let CostPart::Color(color) = slot
-                && color != lot.color
-            {
+            if !slot.admits(lot.color, lot.from) {
                 continue;
             }
             let amount = spare.clone().min(need.clone());
@@ -222,6 +237,16 @@ pub(crate) fn take_part(cost: &mut ManaCost, part: CostPart, amount: &Quantity) 
                 taken.add(&1.into());
             }
         }
+        CostPart::Only(by) => {
+            for part in cost.parts.iter_mut().filter(|part| part.by == by) {
+                let mut most = amount.clone();
+                most.subtract(&taken);
+                let most = most.min(part.amount.clone());
+                part.amount.subtract(&most);
+                taken.add(&most);
+            }
+            cost.parts.retain(|part| !part.amount.is_zero());
+        }
     }
     taken
 }
@@ -231,6 +256,11 @@ pub(crate) fn give_part(cost: &mut ManaCost, part: CostPart) {
     match part {
         CostPart::Generic => cost.generic.add(&1.into()),
         CostPart::Color(color) => cost.colored.push(color),
+        CostPart::Only(by) => cost.add_part(ManaPart {
+            amount: 1.into(),
+            by,
+            reducible: false,
+        }),
     }
 }
 
@@ -286,13 +316,13 @@ pub(crate) fn fund(
             .filter(|(_, lot)| {
                 lot.pick.is_none()
                     && (reserve || !lot.reserve)
-                    && (lot.key.is_none() || scoped && lot.spendable)
+                    && (!lot.ruled || scoped && lot.spendable)
             })
             .collect();
         // Of one color, restricted mana goes first; then the reserve, unless
         // the activations' own mana is to be tried first.
         let late = reach == Reach::MadeFirst;
-        free.sort_by_key(|(_, lot)| (lot.key.is_none(), lot.reserve == late));
+        free.sort_by_key(|(_, lot)| (!lot.ruled, lot.reserve == late));
         let mut have = BTreeMap::<Color, Quantity>::new();
         for (_, lot) in &free {
             have.entry(lot.color).or_default().add(&lot.amount);
@@ -439,7 +469,7 @@ impl ManaRun {
         for mut made in Lot::reserve(pool) {
             made.reserve = false;
             for held in self.reserve.iter().chain(&self.made) {
-                if held.same_kind(made.key.as_deref(), made.color) {
+                if held.same_kind(&made.key) {
                     let amount = held.amount.clone().min(made.amount.clone());
                     if amount != held.amount && held.pick.is_some() {
                         return None;
@@ -447,21 +477,18 @@ impl ManaRun {
                     made.amount.subtract(&amount);
                     lots.push(Lot {
                         amount,
-                        bucket: made.bucket,
+                        group: made.group,
                         ..held.clone()
                     });
                 }
             }
             lots.push(made);
         }
-        let shown = |held: &&Lot| {
-            lots.iter()
-                .any(|l| l.same_kind(held.key.as_deref(), held.color))
-        };
+        let shown = |held: &&Lot| lots.iter().any(|l| l.same_kind(&held.key));
         let mut picked = (self.reserve.iter().chain(&self.made))
             .filter(|held| held.pick.is_some() && !held.amount.is_zero());
         picked
-            .all(|held| shown(&held) || own && held.key.is_some())
+            .all(|held| shown(&held) || own && held.ruled)
             .then_some(lots)
     }
 
@@ -526,55 +553,43 @@ impl ManaRun {
         pool: &ManaPool,
     ) -> Option<PayAnswer> {
         let (lots, used) = self.pays(source, cost, pool, true)?;
-        let mut unrestricted = BTreeMap::<Color, Quantity>::new();
-        let mut restricted = BTreeMap::<u32, Quantity>::new();
+        let mut spent = BTreeMap::<u32, Quantity>::new();
         for (at, amount) in used {
             let lot = &lots[at];
-            let kept = (self.reserve.iter_mut()).find(|kept| {
-                lot.reserve
-                    && kept.pick == lot.pick
-                    && kept.same_kind(lot.key.as_deref(), lot.color)
-            });
+            let kept = (self.reserve.iter_mut())
+                .find(|kept| lot.reserve && kept.pick == lot.pick && kept.same_kind(&lot.key));
             if let Some(kept) = kept {
                 kept.amount.subtract(&amount);
             }
-            match lot.bucket {
-                Some(bucket) => restricted.entry(bucket).or_default().add(&amount),
-                None => unrestricted.entry(lot.color).or_default().add(&amount),
-            }
+            spent.entry(lot.group?).or_default().add(&amount);
         }
         self.reserve.retain(|lot| !lot.amount.is_zero());
-        let restricted = (restricted.into_iter())
-            .map(|(bucket, amount)| RestrictedSpend { bucket, amount })
+        let units = (spent.into_iter())
+            .map(|(group, amount)| GroupSpend { group, amount })
             .collect();
-        Some(spend_answer(unrestricted, restricted))
+        Some(PayAnswer::Spend { units })
     }
 }
 
 /// The unpicked mana that this payment may spend, as a pool.
 pub(crate) fn free_pool(lots: &[Lot]) -> ManaPool {
-    let mut pool = ManaPool {
-        unrestricted: BTreeMap::new(),
-        restricted: vec![],
-    };
-    for lot in lots
-        .iter()
-        .filter(|lot| lot.pick.is_none() && lot.spendable)
-    {
-        match &lot.key {
-            None => pool
-                .unrestricted
-                .entry(lot.color)
-                .or_default()
-                .add(&lot.amount),
-            Some(key) => pool.restricted.push(VisibleRestrictedMana {
-                key: key.clone(),
-                color: lot.color,
-                amount: lot.amount.clone(),
+    let mut pool = BTreeMap::<(bool, &str, Color, SourceMarks), Quantity>::new();
+    for lot in (lots.iter()).filter(|lot| lot.pick.is_none() && lot.spendable) {
+        pool.entry((lot.ruled, &lot.key, lot.color, lot.from))
+            .or_default()
+            .add(&lot.amount);
+    }
+    (pool.into_iter())
+        .filter(|(_, amount)| !amount.is_zero())
+        .map(|((ruled, key, color, from), amount)| VisibleMana {
+            key: key.to_owned(),
+            marks: from.iter().collect(),
+            rule: ruled.then(|| VisibleManaRule {
+                key: key.to_owned(),
                 label: String::new(),
                 short_label: String::new(),
             }),
-        }
-    }
-    pool
+            ..VisibleMana::plain(color, amount)
+        })
+        .collect()
 }

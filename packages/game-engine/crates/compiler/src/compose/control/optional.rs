@@ -5,10 +5,7 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     use kir::Verb;
     match node.unnamed() {
         Node::Seq(nodes) => nodes.iter().all(|node| own_library(node, player)),
-        Node::Do(Verb::Search { player: p, search }) => {
-            p == player && search.from == kir::SelectionZone::Library
-        }
-        Node::Do(Verb::Shuffle { player: p }) => p == player,
+        Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
         _ => false,
     }
 }
@@ -95,6 +92,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             V::RetargetStackObject { .. }
             | V::AddPhases { .. }
             | V::AddTurns { .. }
+            | V::LoseMana { .. }
             | V::Skip { .. }
             | V::ClearStatus { .. }
             | V::SetDesignation { .. }
@@ -152,7 +150,7 @@ fn conditional_step(node: &Node) -> bool {
 }
 
 /// CR 118.12: the fallback runs on either a decline or an impossible choice.
-pub(in super::super) fn optional_or(
+pub(crate) fn optional_or(
     id: u32,
     chooser: PlayerExpr,
     action: Node,
@@ -201,7 +199,7 @@ pub(crate) fn with_decider(
     let var = member.id();
     Node::ForEach {
         var,
-        over: kir::Domain::Players { players: player },
+        over: kir::Domain::players(player),
         body: Box::new(body(PlayerExpr::Is {
             who: Ref::BoundVar { id: var },
         })),
@@ -224,30 +222,23 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
     if node.tap_choice() == Some(&chooser) {
         return Ok(*node);
     }
-    // CR 608.2d, 402.3: "you may put/return [cards] from your
-    // hand or graveyard" is the one choice of those cards, where
-    // choosing none declines. A separate yes/no question would
-    // tell other seats whether a hidden card matched.
-    if let Node::Do(Verb::Search { player, search }) = &*node
-        && search.from != kir::SelectionZone::Library
-        && chooser == *player
-    {
-        let mut search = search.clone();
-        search.optional = true;
-        return Ok(Node::Do(Verb::Search {
-            player: player.clone(),
-            search,
-        }));
-    }
-    // CR 608.2d: "you may put a card from among the milled cards", or a card
-    // exiled with this, is the one choice of those cards; choosing none declines. This is the only
-    // "may" fold for it: selection::earlier_cards sets 0 only for "up to".
+    // CR 608.2d: "you may put a card from your hand", your graveyard, among
+    // the milled cards or those exiled with this is the one choice of those
+    // cards; choosing none declines. A separate yes/no question would tell
+    // other seats whether a hidden card matched (CR 402.3). This is the only
+    // "may" fold for it: the picks themselves set 0 only for "up to".
     if let Node::Choose {
         var,
         chooser: kir::ChoiceBy::Decision { player },
         domain:
             kir::ChoiceDomain::Objects {
-                set: set @ (SetExpr::Past { .. } | SetExpr::LinkedExile { .. }),
+                set:
+                    set @ (SetExpr::Past { .. }
+                    | SetExpr::LinkedExile { .. }
+                    | SetExpr::Matching {
+                        zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
+                        ..
+                    }),
                 maximum,
                 ..
             },

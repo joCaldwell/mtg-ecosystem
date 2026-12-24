@@ -107,10 +107,7 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
             "mana 0",
             2,
             ManaUnitRule::new(
-                vec![ManaSpendPermit::Activation {
-                    source: kir::Pred::default(),
-                    battlefield: false,
-                }],
+                vec![ManaPurchase::activation(kir::Pred::default(), false)],
                 None,
             ),
         ),
@@ -120,11 +117,9 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
             "mana 0; col G",
             1,
             ManaUnitRule::new(
-                vec![ManaSpendPermit::Spell {
-                    filter: kir::Pred(vec![kir::Atom::Type {
-                        kind: CardKind::Creature,
-                    }]),
-                }],
+                vec![ManaPurchase::spell(kir::Pred(vec![kir::Atom::Type {
+                    kind: CardKind::Creature,
+                }]))],
                 None,
             ),
         ),
@@ -172,14 +167,9 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
                 root_map.mapped_observation(&root).unwrap(),
                 cap.data().context.observation
             );
-            let pool = &root.view.players[0].restricted_mana;
-            assert!(
-                pool.len() == count
-                    && root.view.players[0].mana.is_empty()
-                    && pool
-                        .iter()
-                        .all(|u| !u.label.is_empty() && u.amount == 1.into())
-            );
+            let pool = &root.view.players[0].mana;
+            let ruled = |mana: &VisibleMana| mana.rule.is_some() && mana.amount == 1.into();
+            assert!(pool.len() == count && pool.iter().all(ruled));
             let _ = &rule;
             let d = root.decision.unwrap();
             let ans = d

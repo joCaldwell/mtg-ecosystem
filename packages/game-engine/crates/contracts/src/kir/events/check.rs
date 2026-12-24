@@ -43,6 +43,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads<'_>) -> Result<(), K
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
@@ -465,6 +466,7 @@ fn check_primary_object(
             payment: None,
             untapped: false,
             produced: _,
+            any_ability: _,
         } => {
             compared = Pred(
                 object

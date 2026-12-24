@@ -212,6 +212,7 @@ impl Walk<'_, '_> {
         };
         if object != what
             || !cost.colored.is_empty()
+            || !cost.parts.is_empty()
             || !cost.hybrid_mana.is_empty()
             || !self
                 .domain(*slot)?

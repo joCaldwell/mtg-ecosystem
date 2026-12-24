@@ -66,11 +66,11 @@ pub(super) fn crews(
     t: &ast::TriggerRecipient,
 ) -> Result<EventPattern, Failure> {
     use ast::TriggerRecipientTrigger as T;
-    use mtg_contracts::ActivationKeyword;
+    use mtg_contracts::KeywordAbility;
     let name = trigger.tag();
     let keyword = match t.trigger {
-        T::Crews => ActivationKeyword::Crew,
-        T::Saddles => ActivationKeyword::Saddle,
+        T::Crews => KeywordAbility::Crew,
+        T::Saddles => KeywordAbility::Saddle,
         T::Enlists | T::Mentors => return Err(trigger_field(name, "unlowered")),
     };
     if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
@@ -82,6 +82,7 @@ pub(super) fn crews(
         object: subject(card, &t.what)?,
         activator: None,
         produced: None,
+        any_ability: false,
         untapped: false,
         payment: Some(mtg_contracts::kir::TapPayment { keyword, source }),
     })
@@ -137,6 +138,35 @@ pub(super) fn taps_for_mana(
         object,
         activator: Some(activator),
         produced,
+        any_ability: false,
+        payment: None,
+        untapped: false,
+    })
+}
+
+/// CR 605.1b: "Whenever a land's ability causes you to add one or more mana
+/// of the chosen color".
+pub(super) fn adds_mana(
+    trigger: &ast::Trigger,
+    added: &ast::TriggerAddsManaFromAbility,
+) -> Result<EventPattern, Failure> {
+    let fail = |field| trigger_field("adds-mana-from-ability", field);
+    if let Some(field) = trigger.first_unread_field(&["who", "abilitySource", "color", "quantity"])
+    {
+        return Err(fail(field));
+    }
+    if added.color.which != ast::ObjectFilterChosenColorWhich::Chosen
+        || added.quantity.op != ast::ComparisonOp::Ge
+        || !matches!(&*added.quantity.value, ast::Amount::Fixed(n) if n.value == 1)
+    {
+        return Err(fail("quantity"));
+    }
+    let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
+    Ok(EventPattern::BecomesTapped {
+        object: lower_event_filter(source)?,
+        activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
+        produced: Some(kir::ProducedType::SourceChosen {}),
+        any_ability: true,
         payment: None,
         untapped: false,
     })
@@ -291,6 +321,7 @@ pub(super) fn tap_change(
             object: Pred::source(),
             activator: None,
             produced: None,
+            any_ability: false,
             payment: None,
             untapped,
         }),
@@ -304,6 +335,7 @@ pub(super) fn tap_change(
             object: subject(card, &change.what)?,
             activator: None,
             produced: None,
+            any_ability: false,
             payment: None,
             untapped,
         }))

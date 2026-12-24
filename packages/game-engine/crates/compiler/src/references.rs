@@ -36,18 +36,18 @@ use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     amount, distinct_target, effects_read_cast_source, filter_control, library_owner,
-    names_attached_host, names_cost, names_objects_of, names_remainder, names_result, names_source,
-    names_target_of, object, other, path, player, player_path, possessive, recipient, step_result,
-    unread_exclusion, zone_owner,
+    measures_own_cast, names_attached_host, names_cost, names_objects_of, names_remainder,
+    names_result, names_source, names_target_of, object, other, path, player, player_path,
+    possessive, recipient, step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use tracking::{
     PrefixPick, bind_payment_x, bound_payment_x, defer_x_to_payment, each_player_performs,
     enclosed, hand_inspection, inspected, inspected_owner, inspected_prefix, inspection,
-    instruction_enclosing, instruction_of, is_prefix, library_cards, lowered, lowered_again,
-    lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x, payment_reads_x,
-    payment_x, performed_producer, performed_reflexive, picked_from_prefix, prefix_count,
-    prefix_picks, printed_payment_x, remainder, selected, selection_of, slot_of_selection,
-    step_path,
+    instruction_enclosing, instruction_of, is_prefix, library_cards, looked_by, looker, lowered,
+    lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x,
+    payment_reads_x, payment_x, performed_producer, performed_reflexive, picked_from_prefix,
+    prefix_count, prefix_picks, printed_payment_x, remainder, selected, selection_of,
+    slot_of_selection, step_path,
 };
 
 /// The account's entry for one node.
@@ -146,6 +146,9 @@ struct Table {
     /// player whose cards they are, and whether they are a whole hand: a
     /// later "it" or "that card" reads them.
     inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
+    /// CR 701.20e: the one player who sees the cards of each inspection or
+    /// choice that is not a reveal, by bound variable.
+    lookers: Vec<(u32, mtg_contracts::kir::PlayerExpr)>,
     /// The inspections of a library's top cards (CR 401.2, 701.20a,
     /// 701.20e), by bound variable, with a fixed number of cards inspected.
     prefixes: Vec<(u32, Option<u32>)>,
@@ -195,6 +198,17 @@ struct PaidX {
 }
 
 impl Table {
+    /// Whether the object at `path` is the spell of a "mana spent to cast"
+    /// amount.
+    fn measures_spent_mana(&self, path: &str) -> bool {
+        path.strip_suffix("/what").is_some_and(|amount| {
+            self.nodes.values().any(|node| {
+                node.path == amount
+                    && matches!(&node.node, Owned::Amount(ast::Amount::ManaSpent(_)))
+            })
+        })
+    }
+
     fn held(&self, node: Node<'_>) -> Option<&Held> {
         self.nodes
             .get(&node.address())

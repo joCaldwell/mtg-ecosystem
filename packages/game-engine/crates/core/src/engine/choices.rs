@@ -455,6 +455,7 @@ fn origin_programs<'a>(
         .spell_programs()
         .chain(d.activated.iter().flat_map(|a| a.programs()))
         .chain(d.triggered.iter().flat_map(|a| a.programs()))
+        .chain((d.mana_abilities.iter()).filter_map(|a| a.then.as_deref()))
         .collect();
     // CR 603.7e, 603.12: a follow-up has the original source and its
     // own instruction cursor. Replay checks the actual invocation.

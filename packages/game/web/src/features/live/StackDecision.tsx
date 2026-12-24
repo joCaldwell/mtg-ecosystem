@@ -3,6 +3,7 @@ import { CenterStage, type LibraryRow, type PlayCard, type PlayFace, type PlaySt
 import { triggerNames, unnumbered, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import type { PilotNamed } from '../../decisions/payment.ts';
 import { artOf, decisionImage, type PrintedSource } from '../../presentation/live-printings.ts';
+import { withReminder } from '../../presentation/live-stack.ts';
 
 /** The order's one row: the first card resolves first. */
 const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', key: 'o', ordered: true, first: 'Resolves first' };
@@ -11,7 +12,7 @@ const PILE = 3;
 /** The shown order with each pile core listed in a row kept as one entry,
  * unless it was `split`; `parted` are the piles no longer together in it. */
 function pilesOf(shown: readonly number[], options: readonly TableOption[], split: ReadonlySet<number>): { readonly entries: readonly (readonly number[])[]; readonly parted: readonly number[] } {
-  const runs: number[][] = [], said = (o: TableOption) => JSON.stringify([o.object, o.oracle, unnumbered(o), o.detail]);
+  const runs: number[][] = [], said = (o: TableOption) => JSON.stringify([o.object, o.oracle, unnumbered(o), o.detail, o.about]);
   options.forEach((option, i) => { if (i && said(options[i - 1]!) === said(option)) runs.at(-1)!.push(option.index); else runs.push([option.index]); });
   const piles = new Map(runs.filter((run) => run.length >= PILE && !split.has(run[0]!)).map((run) => [run[0]!, run]));
   const entries: (readonly number[])[] = [], parted: number[] = [];
@@ -45,7 +46,7 @@ export interface StackDecision {
  * table. The table, set aside by View table or Esc, keeps the draft. The
  * answer is the caller's: it maps the shown order, and a chosen card takes
  * its options. */
-export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, passedSource, effectOracle, player, title, source, onTake }: {
+export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, passedSource, aboutOf, effectOracle, player, title, source, rests, onTake }: {
   /** The decision's identity: a new one drops the order and shows the stage. */
   readonly identity: string;
   readonly current: boolean;
@@ -64,12 +65,16 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   readonly printed: ReadonlyMap<string, PrintedSource>;
   /** The face of a trigger's source that has left, or of an emblem. */
   readonly passedSource?: ((named: PilotNamed) => PlayFace | null) | undefined;
+  /** "About: Hill Giant", for the objects a created trigger is about. */
+  readonly aboutOf: (handles: readonly string[]) => string;
   /** The card an ongoing effect came from. */
   readonly effectOracle: (effect: string) => string | undefined;
   /** The viewer's name, as a trigger's controller. */
   readonly player: string;
   readonly title: string;
   readonly source: string | null;
+  /** New targets for what has them already: keeping them is an answer. */
+  readonly rests: boolean;
   /** Takes or gives back a chosen card's options, as a click on it does. */
   readonly onTake: (options: readonly TableOption[]) => void;
 }): StackDecision {
@@ -79,11 +84,12 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const shown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
   // Only an emblem's trigger has no source object (CR 114.4).
   const names = triggerNames(ordering?.options ?? [], (option, text) => passedSource?.(option.object ? { oracle_id: option.oracle } : { emblem: text })?.name);
+  const linesOf = (option: TableOption, name: string) => [withReminder(option.detail || name, option.oracle ? printed.get(option.oracle)?.text : null), ...(option.about ? [aboutOf(option.about)] : [])];
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
     const from = option.object ? cardAt(option.object) : undefined, card = option.oracle ? printed.get(option.oracle) : undefined, image = decisionImage(from, card);
-    const text = option.detail || option.label;
+    const lines = linesOf(option, option.label), text = lines.join(' · ');
     return { id: `order:${option.index}`, face: { name: names.get(option.index)!.name, image, art: artOf(image), typeLine: 'Triggered ability', text },
-      onStack: { ability: true, tone: 0, controller: player, source: option.object, lines: [text] } };
+      onStack: { ability: true, tone: 0, controller: player, source: option.object, lines } };
   })) : null;
   // On the stage a mass return's many alike triggers are one pile, moved together.
   const apart = split?.identity === identity ? split.piles : new Set<number>();
@@ -99,7 +105,10 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).entries.map((pile) => [`order:${pile[0]}`, pile]) : []);
   const stageCard = (id: string): PlayCard => {
     const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
-    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike } } : card;
+    if (!pile || pile.length < 2) return card;
+    // No one trigger's number stands for the pile.
+    const option = ordering!.options.find((o) => o.index === pile[0])!, lines = linesOf(option, unnumbered(option));
+    return { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike, text: lines.join(' · ') }, onStack: { ...card.onStack!, lines } };
   };
   // Every candidate a stack object, or a replacement's source on the table;
   // open until a single pick is made.
@@ -140,7 +149,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
       copies={(id) => piles.get(id)?.length ?? 1} onSplit={(id) => setSplit({ identity, piles: new Set([...apart, piles.get(id)![0]!]) })}
       onChange={(placement) => setTriggerOrder({ identity, order: (placement[ORDER_ROW.id] ?? []).flatMap((id) => piles.get(id) ?? []) })} />
     : <CenterStage key={identity} title={title} source={source} stacked busy={!current} card={(id) => choices.get(id)!.card}
-      choose={{ ids, max: choosing!.single ? 1 : ids.length, chosen,
+      choose={{ ids, rests, max: choosing!.single ? 1 : ids.length, chosen,
         onChoose: (next) => { const id = [...next, ...chosen].find((x) => next.includes(x) !== chosen.includes(x)); if (id) onTake(choices.get(id)!.options); } }} />;
   return { order, shown, stage: { open: !hidden, onToggle, content },
     view: { id: 'view', label: hidden ? 'Show cards' : 'View table', onSelect: onToggle } };

@@ -1,7 +1,11 @@
 use mtg_core::testkit::*;
-use std::collections::BTreeMap;
 mod granted_mana_tests;
+mod join_forces;
 mod mana_base_tests;
+mod mana_steps;
+mod spend_rules;
+mod spent_mana;
+mod tested_costs;
 
 mod untap_tests;
 

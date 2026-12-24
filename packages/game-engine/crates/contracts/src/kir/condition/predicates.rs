@@ -97,7 +97,10 @@ impl Checker<'_> {
                 CondSite::Activation { source: true } | CondSite::Rule { source: true },
                 Ref::Source,
             ) => {
-                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                require(
+                    facts_beside_counters(filter, super::pred::counter_test_valid),
+                    "source_filter",
+                )?;
                 Ok(false)
             }
             // CR 608.2b, 608.2h: an object the resolving frame bound; read
@@ -127,7 +130,7 @@ pub(super) fn departure_role(
 
 /// CR 107.1b, 208.3: a fixed value, or the source's power or toughness
 /// (signed or not), or a sum of those.
-fn source_bound(value: &Amount, depth: usize) -> bool {
+pub(super) fn source_bound(value: &Amount, depth: usize) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {
@@ -257,6 +260,7 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::Snow
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => true,
@@ -371,6 +375,8 @@ pub(super) fn card_pred(filter: &Pred) -> bool {
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
         // CR 201.2: a graveyard card's names (CR 709.4a, 712.6a).
         | Atom::Named { .. }
         | Atom::NotNamed { .. } => true,
@@ -394,6 +400,7 @@ pub(super) fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }

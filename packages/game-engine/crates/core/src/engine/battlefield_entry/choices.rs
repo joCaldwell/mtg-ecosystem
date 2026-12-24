@@ -406,7 +406,7 @@ pub(in crate::engine) fn entry_offer(
     Some((
         choice,
         forced
-            || replacement::entry_rules(txn, &draft, None, definition)
+            || replacement::entry_rules(txn, &draft, None, definition, None)
                 .ok()?
                 .tapped,
     ))

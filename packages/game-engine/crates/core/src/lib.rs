@@ -87,9 +87,9 @@ pub use engine::{
     validate_pod,
 };
 pub use engine::{
-    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,
-    LibraryPlacement, ManaActivationEvidence, ManaBucket, ManaChange, ManaCredit,
-    ManaProductionFacts, StackChange, TokenCreation, TurnChange,
+    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryOrdering,
+    LibraryPlacement, ManaActivationEvidence, ManaChange, ManaCredit, ManaProductionFacts,
+    StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{
     BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardDrop,
@@ -100,12 +100,12 @@ pub use engine::{
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
-    GrantedAbilityKind, LibraryPartitionEnd, RestrictedSpend, TapPayKind, ViewCardFace,
-    ViewFaceLayout, VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
+    GrantedAbilityKind, GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
+    VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
     VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
-    VisibleEntrySelection, VisibleExileDesignation, VisibleObjectDesignation, VisiblePickFate,
-    VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
-    counter_kind_label, event_object_role_display, keyword_wire,
+    VisibleEntrySelection, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
+    VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
+    card_type_name_label, counter_kind_label, event_object_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};

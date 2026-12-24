@@ -1,4 +1,4 @@
-use super::costs::{fixed_sacrifice, hybrid_symbol};
+use super::costs::hybrid_symbol;
 use super::programs::{modal_shape, program, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
@@ -6,11 +6,10 @@ use crate::*;
 fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 702.6a: only the Equip keyword imposes sorcery timing and
     // the controlled creature target on this use of Attach.
-    if a.keyword == Some(ActivationKeyword::Equip)
+    if a.counts_as(KeywordAbility::Equip)
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
-            && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
                 if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
@@ -31,6 +30,13 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     Ok(())
 }
 
+/// Whether another object's effect changes what this ability costs, or
+/// pays for it, by its keyword.
+fn payable_by_name(a: &ActivatedAbility) -> bool {
+    use KeywordAbility::{Crew, Cycling, Equip};
+    [Equip, Crew, Cycling].iter().any(|k| a.counts_as(*k))
+}
+
 fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
     // ability's total; a keyword or zone activation has no such lock.
@@ -38,7 +44,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
         if let Err(reason) = computed_life_cost(amount) {
             return cell("cost", format!("computed_life:{reason}"));
         }
-        if a.keyword.is_some() || a.functioning_zone != FunctioningZone::Battlefield {
+        if payable_by_name(a) || a.functioning_zone != FunctioningZone::Battlefield {
             return cell("cost", "computed_life:keyword_or_zone");
         }
     }
@@ -47,7 +53,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-            && (!a.hybrid_mana.is_empty() || !a.cost_changes.is_empty() || a.keyword.is_some())
+            && (!a.hybrid_mana.is_empty() || !a.cost_changes.is_empty() || payable_by_name(a))
     {
         return cell(
             "cost",
@@ -70,7 +76,9 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("cost", "loyalty");
     }
-    if a.cost.loyalty().is_none() && a.programs().any(kir::immediate_mana_program) {
+    if a.cost.loyalty().is_none()
+        && (a.programs()).any(|p| kir::immediate_mana_program(p) != Some(false))
+    {
         return cell("activated", "mana_production_requires_immediate_resolution");
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
@@ -85,16 +93,23 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             || !a
                 .cost_changes
                 .iter()
-                .all(kir::activation_cost_change_supported))
+                .all(kir::activation_cost_change_supported)
+            // CR 118.7e: a reduction by a hybrid symbol is a choice.
+            || a.cost_changes.iter().any(|change| change.own_mana_cost)
+                && !d.characteristics.hybrid_mana.is_empty())
     {
         return cell("activated", "cost_change");
     }
-    // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
-    // Phyrexian symbols are announced before its targets and paid in its
-    // mana window; a modal ability or another zone has no announcement. An
-    // X of chosen objects is announced the same way (CR 601.2b).
+    // CR 107.3a, 107.4e-f, 602.2b: an ability's X and hybrid or Phyrexian
+    // symbols are announced before its targets and paid in its mana window; a
+    // modal ability has no announcement. An X of chosen objects is announced
+    // the same way (CR 601.2b).
     if (a.announces_x() || !a.hybrid_mana.is_empty())
-        && (a.functioning_zone != FunctioningZone::Battlefield || a.modal.is_some())
+        && (a.modal.is_some()
+            || !matches!(
+                a.functioning_zone,
+                FunctioningZone::Battlefield | FunctioningZone::Hand | FunctioningZone::Graveyard
+            ))
     {
         return cell("activated", "announced_mana");
     }
@@ -120,7 +135,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
 
 fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 702.122a: the keyword alone makes an activation a crew ability.
-    let crew = a.keyword == Some(crate::ActivationKeyword::Crew);
+    let crew = a.counts_as(KeywordAbility::Crew);
     let total_power = a
         .cost
         .chosen()
@@ -159,7 +174,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
         return cell("activated", "total_power_beside_another_cost");
     }
     if crew && !total_power
-        || a.keyword == Some(crate::ActivationKeyword::Saddle)
+        || a.counts_as(KeywordAbility::Saddle)
         || unsupported_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
@@ -180,12 +195,11 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
 /// read the source only where `source` says that it is one.
 fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
     a.restriction.as_ref().is_none_or(|r| {
-        (r.window.is_some() || r.each_turn_limit().is_some() || r.condition.is_some())
-            && !(r.once_each_turn && r.times_each_turn.is_some())
-            && r.times_each_turn.is_none_or(|n| n >= 2)
+        (r.window.is_some() || r.limit.is_some() || r.condition.is_some())
+            && r.limit.is_none_or(|limit| limit.uses() > 0)
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
             && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
-            && (source || r.each_turn_limit().is_none())
+            && (source || r.limit.is_none())
             && r.condition
                 .as_ref()
                 .is_none_or(|c| kir::check_cond(kir::CondSite::Activation { source }, c).is_ok())
@@ -201,7 +215,9 @@ fn try_off_battlefield_activation(
     if a.cost
         .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
-        if a.cost.0.len() != 2 || a.cost.mana().is_none() {
+        // CR 702.129a: "[Cost], Exile this card": mana, and perhaps cards
+        // discarded.
+        if a.cost.mana().is_none() || a.cost.0.len() != 2 + usize::from(a.cost.chosen().is_some()) {
             return Some(cell("activated", "off_battlefield_cost"));
         }
         if !restriction_supported(a, false) {
@@ -223,9 +239,8 @@ fn try_off_battlefield_activation(
             false,
         ));
     }
-    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
-    // cost, or a hand ability moving its own card, moves that card; only a
-    // permanent card enters the battlefield (CR 702.84a's unearth among
+    // CR 113.6m, 110.4, 400.4a: a graveyard ability with no other use for
+    // its card, or a hand ability moving it, moves that card; only a permanent card enters the battlefield (CR 702.84a's unearth among
     // them), with its back face up when the ability says "transformed".
     let moves_own_card = a.moves_own_zone_card();
     if moves_own_card
@@ -258,9 +273,7 @@ fn try_off_battlefield_activation(
             || (enters(false) && !permanent(d))
             || (enters(true) && !d.back_face.as_deref().is_some_and(permanent))
             || a.cost.mana_only().is_some_and(|cost| {
-                cost.generic.is_negative()
-                    || cost.colored.contains(&Color::C)
-                    || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+                cost.generic.is_negative() || cost.colored.contains(&Color::C) || cost.is_zero()
             })
         {
             return Some(cell("activated", "unearth"));
@@ -276,9 +289,14 @@ fn try_off_battlefield_activation(
             false,
         ));
     }
-    // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
-    // exact hand card, then draw one or search, reveal and shuffle.
-    if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
+    // CR 702.29a/e, 602.2a: cycling and typecycling discard the exact hand
+    // card, then draw one or search, reveal and shuffle.
+    if a.functioning_zone == FunctioningZone::Hand && a.counts_as(KeywordAbility::Cycling) {
+        if !restriction_supported(a, false)
+            || !a.cost.has_source_object_cost(ChosenCostAction::Discard)
+        {
+            return Some(cell("activated", "cycling"));
+        }
         return Some(program(
             &a.program,
             Context::Activated,
@@ -335,7 +353,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 a.announces_x(),
                 a.modal.is_some(),
                 super::super::activation_cost_object(a),
-                false,
+                a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
                 kir::statics::entry_choice(d, false),
@@ -354,17 +372,4 @@ fn equip_filter(filter: &PermanentFilter) -> bool {
         && !filter.opponent
         && !filter.tapped
         && filter.power.is_none()
-        && filter
-            .predicate
-            .as_ref()
-            .is_none_or(|pred| match pred.0.as_slice() {
-                [kir::Atom::Legendary]
-                | [
-                    kir::Atom::CommanderOf {
-                        player: kir::PlayerExpr::EachPlayer,
-                    },
-                ] => true,
-                [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
-                _ => false,
-            })
 }

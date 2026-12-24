@@ -183,6 +183,28 @@ fn casts_from_among_exiled_and_looked_at_cards() {
             "atk 0->1; cast 5; t 0; pay 2,3; choice; chk private 0=7; chk offer_count=4; chk can_cast 9=y; chk can_cast 8=n; chk can_cast_back 8=y; cast 7; t p1; chk reason=Pay; recover; finish; chk private 0=7; chk offer_count=4; chk lib_order 0=7,8,9,10,11,12,13,14; recover; cast 7; t p1; pay 4; settle",
             "life 1=37; zone 7=G0; lib 0=7",
         ),
+        (
+            // CR 301.7: a Vehicle need not be a creature to be a "Vehicle or artifact creature spell".
+            "sanwell offers a noncreature Vehicle and an artifact creature, no other artifact or creature",
+            &[
+                record!("4884ad6c-2290-44fc-ab9e-6e6b75b2d69a"),
+                record!("49136bdc-bc50-49a2-999a-1ef9c16ea130"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            ],
+            "any; step=BeginCombat; 0B Sanwell, Avenger Ace; 0B Island*2; 0L Smuggler's Copter; 0L Ornithopter; 0L Sol Ring; 0L Grizzly Bears; 0L Forest*4",
+            "atk 0->1; choice; chk offer_count=3; chk can_cast 3=y; chk can_cast 4=y; cast 3; pay 1,2; settle; recover",
+            "zone 3=B; lib 0=7; exile=0",
+        ),
+        (
+            "a cast from sanwell's offer is cancelled, offered again and declined",
+            &[
+                record!("4884ad6c-2290-44fc-ab9e-6e6b75b2d69a"),
+                record!("49136bdc-bc50-49a2-999a-1ef9c16ea130"),
+            ],
+            "any; step=BeginCombat; 0B Sanwell, Avenger Ace; 0B Island; 0L Smuggler's Copter; 0L Grizzly Bears*5; 0L Forest*4",
+            "atk 0->1; choice; cast 2; mana 1; cancel; recover; chk tap 1=n; chk offer_count=2; chk can_cast 2=y; flag decline; to_main 1",
+            "lib 0=10; exile=0",
+        ),
     ]);
 }
 

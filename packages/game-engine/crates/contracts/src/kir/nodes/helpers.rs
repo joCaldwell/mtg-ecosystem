@@ -1,9 +1,9 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
     ActivationProhibition, Amount, Atom, Cmp, CombatScope, CounterKind, CounterPart, DamageHit,
-    DamageTo, Destination, Domain, Edges, InstallableRule, Past, PlayerExpr, Pred, Ref, SetExpr,
-    StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
-    target_slots,
+    DamageTo, Destination, Domain, Edges, InstallableRule, LibraryPlace, Past, PlayerExpr, Pred,
+    Ref, SetExpr, StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions,
+    distributes_player_actions, target_slots,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
@@ -17,21 +17,27 @@ impl ManaRequirement {
         if !self.hybrid_mana.is_empty() {
             return None;
         }
-        Some(ManaCost {
-            generic: self.generic.as_fixed()?.clone(),
+        Some(self.of(self.generic.as_fixed()?.clone()))
+    }
+
+    /// The cost, with `generic` as its generic mana.
+    pub fn of(&self, generic: Quantity) -> ManaCost {
+        ManaCost {
+            generic,
             colored: self.colored.clone(),
-        })
+            parts: self.parts.clone(),
+        }
     }
 
     /// CR 107.4e: the admitted hybrid has two distinct colors.
-    pub fn hybrid_choices(&self) -> Option<[HybridPayment; 2]> {
+    pub fn hybrid_choices(&self) -> Option<&[HybridPayment]> {
         let [symbol] = self.hybrid_mana.as_slice() else {
             return None;
         };
-        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors else {
+        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors[..] else {
             return None;
         };
-        (a != b && a != Color::C && b != Color::C).then_some(symbol.colors)
+        (a != b && a != Color::C && b != Color::C).then_some(&symbol.colors[..])
     }
 }
 
@@ -42,6 +48,7 @@ impl From<ManaCost> for ManaRequirement {
                 value: cost.generic,
             },
             colored: cost.colored,
+            parts: cost.parts,
             hybrid_mana: vec![],
             contains_x: false,
         }
@@ -228,6 +235,43 @@ impl Take {
     }
 }
 
+/// What [`Node::card_pick`] reads.
+pub struct CardPick<'a> {
+    pub player: &'a PlayerExpr,
+    pub zone: &'a ZoneExpr,
+    /// Whose hand, graveyard or part of the command zone it is.
+    pub of: &'a PlayerExpr,
+    pub filter: &'a Pred,
+    pub minimum: &'a Amount,
+    pub maximum: &'a Amount,
+    /// Where the whole body moves the cards.
+    pub to: Option<&'a Destination>,
+}
+
+impl CardPick<'_> {
+    pub fn hidden(&self) -> bool {
+        matches!(self.zone, ZoneExpr::Hand { .. })
+    }
+
+    /// CR 401.4: the player who picks also orders the cards, in one answer:
+    /// the first card picked is the highest of them. The owner of another
+    /// player's cards orders them once they are picked.
+    pub fn ordered(&self) -> bool {
+        self.of == self.player && self.to.is_some_and(Destination::orders)
+    }
+
+    /// Whether the cards go to the bottom of a library.
+    pub fn beneath(&self) -> bool {
+        matches!(
+            self.to,
+            Some(Destination::Library {
+                at: LibraryPlace::Bottom,
+                ..
+            })
+        )
+    }
+}
+
 impl Node {
     /// CR 603.7c: what the trigger this node creates takes.
     pub fn takes(&self) -> &[Take] {
@@ -339,7 +383,46 @@ impl Node {
 
     /// CR 608.2c: these control steps expose only a number to later siblings.
     pub fn projects_number(&self) -> bool {
-        self.called_choice() || self.repeated_flipper().is_some()
+        self.called_choice() || self.repeated_flipper().is_some() || self.pays_any()
+    }
+
+    /// CR 107.3f, 608.2c: "may pay any amount of mana": a payment of nothing
+    /// but the X its payer chooses, which only its number says anything
+    /// about, or each player's in turn, whose number is their total.
+    pub fn pays_any(&self) -> bool {
+        match self.unnamed() {
+            Self::IfPays {
+                payment: ResolutionCost::Mana { cost },
+                required: false,
+                x:
+                    Some(PaidX {
+                        var,
+                        value: PaidXValue::Chosen { maximum: None },
+                    }),
+                node,
+                ..
+            } => {
+                cost.colored.is_empty()
+                    && cost.parts.is_empty()
+                    && cost.hybrid_mana.is_empty()
+                    && cost.generic
+                        == Amount::Var {
+                            of: Ref::BoundVar { id: *var },
+                        }
+                    && matches!(&**node, Self::Seq(steps) if steps.is_empty())
+            }
+            Self::ForEach {
+                var,
+                over: Domain::Players { .. },
+                body,
+            } => {
+                body.pays_any()
+                    && matches!(&**body, Self::IfPays { payer: PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    }, .. } if id == var)
+            }
+            _ => false,
+        }
     }
 
     /// CR 111.1, 603.7c: the unique creation by the controller in this
@@ -491,7 +574,7 @@ impl Node {
     pub fn distributes_selection(&self) -> bool {
         matches!(self.unnamed(), Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
             if body.distributes_tokens() && matches!(body.unnamed(), Self::ForEach {
-                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
+                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } }, .. }, ..
             } if id == var))
     }
 
@@ -662,22 +745,64 @@ impl Node {
         }
     }
 
-    /// CR 118.12, 608.2d: one player's "you may put a card from your hand"
-    /// or graveyard somewhere: done if a card was picked. A hand never
-    /// shows whether it held such a card (CR 402.3), so the answer is only
-    /// "did" or "didn't".
-    pub fn decided_search(&self) -> Option<&PlayerExpr> {
-        match self.unnamed() {
-            Self::Do(Verb::Search { player, search })
-                if search.optional
-                    && !search.from.is_library()
-                    && !player.is_group()
-                    && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
-            {
-                Some(player)
-            }
+    /// CR 400.1, 608.2c-d: one player's pick of cards from one player's hand
+    /// or graveyard, and where its body then moves them. A hand hides whether
+    /// it holds such a card (CR 402.3).
+    pub fn card_pick(&self) -> Option<CardPick<'_>> {
+        let Self::Choose {
+            var,
+            chooser: ChoiceBy::Decision { player },
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching { zone, filter },
+                    minimum,
+                    maximum,
+                },
+            body,
+        } = self.unnamed()
+        else {
+            return None;
+        };
+        let (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) = zone
+        else {
+            return None;
+        };
+        let to = match body.verb() {
+            Some(Verb::Move {
+                what:
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { id },
+                    },
+                to,
+            }) if id == var => Some(to),
             _ => None,
-        }
+        };
+        Some(CardPick {
+            player,
+            zone,
+            of,
+            filter,
+            minimum,
+            maximum,
+            to,
+        })
+    }
+
+    /// CR 101.4a, 402.3: a choice of cards from a hand, whoever makes it.
+    pub fn picks_from_hand(&self) -> bool {
+        matches!(
+            self.unnamed(),
+            Self::Choose {
+                domain: ChoiceDomain::Objects {
+                    set: SetExpr::Matching {
+                        zone: ZoneExpr::Hand { .. },
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        )
     }
 
     /// CR 608.2d, 609.3: a single public selection of exactly or up to

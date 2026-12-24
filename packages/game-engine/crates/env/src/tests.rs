@@ -114,7 +114,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
     let src = || Source::load("commander-foundations-v1", &[], None).unwrap();
     let s = src();
     let tbl = mtg_observe::catalog::CardTable::new(s.catalog()).unwrap();
-    let pin = "b587096dd3f946d54fdfea84c45f80ce01853b451052823022735292280b2f78";
+    let pin = "dff32563f419eb3739e37ac35f333e206e3cc5ea6a34750fc51431357d20fb0f";
     assert_eq!(tbl.vocabulary_sha256, pin);
     assert_eq!(tbl.card_tokens.len(), s.catalog().definitions.len() + 1);
     let make = |t| Gym::new(src(), Config::default(), 23, 5, t).unwrap();

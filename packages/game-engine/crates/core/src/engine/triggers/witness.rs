@@ -13,7 +13,7 @@ mod tap_damage;
 mod times;
 
 use pattern::{first_milled, pattern_holds};
-pub(in crate::engine) use tap_damage::{tap_damage, tap_damage_due};
+pub(in crate::engine) use tap_damage::{TapEffects, tap_damage_due, tap_effects};
 pub(super) use times::TriggerStatics;
 
 impl PendingTrigger {
@@ -484,7 +484,11 @@ fn collect_pass(
                         let Some(host) = identity(&Ref::AttachedTo) else {
                             continue;
                         };
-                        Some(observers.current(host)?.controller)
+                        // CR 603.2: a host this very event took away has none.
+                        let Ok(host) = observers.current(host) else {
+                            continue;
+                        };
+                        Some(host.controller)
                     } else {
                         None
                     },

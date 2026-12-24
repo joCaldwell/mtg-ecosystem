@@ -10,11 +10,12 @@ use crate::engine::{
     CardFace, Characteristics, Color, ObjectId, PaidOptions, Phase, PlayerId, Quantity, RulesTxn,
     StackInstance, StackKind, TriggerOccurrenceId, Zone, triggers,
 };
+use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
     Atom, CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent,
     HistoryField, HistoryPhase, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) fn entered_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     let current = txn.current(object)?;
@@ -47,6 +48,17 @@ pub(super) fn source_successor(
     entry: &StackInstance,
 ) -> Result<Option<ObjectId>, String> {
     let source = entry.source_id()?;
+    // CR 400.7j: the restored payment proves its cost's exile, the one move
+    // to there an incarnation can make.
+    if entry.kind.activated().is_some() {
+        let row = txn.state.rules.objects.get(&source.card);
+        return Ok(row
+            .filter(|row| {
+                row.zone == Zone::Exile
+                    && source.incarnation.checked_add(1) == Some(row.id.incarnation)
+            })
+            .map(|row| row.id));
+    }
     let StackKind::Triggered {
         event: TriggerOccurrenceId::Batch(trigger),
         ..
@@ -191,7 +203,7 @@ pub(super) fn read_history(
             let entry = context
                 .staged_cast
                 .ok_or("history requires an announced cast")?;
-            let cast = txn.history_cast_facts(entry, BTreeMap::new(), false)?;
+            let cast = txn.history_cast_facts(entry, ManaUnits::new(), false)?;
             staged = StoredRow::new(txn.history_record(
                 HistoryId::Cast(entry.id),
                 entry.controller,
@@ -238,6 +250,7 @@ pub(super) fn read_history(
     let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
     let mut counted = None;
+    let mut spent = ManaUnits::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
@@ -302,11 +315,16 @@ pub(super) fn read_history(
                     return Err("spent colours read a non-cast occurrence".into());
                 };
                 colors.extend(
-                    cast.spent
-                        .iter()
-                        .filter(|(color, paid)| **color != Color::C && **paid != Quantity::zero())
-                        .map(|(color, _)| *color),
+                    (cast.spent.iter())
+                        .map(|unit| unit.kind.color)
+                        .filter(|color| *color != Color::C),
                 );
+            }
+            HistoryAggregate::SameColor {} => {
+                let HistoryFact::Cast { cast } = &record.fact else {
+                    return Err("spent colours read a non-cast occurrence".into());
+                };
+                spent.add_all(&cast.spent);
             }
         }
     }
@@ -314,6 +332,11 @@ pub(super) fn read_history(
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
         HistoryAggregate::DistinctParticipants {} => Quantity::from_u64(participants.len() as u64),
         HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
+        HistoryAggregate::SameColor {} => ([Color::W, Color::U, Color::B, Color::R, Color::G]
+            .into_iter())
+        .map(|color| spent.sum(|kind| kind.color == color))
+        .max()
+        .unwrap_or_default(),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
@@ -343,6 +366,8 @@ fn matches_cast(
         own_turn,
         paid_cost,
         exclude_invocation,
+        // The window reads that cast's record alone.
+        of: _,
     } = filter;
     Ok(
         from.is_none_or(|zone| zone_matches(zone, Some(cast.from), actor))
@@ -600,16 +625,9 @@ impl HistoryRecord {
                 HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
-            (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
-                Ok(cast.spent.get(&color).cloned().unwrap_or_default())
+            (HistoryField::ManaSpent { test }, HistoryFact::Cast { cast }) => {
+                Ok(cast.spent.sum(|kind| test.admits(kind)))
             }
-            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => Ok(cast
-                .spent
-                .values()
-                .fold(Quantity::zero(), |mut total, paid| {
-                    total.add(paid);
-                    total
-                })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
     }

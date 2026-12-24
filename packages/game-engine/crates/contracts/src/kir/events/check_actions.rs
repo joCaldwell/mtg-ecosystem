@@ -1,4 +1,5 @@
 //! Admission checks for counter, targeting, tap, status, mana-spent, and keyword-action events.
+use crate::KeywordAbility;
 use crate::kir::{CounterKind, KirError, ObjectDesignation, Pred};
 
 use super::check::{ObjectReads, check_event_object, event_players, links_chosen_type};
@@ -103,7 +104,13 @@ pub(super) fn check_tap_and_status(
         ..
     } = pattern
     {
-        if *untapped || activator.is_some() || !payment.keyword.taps_creatures() {
+        if *untapped
+            || activator.is_some()
+            || !matches!(
+                payment.keyword,
+                KeywordAbility::Crew | KeywordAbility::Saddle
+            )
+        {
             return Err(KirError::Unaudited("tap payment".into()));
         }
         check_event_object(&payment.source, attachment, ObjectReads::default())?;

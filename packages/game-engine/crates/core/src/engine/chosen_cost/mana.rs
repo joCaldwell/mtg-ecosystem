@@ -2,7 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
-use crate::query::production::{BoardReads, moves_no_counter};
+use crate::query::production::{BoardReads, OwnChange, follows_creatures, moves_no_counter};
+use mana_permanents::ManaReader;
+use mtg_contracts::MAX_MANA_BUNDLES;
 use mtg_contracts::kir::Lasting;
 
 pub(in crate::engine) struct ChosenFunding<'a> {
@@ -106,7 +108,12 @@ fn search_chosen_funding(
     let Some(can_spend) = eligible.len().checked_sub(cost.least_count()) else {
         return Ok(FundingVerdict::Shortfall);
     };
-    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, use_on)?.available());
+    let mana = &use_on.due(mana);
+    // The proof counts mana by color alone.
+    if !mana.parts.is_empty() {
+        return Ok(FundingVerdict::Unproven);
+    }
+    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, &use_on)?.available());
     if initial.paid() {
         return Ok(FundingVerdict::Funded);
     }
@@ -117,10 +124,7 @@ fn search_chosen_funding(
     // color already floating, even if restricted, and every option from an
     // independent producer. These units need not be simultaneously usable.
     let account = &txn.state.rules.players[usize::from(player.0)];
-    let mut upper_pool = account.mana.clone();
-    for unit in &account.restricted_mana {
-        upper_pool.entry(unit.color).or_default().add(&unit.amount);
-    }
+    let mut upper_pool = account.mana.by_color();
 
     let mut priced = Vec::new();
     let mut plans = BTreeMap::from([(initial, 0usize)]);
@@ -183,7 +187,8 @@ fn search_chosen_funding(
     let could_start = priced
         .iter()
         .any(|(price, ability): &(ManaCost, ManaAbility)| {
-            mtg_contracts::mana_spend::payment(price, &upper_pool).is_some()
+            (!price.parts.is_empty()
+                || mtg_contracts::mana_spend::payment(price, &upper_pool).is_some())
                 && ability.hybrid_mana.iter().all(|symbol| {
                     symbol
                         .colors
@@ -307,7 +312,7 @@ pub(super) fn board_interference(
     board.counters_move |= counters_move;
     if may_end
         .into_iter()
-        .any(|change| ending_interferes(change, board))
+        .any(|change| ending_interferes(change, proof, board))
     {
         return Ok(None);
     }
@@ -326,12 +331,15 @@ pub(super) fn board_interference(
     }) {
         return Ok(None);
     }
+    let follows = (emblems.iter().flat_map(|(_, statics)| *statics))
+        .any(|ability| follows_creatures(&ability.effect));
     check_battlefield_interference(
         txn,
         proof,
         board,
         lands_read_pt,
         places_counters,
+        follows,
         battlefield,
     )
 }
@@ -390,13 +398,14 @@ fn scan_resolved_effects<'a>(
 fn check_battlefield_interference<'a>(
     txn: &'a RulesTxn,
     proof: bool,
-    board: BoardReads,
+    mut board: BoardReads,
     lands_read_pt: bool,
     places_counters: bool,
+    mut follows: bool,
     battlefield: Vec<(&'a Object, &'a Definition, Vec<&'a ManaAbility>)>,
 ) -> Result<Option<BoardProduction<'a>>, String> {
-    use crate::query::production::{Holder, holds_mana_back, static_interference};
-    use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
+    use crate::query::production::{Holder, holds_mana_back, own_change, static_interference};
+    use mtg_contracts::kir::StaticEffect;
 
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
@@ -409,31 +418,36 @@ fn check_battlefield_interference<'a>(
                 .filter(|ability| ability.immediate_mana_output().is_some())
                 .map(|ability| (object, ability)),
         );
-        if proof && triggers.len() > held
-            || txn
-                .static_abilities_in(object, FunctioningZone::Battlefield)?
-                .any(|effect| {
-                    if !proof && holds_mana_back(effect) {
-                        holding.push(object);
-                    }
-                    // Every source may be a producer in the unbounded ceiling.
-                    static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
-                        .unwrap_or(true)
-                })
-        {
+        if proof && triggers.len() > held {
             return Ok(None);
+        }
+        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+            if !proof && holds_mana_back(effect) {
+                holding.push(object);
+            }
+            follows |= follows_creatures(effect);
+            // Every source may be a producer in the unbounded ceiling.
+            if static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
+                .unwrap_or(true)
+            {
+                let own = (own_change(effect, board.counters_move)).filter(|_| !proof);
+                match own {
+                    Some(OwnChange::Settled) => {}
+                    Some(own) if makes_no_mana(txn, object, &abilities)? => {
+                        board.creatures_stop |= own == OwnChange::StopsCreature
+                            && txn.characteristics(object.id)?.has_type(CardKind::Creature);
+                    }
+                    _ => return Ok(None),
+                }
+            }
         }
         // Costs can remove a color or change a replacement's count.
         // Only combine independent offers when those reads stay valid.
         reads_battlefield |= abilities.iter().any(|ability| {
-            matches!(
-                ability.production,
-                ManaProduction::EachColorAmong { .. }
-                    | ManaProduction::Instead {
-                        condition: ManaReplacementCondition::Controlled { .. },
-                        ..
-                    }
-            )
+            let production = &ability.production;
+            production.reads_colors()
+                || (production.conditions())
+                    .any(|condition| *condition != mtg_contracts::kir::Cond::lands_played())
         });
         changes_counted_facts |= abilities
             .iter()
@@ -442,6 +456,9 @@ fn check_battlefield_interference<'a>(
                 .static_abilities
                 .iter()
                 .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
+    }
+    if board.creatures_stop && follows {
+        return Ok(None);
     }
     Ok(
         (!(proof && reads_battlefield && changes_counted_facts)).then_some(BoardProduction {
@@ -454,17 +471,36 @@ fn check_battlefield_interference<'a>(
     )
 }
 
+/// CR 305.6, 605.1a: whether this permanent, with these printed or borrowed
+/// mana abilities, makes no mana whether it is a creature or not.
+fn makes_no_mana(
+    txn: &RulesTxn,
+    object: &Object,
+    abilities: &[&ManaAbility],
+) -> Result<bool, String> {
+    Ok(abilities.is_empty()
+        && txn.granted_mana_abilities(object.id)?.is_empty()
+        && !txn.characteristics(object.id)?.has_type(CardKind::Land))
+}
+
 /// CR 611.2b: whether production can change when this change to a
-/// permanent starts or ends during a payment, as `static_interference`
-/// judges a printed one.
-fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) -> bool {
+/// permanent ends during a payment, as `static_interference` judges a
+/// printed one. Losing haste can only lower a ceiling, so only a `proof`
+/// minds.
+fn ending_interferes(
+    change: &crate::engine::ResolvedChange,
+    proof: bool,
+    board: BoardReads,
+) -> bool {
     use crate::engine::ResolvedChange;
     match change {
         ResolvedChange::PowerToughness { .. }
         | ResolvedChange::SetPowerToughness { .. }
         | ResolvedChange::SwitchPowerToughness => board.reads_pt,
-        ResolvedChange::AddKeywords { keywords }
-        | ResolvedChange::RemoveKeywords { keywords }
+        ResolvedChange::AddKeywords { keywords } => {
+            proof && board.haste_matters && keywords.has(KeywordAbility::Haste)
+        }
+        ResolvedChange::RemoveKeywords { keywords }
         | ResolvedChange::ForbidKeywords { keywords } => {
             board.haste_matters && keywords.contains(&KeywordAbility::Haste)
         }
@@ -522,9 +558,11 @@ fn chosen_funding_options(
         if !consumes_source
             || !moves_no_counter(&ability.costs)
             || ability.condition.is_some()
-            || ability.restriction.is_some()
+            || ability.limit.is_some()
+            || ability.window.is_some()
+            || ability.timing.is_some()
             || ability.spend_restriction.is_some()
-            || !ability.riders.is_empty()
+            || ability.then.is_some()
             || ability.costs.0.iter().any(|term| {
                 !matches!(
                     term,
@@ -545,6 +583,10 @@ fn chosen_funding_options(
             continue;
         }
         if ability.costs.mana().is_some() || !ability.hybrid_mana.is_empty() {
+            // CR 609.4b: other mana than its symbols name may pay it.
+            if txn.activation_mana_use(player, source)?.spend().is_some() {
+                return Ok(None);
+            }
             let price = txn
                 .mana_ability_quote(player, source, &ability)?
                 .unwrap_or_else(|| ability.costs.fixed_mana());
@@ -552,48 +594,23 @@ fn chosen_funding_options(
             continue;
         }
 
-        let bundles = match txn
-            .active_mana_production(player, Some(source), &ability.production)?
-            .as_ref()
-        {
-            ManaProduction::Fixed { symbols } => vec![symbols.clone()],
-            ManaProduction::Bundles { options } => options.clone(),
-            ManaProduction::Combination { colors, count } => match count.as_fixed().and_then(|n| {
-                ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
-            }) {
-                Some(bundles) => bundles,
-                None => return Ok(None),
-            },
-            ManaProduction::Choose {
-                colors,
-                amount,
-                source_chosen: false,
-            } => {
-                let Some(amount) = amount.as_fixed() else {
-                    return Ok(None);
-                };
-                options.extend(colors.iter().map(|&color| FundingOption {
-                    units: vec![(color, amount.clone())],
-                    sacrifices_source,
-                    taps_source,
-                }));
-                continue;
-            }
-            ManaProduction::AnyColor => [Color::W, Color::U, Color::B, Color::R, Color::G]
-                .into_iter()
-                .map(|color| vec![color])
-                .collect(),
-            _ => return Ok(None),
+        let reader = ManaReader::of(player, Some(source));
+        let active = txn.active_mana_production(reader, &ability.production)?;
+        let printed =
+            active.options.iter().flatten().all(|output| {
+                output.amount.as_fixed().is_some() && output.colors.listed().is_some()
+            });
+        let ways = match printed {
+            true => txn.mana_made(reader, active)?.ways(MAX_MANA_BUNDLES),
+            false => None,
         };
-        options.extend(bundles.into_iter().map(|symbols| {
-            FundingOption {
-                units: symbols
-                    .into_iter()
-                    .map(|color| (color, one.clone()))
-                    .collect(),
-                sacrifices_source,
-                taps_source,
-            }
+        let Some(ways) = ways else {
+            return Ok(None);
+        };
+        options.extend(ways.into_iter().map(|units| FundingOption {
+            units,
+            sacrifices_source,
+            taps_source,
         }));
     }
     // CR 605.3a: a permanent can tap for one ability, then sacrifice

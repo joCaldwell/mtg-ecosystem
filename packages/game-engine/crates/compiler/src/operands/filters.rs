@@ -353,6 +353,16 @@ pub(crate) fn lower_filter_for(
     // CR 903.3d: designation and control are independent, so the printed
     // controller qualifier stays its own atom above.
     if filter.commander.is_some() {
+        // CR 903.3e: "your commanders" are found in every zone, which no set
+        // of permanents reads.
+        if filter.own.is_some()
+            && filter.zone.is_none()
+            && filter.types.is_none()
+            && filter.control.is_none()
+            && filter.controlled_by.is_none()
+        {
+            return Err(operand("filter", "commander:every_zone"));
+        }
         atoms.push(Atom::CommanderOf {
             player: PlayerExpr::EachPlayer,
         });

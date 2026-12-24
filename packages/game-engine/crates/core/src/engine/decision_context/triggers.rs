@@ -2,9 +2,9 @@
 
 use super::{block_line, identified_candidate_object, object_candidate_text, source_text, sources};
 use crate::engine::{
-    CandidateLabel, DecisionSource, DecisionSourceKind, EffectiveTriggerAbility, ObjectBefore,
-    PendingTrigger, PlayerId, ResolutionTriggerKey, RulesTxn, TriggerHandle, Zone,
-    copiable_identity, face_down,
+    CandidateLabel, DecisionSource, DecisionSourceKind, EffectHandle, EffectiveTriggerAbility,
+    ObjectBefore, PendingTrigger, PlayerId, ResolutionTriggerKey, RulesTxn, TriggerHandle,
+    VisibleTriggerAbility, Zone, copiable_identity, face_down,
 };
 use mtg_contracts::ClauseAt;
 
@@ -191,6 +191,11 @@ pub(super) fn trigger_candidate_label(
         {
             label.text = name.to_owned();
         }
+    }
+    if let Ok(VisibleTriggerAbility::Followup { about }) =
+        txn.visible_trigger_ability::<_, EffectHandle>(row.ability, row.grantor.as_deref(), viewer)
+    {
+        label.about = about;
     }
     Some(label)
 }

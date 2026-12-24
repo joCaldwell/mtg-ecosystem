@@ -1,6 +1,7 @@
 //! View-owned display types and IR-to-display formatters.
 //! Keeps wire schemas independent of Card IR enums and ASTs.
 use super::*;
+use mtg_contracts::{ManaUntil, SourceMark, mana_spend::Fund};
 
 pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
@@ -159,6 +160,7 @@ impl From<mtg_contracts::PickFate> for VisiblePickFate {
 #[serde(rename_all = "snake_case")]
 pub enum CostZone {
     Battlefield,
+    BattlefieldOrGraveyard,
     Graveyard,
     Hand,
 }
@@ -167,6 +169,7 @@ impl From<mtg_contracts::CostCardZone> for CostZone {
     fn from(zone: mtg_contracts::CostCardZone) -> Self {
         match zone {
             mtg_contracts::CostCardZone::Battlefield => Self::Battlefield,
+            mtg_contracts::CostCardZone::BattlefieldOrGraveyard => Self::BattlefieldOrGraveyard,
             mtg_contracts::CostCardZone::Graveyard => Self::Graveyard,
             mtg_contracts::CostCardZone::Hand => Self::Hand,
         }
@@ -417,7 +420,7 @@ impl VisibleCopyExceptions {
                 }
                 E::Keywords { keywords } => {
                     for kw in keywords {
-                        out.added_keywords.push(keyword_wire(*kw));
+                        out.added_keywords.push(keyword_text(kw));
                     }
                     any = true;
                 }
@@ -505,8 +508,7 @@ impl VisibleCharacteristics {
         if let Some(value) = &self.front_face_mana_value {
             return value.clone();
         }
-        let mut value = self.mana_cost.generic.clone();
-        value.add(&Quantity::from(self.mana_cost.colored.len() as i64));
+        let mut value = self.mana_cost.total();
         for symbol in &self.hybrid_mana {
             value.add(&symbol.mana_value());
         }
@@ -571,26 +573,74 @@ impl From<Characteristics> for VisibleCharacteristics {
     }
 }
 
-/// CR 106.6: a restricted mana bucket in a visible pool or payment shape.
+/// CR 106.4a-b: some mana of one kind. Pools are public. In a payment, mana
+/// that nothing can tell apart is one entry, without `until` and `emptying`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VisibleRestrictedMana {
-    /// Opaque canonical key for matching buckets across consecutive pools.
+pub struct VisibleMana {
+    /// The same in every pool for the same kind: the color for mana that
+    /// nothing sets apart.
     pub key: String,
     pub color: Color,
     pub amount: Quantity,
+    /// CR 106.3: what its source was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<SourceMark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<VisibleManaRule>,
+    #[serde(default, skip_serializing_if = "ManaUntil::is_step")]
+    pub until: ManaUntil,
+    /// CR 106.4, 500.5: it is lost as the current step ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub emptying: bool,
+}
+
+/// CR 106.6: what mana may be spent on, and what spending it does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleManaRule {
+    /// Opaque: equal for equal rules.
+    pub key: String,
     /// Full display text for the mana pool chip.
     pub label: String,
     /// Short display text for spend controls ("for spells or abilities").
     pub short_label: String,
 }
 
-/// One bucket allocation submitted in `PayAnswer::SpendRestricted`.
+impl VisibleMana {
+    /// The key of mana that nothing sets apart.
+    pub fn plain_key(color: Color) -> String {
+        format!("{color:?}")
+    }
+
+    pub fn fund(&self) -> Fund {
+        Fund {
+            color: self.color,
+            from: self.marks.iter().copied().collect(),
+            amount: self.amount.clone(),
+        }
+    }
+
+    /// Mana that nothing sets apart.
+    pub fn plain(color: Color, amount: Quantity) -> Self {
+        Self {
+            key: Self::plain_key(color),
+            color,
+            amount,
+            marks: vec![],
+            rule: None,
+            until: ManaUntil::Step,
+            emptying: false,
+        }
+    }
+}
+
+/// How much of one entry of `Shape::Pay.pool` is spent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RestrictedSpend {
-    /// Zero-based index into `Shape::Pay.pool.restricted`.
-    pub bucket: u32,
+pub struct GroupSpend {
+    /// Zero-based index into the pool.
+    pub group: u32,
     pub amount: Quantity,
 }
 
@@ -907,9 +957,34 @@ fn serde_tag_string<T: Serialize>(value: &T) -> String {
     value.serialize(TagSer).unwrap_or_default()
 }
 
-/// Wire string for a `KeywordAbility` (matches its former serde snake_case tag).
-pub fn keyword_wire(kw: KeywordAbility) -> String {
-    serde_tag_string(&kw)
+/// CR 702: a keyword's name as rules text prints it ("protection from red").
+pub fn keyword_name(name: KeywordAbility) -> String {
+    name.name().replace('_', " ")
+}
+
+/// CR 702: a keyword as rules text prints it, its number included.
+pub fn keyword_text(keyword: &Keyword) -> String {
+    (keyword.words()).unwrap_or_else(|| keyword_name(keyword.name))
+}
+
+/// One keyword an object has, and the words to show for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleKeyword {
+    pub name: KeywordAbility,
+    pub text: String,
+}
+
+impl VisibleKeyword {
+    /// The keyword, unless its name says nothing of a permanent: how a card
+    /// is cast or a deck is built.
+    pub fn shown(keyword: &Keyword) -> Option<Self> {
+        let facts = keyword.name.facts();
+        (facts.whole || facts.given).then(|| Self {
+            name: keyword.name,
+            text: keyword_text(keyword),
+        })
+    }
 }
 
 /// Display name for a `CounterKind` (matches `counter-name.ts` exactly).
@@ -918,7 +993,7 @@ pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
     match counter {
         C::PlusOnePlusOne => "+1/+1".into(),
         C::MinusOneMinusOne => "-1/-1".into(),
-        C::Keyword { keyword } => keyword_wire(*keyword).replace('_', " "),
+        C::Keyword { keyword } => keyword_name(*keyword),
         C::Named { name } => name.clone(),
         other => serde_tag_string(other),
     }
@@ -1043,18 +1118,11 @@ pub fn card_type_name_label(kind: mtg_contracts::kir::CardTypeName) -> String {
 
 /// Display text for a `ManaCost` (`"{1}{G}"`, matches `decisions/payment.ts` `costText`).
 pub fn mana_cost_text(cost: &ManaCost) -> String {
-    let mut out = String::new();
-    if cost.generic != Quantity::zero() || cost.colored.is_empty() {
-        out.push('{');
-        out.push_str(&cost.generic.to_string());
-        out.push('}');
+    if cost.is_zero() {
+        "{0}".into()
+    } else {
+        cost.symbols()
     }
-    for color in &cost.colored {
-        out.push('{');
-        out.push_str(color_code(*color));
-        out.push('}');
-    }
-    out
 }
 
 pub fn color_code(color: Color) -> &'static str {

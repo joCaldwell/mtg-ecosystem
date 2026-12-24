@@ -23,6 +23,7 @@ export type SeatDeck = GameDeck | PreconDeck;
 export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
 /** A precon a bot can play, as the launch page lists it. */
 export interface PreconSummary {
+  commanders_playable: boolean | null;
   id: number;
   name: string;
   commanders: string[];
@@ -70,6 +71,8 @@ export interface ReplayDecisionLocator {
   readonly decision_token: string;
 }
 export interface GameRecord {
+  /** Editable display name supplied by the site on owner reads. */
+  title?: string | null;
   id: string;
   /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
   deck: GameDeck;

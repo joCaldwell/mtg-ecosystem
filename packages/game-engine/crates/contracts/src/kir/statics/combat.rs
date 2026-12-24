@@ -5,7 +5,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CostContribution {
-    pub abilities: Vec<crate::ActivationKeyword>,
+    pub abilities: Vec<KeywordAbility>,
     pub value: ContributionValue,
 }
 
@@ -19,7 +19,7 @@ pub enum ContributionValue {
 
 impl CostContribution {
     pub fn valid(&self) -> bool {
-        use crate::ActivationKeyword::{Crew, Saddle};
+        use KeywordAbility::{Crew, Saddle};
         matches!(self.abilities.as_slice(), [Crew] | [Crew, Saddle])
             && match &self.value {
                 ContributionValue::PowerPlus { amount } => *amount > Quantity::zero(),
@@ -459,6 +459,7 @@ impl CombatRule {
 
 fn price_valid(mana: &crate::ManaCost, hybrid_mana: &[crate::ColorHybridSymbol]) -> bool {
     !mana.generic.is_negative()
+        && mana.parts.is_empty()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty() || !hybrid_mana.is_empty())
         && !mana.colored.contains(&crate::Color::C)
         && hybrid_mana.len() <= crate::ManaCost::MAX_REPEATED_COLORED

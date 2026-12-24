@@ -179,7 +179,8 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         | Atom::Legendary
         | Atom::NotLegendary
         | Atom::Basic
-        | Atom::NotBasic => known(object.try_structural()?, |c| {
+        | Atom::NotBasic
+        | Atom::Snow => known(object.try_structural()?, |c| {
             atom.matches_characteristics(c).unwrap()
         }),
         // CR 202.1, 613.2a: the mana cost is a copiable value.
@@ -343,34 +344,6 @@ pub(crate) fn commander_colors<'a>(
             .flat_map(|c| c.color_identity.iter().copied())
             .collect(),
     )
-}
-
-/// CR 106.1a, 608.2h: all colors present after layer 5, once each.
-/// The player's current set remains readable after sacrificing the source.
-pub(crate) fn mana_among(
-    objects: impl Iterator<Item = impl ObjectFacts>,
-    player: PlayerId,
-    set: &mtg_contracts::kir::SetExpr,
-) -> Option<mtg_contracts::ManaProduction> {
-    let mtg_contracts::kir::SetExpr::Matching {
-        zone: ZoneExpr::Battlefield,
-        filter,
-    } = set
-    else {
-        return None;
-    };
-    let mut colors = std::collections::BTreeSet::new();
-    for object in objects {
-        match matches_battlefield_pred(&object, player, filter) {
-            Tri::Yes => colors.extend(object.current()?.colors.iter().copied()),
-            Tri::No => (),
-            Tri::Unknown => return None,
-        }
-    }
-    colors.remove(&mtg_contracts::Color::C);
-    Some(mtg_contracts::ManaProduction::Fixed {
-        symbols: colors.into_iter().collect(),
-    })
 }
 
 /// CR 608.2h: whether an object belongs to a kernel zone set.

@@ -55,6 +55,7 @@ pub(crate) fn validate_body(
     };
     let lasting = body.any_node(&mut |node| match node {
         Node::Delayed { .. } | Node::Reflexive { .. } => true,
+        Node::Do(verb) if verb.entry_changes().is_some() => true,
         Node::Do(verb) => matches!(
             verb,
             Verb::Continuous(_)
@@ -67,10 +68,6 @@ pub(crate) fn validate_body(
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
                 | Verb::ExchangeControl { .. }
-                | Verb::Move {
-                    to: Destination::BattlefieldWithEffects { .. },
-                    ..
-                }
         ),
         _ => false,
     });
@@ -434,7 +431,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    event: Option<&EventPattern>,
                    announced_x: bool,
                    single_cost_object: bool,
-                   exiles_graveyard_source: bool,
+                   exiles_source: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
@@ -455,7 +452,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             announced_x,
             divided: p.division.is_some(),
             single_cost_object,
-            exiles_graveyard_source,
+            exiles_source,
             chosen_counter_removal,
             granted,
         };
@@ -490,8 +487,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.announces_x(),
                 activation_cost_object(a),
-                a.cost
-                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
+                a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
@@ -516,6 +512,23 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
+    for a in &d.mana_abilities {
+        if let Some(p) = &a.then {
+            add(
+                p,
+                Context::Activated,
+                FunctioningZone::Battlefield,
+                None,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                super::statics::entry_choice(d, false),
+            )?;
+        }
+    }
     // CR 113.10a, 201.5a: a granted activated ability checks as its
     // recipient's activation, where `Ref::Grantor` names the grantor.
     let granted: Vec<_> = d.granted_activated().collect();
@@ -528,8 +541,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.announces_x(),
                 activation_cost_object(a),
-                a.cost
-                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
+                a.cost.exiles_source(),
                 false,
                 true,
                 a.only_in_combat(),
@@ -594,8 +606,14 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
         )
         .chain((d.cast_restriction.iter()).map(|r| r.condition.as_ref()))
-        .flatten();
-    if conditions.into_iter().any(reads_unsampled_history) {
+        .flatten()
+        .chain((d.mana_abilities.iter()).flat_map(|a| a.production.conditions()));
+    let counted = (d.mana_abilities.iter()).flat_map(|a| a.production.outputs());
+    if conditions.into_iter().any(reads_unsampled_history)
+        || counted.into_iter().any(
+            |output| matches!(&output.amount, Amount::History { query } if !query.event.sampled()),
+        )
+    {
         tiers = tiers.meet(Tiers {
             search: false,
             ..Tiers::ALL
@@ -665,8 +683,7 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
     !a.announces_x()
         && a.hybrid_mana.is_empty()
         && a.restriction.is_none()
-        && !crate::cycling::typecycling_activation(a)
-        && !crate::cycling::hand_discard_draw_activation(a)
+        && !a.counts_as(crate::KeywordAbility::Cycling)
         && !a.cost.exiles_source()
         && a.cost.energy().is_none()
         && a.cost.removed_counters().is_none()

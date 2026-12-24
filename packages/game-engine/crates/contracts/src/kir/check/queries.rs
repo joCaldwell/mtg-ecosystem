@@ -56,7 +56,14 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
             walk.required_target = Some(slot);
             walk.node(node, false).is_ok() && walk.out.target_slots.contains(&slot)
         }
-        Node::Seq(steps) => steps.iter().all(|step| requires_target(step, slot)),
+        // CR 701.65a: a permission on what an earlier step moved needs what
+        // that step needs.
+        Node::Seq(steps) => steps.iter().enumerate().all(|(index, step)| {
+            requires_target(step, slot)
+                || matches!(step.verb(), Some(Verb::GrantPlay { what, .. })
+                    if what.kept_id().and_then(|id| kept_step(&steps[..index], id))
+                        .is_some_and(|moved| requires_target(moved, slot)))
+        }),
         Node::If {
             then,
             otherwise: None,
@@ -177,6 +184,14 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
         && !counts_hidden_characteristics(amount)
 }
 
+/// CR 113.6m: whether a step reads anything of the ability's own source. One
+/// the scan could not inspect counts as reading.
+pub(crate) fn reads_source(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).is_err() || walk.reads_links || walk.reads.contains(&Ref::Source)
+}
+
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
@@ -205,7 +220,7 @@ pub(super) fn scan_env() -> Env<'static> {
         announced_x: false,
         divided: false,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
     }
 }
@@ -234,6 +249,11 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
         } = node
         {
             match (chooser, domain) {
+                (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { .. })
+                    if node.card_pick().is_some() =>
+                {
+                    out.insert(Capability::ResolutionCardChoiceV1);
+                }
                 (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
                     if !matches!(set, SetExpr::Revealed { .. }) =>
                 {

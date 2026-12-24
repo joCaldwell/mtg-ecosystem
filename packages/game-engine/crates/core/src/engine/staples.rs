@@ -177,7 +177,7 @@ fn object_target_legal_by(
     x: XBound<'_>,
     binding: removal::TargetBinding<'_>,
 ) -> Result<bool, String> {
-    if txn.protected_from(object, source) != Ok(false) {
+    if txn.target_barred(object, controller, source) != Ok(false) {
         return Ok(false);
     }
     let known;

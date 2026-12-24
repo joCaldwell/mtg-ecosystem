@@ -332,6 +332,7 @@ fn printed(text: &str, statics: bool) -> Counts {
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
         unbounded_choices: phrases(&["any", "number", "of"])
+            + phrases(&["any", "amount", "of", "mana"])
             - phrases(&["any", "number", "of", "target"])
             - phrases(&["block", "any", "number", "of"])
             - chosen_opponents,
@@ -348,7 +349,7 @@ fn conditional_mana_rider(step: &ast::Effect) -> bool {
         return false;
     };
     crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref(), None)
-        .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
+        .is_ok_and(|rule| rule.is_some_and(|rule| rule.unlimited()))
 }
 
 fn contains_path(field: &str, path: &str) -> bool {
@@ -559,6 +560,10 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/replacement/optional"), PrintedClause::May));
             }
+            // CR 609.4b: "you may spend mana as though ...".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::ManaSpending(_)) = node {
+                clauses.push((path.to_string(), PrintedClause::May));
+            }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Reveal(_)) = node {
@@ -699,6 +704,13 @@ impl Carriers {
                             if chosen.minimum == 0 && chosen.maximum.is_none())) =>
                 {
                     unbounded_choices.insert(format!("{path}/count"));
+                }
+                // CR 107.3f: "any amount of mana" paid as the step resolves.
+                ast::AbilityNode::Cost(ast::Cost::ManaAmount(mana))
+                    if matches!(&*mana.amount, ast::Amount::Chosen(chosen)
+                        if chosen.minimum == 0 && chosen.maximum.is_none()) =>
+                {
+                    unbounded_choices.insert(format!("{path}/amount"));
                 }
                 // CR 122.5, 608.2d: "move any number of counters" chosen
                 // while the step resolves.

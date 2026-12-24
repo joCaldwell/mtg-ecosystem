@@ -8,7 +8,7 @@ use crate::{ColorHybridSymbol, CostTerm, ModalSpell, SpellProgram, TriggeredAbil
 mod helpers;
 mod walk;
 
-pub use helpers::colors_within;
+pub use helpers::{CardPick, colors_within};
 
 // ---------------------------------------------------------------------------
 // Control
@@ -131,8 +131,24 @@ pub enum StepDecision {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
-    Players { players: PlayerExpr },
-    Objects { set: SetExpr },
+    Players {
+        players: PlayerExpr,
+        /// CR 101.4: "starting with you": the ability's controller is first,
+        /// then turn order. Otherwise the active player is.
+        #[serde(default, skip_serializing_if = "is_false")]
+        from_you: bool,
+    },
+    Objects {
+        set: SetExpr,
+    },
+}
+
+impl Domain {
+    /// `players`, the active player first (CR 101.4).
+    pub fn players(players: PlayerExpr) -> Self {
+        let from_you = false;
+        Self::Players { players, from_you }
+    }
 }
 
 /// CR 118.12 and 608.2h: the mana the resolving instruction asks for.
@@ -141,6 +157,9 @@ pub enum Domain {
 pub struct ManaRequirement {
     pub generic: Amount,
     pub colored: Vec<Color>,
+    /// CR 107.4h: its {S}.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<crate::ManaPart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     /// CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and
@@ -485,6 +504,11 @@ pub enum Node {
     UnlessPays {
         payer: PlayerExpr,
         payment: ResolutionCost,
+        /// CR 702.24a: the payer pays `payment` this many times, all of them
+        /// or none, choosing for each. It is counted as the payment is
+        /// offered (CR 608.2h).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        times: Option<Amount>,
         node: Box<Node>,
     },
     /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.
@@ -560,6 +584,9 @@ pub enum TakeFrom {
     Event { role: EventObjectRole },
     /// The creator's announced target in this slot.
     Target { slot: u32 },
+    /// The card the enclosing trigger's Aura became ([`Ref::SourceSuccessor`]).
+    #[serde(deserialize_with = "no_operands")]
+    SourceSuccessor,
     /// The object this resolving spell becomes (CR 400.7a, 608.3a).
     #[serde(deserialize_with = "no_operands")]
     Became,

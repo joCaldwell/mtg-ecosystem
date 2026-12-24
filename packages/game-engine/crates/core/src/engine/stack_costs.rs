@@ -15,7 +15,7 @@ impl AnnouncementOrigin {
     }
 }
 
-/// CR 602.5b-c, 400.7: a turn limit follows the ability slot of this
+/// CR 602.5b-c, 400.7: a limit follows the ability slot of this
 /// incarnation through control changes. A zone change creates a new object;
 /// a transformed permanent's other face has its own abilities (CR 712.15).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -26,7 +26,7 @@ pub struct ActivationUse {
     /// CR 113.7a: the values the ability was activated from.
     pub key: copiable_identity::ValuesKey,
     pub ability: u32,
-    /// CR 602.5b: the zero-based use this turn of a limited ability.
+    /// CR 602.5b: the zero-based use of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
 }
@@ -102,10 +102,10 @@ impl RulesTxn {
         activation_restriction_allows(self, player, source, ability, restriction)
     }
 
-    /// CR 602.5b: completed activations this turn of one ability of this
-    /// incarnation's values.
+    /// CR 602.5b: completed activations of one ability of this incarnation's
+    /// values, within its limit's time.
     #[inline]
-    fn activation_use_count(
+    pub(super) fn activation_use_count(
         &self,
         source: ObjectId,
         key: copiable_identity::ValuesKey,
@@ -124,7 +124,7 @@ impl RulesTxn {
         &self,
         source: copiable_identity::ValuesKey,
         ability: u32,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<Limit>, String> {
         activation_limit(self, source, ability)
     }
 
@@ -343,14 +343,14 @@ fn activation_restriction_allows(
             .condition
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
-        && restriction.each_turn_limit().is_none_or(|limit| {
+        && restriction.limit.is_none_or(|limit| {
             // Use rows are keyed by the defining values and printed index
             // (CR 602.5b, 707.9a).
             txn.activated_origin(source, ability)
                 .is_ok_and(|(key, stacked)| {
-                    stacked
-                        .printed_index()
-                        .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
+                    stacked.printed_index().is_some_and(|index| {
+                        txn.activation_use_count(source, key, index) < limit.uses()
+                    })
                 })
         })
 }
@@ -382,7 +382,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
             || !earlier
             || txn
                 .activation_limit(key.key, key.ability)?
-                .is_none_or(|limit| key.nth >= limit)
+                .is_none_or(|limit| key.nth >= limit.uses())
         {
             return Err("snapshot activation use invariant".into());
         }
@@ -393,16 +393,71 @@ pub(super) fn activation_limit(
     txn: &RulesTxn,
     source: copiable_identity::ValuesKey,
     ability: u32,
-) -> Result<Option<u32>, String> {
+) -> Result<Option<Limit>, String> {
     Ok(txn
         .face_definition(source)?
         .activated
         .get(ability as usize)
         .ok_or("missing limited activation slot")?
-        .restriction
-        .as_ref()
-        .and_then(ActivationRestriction::each_turn_limit))
+        .limit())
 }
+/// CR 602.5b, 702.177a: what "once each turn" counted is over; "only once"
+/// lasts as long as the object.
+pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
+    let once = |limit| limit == Some(Limit::Once {});
+    let ended = |txn: &RulesTxn, k: &ActivationUse| {
+        !once(txn.activation_limit(k.key, k.ability).ok().flatten())
+    };
+    if txn
+        .state
+        .rules
+        .activation_uses
+        .iter()
+        .any(|k| ended(txn, k))
+    {
+        let mut uses = std::mem::take(&mut txn.rules_mut().activation_uses);
+        uses.retain(|k| !ended(txn, k));
+        txn.rules_mut().activation_uses = uses;
+    }
+    let ended = |txn: &RulesTxn, k: &mana_permanents::ManaAbilityUse| !once(txn.mana_limit(k));
+    if (txn.state.rules.mana_ability_uses.iter()).any(|k| ended(txn, k)) {
+        let mut uses = std::mem::take(&mut txn.rules_mut().mana_ability_uses);
+        uses.retain(|k| !ended(txn, k));
+        txn.rules_mut().mana_ability_uses = uses;
+    }
+}
+
+/// The uses of an ability a sampled world's row lists as used.
+pub(super) fn install_use(
+    txn: &mut RulesTxn,
+    source: ObjectId,
+    ability: mtg_view::LimitedAbilityId,
+) -> Result<(), String> {
+    use mtg_view::LimitedAbilityId;
+    let named = match ability {
+        LimitedAbilityId::Mana { index } => {
+            let used = txn.mana_use_key(source, mana_permanents::ManaSlot::Printed(index))?;
+            let uses = txn.mana_limit(&used).map_or(1, |limit| limit.uses());
+            for nth in 0..uses {
+                let used = mana_permanents::ManaAbilityUse { nth, ..used };
+                txn.rules_mut().mana_ability_uses.insert(used);
+            }
+            return Ok(());
+        }
+        LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
+        LimitedAbilityId::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+    };
+    let (key, origin) = txn.activated_origin(source, named)?;
+    let ability = origin.printed_index().ok_or("unprinted limited ability")?;
+    txn.rules_mut().activation_uses.insert(ActivationUse {
+        source,
+        key,
+        ability,
+        nth: 0,
+    });
+    Ok(())
+}
+
 fn record_ability_activated(
     txn: &mut RulesTxn,
     stack_id: StackId,
@@ -424,7 +479,7 @@ fn record_ability_activated(
         && txn.current(source).is_ok()
     {
         let nth = txn.activation_use_count(source, key, index);
-        if nth >= limit
+        if nth >= limit.uses()
             || !txn.rules_mut().activation_uses.insert(ActivationUse {
                 source,
                 key,
@@ -668,7 +723,6 @@ fn announce_ability(
         spending: None,
         delve: None,
         tap_payment: None,
-        spending_restricted: vec![],
         stack_id: id,
         original_object: object,
         pile_slot: None,
@@ -825,12 +879,8 @@ fn validate_activated_entry(
     };
     let program = txn.program_for(entry)?;
     // CR 602.5b: a paid activation recorded its use; an unpaid one may
-    // still begin, and a once-each-turn ability has no other use.
-    if let Some(limit) = activated
-        .restriction
-        .as_ref()
-        .filter(|_| !copy)
-        .and_then(ActivationRestriction::each_turn_limit)
+    // still begin, and an ability with one use has no other.
+    if let Some(limit) = activated.limit().filter(|_| !copy).map(Limit::uses)
         && txn.current(entry.source_id()?).is_ok()
     {
         let source = entry.source_id()?;

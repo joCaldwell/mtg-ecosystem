@@ -11,8 +11,8 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, HeldKeywords, Layer,
-    SubtypeFamily, SubtypesValue, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
+    SubtypesValue, Supertype,
 };
 pub use continuous::{CombatScope, Until};
 pub use counters::{
@@ -21,10 +21,11 @@ pub use counters::{
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
-    LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
+    LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
 };
 pub use play::{
-    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
+    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayHolder, PlayZone, SpendAs,
+    TurnUseLimit,
 };
 pub use rules::{
     EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
@@ -145,6 +146,10 @@ pub enum Verb {
     AddTurns {
         player: PlayerExpr,
         count: u32,
+    },
+    /// CR 106.4: each of these players loses all unspent mana.
+    LoseMana {
+        player: PlayerExpr,
     },
     /// CR 614.10: each of these players skips `what` as it would next begin
     /// for them. One that begins first uses nothing up (CR 614.10a).
@@ -306,6 +311,8 @@ pub enum Verb {
     GrantPlay {
         what: SetExpr,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
+        holder: PlayHolder,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<PermissionCost>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -377,10 +384,9 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
         /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
-        /// mana as steps and phases end." The mana empties only as a
-        /// cleanup step ends.
-        #[serde(default, skip_serializing_if = "is_false")]
-        kept_until_end_of_turn: bool,
+        /// mana as steps and phases end."
+        #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
+        until: crate::ManaUntil,
     },
     /// CR 701.23.
     Search {
@@ -724,7 +730,7 @@ impl Verb {
                     | Destination::ExileLinkedToSource { .. }
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
-                    | Destination::OwnerLibraryShuffled
+                    | Destination::Library { .. }
                     | Destination::Battlefield { .. },
             }
             // CR 608.2g: the legal members are cast one at a time.
@@ -829,6 +835,7 @@ impl Verb {
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
+            | Self::LoseMana { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
             | Self::SetDayNight { .. }

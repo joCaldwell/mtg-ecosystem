@@ -524,8 +524,16 @@ pub(super) fn capabilities(
                 out.insert(Capability::GrantedManaAbilitiesV1);
             }
             Change::GrantAbility {
-                ability: GrantedAbility::Keywords(held),
-            } => grant_capabilities(&held.keywords, out),
+                ability: GrantedAbility::Static(held),
+            } => match held.held_keywords() {
+                Some((keywords, _)) => {
+                    let names: Vec<_> = keywords.iter().map(|k| k.name).collect();
+                    grant_capabilities(&names, out)
+                }
+                None => {
+                    out.insert(Capability::EntryCountersV1);
+                }
+            },
             _ => {}
         }
     }

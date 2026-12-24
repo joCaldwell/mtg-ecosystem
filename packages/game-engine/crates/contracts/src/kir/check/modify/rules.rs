@@ -17,6 +17,10 @@ impl Walk<'_, '_> {
         if !until.admits(&Lasts::Combat(affects.hold())) {
             return unaudited("combat prohibition duration");
         }
+        // CR 511.2: as for a change, it is made only inside a combat phase.
+        if *until == Until::EndOfCombat && !self.env.in_combat {
+            return unaudited("end of combat outside a combat phase");
+        }
         // Each permanent a rule names is saved in an effect of its own.
         if let Until::AsLongAs { cond } = until {
             self.audit_as_long_as(cond, true)?;
@@ -228,6 +232,14 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
+            // CR 502.3, 611.2a: the ability's own source.
+            InstallableRule::UntapSkip {
+                affects: SetExpr::One {
+                    object: Ref::Source,
+                },
+                next: true,
+                ..
+            } => Ok(()),
             InstallableRule::UntapSkip { .. } => unaudited("installed untap skip scope"),
             // CR 701.19c: "can't be regenerated" binds the permanents named.
             InstallableRule::CantBeReplaced {
