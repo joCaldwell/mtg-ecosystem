@@ -63,10 +63,10 @@ fn target_count_cost_locking_hinata_and_variable_targets() {
             "reason=Pay",
         ),
         (
-            "price of fame and raft security officer reduce cost once targeting a match",
+            "price of fame and raft security officer reduce cost once targeting a match, and the payment goes back to the targets",
             &[PRICE_OF_FAME, RAFT_SECURITY_OFFICER],
             "any; 0H Price of Fame; 0B Swamp*2; 1B Kamahl, Pit Fighter; 0B Raft Security Officer; 0B Plains; 1B Grizzly Bears; libs Island*4",
-            "cast 0; chk target_prices=3:1+B 4:3+B! 6:3+B!; t 3; req; chk cost=1+B; pay 1,2; to_choice; pick -; order 0,1; settle; act 4; chk target_prices=4:1 6:1; t 6; req; chk cost=1; pay 5; settle",
+            "cast 0; chk target_prices=3:1+B 4:3+B! 6:3+B!; t 6; chk back=targets; back; chk reason=Targets; restore; t 3; req; chk cost=1+B; pay 1,2; to_choice; pick -; order 0,1; settle; act 4; chk target_prices=4:1 6:1; t 6; back; t 6; req; chk cost=1; pay 5; settle",
             "zone 3=G1; tap 6=y; tap 5=y",
         ),
         (

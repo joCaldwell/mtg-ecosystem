@@ -440,6 +440,28 @@ pub(super) fn effect_source_handle(
     effect_candidate_source(txn, viewer, effect)?.object
 }
 
+/// The line of its source that makes the rule or effect `effect`: a static
+/// ability's, or the instruction's or grant's that created a resolved one.
+pub(super) fn effect_line(txn: &RulesTxn, effect: &EffectKey) -> Option<String> {
+    match *effect {
+        EffectKey::StaticAbility { source, ability } => {
+            let labels = (txn.copiable_definition(source).ok()?.source_labels).as_ref()?;
+            let block = *labels.statics.get(ability as usize)?;
+            labels.blocks.get(block as usize).cloned()
+        }
+        EffectKey::Resolved { id } => {
+            let origin = &txn.effect_row(id)?.0.origin;
+            if let Some(granted) = origin.granted {
+                let own = ability_layers::grant_source(txn, granted.grant) == Some(origin.source);
+                return txn.granted_line(granted.grant, Some(granted.key), own);
+            }
+            let labels = (txn.face_definition(origin.face_key()).ok()?.source_labels).as_ref()?;
+            Some(block_line(labels, None, origin.source_block)?.to_owned())
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn effect_candidate_source(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -447,17 +469,7 @@ pub(super) fn effect_candidate_source(
 ) -> Option<DecisionSource> {
     let (object, ability, text) = match *effect {
         EffectKey::StaticAbility { source, ability } => {
-            let labels = txn
-                .copiable_definition(source)
-                .ok()?
-                .source_labels
-                .as_ref()?;
-            let block = *labels.statics.get(ability as usize)?;
-            (
-                source,
-                Some(ability),
-                labels.blocks.get(block as usize)?.clone(),
-            )
+            (source, Some(ability), effect_line(txn, effect)?)
         }
         EffectKey::Resolved { id } => {
             let origin = &txn
@@ -467,13 +479,8 @@ pub(super) fn effect_candidate_source(
                 .iter()
                 .find(|effect| effect.id == id)?
                 .origin;
-            if let Some(granted) = origin.granted {
-                let own = ability_layers::grant_source(txn, granted.grant) == Some(origin.source);
-                (
-                    origin.source,
-                    None,
-                    txn.granted_line(granted.grant, Some(granted.key), own)?,
-                )
+            if origin.granted.is_some() {
+                (origin.source, None, effect_line(txn, effect)?)
             } else {
                 identified_candidate_object(txn, viewer, origin.source)?;
                 return txn.effect_decision_context(viewer, effect)?.source;

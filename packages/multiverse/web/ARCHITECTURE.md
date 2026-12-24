@@ -7,7 +7,7 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 ## Application boundaries
 
 - Rust owns rules and visibility.
-- Multiverse uses deck-builder's `./host`, type-only `./contracts` and `./playtest`; game uses `./application`.
+- Multiverse uses deck-builder's `./host`, `./card-names`, `./playtest`, `./playtest/session` and type-only `./contracts`; game uses `./application`.
 - Live and solo tables share `@multiverse/game-ui`.
 
 ## Layers
@@ -22,7 +22,7 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 | `features/x` | Screen/workflow | `ui`, `mtg`, `domain`, `api`, app hooks; features via `index.ts` |
 | `app` | Routes, shells, providers | All layers |
 
-- Only `api` fetches; never hardcode card facts (`test/web-architecture.test.ts` enforces).
+- Only `api` fetches (`test/web-architecture.test.ts` enforces package boundaries, lazy game loading, `.tsx` fetch isolation, pure barrels and `useWindowScroll`); never hardcode card facts.
 - Added pages need: feature, typed route, `SignedIn` composition, `src/page-paths.ts` allowlist entry and sidebar/phone decision.
 
 ## Routing and identity
@@ -34,4 +34,4 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 
 - One human vs three automated opponents (bots for deck matches; bots or passive for boards).
 - Coordinator hashes and freezes deck capture before provisioning.
-- Proxy serves `/api/games/:id/native/{client-config.json,v1/...}`.
+- Proxy serves `/api/games/:id/native/{client-config.json,presentation/<sha256>.json,v1/...}`.

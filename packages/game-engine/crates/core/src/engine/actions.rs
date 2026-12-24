@@ -435,7 +435,7 @@ fn validate_activation(
         || match ability.functioning_zone {
             // CR 113.10, 305.7: a permanent without its abilities has
             // none to activate. CR 602.2: only its controller activates
-            // (the published `activation_ban` relies on it; an "any player
+            // (the published `activation_bans` rely on it; an "any player
             // may activate" permission is rejected by the compiler).
             // A granted ability exists only while its grant applies.
             FunctioningZone::Battlefield => {

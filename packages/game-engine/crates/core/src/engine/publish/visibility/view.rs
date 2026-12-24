@@ -403,7 +403,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         gained_abilities: _,
         copy_exceptions: _,
         restrictions: _,
-        activation_ban: _,
+        activation_bans: _,
         token: _,
         mana_text: _,
         plus_one_counters: _,

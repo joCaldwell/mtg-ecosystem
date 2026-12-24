@@ -179,14 +179,14 @@ pub(crate) fn static_interference(
                 | ReplacedEvent::CreateTokens { .. } => false,
             },
             // CR 602.5: each source's ban is published on it
-            // (`VisibleObject::activation_ban`); the plan relies on that
+            // (`VisibleObject::activation_bans`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
             // A ban whose condition may change could switch on mid-sequence,
             // so it interferes.
             // Only statics are enumerated here: a resolved ban
             // (`ResolvedEffectKind::ActivationProhibition`, CR 701.35a) is
             // fixed to one incarnation and doesn't change as sources tap, so
-            // the published `activation_ban` already covers it.
+            // the published `activation_bans` already cover it.
             StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
                 may_change(condition)
                     || match affects {

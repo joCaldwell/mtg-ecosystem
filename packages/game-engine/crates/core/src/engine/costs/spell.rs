@@ -59,6 +59,17 @@ impl RulesTxn {
         target_prices(self, decision)
     }
 
+    /// CR 601.2f, 602.2b: what the targets of the announced spell or ability
+    /// can change of its total.
+    pub(in crate::engine) fn targets_cut(&self, entry: &StackInstance) -> Result<OpenCut, String> {
+        let source = entry.source_id()?;
+        if entry.kind.is_spell() {
+            return self.open_target_cut(source, entry.controller, entry.cast_facts()?.from);
+        }
+        let ability = self.entry_activated(entry)?;
+        Ok((self.activation_cost_lock(source, entry.controller, Some(ability), &[])?).1)
+    }
+
     #[inline]
     pub(in crate::engine) fn lock_spell_cost(&mut self) -> Result<(), String> {
         lock_spell_cost(self)
@@ -94,13 +105,7 @@ fn target_prices(
     let entry = txn.top()?;
     let source = entry.source_id()?;
     let spell = entry.kind.is_spell();
-    let waits = if spell {
-        txn.open_target_cut(source, entry.controller, entry.cast_facts()?.from)?
-    } else {
-        let ability = txn.entry_activated(entry)?;
-        (txn.activation_cost_lock(source, entry.controller, Some(ability), &[])?).1
-    };
-    if waits == OpenCut::None {
+    if txn.targets_cut(entry)? == OpenCut::None {
         return Ok(vec![]);
     }
     (decision.candidates.iter())

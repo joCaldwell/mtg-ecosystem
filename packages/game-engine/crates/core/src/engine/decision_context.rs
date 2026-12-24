@@ -66,6 +66,16 @@ impl RulesTxn {
         triggers::trigger_order_source_label(self, viewer, trigger)
     }
 
+    /// CR 602.5: the rules that forbid activating abilities `object` has.
+    #[inline]
+    pub(in crate::engine) fn visible_activation_bans(
+        &self,
+        object: ObjectId,
+        statics: Option<&[crate::CardId]>,
+    ) -> Result<Vec<mtg_view::VisibleActivationBan>, String> {
+        stopped::activation_bans(self, object, statics)
+    }
+
     #[inline]
     pub(super) fn described_source(
         &self,

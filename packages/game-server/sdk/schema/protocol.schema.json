@@ -512,6 +512,21 @@
         }
       ]
     },
+    "ActivationBan": {
+      "description": "CR 602.5, 605.1a: the activated abilities a prohibition or an activation\ncost change reaches. The wider set orders greater, so several\nprohibitions combine by `max`.",
+      "oneOf": [
+        {
+          "const": "non_mana",
+          "description": "\"… unless they're mana abilities\": every activated ability that is\nnot a mana ability (CR 605.1a).",
+          "type": "string"
+        },
+        {
+          "const": "all",
+          "description": "Every activated ability, mana abilities included.",
+          "type": "string"
+        }
+      ]
+    },
     "Answer": {
       "oneOf": [
         {
@@ -956,6 +971,21 @@
         "paying"
       ],
       "type": "object"
+    },
+    "BackTo": {
+      "description": "The question `Answer::Back` reopens; the choices before it stay.",
+      "oneOf": [
+        {
+          "const": "announcement",
+          "description": "CR 601.2b: how the hybrid symbols are paid.",
+          "type": "string"
+        },
+        {
+          "const": "targets",
+          "description": "CR 601.2c: the targets, from the payment of a price they set.",
+          "type": "string"
+        }
+      ]
     },
     "Ballot": {
       "additionalProperties": false,
@@ -5120,8 +5150,15 @@
       "additionalProperties": false,
       "properties": {
         "back": {
-          "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackTo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`Answer::Back` is legal, and reopens this question; nothing has been\npaid since."
         },
         "cancel": {
           "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
@@ -12352,7 +12389,7 @@
       "description": "CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or\nactivating.",
       "properties": {
         "abilities": {
-          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids. Those with only mana abilities are\nlisted where `permanents` holds and it forbids these too.",
+          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids; none with only mana abilities. A rule\nabout the permanents themselves is in their `activation_bans` instead.",
           "items": {
             "type": "string"
           },
@@ -12375,10 +12412,6 @@
             "type": "string"
           },
           "type": "array"
-        },
-        "permanents": {
-          "description": "CR 602.5: the rule is about the permanents, not about this seat.",
-          "type": "boolean"
         },
         "text": {
           "type": "string"
@@ -13643,12 +13676,29 @@
       "type": "string"
     },
     "VisibleActivationBan": {
-      "description": "CR 602.5, 605.1a: activated abilities forbidden on a permanent.",
-      "enum": [
-        "all",
-        "non_mana"
+      "additionalProperties": false,
+      "description": "CR 602.5: a rule that forbids activating abilities of a permanent.",
+      "properties": {
+        "abilities": {
+          "$ref": "#/$defs/ActivationBan"
+        },
+        "name": {
+          "description": "The name of the rule's source; absent while that is face down.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The source's line that makes the rule.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "abilities"
       ],
-      "type": "string"
+      "type": "object"
     },
     "VisibleAddedMana": {
       "additionalProperties": false,
@@ -15193,16 +15243,12 @@
     "VisibleObject": {
       "additionalProperties": false,
       "properties": {
-        "activation_ban": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VisibleActivationBan"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "CR 602.5, 605.1a: the activated abilities of this battlefield\npermanent that a rule forbids activating now, for every player who\ncould activate them. Absent means the server proved that no such rule\napplies, not that it was not computed. An object that is not\npublished (or is off the battlefield) carries no proof either way."
+        "activation_bans": {
+          "description": "CR 602.5, 605.1a: each rule that forbids activating an ability this\nbattlefield permanent has now, for every player who could activate it.\nEmpty means the server proved that no rule does, not that it was not\ncomputed. An object that is not published (or is off the battlefield)\ncarries no proof either way.",
+          "items": {
+            "$ref": "#/$defs/VisibleActivationBan"
+          },
+          "type": "array"
         },
         "attached_player": {
           "format": "uint8",
