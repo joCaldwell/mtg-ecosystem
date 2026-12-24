@@ -209,6 +209,17 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
 }
 
+/** A number's commit at none: "Draw none", "Set X to 0". */
+export const noneOf = (submit: string): string => /^Set\b/.test(submit) ? `${submit} to 0` : `${submit} none`;
+
+/** The question about another player's cards in two piles (CR 700.3) says whose they are, which core's doesn't:
+ * a card put into a hand goes to its owner's (CR 400.3). `of` is their one owner, or null. */
+export function pilePrompt({ reason: { reason } }: Decision, { prompt, candidates }: Pick<DecisionContext, 'prompt' | 'candidates'>, of: string | null): string {
+  if (!of) return prompt;
+  if (reason === 'separate_piles') return `Split ${of}'s cards into two piles`;
+  return reason === 'choose_value' && candidates?.every((c) => c.objects) && /\bgoes to hand$/.test(prompt) ? `Which pile does ${of} get?` : prompt;
+}
+
 /** What the Gallery or a list of choices says above what it offers, so the bar needn't: the choice's `resolvingNote`, else core's `detail`. */
 export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   return resolvingNote(request, context) ?? context.detail ?? null;

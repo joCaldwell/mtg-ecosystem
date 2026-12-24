@@ -3,7 +3,7 @@ import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableCho
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -48,6 +48,8 @@ function galleryToggle(noun: string, open: boolean, onSelect: () => void): RowAc
 export interface RowAction {
   readonly id: string;
   readonly label: string;
+  /** What else the label can say, whose room it keeps so nothing beside it moves. */
+  readonly room?: readonly string[];
   readonly disabled?: boolean;
   /** Why the action is unavailable, or what it does. */
   readonly title?: string | undefined;
@@ -103,6 +105,8 @@ export interface Row {
   readonly primary?: string | null;
   /** The commit Space presses now, when not the primary. */
   readonly space?: string | null;
+  /** Space waits: an amount still opens at none, which a reflex must not answer. */
+  readonly spaceIdle?: boolean;
   readonly busy: boolean;
   /** A form's steppers or sections in C, before any options. */
   readonly content?: ReactNode;
@@ -334,12 +338,13 @@ export function useDecisionRow({
     const combat = asked?.reason.reason === 'combat_damage';
     const done = !!built.answer && (!combat || (form.damageCheck.result?.admissible === true && !form.damageCheck.pending));
     const empty = built.answer?.answer === 'pick' && !!explanation.empty && built.answer.picks.every(p => !p.length);
-    const commits: RowAction[] = form.control.kind === 'choice' || !explanation.submit ? [] : [{ id: 'confirm', label: explanation.submit, disabled: !current || empty || (!done && !(combat && form.damageCheck.retry)),
+    const none = asked.shape.shape === 'number' && asked.shape.min === '0' && asked.shape.max !== '0' && built.answer?.answer === 'number' && built.answer.value === '0';
+    const commits: RowAction[] = form.control.kind === 'choice' || !explanation.submit ? [] : [{ id: 'confirm', label: none ? noneOf(explanation.submit) : explanation.submit, ...(asked.shape.shape === 'number' && asked.shape.min === '0' ? { room: [noneOf(explanation.submit)] } : {}), disabled: !current || empty || (!done && !(combat && form.damageCheck.retry)),
       ...(combat && form.damageCheck.pending && built.answer ? { title: 'Checking damage…' } : {}),
       onSelect: () => { if (combat && form.damageCheck.retry) form.damageCheck.retry(); else if (done && built.answer) respond(built.answer); } }];
     if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
     return { ...words, progress: stepProgress(explanation.progress, built.progress), content: built.options, note: choiceNote(asked, explanation), trayed: built.trayed, options: [], commits,
-      primary: commits.at(-1)?.id ?? null, busy: !current };
+      primary: commits.at(-1)?.id ?? null, spaceIdle: none && !form.touched, busy: !current };
   }
 
   const ownRow: Row | null = (() => {

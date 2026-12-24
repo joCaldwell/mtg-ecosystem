@@ -4,7 +4,7 @@ import type { Decision, DecisionContext, Observation } from '@multiverse/game-se
 import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -312,6 +312,11 @@ test('a cost core words at length is asked in those words', () => {
   };
   assert.deepEqual([asks(0, 3), asks(1, 3), asks(3, 3)].map(([asked]) => asked), ['Discard any number of cards', 'Discard one or more cards', 'Discard three cards']);
   assert.match(asks(0, 2, 'Choose creatures')[1]!, /up to 2/);
+  // Steam Augury and Fact or Fiction by another seat: whose hand, whose cards; one's own stay in core's words.
+  const hand = 'Choose the pile that goes to hand', piles = { prompt: hand, candidates: [{ text: '', objects: ['a'] }, { text: '', objects: [] }] };
+  assert.deepEqual([pilePrompt(cost('choose_value'), piles, 'Seat 2'), pilePrompt(cost('choose_value'), piles, null), pilePrompt(cost('separate_piles'), { prompt: 'Choose cards for the first pile' }, 'Seat 2')],
+    ['Which pile does Seat 2 get?', hand, "Split Seat 2's cards into two piles"]);
+  assert.deepEqual(['Draw', 'Set X'].map(noneOf), ['Draw none', 'Set X to 0']);
 });
 
 test('an offer, a choice as something resolves or a trigger\'s target shows what it does once, unless that repeats its question, and no name its question already says', () => {
