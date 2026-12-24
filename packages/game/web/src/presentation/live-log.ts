@@ -2,7 +2,7 @@ import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { aimsOf, fileLines, missed, retargets, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
+import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -51,9 +51,10 @@ export interface LiveLog {
   readonly begun: { readonly handle: string | null; readonly steps: readonly { readonly log: LiveLog; readonly events: readonly VisibleTableEvent[] }[] } | null;
 }
 
-const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
+const offerOf = ({ decision, decision_context: context, view }: Observation): Offer =>
   ({ ...Object.fromEntries((decision?.candidates ?? []).flatMap((c, i) => (c.candidate === 'flag' ? [[c.flag, context?.candidates?.[i]?.text]] : []))),
-    ...(decision?.reason?.reason !== 'search_library' ? {} : !decision.candidates.length ? { search: 'empty' } : decision.shape.shape === 'pick' && decision.shape.slots.every((slot) => slot.min === 0) ? { search: 'open' } : {}) });
+    ...(decision?.reason?.reason !== 'search_library' ? {} : !decision.candidates.length ? { search: 'empty' } : decision.shape.shape === 'pick' && decision.shape.slots.every((slot) => slot.min === 0)
+      ? { search: 'open', outside: decision.candidates.flatMap((c) => (c.candidate === 'object' && view.objects.some((o) => o.handle === c.object && o.zone.zone !== 'library') ? [c.object] : [])) } : {}) });
 
 /** The newest lines a long game keeps. */
 const MAX_ENTRIES = 3000;
@@ -167,9 +168,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   chosen(lines, view, was, events);
   lines.at = undefined;
   revealed(lines, before, view, events);
+  looked(lines, view, events);
   piled(lines, events);
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
+  handed(lines, view, was, events);
   placed(lines, events);
   keyworded(lines, before, view, was, now, events);
   tapped(lines, before, view, was, now, events);

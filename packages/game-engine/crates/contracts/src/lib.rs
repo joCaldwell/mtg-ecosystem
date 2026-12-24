@@ -34,6 +34,7 @@ mod quantity;
 mod remembered;
 mod requirements;
 mod spell;
+mod spent_mana;
 mod strict_io;
 pub mod strict_value;
 mod targets;
@@ -101,6 +102,7 @@ pub use spell::{
     ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,
     SpellTiming,
 };
+pub use spent_mana::{SpentGoal, SpentMeasure, SpentRead, SpentReader, spent_reads};
 pub use strict_io::{
     BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
     strict_read_seekable_for_build, strict_read_seekable_verified,

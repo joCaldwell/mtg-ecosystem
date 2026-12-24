@@ -8,7 +8,7 @@ import type { Database } from "./sqlite.ts";
 import { getPower } from "./deck/power.ts";
 import { getBrief } from "./deck/brief.ts";
 import { checkDeck } from "./deck/checks.ts";
-import { type LogCard, type LogEntry, listLog } from "./deck/log.ts";
+import { type LogCard, type LogEntry, listLog, summaryCards } from "./deck/log.ts";
 import { listProposals } from "./deck/proposals.ts";
 import { getDeck, requireViewableDeck } from "./deck/service.ts";
 import { deckTokens } from "./deck/tokens.ts";
@@ -62,7 +62,9 @@ export interface PublicDecision {
  * (a brief decision's "proposed because: …", an agent's edit summary), and
  * proposals are never shown (§18); only the owner's own reason is. */
 export function publicSummary(e: Pick<LogEntry, "kind" | "cards" | "document_edit_id">, editKind?: string | null): string {
-  const names = (action: LogCard["action"]) => e.cards.filter(c => c.action === action).map(c => `${c.quantity > 1 ? `${c.quantity}× ` : ""}${c.card_name}`);
+  const cards = summaryCards(e.cards);
+  const names = (action: LogCard["action"]) => cards.filter(c => c.action === action).map(c => `${c.quantity > 1 ? `${c.quantity}× ` : ""}${c.card_name}`);
+  const prints = names("printing");
   const [adds, cuts, roles] = [names("add"), names("cut"), names("role")];
   if (!e.cards.length)
     return e.document_edit_id != null
@@ -71,9 +73,9 @@ export function publicSummary(e: Pick<LogEntry, "kind" | "cards" | "document_edi
       : e.kind === "undo" ? "Undid an earlier change" : e.kind === "import" ? "Imported a list to the maybe list" : "Changed the deck";
   const list = (items: string[]) => items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", ");
   if (e.kind === "reject")
-    return `Rejected ${[adds.length ? `adding ${list(adds)}` : "", cuts.length ? `cutting ${list(cuts)}` : "", roles.length ? `moving ${list(roles)}` : ""].filter(Boolean).join("; ")}`;
+    return `Rejected ${[adds.length ? `adding ${list(adds)}` : "", cuts.length ? `cutting ${list(cuts)}` : "", roles.length ? `moving ${list(roles)}` : "", prints.length ? `changing printings for ${list(prints)}` : ""].filter(Boolean).join("; ")}`;
   const lead = e.kind === "accept" ? "Accepted: " : e.kind === "import" ? "Imported a list: " : e.kind === "undo" ? "Undid an earlier change: " : "";
-  return lead + [adds.length ? `added ${list(adds)}` : "", cuts.length ? `cut ${list(cuts)}` : "", roles.length ? `moved ${list(roles)} in the command zone` : ""]
+  return lead + [adds.length ? `added ${list(adds)}` : "", cuts.length ? `cut ${list(cuts)}` : "", roles.length ? `moved ${list(roles)} in the command zone` : "", prints.length ? `changed printings for ${list(prints)}` : ""]
     .filter(Boolean).join("; ").replace(/^./, c => lead ? c : c.toUpperCase());
 }
 

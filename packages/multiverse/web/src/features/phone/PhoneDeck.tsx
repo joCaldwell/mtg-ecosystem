@@ -2,7 +2,7 @@ import { useFolders } from "../../app/Folders.tsx";
 import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
 // A deck on a phone (contract §11): the same read-only composition as a shared
 // page, fed by the owner's own deck. Waiting changes open their review page,
-// which is the only place a phone writes to a deck. The deck store refetches
+// and printing choices open from a card. The deck store refetches
 // on the live stream, so an agent's new proposal appears without a reload.
 
 import { useMemo } from "react";
@@ -10,7 +10,7 @@ import { href, useScrollRestore } from "../../app/routes.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
-import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, DeckReviewAction } from "../deck/index.ts";
+import { OwnerPrinting, PriceLink, DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, DeckReviewAction } from "../deck/index.ts";
 import { Button, Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import styles from "./PhoneDeck.module.css";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
@@ -46,6 +46,7 @@ function Deck() {
   return (
     <ReadOnlyDeck
       model={model}
+      printingAction={card => <OwnerPrinting card={card} editable={deck.category !== "archived"} />}
       useView={useDeckView}
       header={<>
         <DeckScrollHeading deck={deck} shown={passed} review={review} />
@@ -73,6 +74,7 @@ function Deck() {
             <a href="#deck-list">{model.list.computed.card_count} of 100 cards</a>
             {deck.visibility !== "private" && deck.slug && <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>}
           </p>
+          {state!.computed.chosen && <PriceLink state={state!} />}
         </header></div>
         {edits > 0 && (
           <Banner tone="neutral" actions={<a className={styles.reviewInbox} href={href({ page: "inbox" })}>Review in inbox</a>}>

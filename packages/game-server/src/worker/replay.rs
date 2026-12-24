@@ -108,6 +108,7 @@ impl Worker {
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = config.prepare(catalog.clone())?;
         let identity = WorkerIdentity::from_prepared(&prepared, match_id);
+        let looks = config.looks(&prepared);
         let game = branch.unwrap_or_else(|| Game::with_trace(prepared, TraceMode::Off));
         let initial_boundary = game.rule_boundary();
         let (checkpoint, initial_state_sha256) = game.snapshot_with_digest()?;
@@ -162,7 +163,7 @@ impl Worker {
             head,
             host,
             host_sha256,
-            recent: Recent::default(),
+            recent: Recent::with_looks(looks),
             last_sample: Some(
                 now.checked_add(busy.elapsed())
                     .ok_or("clock anchor overflow")?,
@@ -362,6 +363,7 @@ fn restore_initial_cursor(
     // IPC or policy. Its expected head is NOT a verified digest cache while
     // a batch is in flight. No Worker is constructed until every actual
     // after-State hash, every ledger proof and every global check passes.
+    let looks = bootstrap.config.looks(&prepared);
     match store.snapshot()?.filter(|_| use_snapshot) {
         // Start at the newest snapshot: its recomputed digest must be the
         // one its step-end record bound, and that record's host state is
@@ -385,13 +387,13 @@ fn restore_initial_cursor(
             if game.rule_boundary() != record.head.boundary {
                 return Err("snapshot boundary differs from its record".into());
             }
-            let mut recent = Recent::default();
+            let mut recent = Recent::with_looks(looks);
             let forecasts = game.combat_forecasts();
             for seat in 0..4u8 {
                 let index = usize::from(seat);
                 let mut entries = store.latest_entries(seat)?.1;
                 entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
-                let view = observe_committed(&game, seat, &forecasts)?;
+                let view = observe_committed(&game, seat, &forecasts, recent.looks())?;
                 recent.seed(index, &entries, view)?;
             }
             let cursor = ReplayCursor {
@@ -435,7 +437,7 @@ fn restore_initial_cursor(
             let cursor = ReplayCursor {
                 game,
                 host: HostState::default(),
-                recent: Recent::default(),
+                recent: Recent::with_looks(looks),
                 expected_head: Head {
                     sequence: 0,
                     boundary: bootstrap.initial_boundary,

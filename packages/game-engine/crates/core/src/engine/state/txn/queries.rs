@@ -129,6 +129,12 @@ impl Game {
     ) -> Result<Option<CommittedObservation>, QueryRejection> {
         self.committed.observe_committed_view(viewer, budget)
     }
+    /// The physical card behind each row of `seen` that shows that card's own
+    /// printing to its viewer: a row that names it, and is no token, copy or
+    /// merged permanent with another card or token on top.
+    pub fn printed_rows(&self, seen: &CommittedObservation) -> Vec<(ObjectHandle, CardId)> {
+        self.committed.printed_rows(seen)
+    }
     /// Returns a policy-oriented committed observation synced incrementally
     /// into `cache`, omitting viewer-only UI hints and wording when the fast
     /// path applies. Falls back to `Ok(None)` when full budgeted work is needed.

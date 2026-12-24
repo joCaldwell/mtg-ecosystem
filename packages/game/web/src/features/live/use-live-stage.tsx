@@ -91,7 +91,8 @@ export function useLiveStage({
   // Answered, it closes: the draft outlives its decision while another player acts.
   const stageAs = library?.stage && shelved && request && !even ? library.stage : null;
   const onStage = stageAs && library;
-  const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  const stageAsked = stageAs ? stageAs.heading ?? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  const stageTitle = stageAs?.of ? `${stageAs.of} library · ${stageAsked.charAt(0).toLowerCase()}${stageAsked.slice(1)}` : stageAsked;
   const stageDetail = onStage && explanation ? choiceNote(request!, explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)

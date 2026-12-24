@@ -7592,6 +7592,13 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
+        "card_looks": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The look each physical card came into the game with, for every row of\n`view.objects` that names this viewer that card and shows its own\nprinting: never a token, a copy or a card the viewer can't identify.\nDisplay only; no rule reads it.\nThe host fills it; the engine leaves it empty.",
+          "type": "object"
+        },
         "combat_forecast": {
           "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
           "items": {
@@ -11463,6 +11470,153 @@
         }
       ]
     },
+    "SpentGoal": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "const": "at_least",
+              "type": "string"
+            }
+          },
+          "required": [
+            "goal",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "const": "at_most",
+              "type": "string"
+            }
+          },
+          "required": [
+            "goal",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Each one more counts.",
+          "properties": {
+            "goal": {
+              "const": "more",
+              "type": "string"
+            }
+          },
+          "required": [
+            "goal"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SpentMeasure": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "How much mana passes the test.",
+          "properties": {
+            "measure": {
+              "const": "mana",
+              "type": "string"
+            },
+            "test": {
+              "$ref": "#/$defs/ManaTest"
+            }
+          },
+          "required": [
+            "measure",
+            "test"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "How many colors it has.",
+          "properties": {
+            "measure": {
+              "const": "colors",
+              "type": "string"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The most mana of one color.",
+          "properties": {
+            "measure": {
+              "const": "same_color",
+              "type": "string"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SpentRead": {
+      "additionalProperties": false,
+      "description": "One number read from the mana spent, and what the payer wants it to be.",
+      "properties": {
+        "goal": {
+          "$ref": "#/$defs/SpentGoal"
+        },
+        "measure": {
+          "$ref": "#/$defs/SpentMeasure"
+        },
+        "saves": {
+          "description": "Unless the goal is met, the spell is countered or its permanent\nsacrificed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "measure",
+        "goal"
+      ],
+      "type": "object"
+    },
+    "SpentWish": {
+      "additionalProperties": false,
+      "description": "Rules text that reads the mana spent on the spell being paid for.",
+      "properties": {
+        "by": {
+          "description": "The spell itself, or the permanent that reads it.",
+          "type": "string"
+        },
+        "read": {
+          "$ref": "#/$defs/SpentRead"
+        }
+      },
+      "required": [
+        "by",
+        "read"
+      ],
+      "type": "object"
+    },
     "SplitHalf": {
       "description": "CR 709.5: one half of a split card (a Room's door).",
       "enum": [
@@ -11492,6 +11646,13 @@
           "description": "When the seat pays by hand: the reserve mana that `projected` uses\nbeyond the seat's own picks.",
           "items": {
             "$ref": "#/$defs/ReservePickOutbound"
+          },
+          "type": "array"
+        },
+        "left_out": {
+          "description": "Who reads the mana spent and gets less from this payment, proposed\npart included, than the offered mana may give.",
+          "items": {
+            "$ref": "#/$defs/SpentWish"
           },
           "type": "array"
         },
@@ -12543,6 +12704,13 @@
         "set": {
           "additionalProperties": false,
           "properties": {
+            "card_looks": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "The look each physical card came into the game with, for every row of\n`view.objects` that names this viewer that card and shows its own\nprinting: never a token, a copy or a card the viewer can't identify.\nDisplay only; no rule reads it.\nThe host fills it; the engine leaves it empty.",
+              "type": "object"
+            },
             "combat_forecast": {
               "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
               "items": {

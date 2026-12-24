@@ -64,22 +64,39 @@ const v21Schema = readFileSync(new URL("./schema/v21.sql", import.meta.url), "ut
 /** A file as the last schema-21 build made it (test/schema/v21.sql). */
 const v21Db = (path: string) => { const db = new Database(path, { timeout: 5000 }); db.exec(v21Schema); return db; };
 const identity = { catalog_sha256: "a".repeat(64), profile: "synthetic", engine_build_id: "e", server_build_id: "s" };
-test("a version 21 file takes steps 22 to 30 to a new file's exact shape and keeps its rows; older versions are refused untouched", () => {
+test("a version 21 file with appended columns upgrades to a new file's exact shape and keeps its rows; older versions are refused untouched", () => {
   const path = join(dir, "v21.db"), old = v21Db(path);
-  old.exec(`INSERT INTO cards(oracle_id,name,cmc,type_line,oracle_text,colors,color_identity,colors_mask,ci_mask,colors_count,ci_count,commander_legality,is_commander,layout,search_text,full_search_text)
+  // Earlier installations gained these columns by ALTER, after resolved_at.
+  old.exec(`ALTER TABLE proposal_items DROP COLUMN secondary_slot_ids_json;
+    ALTER TABLE proposal_items DROP COLUMN to_maybe;
+    ALTER TABLE proposal_items ADD COLUMN to_maybe INTEGER NOT NULL DEFAULT 0 CHECK (to_maybe IN (0, 1));
+    ALTER TABLE proposal_items ADD COLUMN secondary_slot_ids_json TEXT;
+    ALTER TABLE log_cards DROP COLUMN quantity;
+    ALTER TABLE log_cards ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1;
+    INSERT INTO cards(oracle_id,name,cmc,type_line,oracle_text,colors,color_identity,colors_mask,ci_mask,colors_count,ci_count,commander_legality,is_commander,layout,search_text,full_search_text)
       VALUES ('id-forest','Urza''s Forest',0,'Land','','','',0,0,0,0,'legal',0,'normal','','');
     INSERT INTO decks(id,user_id,name,category) VALUES (7,1,'Kept deck','paper');
+    INSERT INTO proposals(id,deck_id,author) VALUES (1,7,'owner');
+    INSERT INTO proposal_items(proposal_id,action,oracle_id,reason,group_id,to_maybe,secondary_slot_ids_json)
+      VALUES (1,'cut','id-forest','Adjust lands','swap',1,'[]');
+    INSERT INTO log(id,deck_id,kind,author) VALUES (1,7,'edit','owner');
+    INSERT INTO log_cards(log_id,deck_id,oracle_id,card_name,action,quantity,reason)
+      VALUES (1,7,'id-forest','Forest','add',3,'Add lands');
     UPDATE sqlite_sequence SET seq=100 WHERE name='decks';
     INSERT INTO deck_cards(deck_id,oracle_id,quantity) VALUES (7,'id-forest',3);
     INSERT INTO ownership_evidence(oracle_id,status,basis,author,author_label) VALUES ('id-forest','owned','Have tag','migration','migration');`);
   const record = { id: "kept-match", identity, consumers_stopped: false };
   old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify(record));
-  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards"), launches: rows(old, "game_launches").map(row => ({ ...row, title: null })) };
+  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null })) };
+  const items = rows(old, "proposal_items").map(row => ({ ...row, printings: null }));
+  const history = rows(old, "log_cards");
   old.close();
 
   const upgraded = openDb(path), fresh = openDb(":memory:");
   try {
     assert.deepEqual(master(upgraded), master(fresh));
+    assert.deepEqual(rows(upgraded, "proposal_items"), items);
+    assert.deepEqual(rows(upgraded, "log_cards"), history);
     assert.equal((upgraded.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string }).value, String(SCHEMA_VERSION));
     assert.deepEqual({ decks: rows(upgraded, "decks"), cards: rows(upgraded, "deck_cards"), launches: rows(upgraded, "game_launches") }, before);
     assert.ok(listDecks(upgraded, OWNER).some(d => d.name === "Kept deck"));

@@ -128,6 +128,13 @@ pub struct PermittedView<O = ObjectHandle> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
+    /// The look each physical card came into the game with, for every row of
+    /// `view.objects` that names this viewer that card and shows its own
+    /// printing: never a token, a copy or a card the viewer can't identify.
+    /// Display only; no rule reads it.
+    /// The host fills it; the engine leaves it empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub card_looks: BTreeMap<ObjectHandle, String>,
     /// CR 510: what the attack under way would do to each player and planeswalker
     /// attacked.
     /// The host fills it; the engine leaves it empty.

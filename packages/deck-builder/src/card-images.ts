@@ -7,6 +7,7 @@
  * and Scryfall asks clients to cache what they download for at least 24 hours:
  * https://scryfall.com/docs/api/rate-limits
  */
+import { catalogFace } from "./printings.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { CARD_IMAGE_ROUTE, FACE, MANAGED, scryfallImage, validWebp } from "./image-source.ts";
@@ -81,6 +82,7 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
     }
     if (!pins) await refresh;
     if (pins?.has(face)) return "store";
+    if (await gate(() => catalogFace(db, face))) return "fallback";
     if (!key.startsWith("art/front/")) return null;
     const source = scryfallImage(key, false);
     const printing = face.slice("front/".length, face.indexOf("@"));
