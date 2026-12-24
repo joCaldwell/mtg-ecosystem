@@ -306,14 +306,12 @@ impl<'a> ActionDriver<'a> {
                 (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) if stage <= 4 => {
                     stage = 4;
                     let rem = self.game.payment_pool(r.player, cost).unwrap();
-                    let spend = |(c, a): (&Color, &Quantity)| {
-                        let mut s = a.clone();
-                        s.subtract(&rem.get(c).cloned().unwrap_or_default());
-                        (s > Quantity::zero()).then_some((*c, s))
-                    };
-                    let unrestricted = pool.unrestricted.iter().filter_map(spend).collect();
+                    let mut colors = pool.available();
+                    for (color, amount) in &mut colors {
+                        amount.subtract(&rem.get(color).cloned().unwrap_or_default());
+                    }
                     Answer::Pay {
-                        pay: PayAnswer::Spend { unrestricted },
+                        pay: pool.spend_colors(&colors).unwrap(),
                     }
                 }
                 (Reason::OrderTriggers, _) if stage <= 5 => {

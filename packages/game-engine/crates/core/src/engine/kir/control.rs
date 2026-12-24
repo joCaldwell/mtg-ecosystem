@@ -386,13 +386,10 @@ enum AskKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,
     },
-    /// CR 106.4, 608.2d: the recipient names one of `colors` for the whole
-    /// `amount`, or with `split` one for each mana.
+    /// CR 106.4, 608.2d: what the recipient is asked about the mana.
     Mana {
         recipient: PlayerId,
-        colors: Vec<Color>,
-        amount: Quantity,
-        split: bool,
+        question: crate::query::mana_made::ManaQuestion,
     },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]
@@ -464,7 +461,7 @@ impl Task {
             for &index in self.path() {
                 if let Node::ForEach {
                     var,
-                    over: Domain::Players { players },
+                    over: Domain::Players { players, .. },
                     ..
                 } = ancestor
                     && var == id

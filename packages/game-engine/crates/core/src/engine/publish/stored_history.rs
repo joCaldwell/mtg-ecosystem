@@ -848,8 +848,6 @@ fn sync_visible_player_in_place(
         lost_to_oracle_id,
         life,
         mana,
-        restricted_mana,
-        emptying_mana,
         hand_count,
         library_count,
         cant_lose_life,
@@ -888,12 +886,6 @@ fn sync_visible_player_in_place(
     }
     if old.mana != *mana {
         target.mana.clone_from(mana);
-    }
-    if old.restricted_mana != *restricted_mana {
-        target.restricted_mana.clone_from(restricted_mana);
-    }
-    if old.emptying_mana != *emptying_mana {
-        target.emptying_mana.clone_from(emptying_mana);
     }
     if old.keywords != *keywords {
         target.keywords.clone_from(keywords);

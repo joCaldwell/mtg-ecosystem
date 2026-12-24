@@ -270,11 +270,13 @@ pub(in crate::engine) struct EntryRules {
 
 /// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
 /// after the destination and the entrant's copiable values have settled.
+/// `cast` is the spell whose resolution makes it enter (CR 400.7d).
 pub(in crate::engine) fn entry_rules(
     txn: &RulesTxn,
     draft: &Object,
     token: Option<&TokenIdentity>,
     own: &Definition,
+    cast: Option<StackId>,
 ) -> Result<EntryRules, String> {
     let mut rules = EntryRules::default();
     // CR 614.12: the entrant's own rule must affect only itself.
@@ -333,13 +335,27 @@ pub(in crate::engine) fn entry_rules(
                         return Err("entry counter controller differs from the proposal".into());
                     }
                     if !self_entry {
-                        let count = amount
-                            .as_fixed()
-                            .ok_or("nonfixed external entry addition")?;
+                        let count = match amount {
+                            mtg_contracts::kir::Amount::History { query } => txn.read_history(
+                                query,
+                                history_query::HistoryContext {
+                                    cast,
+                                    entrant: Some(draft),
+                                    ..history_query::HistoryContext::for_controller(
+                                        draft.controller,
+                                    )
+                                },
+                            )?,
+                            _ => (amount.as_fixed().cloned())
+                                .ok_or("nonfixed external entry addition")?,
+                        };
+                        if count == Quantity::zero() {
+                            continue;
+                        }
                         rules.givers.push(EntryGiver {
                             key: ReplacementKey::static_ability(source.id, index as u32),
                             kind: kind.clone(),
-                            amount: count.clone(),
+                            amount: count,
                         });
                     }
                 }

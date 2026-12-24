@@ -3,7 +3,7 @@ use crate::*;
 
 /// CR 118.5, 601.2f: fixed colored and generic mana.
 pub(super) fn fixed_mana(mana: &ManaCost) -> bool {
-    !mana.generic.is_negative() && !mana.colored.contains(&Color::C)
+    mana.is_valid() && !mana.colored.contains(&Color::C)
 }
 
 /// CR 118.9, 107.3a, 107.4e-f: the mana of an alternative cost, with the
@@ -19,7 +19,7 @@ pub(super) fn alternative_mana(option: &CastOption) -> bool {
 
 /// Fixed mana that isn't {0}.
 fn some_mana(mana: &ManaCost) -> bool {
-    fixed_mana(mana) && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
+    fixed_mana(mana) && !mana.is_zero()
 }
 
 /// A cohort whose objects are paid beside the cast's other costs: no source
@@ -359,12 +359,15 @@ pub(super) fn cost_conditions<'a>(
 }
 
 /// CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a
-/// Phyrexian symbol one color and its 2-life alternative.
+/// Phyrexian symbol one color, or two, and its 2-life alternative.
 pub(super) fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
-    match symbol.colors {
-        [HybridPayment::Mana(a), HybridPayment::Mana(b)] => {
-            a != b && a != Color::C && b != Color::C
-        }
+    match symbol.colors[..] {
+        [HybridPayment::Mana(a), HybridPayment::Mana(b)]
+        | [
+            HybridPayment::Mana(a),
+            HybridPayment::Mana(b),
+            HybridPayment::PayTwoLife,
+        ] => a != b && a != Color::C && b != Color::C,
         [
             HybridPayment::Mana(a),
             HybridPayment::PayTwoLife | HybridPayment::PayTwoGeneric,

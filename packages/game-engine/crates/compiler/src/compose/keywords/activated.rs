@@ -11,6 +11,7 @@ fn activation(
         keyword: None,
         name: None,
         x_mana: paid.x,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: paid.hybrid,
         modal: None,
@@ -402,9 +403,7 @@ pub(super) fn encore(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
-        over: Domain::Players {
-            players: PlayerExpr::opponents(Context::Activated),
-        },
+        over: Domain::players(PlayerExpr::opponents(Context::Activated)),
         body: Box::new(Node::Seq(vec![
             source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
             Node::Do(Verb::SetCombatRules {

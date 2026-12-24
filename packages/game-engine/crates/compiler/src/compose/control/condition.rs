@@ -238,7 +238,7 @@ impl Site<'_> {
         })
     }
 
-    /// CR 113.7a, 122.1, 608.2c/h: read this triggered source's power or
+    /// CR 113.7a, 122.1, 608.2c/h: read this ability's source's power or
     /// counters now, using retained facts after departure or phasing. A
     /// move by this effect could change the referent (CR 400.7).
     fn source_comparison(
@@ -246,12 +246,17 @@ impl Site<'_> {
         clause: &ast::Condition,
         source_moved: bool,
     ) -> Result<Option<Cond>, Failure> {
-        let Some(trigger) = self.trigger else {
-            return Ok(None);
-        };
-        let own = |what: &ast::ObjectRef| {
-            self.context == Context::Triggered
-                && crate::compose::condition::names_own_source(what, trigger.roles)
+        let own = |what: &ast::ObjectRef| match (self.context, self.trigger) {
+            (Context::Triggered, Some(trigger)) => {
+                crate::compose::condition::names_own_source(what, trigger.roles)
+            }
+            // An activated ability reads its source's counters alone.
+            (Context::Activated, _) => {
+                matches!(clause, ast::Condition::IsFilter(is)
+                    if crate::compose::condition::counter_comparison(is).is_some())
+                    && crate::references::names_source(what)
+            }
+            _ => false,
         };
         let power = |comparison: &ast::Comparison| -> Result<_, Failure> {
             let (cmp, n) = compare_fixed(comparison)?;
@@ -306,7 +311,9 @@ impl Site<'_> {
             }
             _ => return Ok(None),
         };
-        if trigger.zone != mtg_contracts::FunctioningZone::Battlefield {
+        if (self.trigger)
+            .is_some_and(|trigger| trigger.zone != mtg_contracts::FunctioningZone::Battlefield)
+        {
             return reject("condition:source_zone");
         }
         if source_moved {
@@ -537,19 +544,26 @@ impl Site<'_> {
         {
             return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
         }
-        if self.context == Context::Triggered
-            && matches!(condition, C::ManaSpentToCast(_))
-            && let ast::Ability::Triggered(ability) = self.typed
-            && let refs = self.resolution.block_refs(self.index)?
-            && let Some(check) = crate::compose::turn_facts::entry_mana(
-                Some(&ability.trigger),
-                refs,
-                path,
-                condition,
-            )
-            .or_else(|| crate::compose::turn_facts::event_mana(refs, path, condition))
-        {
-            return Ok(Some(check.query.compare(check.cmp, check.value)));
+        let refs = self.resolution.block_refs(self.index)?;
+        let cast = |at: &str, what: &ast::ObjectRef| match self.typed {
+            ast::Ability::Triggered(ability) if self.context == Context::Triggered => {
+                turn_facts::trigger_reads_cast(Some(&ability.trigger), refs, at).then_some(None)
+            }
+            _ if self.context != Context::Spell => None,
+            _ if matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+                || crate::references::names_source(what) =>
+            {
+                Some(None)
+            }
+            _ => {
+                let slot = self.resolution.target_slot_at(self.index, at).ok()??;
+                Some(Some(Ref::Target { slot }))
+            }
+        };
+        if let Some(read) = turn_facts::mana_spent(condition, path, &cast) {
+            return read
+                .map(Some)
+                .map_err(|why| unsupported("compose.control", format!("condition:{why}")));
         }
         Ok(Some(match condition {
             // CR 608.2c, 701.20a, 701.20e: "if it's a [card filter]" of the

@@ -330,10 +330,13 @@ fn lower_sentence_steps<'a>(
         // shuffle steps. Only its count ("up to X ...") reads a bound X.
         if matches!(s, ast::Effect::Search(_)) {
             if reads(at..at + 1) {
-                if let Some((_, original)) = &result_x {
-                    return Err(original.clone());
-                }
-                cx.x = bound.clone();
+                cx.x = match &result_x {
+                    // CR 608.2h: read once, as the search begins.
+                    Some((value, original)) => {
+                        Some(pilot_amount(&mut cx, value).map_err(|_| original.clone())?)
+                    }
+                    None => bound.clone(),
+                };
             }
             let consumed = search_run::lower(&mut cx, sentence, at, sentences)?;
             if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
@@ -570,7 +573,7 @@ fn lower_sentence_steps<'a>(
             program.instructions.push(Instruction::Kernel {
                 node: kir::Node::ForEach {
                     var: member.id(),
-                    over: kir::Domain::Players { players },
+                    over: kir::Domain::players(players),
                     body: Box::new(kir::Node::Seq(nodes)),
                 },
                 source_block,

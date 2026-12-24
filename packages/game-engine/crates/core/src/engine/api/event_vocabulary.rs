@@ -206,9 +206,7 @@ pub enum ProposedEvent {
     PayManaSelected {
         player: PlayerId,
         cost: ManaCost,
-        spending: BTreeMap<Color, Quantity>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        restricted: Vec<RestrictedMana>,
+        spending: ManaUnits,
     },
     /// CR 401.7: `depth` 1 is the top.
     PutInOwnerLibrary {
@@ -256,8 +254,12 @@ pub enum ProposedEvent {
     Untap {
         object: ObjectId,
     },
+    /// CR 106.4: as the step ends (CR 500.5) or, with `all`, because an
+    /// effect says so.
     ClearMana {
         player: PlayerId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
     },
     LandPlayed {
         player: PlayerId,
@@ -278,7 +280,7 @@ pub enum ProposedEvent {
     AddMana {
         player: PlayerId,
         source: ObjectId,
-        buckets: Vec<ManaBucket>,
+        units: ManaUnits,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activation: Option<ManaActivationEvidence>,
     },

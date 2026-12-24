@@ -550,9 +550,8 @@ pub struct PlayerBefore {
     pub failed_draw: bool,
     pub player: PlayerId,
     pub life: Quantity,
-    pub mana: BTreeMap<Color, Quantity>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted_mana: Vec<RestrictedMana>,
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    pub mana: ManaUnits,
     pub status: PlayerStatus,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1121,16 +1120,16 @@ fn access(
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)
         }
-        ProposedEvent::ClearMana { player } => {
+        ProposedEvent::ClearMana { player, .. } => {
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)
         }
         ProposedEvent::PayManaSelected {
-            player, restricted, ..
+            player, spending, ..
         } => {
             let writes = BTreeSet::from([FactKey::Mana(*player)]);
             let mut reads = writes.clone();
-            if !restricted.is_empty()
+            if spending.iter().any(|unit| unit.kind.rule.is_some())
                 && let Ok(stack) = game.top()
             {
                 reads.insert(FactKey::Stack(stack.id));

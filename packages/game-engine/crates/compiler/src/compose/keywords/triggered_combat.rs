@@ -30,11 +30,9 @@ fn myriad(block: u32) -> TriggeredAbility {
         },
         body: Box::new(Node::ForEach {
             var: 2,
-            over: kir::Domain::Players {
-                players: PlayerExpr::Is {
-                    who: Ref::BoundVar { id: 1 },
-                },
-            },
+            over: kir::Domain::players(PlayerExpr::Is {
+                who: Ref::BoundVar { id: 1 },
+            }),
             body: Box::new(source_copy(
                 Context::Triggered,
                 Amount::fixed(1),

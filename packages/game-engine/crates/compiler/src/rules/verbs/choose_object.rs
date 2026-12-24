@@ -429,9 +429,7 @@ pub(super) fn decide(
                 },
                 body: Box::new(kir::Node::ForEach {
                     var: member.id(),
-                    over: kir::Domain::Players {
-                        players: bound(players.id()),
-                    },
+                    over: kir::Domain::players(bound(players.id())),
                     body: Box::new(body(bound(member.id()))?),
                 }),
             };

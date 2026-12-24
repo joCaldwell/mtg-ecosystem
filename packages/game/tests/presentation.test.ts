@@ -71,8 +71,8 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   changed.state.observation.view.players[0]!.graveyard = [card.handle];
   changed.state.observation.view.players[0]!.life = '9007199254740993';
   changed.state.observation.view.players[1]!.counters = { poison: '9007199254740993' };
-  changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
-  changed.state.observation.view.players[1]!.restricted_mana = [{ key: 'R:0', color: 'R', amount: '2', label: 'Spend only to cast creature spells', short_label: 'creature spells' }];
+  changed.state.observation.view.players[0]!.mana = [{ key: 'G', color: 'G', amount: '9007199254740992' }, { key: 'G~Turn', color: 'G', amount: '1', until: 'turn' }];
+  changed.state.observation.view.players[1]!.mana = [{ key: 'R#0', color: 'R', amount: '2', rule: { key: '0', label: 'Spend only to cast creature spells', short_label: 'creature spells' } }];
   changed.lifecycle = { status: 'resource_paused' };
   const table = livePlayModel(changed, metadata)!;
   assert.equal(table.player.life, '9007199254740993');

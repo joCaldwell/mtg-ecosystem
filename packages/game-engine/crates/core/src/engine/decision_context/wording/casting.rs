@@ -342,13 +342,10 @@ fn cost_name(option: &CastOption) -> Option<String> {
 fn announced_symbols(option: &CastOption) -> Option<String> {
     let mana = option.mana.as_ref().filter(|_| option.announces_mana())?;
     let generic = ManaCost {
-        generic: mana.generic.clone(),
         colored: vec![],
+        ..mana.clone()
     };
-    let colored = ManaCost {
-        generic: Quantity::zero(),
-        colored: mana.colored.clone(),
-    };
+    let colored = ManaCost::new(Quantity::zero(), mana.colored.clone());
     let x = "{X}".repeat(usize::from(option.x));
     let hybrid = payment::hybrid_symbols(&option.hybrid);
     Some(x + &mana_symbols(&generic) + &hybrid + &mana_symbols(&colored))
@@ -432,13 +429,11 @@ fn escalate(txn: &RulesTxn) -> Option<String> {
     };
     let fee = match terms.as_slice() {
         [CostTerm::Mana { cost }] => {
-            let mut symbols = String::new();
-            if cost.generic != Quantity::zero() || cost.colored.is_empty() {
-                symbols.push_str(&format!("{{{}}}", cost.generic));
-            }
-            for symbol in &cost.colored {
-                symbols.push_str(&format!("{{{symbol:?}}}"));
-            }
+            let symbols = if cost.is_zero() {
+                "{0}".into()
+            } else {
+                mana_symbols(cost)
+            };
             format!("Pay {symbols}")
         }
         [term] => payment::object_cost_name(term.chosen_object()?),

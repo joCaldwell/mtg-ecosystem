@@ -2,12 +2,13 @@
 
 use super::ResolutionCastEnd;
 use super::announcement::release_next_spell_rules;
+use crate::engine::mana_permanents::units_made;
 use crate::engine::{
     AcceptedInput, BatchCause, Casting, Color, Event, Frame, LedgerDelta, ManaAbilityIdentity,
-    ManaActivationReceipt, ManaChildren, ObjectId, PlayerId, Quantity, RulesTxn, SmallPlayers,
-    Zone, publish,
+    ManaActivationReceipt, ManaChildren, ManaUnits, ManaUntil, ObjectId, PlayerId, Quantity,
+    RulesTxn, SmallPlayers, Zone, publish,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) fn announcement_mana_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
     txn.lock_spell_cost()?;
@@ -38,18 +39,18 @@ pub(super) fn activate_selected_intrinsic_mana(
     txn.validate_intrinsic_choice(input.player, object, color)?;
     let ability = ManaAbilityIdentity::Intrinsic { color };
     let source = txn.object_before(object)?;
+    let made = vec![(color, Quantity::from(1))];
+    let units = units_made(txn, object, None, None, ManaUntil::Step, made)?;
     let row = txn
         .credit_mana_production(
             input.player,
             object,
-            None,
-            false,
             BatchCause::ManaActivation {
                 decision_id: input.decision_id,
                 player: input.player,
                 source: object,
             },
-            vec![(color, Quantity::from(1))],
+            units,
             Some((ability, None)),
         )?
         .ok_or("intrinsic mana did not produce")?;
@@ -65,21 +66,19 @@ pub(super) fn activate_selected_intrinsic_mana(
         player: input.player,
         source,
         ability_use: None,
-        previously_used: false,
         condition: None,
         credits: vec![],
         pending_triggers: vec![],
         child_uses: BTreeSet::new(),
+        child_steps: false,
         own_tap: Some(own_tap.clone()),
         own_tap_facts: row
             .actual
             .mana
             .as_ref()
             .and_then(|mana| mana.production.as_ref())
-            .and_then(|production| production.producer_at_tap.clone()),
-        spent: BTreeMap::new(),
-        spent_kept: BTreeMap::new(),
-        spent_restricted: vec![],
+            .and_then(|production| production.producer.clone()),
+        spent: ManaUnits::new(),
         sacrificed: false,
         sacrifice_handles: None,
         chosen_sacrifice: None,

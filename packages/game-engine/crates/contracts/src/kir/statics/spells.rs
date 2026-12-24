@@ -343,6 +343,7 @@ impl SpellRule {
                     let mana = change.mana();
                     !change.floored()
                         && !change.colored_only()
+                        && mana.parts.is_empty()
                         && !mana.generic.is_negative()
                         && !mana.colored.contains(&Color::C)
                 }
@@ -585,6 +586,7 @@ pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) ->
     }
     !change.change.floored()
         && !change.change.colored_only()
+        && mana.parts.is_empty()
         && !mana.generic.is_negative()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
         && !mana.colored.contains(&Color::C)
@@ -690,6 +692,7 @@ pub(super) fn validate_spell_or_player_rule(
                 && cast_from.is_none_or(CastOrigin::admitted)
                 && spell_scope(affects)
                 && player_is_bound(caster)
+                && mana.parts.is_empty()
                 && !mana.generic.is_negative()
                 && multiplier.as_ref().is_none_or(|m| {
                     // A repeated change names no {C}, as the
@@ -707,6 +710,12 @@ pub(super) fn validate_spell_or_player_rule(
             on_battlefield
                 && player_is_bound(player)
                 && !matches!(change, HandSizeChange::Set { size } if size.is_negative())
+        }
+        StaticRule::UnspentMana { player, .. } => on_battlefield && player_is_bound(player),
+        StaticRule::SpendMana { player, on, .. } => {
+            on_battlefield
+                && player_is_bound(player)
+                && crate::mana_spend::valid_static_purchases(on)
         }
         StaticRule::AdditionalLandPlays { player, allowance } => {
             on_battlefield
@@ -803,6 +812,7 @@ pub(super) fn validate_spell_or_player_rule(
                 }
                 && player_is_bound(activator)
                 && mana.colored.is_empty()
+                && mana.parts.is_empty()
                 && mana.generic > Quantity::zero()
         }
         StaticRule::ActivationCost { .. } => false,

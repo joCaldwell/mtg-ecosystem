@@ -352,7 +352,7 @@ impl Walk<'_, '_, '_> {
 
 /// CR 608.2h: the trigger source's facts on the battlefield (or in exile,
 /// CR 702.62a) now, or as it last existed there once it resolves.
-fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
+pub(super) fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
     match txn.current(read.source) {
         Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => {
             txn.object_before(read.source).ok()
@@ -367,7 +367,7 @@ fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<Object
 /// CR 107.1b, 208.3: a bound the checker admits for a measured event
 /// object: fixed, or the source's signed power or toughness (a comparison
 /// keeps the sign), or their sum. Absent when the source has no such stat.
-fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
+pub(super) fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
     let stat = |stat: &Stat| match stat {
         Stat::Power => source?.power.clone(),
         Stat::Toughness => source?.toughness.clone(),

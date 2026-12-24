@@ -151,6 +151,13 @@ pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), Kir
     check_cond(CondSite::Trigger { pattern }, cond)
 }
 
+/// Whether an activation of a permanent's ability reads `amount`.
+pub(crate) fn activation_reads(amount: &Amount) -> Result<(), KirError> {
+    let site = CondSite::Activation { source: true };
+    let absent = Checker { site, vars: vec![] }.amount(amount)?;
+    require(!absent, "amount")
+}
+
 fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
@@ -209,19 +216,9 @@ impl Checker<'_> {
                 // own history audit (CR 702.33d: this spell's).
                 if !matches!(self.site, CondSite::Resolution { .. })
                     && let Some((query, value)) = history::committed_cast(left, *cmp, right)
+                    && !query.cast_number()
                 {
-                    return self.committed_cast(query, *cmp, value, negated);
-                }
-                // CR 601.2h, 603.4: the mana paid for the event's spell,
-                // against the source's power or toughness.
-                if let CondSite::Trigger { pattern } = self.site
-                    && matches!(pattern, EventPattern::Cast { .. })
-                    && let Amount::History { query } = left
-                    && query.event_mana_test()
-                    && predicates::source_bound(right, 0)
-                {
-                    trigger_source(pattern)?;
-                    return query.check_at(HistoryReader::Trigger);
+                    return self.committed_cast(query, value, negated);
                 }
                 for amount in [left, right] {
                     let absent = self.amount(amount)?;
@@ -448,7 +445,7 @@ impl Checker<'_> {
         let ok = match measure {
             Measure::SharedName { filter } => yours(filter),
             Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
-            Measure::LifeAboveStarting {} => true,
+            Measure::LifeAboveStarting {} | Measure::LandsPlayed {} => true,
         };
         require(ok, "measure")
     }
@@ -468,18 +465,19 @@ impl Cond {
     }
 
     /// CR 614.12: what a fixed entry placement can read of the past: the
-    /// entrant's own cast, or damage dealt to opponents this turn.
-    pub fn entry_history_test(&self) -> Option<(&HistoryQuery, bool)> {
+    /// entrant's own cast, or damage dealt to opponents this turn. The
+    /// placement happens if the comparison comes out as the last value says.
+    pub fn entry_history_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
         self.entry_cast_test().or_else(|| {
             let (query, cmp, value) = HistoryQuery::compared(self)?;
             (query.entry_damage() && cmp == Cmp::AtLeast && *value == Quantity::from(1))
-                .then_some((query, true))
+                .then_some((query, cmp, value, true))
         })
     }
 
-    /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
-    /// test. The ordinary entry site has no completing spell binding.
-    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
+    /// CR 400.7d, 614.12: only an entry placement reads this cast test. The
+    /// ordinary entry site has no completing spell binding.
+    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
         let (test, positive) = match self {
             Cond::Not { condition } => (condition.as_ref(), false),
             _ => (self, true),
@@ -487,6 +485,12 @@ impl Cond {
         let Cond::Compare { left, cmp, right } = test else {
             return None;
         };
+        if let (Amount::History { query }, Amount::Fixed { value }) = (left, right)
+            && query.cast_number()
+            && query.named_cast().is_none()
+        {
+            return Some((query, *cmp, value, positive));
+        }
         let (query, value) = history::committed_cast(left, *cmp, right)?;
         ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             || (positive
@@ -494,6 +498,6 @@ impl Cond {
                     .paid_options()
                     .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()))))
             && *value == Quantity::from(1))
-        .then_some((query, positive))
+        .then_some((query, *cmp, value, positive))
     }
 }

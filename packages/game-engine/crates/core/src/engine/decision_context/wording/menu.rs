@@ -313,6 +313,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             (false, 1) => "Give an extra turn".into(),
             (false, _) => "Give extra turns".into(),
         },
+        Verb::LoseMana { player } if player.is_you() => "Lose all unspent mana".into(),
+        Verb::LoseMana { .. } => "Make them lose all unspent mana".into(),
         Verb::Skip { player, what, .. } => {
             let part = match what {
                 TurnPart::Turn | TurnPart::ExtraTurn => "turn",
@@ -552,6 +554,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             InstallableRule::UntapSkip {
                 affects,
                 next: true,
+                ..
             } => named("Skip the next untap of", affects)
                 .unwrap_or_else(|| "Skip the next untap".into()),
             InstallableRule::SpellRule(rule) if rule.caster.is_you() => match &rule.gives {
@@ -766,11 +769,12 @@ fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
             _ => None,
         },
         Verb::AddMana {
-            player,
-            production: mtg_contracts::ManaProduction::Fixed { symbols },
-            ..
+            player, production, ..
         } => {
-            let mana = symbols.iter().map(|color| format!("{{{color:?}}}"));
+            let mana = production
+                .symbols()?
+                .iter()
+                .map(|color| format!("{{{color:?}}}"));
             does(player, "Add", "adds", mana.collect())
         }
         _ => None,

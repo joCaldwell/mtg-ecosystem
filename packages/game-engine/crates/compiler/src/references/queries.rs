@@ -126,7 +126,9 @@ pub(crate) fn effects_read_cast_source() -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
             table.nodes.values().any(|node| {
-                if !node.path.starts_with("/effects/") {
+                // CR 608.2h: the mana spent on the spell is read from its cast,
+                // which the trigger's event recorded.
+                if !node.path.starts_with("/effects/") || table.measures_spent_mana(&node.path) {
                     return false;
                 }
                 let Some(Resolved {
@@ -154,6 +156,20 @@ pub(crate) fn effects_read_cast_source() -> bool {
                     }
                     _ => false,
                 }
+            })
+        })
+    })
+}
+
+/// Whether an amount of the block lowering now is the mana spent to cast its
+/// own source.
+pub(crate) fn measures_own_cast() -> bool {
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            table.nodes.values().any(|node| {
+                table.measures_spent_mana(&node.path)
+                    && matches!(&node.answer, Some(Resolved { entry: RefEntry::Ref(entry) })
+                        if matches!(entry.r#ref.as_ref(), ResolvedRef::Source(_)))
             })
         })
     })

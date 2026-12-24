@@ -24,8 +24,8 @@ use amounts::source_stat;
 pub(crate) use amounts::{
     CounterHolder, attribute_stat, fixed_positive_amount, fixed_product, lower_count,
     lower_count_with, lower_counter_amount, lower_devotion, lower_for_each, lower_greatest,
-    lower_history_amount, lower_other_casts_mana_value, lower_x_binding, measured_attribute,
-    object_counter_kind, signed_fixed, source_counter_amount,
+    lower_history_amount, lower_number, lower_other_casts_mana_value, lower_x_binding,
+    measured_attribute, object_counter_kind, signed_fixed, source_counter_amount,
 };
 pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{

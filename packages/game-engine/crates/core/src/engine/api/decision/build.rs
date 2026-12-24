@@ -447,6 +447,7 @@ fn public_candidate_order(
                     mut tap_payers,
                     mut tapped,
                     waterbend,
+                    delve,
                     equivalent,
                 },
         } => {
@@ -473,6 +474,7 @@ fn public_candidate_order(
                     tap_payers,
                     tapped,
                     waterbend,
+                    delve,
                     equivalent,
                 },
             }
@@ -879,22 +881,22 @@ fn payment_decision(
     produce: bool,
 ) -> Result<Decision<Rules>, String> {
     let use_on = payments::payment_use(txn)?;
-    let pool = txn.mana_payment_pool(player, use_on.clone())?;
+    let pool = txn.mana_payment_pool(player, &use_on)?;
     // CR 609.4b, 118.14, 702.51a: only mana is spent as though of another
     // kind, so taps still pay the symbols the spell owes.
-    let any_mana = match &txn.state.rules.frame {
-        Frame::Mana { cast } | Frame::SpendMana { cast } if cast.origin.is_spell() => {
-            let entry = txn.top()?;
-            let owed = txn.mana_owed(entry, cast)?;
-            txn.permission_spend(entry.permission())
-                .filter(|_| owed != cost)
-                .map(|spend| AnyMana { owed, spend })
-        }
-        _ => None,
+    let owed = match &txn.state.rules.frame {
+        Frame::Mana { cast } | Frame::SpendMana { cast } => txn.mana_owed(txn.top()?, cast)?,
+        _ => cost,
     };
+    let cost = use_on.due(&owed);
+    let any_mana = use_on
+        .spend()
+        .filter(|_| owed != cost)
+        .map(|spend| AnyMana { owed, spend });
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
+        let asked = payments::asked_marks(txn, player, &use_on)?;
         let mut sources = Vec::with_capacity(candidates.len());
         for (candidate, row) in (0..candidates.len() as u32).zip(&candidates) {
             let (creature, options) = match row {
@@ -904,7 +906,7 @@ fn payment_decision(
                     plain &= plain_mana_source(txn, *object)?;
                     (
                         creature_payer(txn, *object)?,
-                        txn.mana_options(player, *object, Some(&use_on)),
+                        txn.mana_options(player, *object, Some((&use_on, asked))),
                     )
                 }
                 _ => (None, vec![]),
@@ -920,7 +922,7 @@ fn payment_decision(
         // matter beyond its mana.
         let mut tap_payers = vec![];
         let mut tapped = vec![];
-        let mut waterbend = None;
+        let (mut waterbend, mut delve) = (None, None);
         let mut alternatives = !plain;
         if let Frame::Mana { cast } = &txn.state.rules.frame {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
@@ -954,6 +956,7 @@ fn payment_decision(
                 let left = owed.generic.to_u32().unwrap_or(u32::MAX);
                 waterbend = Some(cap.saturating_sub(used).min(left));
             }
+            delve = txn.delve_cards(entry, &owed.generic)?;
             TapPayer::retain_payable(&mut tap_payers, owed, waterbend, &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
@@ -972,7 +975,7 @@ fn payment_decision(
             for payer in &mut tap_payers {
                 payer.candidate = candidate(payer.candidate);
             }
-            alternatives |= !tap_payers.is_empty() || txn.delve_decision(cast)?.is_some();
+            alternatives |= !tap_payers.is_empty() || delve.is_some();
         }
         (
             Reason::Mana { source },
@@ -982,6 +985,7 @@ fn payment_decision(
                 tap_payers,
                 tapped,
                 waterbend,
+                delve,
             },
             candidates,
         )

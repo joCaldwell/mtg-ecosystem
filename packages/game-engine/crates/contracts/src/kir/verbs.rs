@@ -147,6 +147,10 @@ pub enum Verb {
         player: PlayerExpr,
         count: u32,
     },
+    /// CR 106.4: each of these players loses all unspent mana.
+    LoseMana {
+        player: PlayerExpr,
+    },
     /// CR 614.10: each of these players skips `what` as it would next begin
     /// for them. One that begins first uses nothing up (CR 614.10a).
     Skip {
@@ -380,10 +384,9 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
         /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
-        /// mana as steps and phases end." The mana empties only as a
-        /// cleanup step ends.
-        #[serde(default, skip_serializing_if = "is_false")]
-        kept_until_end_of_turn: bool,
+        /// mana as steps and phases end."
+        #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
+        until: crate::ManaUntil,
     },
     /// CR 701.23.
     Search {
@@ -819,6 +822,7 @@ impl Verb {
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
+            | Self::LoseMana { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
             | Self::SetDayNight { .. }

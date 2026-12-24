@@ -337,13 +337,12 @@ pub(super) fn cast_edict_at(p: Prepared, targets: Vec<PlayerId>) -> Game {
         act_mana_pay(&mut g, land);
     }
     ans(&mut g, finish_pay(true));
-    let unrestricted = BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]);
-    ans(
-        &mut g,
-        Answer::Pay {
-            pay: PayAnswer::Spend { unrestricted },
-        },
-    );
+    let d = g.req();
+    let Shape::Pay { pool, cost, .. } = &d.shape else {
+        panic!("no payment")
+    };
+    let pay = pool.spend(cost).unwrap();
+    ans(&mut g, Answer::Pay { pay });
     pass_round(&mut g);
     g
 }
@@ -628,10 +627,7 @@ fn saga_chapter() -> Game {
 }
 
 fn registered_move_capture() -> Game {
-    let mc = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::G],
-    };
+    let mc = ManaCost::new(0, vec![Color::G]);
     let cat = edit_def(B, "Grizzly Bears", |b| {
         b.activated.push(ActivatedAbility::unearth(
             0,
@@ -726,7 +722,7 @@ fn chosen_counter_removal_offer() -> Game {
 fn chosen_mana_counter_removal_offer() -> Game {
     let sa = r#"{"functioning_zone":"battlefield","effect":{"enters_with_counters":{"affects":{"scope":"source"},"kind":{"counter":"named","name":"storage"},"amount":{"amount":"fixed","value":"3"}}}}"#;
     let rm = r#"{"term":"remove_source_counters","cost":{"kind":{"counter":"named","name":"storage"},"amount":{"minimum":"0"}}}"#;
-    let pr = r#"{"mana":"repeated","symbols":["G"],"count":{"amount":"var","of":{"ref":"past","of":{"past":"cost"},"role":"amount"}}}"#;
+    let pr = r#"{"options":[[{"colors":{"from":"listed","colors":["G"]},"amount":{"amount":"var","of":{"ref":"past","of":{"past":"cost"},"role":"amount"}},"split":"each"}]]}"#;
     let cat = edit_def(W, "Yavimaya Coast", |l| {
         l.static_abilities.push(j(sa));
         l.mana_abilities.truncate(1);
@@ -833,7 +829,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Granted mana
     let mut sa = 0;
-    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"hold":{"scope":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]}},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"costs":[{"term":"tap_source"}],"production":{"mana":"any_color"},"source_block":0}}}]}}}"#;
+    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"hold":{"scope":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]}},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"costs":[{"term":"tap_source"}],"production":{"options":[[{"colors":{"from":"listed","colors":["W","U","B","R","G"]},"split":"one"}]]},"source_block":0}}}]}}}"#;
     let cat = edit_def(W, "Darksteel Relic", |r| {
         sa = r.static_abilities.len() as u32;
         r.static_abilities.push(j(grant_sa));
@@ -881,7 +877,9 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         );
         let cat = edit_def(W, "Sol Ring", |r| {
             r.mana_abilities[0].costs = j(&c);
-            r.mana_abilities[0].production = j(r#"{"mana":"any_color"}"#);
+            r.mana_abilities[0].production = j(
+                r#"{"options":[[{"colors":{"from":"listed","colors":["W","U","B","R","G"]},"split":"one"}]]}"#,
+            );
         });
         let mut g = g0(cat, "", "0:Sol Ring;0:Sol Ring");
         act_mana(&mut g, 0);
@@ -922,13 +920,14 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Mana replacements + repeated mana + restricted mana + triggered mana
     let mc = r#"{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}"#;
-    let c0 = r#"{"test":"land_played_this_turn"}"#.to_string();
-    let c1 = format!(r#"{{"test":"controlled","condition":{mc}}}"#);
-    for cs in [c0, c1] {
+    for condition in [mtg_contracts::kir::Cond::lands_played(), j(mc)] {
         let cat = edit_def(W, "Gilded Lotus", |l| {
-            let orig = json!(&l.mana_abilities[0].production);
-            let p = json!({"mana": "instead", "condition": j::<Value>(&cs), "original": {"mana": "any_color"}, "replacement": orig});
-            l.mana_abilities[0].production = jval(p);
+            let replaced = &mut l.mana_abilities[0].production;
+            let production = std::mem::replace(replaced, ManaProduction::any_color());
+            replaced.instead = Some(Box::new(ManaInstead {
+                condition,
+                production,
+            }));
         });
         let mut g = g0(cat, "", "0:Gilded Lotus");
         act_mana_pay(&mut g, 0);
@@ -936,7 +935,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         push_r(&mut out, g);
     }
     let m1 = r#"{"term":"mana","cost":{"generic":"1","colored":[]}}"#;
-    let rep_p = r#"{"mana":"repeated","symbols":["C"],"count":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}}}"#;
+    let rep_p = r#"{"options":[[{"colors":{"from":"listed","colors":["C"]},"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},"split":"each"}]]}"#;
     let cat = edit_def(W, "Sol Ring", |r| {
         r.mana_abilities[0].costs.0.push(j(m1));
         r.mana_abilities[0].production = j(rep_p);
@@ -955,7 +954,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     g.req();
     push_r(&mut out, g);
 
-    let trigs = r#"[{"condition":{"event":{"once_each_turn":true,"pattern":{"activator":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"becomes_tapped","object":[{"atom":"type","kind":"land"}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"production":{"mana":"fixed","symbols":["G"]},"verb":"add_mana"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},{"condition":{"event":{"pattern":{"activator":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"becomes_tapped","object":[{"atom":"type","kind":"land"}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"production":{"mana":"any_color"},"verb":"add_mana"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}]"#;
+    let trigs = r#"[{"condition":{"event":{"once_each_turn":true,"pattern":{"activator":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"becomes_tapped","object":[{"atom":"type","kind":"land"}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"production":{"options":[[{"colors":{"from":"listed","colors":["G"]},"split":"each"}]]},"verb":"add_mana"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},{"condition":{"event":{"pattern":{"activator":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"becomes_tapped","object":[{"atom":"type","kind":"land"}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"production":{"options":[[{"colors":{"from":"listed","colors":["W","U","B","R","G"]},"split":"one"}]]},"verb":"add_mana"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}]"#;
     let cat = edit_def(W, "Darksteel Relic", |r| {
         r.triggered.extend(j::<Vec<TriggeredAbility>>(trigs))
     });
@@ -1004,7 +1003,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     out.push(g);
 
     // CR 608.2d. A resolving spell's color question.
-    let mana = r#"{"op":"kernel","source_block":0,"node":{"do":{"verb":"add_mana","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"production":{"mana":"combination","colors":["B","G"],"count":{"amount":"fixed","value":"2"}}}}}"#;
+    let mana = r#"{"op":"kernel","source_block":0,"node":{"do":{"verb":"add_mana","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"production":{"options":[[{"colors":{"from":"listed","colors":["B","G"]},"amount":{"amount":"fixed","value":"2"},"split":"combination"}]]}}}}"#;
     let cat = edit_sp(B, "Unsummon", |p| {
         (p.targets, p.instructions) = (vec![], vec![j(mana)])
     });
@@ -1026,7 +1025,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     patch_def(&mut cat, "Sol Ring", |r| {
         let ability = &mut r.mana_abilities[0];
         ability.costs.0.push(jval(term));
-        ability.production = mtg_contracts::ManaProduction::AnyColor;
+        ability.production = mtg_contracts::ManaProduction::any_color();
     });
     let mut g = g4(cat, "Unsummon", "0:Island;0:Sol Ring", "Forest");
     cast_res(&mut g, 0, None, &[1]);

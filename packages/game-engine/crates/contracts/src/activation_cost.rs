@@ -143,8 +143,7 @@ impl CostTerm {
         match &mut term {
             _ if times == 1 => {}
             Self::Mana { cost } => {
-                cost.generic.multiply(&Quantity::from(i64::from(times)));
-                cost.colored = cost.colored.repeat(times as usize);
+                *cost = cost.times(&Quantity::from(i64::from(times))).ok()?;
             }
             Self::PayLife { amount } => amount.multiply(&Quantity::from(i64::from(times))),
             Self::Object {
@@ -407,7 +406,7 @@ impl<A: LifeAmount> ActivationCost<A> {
         let mut seen = [false; 9];
         for term in &self.0 {
             let (slot, valid) = match term {
-                CostTerm::Mana { cost } => (0, !cost.generic.is_negative()),
+                CostTerm::Mana { cost } => (0, cost.is_valid()),
                 CostTerm::TapSource => (1, battlefield),
                 CostTerm::Object {
                     cost: ObjectCost::Source { action },
@@ -439,7 +438,7 @@ impl<A: LifeAmount> ActivationCost<A> {
                                 }
                                 _ => false,
                             };
-                            battlefield && !immediate && last == term && paid_first
+                            battlefield && last == term && paid_first
                         }
                         ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand => battlefield,
                         // CR 602.2a, 701.20a: a hand card reveals itself.
@@ -458,7 +457,7 @@ impl<A: LifeAmount> ActivationCost<A> {
                     3,
                     // CR 601.2b, 602.2b: only an activation announces X.
                     (if immediate {
-                        cost.valid() && !cost.random
+                        cost.valid() && !cost.random || cost.valid_taking_all() && battlefield
                     } else {
                         cost.valid_counting_x() && !cost.picked_count()
                             || cost.valid_taking_all() && battlefield
@@ -570,10 +569,7 @@ impl<A: LifeAmount> ActivationCost<A> {
     }
 
     pub fn fixed_mana(&self) -> ManaCost {
-        self.mana().cloned().unwrap_or_else(|| ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        })
+        self.mana().cloned().unwrap_or_default()
     }
 
     pub fn taps_source(&self) -> bool {
@@ -583,6 +579,15 @@ impl<A: LifeAmount> ActivationCost<A> {
     pub fn has_source_object_cost(&self, action: ChosenCostAction) -> bool {
         self.0.contains(&CostTerm::Object {
             cost: ObjectCost::Source { action },
+        })
+    }
+
+    /// CR 601.2h: paying it moves the source to another zone.
+    pub fn moves_source(&self) -> bool {
+        self.0.iter().any(|term| {
+            matches!(term, CostTerm::Object {
+                cost: ObjectCost::Source { action },
+            } if *action != ChosenCostAction::Tap && *action != ChosenCostAction::Reveal)
         })
     }
 
@@ -598,18 +603,6 @@ impl<A: LifeAmount> ActivationCost<A> {
                 }
             )
         })
-    }
-
-    /// The battlefield payment required by the ordinary immediate mana path.
-    /// CR 605.1a, 701.21a: the ability can pay with its source or with the
-    /// permitted permanent named by a chosen cost.
-    pub fn has_mana_object_payment(&self) -> bool {
-        self.taps_source()
-            || self.has_source_object_cost(ChosenCostAction::Sacrifice)
-            || self.chosen().is_some_and(|cost| {
-                cost.action == ChosenCostAction::Tap
-                    || (cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() == Some(1))
-            })
     }
 
     pub fn chosen(&self) -> Option<&ChosenObjectCost> {

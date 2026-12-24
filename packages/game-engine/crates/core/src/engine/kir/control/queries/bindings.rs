@@ -424,7 +424,7 @@ fn player_action_scope<'txn>(
     Ok(match scope {
         Node::ForEach {
             var,
-            over: Domain::Players { players },
+            over: Domain::Players { players, .. },
             body,
         } if mtg_contracts::kir::distributes_player_actions(*var, body) => Some((*var, players)),
         _ => None,

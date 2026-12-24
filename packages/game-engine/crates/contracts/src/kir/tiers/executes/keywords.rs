@@ -196,6 +196,11 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }
+    // CR 702.51a, 702.66a, 702.126a: these pay generic mana, and what "Spend
+    // only" covers of it is no plain generic mana.
+    if d.spend_only.is_some() && (d.delve || d.improvise || d.convoke) {
+        return cell("keyword", "spend-only:other-payment");
+    }
     if d.improvise && d.spell.is_none() {
         return cell("keyword", "improvise");
     }

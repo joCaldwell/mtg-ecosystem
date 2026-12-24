@@ -158,7 +158,7 @@ pub(in super::super) fn greatest_discarded(
     });
     Ok(Amount::Greatest {
         var: member.id(),
-        over: kir::Domain::Players { players },
+        over: kir::Domain::players(players),
         of: Box::new(Amount::Count {
             set: SetExpr::Past {
                 of,
@@ -225,6 +225,11 @@ pub(in super::super) fn counted(
 
     let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    if node.pays_any() {
+        return Ok(Amount::Var {
+            of: Ref::kept(keep(cx, from), kir::StepRole::Amount),
+        });
+    }
     // What each of several players did is no one number.
     let verb = kir::step_producer_verb(node)
         .filter(|step| !step.repeats)

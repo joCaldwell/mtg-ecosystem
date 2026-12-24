@@ -63,7 +63,7 @@ export function paymentAdviceResponse(value: unknown): PaymentAdviceResponse {
   if (value.advice.kind === 'answer') {
     const answer = value.advice.answer;
     if (answer.answer !== 'pay' || !(answer.pay.step === 'spend' ||
-      answer.pay.step === 'spend_restricted' || (answer.pay.step === 'finish' && answer.pay.undo_on_failure))) {
+      (answer.pay.step === 'finish' && answer.pay.undo_on_failure))) {
       throw new ProtocolError('Invalid advised payment answer');
     }
   }

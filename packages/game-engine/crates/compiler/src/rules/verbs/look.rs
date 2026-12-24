@@ -92,7 +92,19 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
             {
                 return Err(reject("whole_library"));
             }
-            _ => return Err(reject("object")),
+            // "Look at that many cards from the top of your library".
+            object => match exile::library_prefix(object)? {
+                Some((Some(Owner::Your), amount)) => {
+                    let player = PlayerExpr::you(cx.context);
+                    let count = prefix_count(cx, amount)?;
+                    kir::InspectSource::LibraryTop {
+                        player,
+                        count,
+                        until: None,
+                    }
+                }
+                _ => return Err(reject("object")),
+            },
         },
     };
     let owner = match &source {

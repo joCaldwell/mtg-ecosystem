@@ -36,9 +36,9 @@ use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     amount, distinct_target, effects_read_cast_source, filter_control, library_owner,
-    names_attached_host, names_cost, names_objects_of, names_remainder, names_result, names_source,
-    names_target_of, object, other, path, player, player_path, possessive, recipient, step_result,
-    unread_exclusion, zone_owner,
+    measures_own_cast, names_attached_host, names_cost, names_objects_of, names_remainder,
+    names_result, names_source, names_target_of, object, other, path, player, player_path,
+    possessive, recipient, step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use tracking::{
     PrefixPick, bind_payment_x, bound_payment_x, defer_x_to_payment, each_player_performs,
@@ -190,6 +190,17 @@ struct PaidX {
 }
 
 impl Table {
+    /// Whether the object at `path` is the spell of a "mana spent to cast"
+    /// amount.
+    fn measures_spent_mana(&self, path: &str) -> bool {
+        path.strip_suffix("/what").is_some_and(|amount| {
+            self.nodes.values().any(|node| {
+                node.path == amount
+                    && matches!(&node.node, Owned::Amount(ast::Amount::ManaSpent(_)))
+            })
+        })
+    }
+
     fn held(&self, node: Node<'_>) -> Option<&Held> {
         self.nodes
             .get(&node.address())

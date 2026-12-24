@@ -42,6 +42,11 @@ pub(in crate::engine::decision_context) use casting::{
 };
 pub(in crate::engine) use casting::{declared_options, option_offer, plain_mana};
 pub use declaration::refusal_reason;
+
+/// The menu words for one instruction that has no target.
+pub(crate) fn verb_words(verb: &mtg_contracts::kir::Verb) -> Option<String> {
+    menu::verb_words(verb, &[], 36)
+}
 pub(in crate::engine) use menu::option_words;
 pub(in crate::engine) use offers::answer_words;
 pub(in crate::engine::decision_context) use payment::payment_order;
@@ -85,6 +90,17 @@ fn pending_node(txn: &RulesTxn) -> Option<&Node> {
         Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
         _ => None,
     }
+}
+
+/// Whether the payment being announced is "any amount of mana" (CR 107.3f).
+fn pays_any(txn: &RulesTxn) -> bool {
+    let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
+        return false;
+    };
+    let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume) else {
+        return false;
+    };
+    (txn.node_at(task)).is_ok_and(|(node, _)| node.pays_any())
 }
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
