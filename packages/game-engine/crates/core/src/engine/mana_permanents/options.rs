@@ -7,7 +7,7 @@ use crate::engine::triggers::{
     mana_origin,
     witness::{TapEffects, tap_effects},
 };
-use mtg_contracts::kir::PlayerCounterKind;
+use mtg_contracts::kir::{Cond, PlayerCounterKind};
 use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption, ManaSteps};
 
@@ -250,7 +250,9 @@ fn mana_option(
         effects.push(ManaEffect::Other);
     }
     let mut hits = vec![];
-    let (then, steps) = step_effects(ability.instructions());
+    let (then, steps) = step_effects_if(ability.instructions(), &|cond| {
+        holds_once_paid(txn, source, &ability, cond)
+    });
     for step in steps {
         match step {
             ManaEffect::Damage { amount } => hits.push((source, amount)),
@@ -319,6 +321,42 @@ fn adds_no_mana(
     Ok(matches!(outputs.as_slice(), [only] if only.is_empty()))
 }
 
+/// CR 602.2h, 608.2c: whether a step's condition on its source's counters holds
+/// once the ability's cost has removed some. `None` for any other condition,
+/// and when the count isn't known yet.
+fn holds_once_paid(
+    txn: &RulesTxn,
+    source: ObjectId,
+    ability: &ManaAbility,
+    condition: &Cond,
+) -> Option<bool> {
+    let Cond::Compare {
+        left:
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(kind),
+            },
+        cmp,
+        right: Amount::Fixed { value },
+    } = condition
+    else {
+        return None;
+    };
+    if steps_place_counters(ability) {
+        return None;
+    }
+    let mut left = txn.current(source).ok()?.counter_count(kind);
+    for term in &ability.costs.0 {
+        match term {
+            CostTerm::RemoveSourceCounters { cost } if cost.kind == *kind => {
+                left.subtract(cost.amount.fixed()?);
+            }
+            CostTerm::PlaceCounters { .. } | CostTerm::RemoveChosenCounters { .. } => return None,
+            _ => {}
+        }
+    }
+    Some(crate::engine::condition::compare(&left, *cmp, value))
+}
 fn mana_outputs(
     txn: &RulesTxn,
     player: PlayerId,

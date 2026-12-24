@@ -30,7 +30,7 @@ export interface Draft {
   parts: LogPart[];
   extra: Omit<LogEntry, 'key' | 'turn' | 'player' | 'parts'>;
   /** `subject`: the cards lead and the verb follows ("A was exiled …"). */
-  readonly group?: { readonly verb: string; readonly after: readonly LogPart[]; readonly objects: Card[]; rest: number; readonly drawn?: true; readonly subject?: true; readonly what?: Did['what'] | undefined };
+  readonly group?: { readonly verb: string; readonly after: readonly LogPart[]; readonly objects: Card[]; rest: number; readonly subject?: true; readonly what?: Did['what'] | undefined };
   at: number | undefined;
   /** The stack object it reports leaving, or going on the stack. */
   departs?: string;
@@ -110,12 +110,12 @@ export class Lines {
   /** "Discarded A", then "Discarded 3: A, B, C" as more arrive in the same view;
    * with `subject`, "A was exiled", then "A, B were exiled". `rest`: cards
    * of the group this viewer can't name ("Put 3 …: A and 2 more"). */
-  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.turn(), rest = 0, what = undefined as Did['what'] | undefined, flat = false } = {}): void {
+  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], subject = false, turn = this.turn(), rest = 0, what = undefined as Did['what'] | undefined, flat = false } = {}): void {
     const key = `${player}|${verb}|${after.map((p) => (typeof p === 'string' ? p : 'object' in p ? p.object.handle : JSON.stringify(p))).join('')}|${subject}|${turn}|${flat ? '' : this.part(this.at)}`;
     const found = this.#groups.get(key);
     // A group reads at its first card's event.
     if (found) { found.group!.objects.push(object); found.group!.rest += rest; if (this.at !== undefined && (found.at === undefined || this.at < found.at)) found.at = this.at; return; }
-    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], rest, ...(drawn ? { drawn: true as const } : {}), ...(subject ? { subject: true as const } : {}), what }, at: this.at, flat };
+    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], rest, ...(subject ? { subject: true as const } : {}), what }, at: this.at, flat };
     this.#groups.set(key, draft);
     this.drafts.push(draft);
   }
@@ -133,7 +133,7 @@ export class Lines {
       parts: group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
         : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
         : [...joined([`${group.verb} ${n}`, ...group.after, ': ']), ...list(group.objects, group.rest)],
-      extra: { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }),
+      extra: { ...(group.subject ? {} : { adds: true as const }),
         ...(group.what ? { did: { what: group.what, cards: group.objects, n, ...(group.subject ? { words: [group.verb, ...group.after] } : {}) } } : {}) },
     };
   }
@@ -196,5 +196,5 @@ export const causer = (lines: Lines, before: View, view: View, at: number) => {
 
 /** "Drew a card" or "Drew N cards": draws whose cards this viewer can't name. */
 export function drew(lines: Lines, player: number, n: number): void {
-  if (n > 0) lines.add(player, [`Drew ${n === 1 ? 'a card' : `${n} cards`}`], { counts: { drawn: n }, hidden: n, did: { what: 'drew', n } }, lines.latest());
+  if (n > 0) lines.add(player, [`Drew ${n === 1 ? 'a card' : `${n} cards`}`], { hidden: n, did: { what: 'drew', n } }, lines.latest());
 }

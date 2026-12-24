@@ -5,15 +5,12 @@ import { COUNTER_LABELS, counted, counterLabel, PLAYER_COUNTERS } from "./playMo
 
 type Session = PlaytestView["session"];
 export type LogEntry = Session["log"][number];
-export interface TurnCounts { drawn: number; lands: number; spells: number }
 /** A run of text, or a card's name the reader can point at. */
 export type LogPart = string | { readonly oracle: string; readonly name: string };
 /** `seat` is the player who acted; `entry` is the public view it was worded
  * from (absent on the line a new game opens with). */
 export interface LogLine { key: string; parts: LogPart[]; text: string; seat: number; entry?: LogEntry }
-/** `played`: the lands and spells the turn put on the table, as everyone
- * saw them, in order. */
-export interface LogTurn { turn: number; label: string; counts: TurnCounts; lines: LogLine[]; played: { oracle: string; seat: number }[] }
+export interface LogTurn { turn: number; label: string; lines: LogLine[] }
 
 /** The entries of the current game's timeline: the session keeps undone
  * entries for redo, and each entry names the step that produced it. A new
@@ -24,27 +21,19 @@ export function visibleLog(session: Session): LogEntry[] {
   return session.log.filter((entry) => entry.step > start && entry.step <= session.frame.step);
 }
 
-const COUNTED = { draw: "drawn", land: "lands", cast: "spells" } as const;
-
-/** The log as lines grouped by turn, oldest first, each turn with its own
- * draws, lands and spells. Every line is worded from the entry's public view,
- * so a drawn card or a face-down permanent is never named. Game totals are
- * the frame's `stats`, which survive log trimming. */
+/** Public lines grouped by turn, oldest first. */
 export function logTurns(session: Session): LogTurn[] {
   const turns: LogTurn[] = [];
   // A game started on this table opens its log with that line.
   const game = session.frame.game?.step;
-  if (game) turns.push({ turn: 0, label: "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, played: [], lines: [{ key: `game.${game}`, parts: ["Started a new game"], text: "Started a new game", seat: 0 }] });
+  if (game) turns.push({ turn: 0, label: "Opening hand", lines: [{ key: `game.${game}`, parts: ["Started a new game"], text: "Started a new game", seat: 0 }] });
   visibleLog(session).forEach((entry, index) => {
     let group = turns.at(-1);
     if (!group || group.turn !== entry.turn) {
-      group = { turn: entry.turn, label: entry.turn ? `Turn ${entry.turn}` : "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, lines: [], played: [] };
+      group = { turn: entry.turn, label: entry.turn ? `Turn ${entry.turn}` : "Opening hand", lines: [] };
       turns.push(group);
     }
-    const counted = COUNTED[entry.kind as keyof typeof COUNTED];
-    if (counted) group.counts[counted] += entry.count ?? entry.cards?.length ?? 1;
     const parts = describe(session, entry), shown = publicEntry(entry), seat = entry.seat ?? 0;
-    if ((entry.kind === "land" || entry.kind === "cast") && shown.cards) group.played.push(...shown.cards.map((oracle) => ({ oracle, seat })));
     group.lines.push({ key: `${entry.step}.${index}`, parts, text: lineText(parts), seat, entry: shown });
   });
   return turns;
@@ -320,14 +309,4 @@ export function logRuns(session: Session, lines: readonly LogLine[]): LogRun[] {
     });
   }
   return runs;
-}
-
-/** The opening as one phrase: your keep and mulligans, else its last line. */
-export function openingSummary(turn: LogTurn): string {
-  const yours = turn.lines.filter((line) => line.seat === 0);
-  const mulligans = yours.filter((line) => line.entry?.kind === "mulligan").length;
-  const kept = [...yours].reverse().find((line) => line.entry?.kind === "keep")?.entry?.value;
-  const m = mulligans ? plural(mulligans, "mulligan") : "";
-  if (kept != null) return m ? `Kept ${kept}, ${m}` : `Kept ${kept}`;
-  return m || (turn.lines.at(-1)?.text ?? "");
 }

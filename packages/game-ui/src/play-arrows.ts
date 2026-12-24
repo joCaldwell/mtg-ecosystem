@@ -1,5 +1,6 @@
 /** Routes of the lines over the table, in table pixels: the stack's target
- * arrows (PlayStackArrows) and who blocks whom (PlayBlockLines, `toBlocked`).
+ * arrows (PlayStackArrows), who blocks whom and what pays for what
+ * (PlayBlockLines, `toBlocked`).
  * A stack route leaves the stack object's left edge and ends in an arrowhead
  * whose tip meets the centre of the target's edge facing the stack. */
 
@@ -94,15 +95,16 @@ export function toStackObject(start: Point, target: Box, out = 18): Route {
 
 /** From a blocker to an attacker it blocks, by the edges that face each
  * other; where the two lie side by side (two boards next to each other) it
- * hangs under both, clear of the cards between. `at` is how far along its
- * edge each end stands, so lines that share a creature fan out. */
-export function toBlocked(blocker: Box, attacker: Box, at: { readonly from: number; readonly to: number }): Route & { readonly dot: Point } {
+ * hangs under both, clear of the cards between, or runs `over` them, that far
+ * up. `at` is how far along its edge each end stands, so lines that share a
+ * creature fan out. A `high` one turns down only at its end, above those
+ * that run over. */
+export function toBlocked(blocker: Box, attacker: Box, at: { readonly from: number; readonly to: number }, { long = 10, over, high }: { long?: number | undefined; over?: number | undefined; high?: boolean | undefined } = {}): Route & { readonly dot: Point } {
   const above = attacker.y + attacker.height / 2 < blocker.y, below = blocker.y + blocker.height < attacker.y + attacker.height / 2;
-  const under = !above && !below;
+  const beside = !above && !below, arch = beside && over !== undefined, onTop = below || arch;
   const x = blocker.x + blocker.width * at.from, to = attacker.x + attacker.width * at.to;
-  const dot = { x, y: above ? blocker.y + 7 : blocker.y + blocker.height - 7 };
-  const dir = { x: 0, y: below ? 1 : -1 };
-  const { base, head: mark } = head({ x: to, y: below ? attacker.y - 1 : attacker.y + attacker.height + 1 }, dir, 10);
-  const bend = under ? Math.max(dot.y, base.y) + clamp(Math.abs(to - x) * .12, 18, 44) : (dot.y + base.y) / 2;
+  const dot = { x, y: above || arch ? blocker.y + 7 : blocker.y + blocker.height - 7 };
+  const { base, head: mark } = head({ x: to, y: onTop ? attacker.y - 1 : attacker.y + attacker.height + 1 }, { x: 0, y: onTop ? 1 : -1 }, long);
+  const bend = arch ? Math.min(dot.y, base.y) - over : beside ? Math.max(dot.y, base.y) + clamp(Math.abs(to - x) * .12, 18, 44) : high && below ? dot.y : (dot.y + base.y) / 2;
   return { head: mark, dot, path: `M${x},${dot.y} C${x},${bend} ${to},${bend} ${to},${base.y}` };
 }

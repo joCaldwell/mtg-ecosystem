@@ -1,4 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ImgHTMLAttributes, type ReactNode } from 'react';
+import { usePlay } from './play-context.ts';
+import type { PlayCard } from './play-model.ts';
 import { PlayManaText } from './PlayMana.tsx';
 import styles from './PlayPanel.module.css';
 
@@ -18,12 +20,8 @@ export function PlayImg({ src, fallback = null, onError, ...rest }: { src: strin
 /** A side panel in the table's drawer (the playtester's log, the live
  * table's effects): a scrolling feed of groups over rows pinned below it.
  * Text sits 1rem inside the bare drawer on every side. */
-export function PlayPanel({ fit, children }: {
-  /** Labels take their own width rather than one fixed column. */
-  fit?: boolean | undefined;
-  children: ReactNode;
-}) {
-  return <div className={styles.panel} data-fit={fit || undefined}>{children}</div>;
+export function PlayPanel({ children }: { children: ReactNode }) {
+  return <div className={styles.panel}>{children}</div>;
 }
 
 /** The panel's scrolling part. It fades out while more lies below, and with
@@ -55,27 +53,24 @@ export function PlayPanelFeed({ label, follow, children, ...rest }: {
   return <div ref={feed} className={styles.feed} aria-label={label} data-more={below || undefined} onScroll={measure} {...rest}>{children}</div>;
 }
 
-/** A group: one fixed-height row (its label, a quiet summary, then a chevron
- * that folds it) over its lines. Open, it sits on a raised tile under a
- * heading that sticks while its lines scroll. Lines are `<ol>`s of `<li>`s
- * and `PlayPanelRun`s. */
-export function PlayPanelGroup({ label, summary, open, onToggle, children, ...rest }: {
-  label: ReactNode;
-  summary: ReactNode;
+/** Round and duration headings stick. A turn inside a round uses its seat colour. */
+export function PlayPanelGroup({ label, seat, open, onToggle, children, ...rest }: {
+  label: string;
+  seat?: number | undefined;
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
 } & Omit<HTMLAttributes<HTMLElement>, 'children' | 'className'>) {
+  const Heading = seat === undefined ? 'h3' : 'h4';
   const id = useId();
   return (
     <section className={styles.group} data-open={open || undefined} {...rest}>
-      <h3 className={styles.head}>
+      <Heading className={styles.head} style={seat === undefined ? undefined : seatTone(seat)}>
         <button type="button" className={styles.row} aria-expanded={open} aria-controls={id} onClick={onToggle}>
           <span className={styles.label}>{label}</span>
-          {summary}
           <PanelChevron />
         </button>
-      </h3>
+      </Heading>
       <div id={id} className={styles.lines} hidden={!open}>{children}</div>
     </section>
   );
@@ -107,7 +102,7 @@ export function PlayPanelDigestMark() {
   return <span className={styles.digest}>{'\u00a0·'}</span>;
 }
 
-/** A row pinned under the feed, such as totals: a label column and a summary. */
+/** Players out of the game stay pinned below the feed. */
 export function PlayPanelRow({ label, children, ...rest }: { label: ReactNode; children: ReactNode }
   & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
   return <div className={styles.row} role="group" {...rest}>
@@ -116,24 +111,14 @@ export function PlayPanelRow({ label, children, ...rest }: { label: ReactNode; c
   </div>;
 }
 
-/** A row's summary as quiet text, cut with an ellipsis. */
-export function PlayPanelSummary({ children }: { children: ReactNode }) {
-  return <span className={styles.summary}>{children}</span>;
-}
-
-/** A row's summary as counts: each number bright over a quiet word. */
+/** Player names alongside their last turns. */
 export function PlayPanelCounts({ children, ...rest }: { children: ReactNode } & Omit<HTMLAttributes<HTMLSpanElement>, 'children' | 'className'>) {
   return <span className={styles.counts} {...rest}>{children}</span>;
 }
-export function PlayPanelCount({ count, word }: { count: ReactNode; word: ReactNode }) {
-  return <span><b>{count}</b> {word}</span>;
-}
-
-/** Another player's lines in a group: a faint tile in their colour, named once. */
+/** Consecutive actions by another player, named once. */
 export function PlayPanelRun({ seat, name, children }: { seat: number; name: string; children: ReactNode }) {
   return <div className={styles.run} style={seatTone(seat)} role="group" aria-label={name}>
-    <p className={styles.by} aria-hidden="true">{name}</p>
-    {children}
+    <span className={styles.who} aria-hidden="true">{name}</span>{children}
   </div>;
 }
 
@@ -160,18 +145,28 @@ export function PlayPanelWords({ text, names }: { text: string; names: PlayPanel
     : <PlayManaText key={i} text={piece} />))}</>;
 }
 
-/** A card in a line: a chip with its art that fits the line's rhythm. */
-export function PlayPanelCard({ name, image, art, ...rest }: {
-  name: string;
-  /** The full card print. */
-  image?: string | null | undefined;
-  /** Art drawn some other way, in place of `image`, sized by the host. */
-  art?: ReactNode;
-} & Omit<HTMLAttributes<HTMLSpanElement>, 'children' | 'className'>) {
-  return <span className={styles.chip} {...rest}>
-    {art ?? <PlayImg src={image} alt="" decoding="async" loading="lazy" />}
-    <span className={styles.chipName}>{name}</span>
-  </span>;
+/** Only references with a permitted preview get the table's dashed underline. */
+export function PlayReference({ card, children }: { card: PlayCard | null | undefined; children: ReactNode }) {
+  const play = usePlay();
+  const missed = useRef(false);
+  if (!card) return <>{children}</>;
+  const enter = (element: HTMLElement) => {
+    missed.current = play.yields(element);
+    if (!missed.current) play.hover(card, element, true);
+  };
+  return <span data-preview-id={card.id} data-card-reference="" tabIndex={0}
+    onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
+    onPointerMove={(e) => { if (missed.current) enter(e.currentTarget); }}
+    onPointerLeave={(e) => {
+      missed.current = false;
+      if (play.yields(e.currentTarget)) return;
+      const row = e.currentTarget.closest<HTMLElement>('[data-play-card]');
+      const parent = row?.dataset.playId && play.cards.get(row.dataset.playId);
+      if (parent && e.relatedTarget instanceof Node && row.contains(e.relatedTarget)) play.hover(parent, row);
+      else play.hover(null, null);
+    }}
+    onFocus={(e) => { e.stopPropagation(); play.hover(card, e.currentTarget, true); }}
+    onBlur={() => play.hover(null, null)}>{children}</span>;
 }
 
 function PanelChevron() {

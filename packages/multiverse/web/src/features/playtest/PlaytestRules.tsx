@@ -7,7 +7,7 @@ import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, opened, openGame } from "../play/index.ts";
 import { commanderless, faceDownSaid, fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
-import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { boardStart, dealtCards, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
 import { ownedIds, playerState, seatName } from "./playModel.ts";
@@ -26,7 +26,12 @@ async function deal(deckId: number, seat: number, round: number): Promise<Deal> 
   const { state } = await api.getDeck(deckId);
   let n = 0;
   const cards = (role: TableObject["role"]): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
-    .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: dealtHandle(seat, deckId, round, n++), oracle_id: card.oracle_id, name: card.name })));
+    .flatMap((card) => {
+      const picks = card.printings?.flatMap(p => Array<string | undefined>(p.quantity).fill(p.printing?.id));
+      return Array.from({ length: card.quantity }, (_, i) => ({
+        handle: dealtHandle(seat, deckId, round, n++), oracle_id: card.oracle_id, name: card.name, printing: picks?.[i],
+      }));
+    });
   const library = cards("card");
   for (let i = library.length - 1; i > 0; i--) {
     const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));
@@ -153,7 +158,18 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   const request = useRef<string | null>(null), mounted = useRef(true);
   const [launching, setLaunching] = useState(false), [problem, setProblem] = useState<{ text: string; retry: boolean } | null>(null);
   const [blocked, setBlocked] = useState(false);
-  const launch = JSON.stringify([check.key, modes]);
+  const selected = useMemo(() => {
+    const ids: Record<string, string> = {};
+    for (const object of Object.values(f.objects)) {
+      const id = object.printing?.image_normal.match(/\/front\/([a-f0-9-]{36})@/)?.[1];
+      if (id && !object.token) ids[object.id] = id;
+    }
+    for (const card of Object.values(choices.deals).flatMap(dealtCards)) {
+      if (card.printing) ids[card.handle] = card.printing;
+    }
+    return Object.keys(ids).length ? ids : undefined;
+  }, [f.objects, choices.deals]);
+  const launch = JSON.stringify([check.key, modes, selected]);
   useEffect(() => { request.current = null; setProblem(null); }, [launch]);
   useEffect(() => {
     mounted.current = true;
@@ -168,7 +184,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
     setLaunching(true);
     setProblem(null);
     try {
-      const result = await api.launchBoard(board, modes, s.deck_id, request.current, server), { admission, game } = result, started = opened(result);
+      const result = await api.launchBoard(board, modes, s.deck_id, request.current, server, selected), { admission, game } = result, started = opened(result);
       if (!mounted.current) return;
       // The rules game opens with the hand in the order it has here.
       const hand = ownedIds(view, "hand", 0).map((id) => s.cards[f.objects[id]!.oracle_id]!.name);

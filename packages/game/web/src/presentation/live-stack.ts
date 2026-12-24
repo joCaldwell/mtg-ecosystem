@@ -344,6 +344,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const face: PlayFace = {
     name: rule ?? (source ? `${source.name}: ${kind}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
+    ...(source?.fallbackImage && { fallbackImage: source.fallbackImage }),
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.

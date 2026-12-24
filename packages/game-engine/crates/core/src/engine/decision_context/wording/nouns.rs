@@ -4,8 +4,8 @@
 use super::{colour, kind_name, title};
 use crate::engine::{CardKind, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
-    subtype_plural,
+    Amount, Atom, AttackPlayerTest, Cmp, EventPlayerRole, Place, PlayerExpr, Pred, Ref, TargetKind,
+    ZoneExpr, subtype_plural,
 };
 use mtg_view::keyword_name;
 
@@ -278,6 +278,13 @@ fn whose(player: &PlayerExpr, verb: &str) -> Option<String> {
     match player {
         player if you(player) => Some(format!("you {verb}")),
         PlayerExpr::OpponentsOf { player } if you(player) => Some(format!("an opponent {verb}s")),
+        // CR 508.4, 702.39a.
+        PlayerExpr::Is {
+            who:
+                Ref::EventPlayer {
+                    role: EventPlayerRole::DefendingPlayer,
+                },
+        } => Some(format!("defending player {verb}s")),
         _ => None,
     }
 }

@@ -46,6 +46,7 @@ export const NO_TOKENS: TokenPrintings = new Map();
 export interface Printings {
   readonly cards: ReadonlyMap<string, Printed>;
   readonly tokens: TokenPrintings;
+  readonly looks?: Observation['card_looks'];
 }
 
 /** An emblem by the card that made it, on the face that says so, or its own
@@ -64,8 +65,8 @@ export function emblemName(label: string, emblems: View['emblems'], printed: Pri
   return maker ? `${maker} emblem` : 'Emblem';
 }
 
-export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): Printings {
-  return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
+export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS, looks?: Observation['card_looks']): Printings {
+  return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens, looks };
 }
 
 /** Printed faces without a current object, using the private-zone image rule. */
@@ -144,6 +145,19 @@ export type CardImages = (url: string, zone: ZoneName) => string | null;
 export const textOnlyImages: CardImages = () => null;
 const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const SCRYFALL_IMAGE = new RegExp(`^https://cards\\.scryfall\\.io/(?:normal|small|large)/(front|back)/([a-f0-9])/([a-f0-9])/(${UUID})\\.jpg\\?(\\d{1,12})$`);
+const LOOK = new RegExp(`^(${UUID})@([0-9]{1,12})(?:@([0-9]{1,12}))?$`);
+
+/** Only the physical card identified in this observation has this printing. */
+export function printingImage(printed: Printings, object: VisibleObject, face: Printed['faces'][number], images: CardImages) {
+  const normal = face.image_url ? images(face.image_url, object.zone.zone) : null;
+  const look = object.oracle_id && !object.token && !object.copied_oracle_id && printed.looks?.[object.handle];
+  const match = look && LOOK.exec(look);
+  if (!match) return { image: normal };
+  const back = face.face_index === 1 && match[3];
+  const image = images(`/api/card-images/private/grid/${back ? 'back' : 'front'}/${match[1]}@${back || match[2]}`, object.zone.zone);
+  return image && image !== normal ? { image, fallbackImage: normal } : { image: normal };
+}
+
 const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/${UUID}@\\d{1,12}$`);
 // A same-origin, root-relative path: `/segment/segment`. Absolute URLs,
 // protocol-relative `//host` and `/\host` (browsers read both as a host),

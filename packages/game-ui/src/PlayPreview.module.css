@@ -58,7 +58,7 @@
 .card { container-type: size; }
 .card:has(> .stats) span:has(> [data-play-rules]) { padding-block-end: calc(3.9cqb + max(6.6cqb, 1.125rem) + .375rem); }
 /* Taller than the print when the text needs it at its floor; never over art. */
-.card[data-grow]:not(:has([data-art='art'], [data-art='wait'])) { aspect-ratio: auto; block-size: var(--game-preview-h); }
+.card[data-grow]:not(:has([data-art='art'], [data-art='fallback'], [data-art='wait'])) { aspect-ratio: auto; block-size: var(--game-preview-h); }
 .back {
   position: absolute;
   inset: 0;

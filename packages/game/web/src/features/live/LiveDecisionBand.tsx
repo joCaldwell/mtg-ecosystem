@@ -101,7 +101,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // It comes with core's answer: above the bar, where it moves none of its buttons.
   const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't plan this. Tap your mana yourself</span></TableActionNote>;
   const staysNote = payment.stays && <TableActionNote key="stays"><span role="status"><PlayManaText text={payment.stays} /></span></TableActionNote>;
-  const notes = yieldNote || status || refusalNote || autoNote || staysNote ? <>{yieldNote}{status}{refusalNote}{autoNote}{staysNote}</> : null;
+  // COR-278: the payment is good, but a card that reads the mana may get less from it than from another.
+  const lessNote = payment.leftOut && !stage.browsed && <TableActionNote key="less"><span role="status">{payment.leftOut}</span></TableActionNote>;
+  const notes = yieldNote || status || refusalNote || autoNote || staysNote || lessNote ? <>{yieldNote}{status}{refusalNote}{autoNote}{staysNote}{lessNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
     ...(request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !payment.ready, onSelect: payment.cancel }] : []),
@@ -114,7 +116,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
-      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
+      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<span data-card-reference={action.card && !disabled ? '' : undefined}>{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}</span>{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}
