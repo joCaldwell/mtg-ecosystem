@@ -392,7 +392,7 @@ function deckRefs(db: Database, ids: number[]): Map<number, DeckRef & { card_cou
       cmdByDeck.set(c.deck_id, list);
     }
     for (const d of db.prepare(
-      `SELECT d.id, d.slug, d.name, COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
+      `SELECT d.id, d.slug, d.name, (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
        FROM decks d WHERE d.id IN (${marks})`,
     ).all(...chunk) as Array<{ id: number; slug: string; name: string; card_count: number }>) {
       out.set(d.id, { slug: d.slug, name: d.name, card_count: d.card_count, commander_art: cmdByDeck.get(d.id) ?? [] });

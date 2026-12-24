@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Actor } from "../src/actor.ts";
 import { createDeck, requireViewableDeck } from "../src/deck/service.ts";
+import { publicDeckState } from "../src/state.ts";
 import { setVisibility } from "../src/sharing.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { handleProblem } from "../src/handles.ts";
@@ -147,8 +148,11 @@ test("profile art uses a printing Scryfall offered for that card, stored with it
   const db = testDb();
   try {
     const me = person(db, "painter");
-    // A provider's name stays off the profile of someone with no Public deck until they choose one (§18.5).
+    const id = createDeck(db, me, "Sketches");
+    const slug = setVisibility(db, me, id, "unlisted").slug!;
     db.prepare("UPDATE users SET display_name = 'Jane Q. Doe' WHERE handle = 'painter'").run();
+    assert.equal(publicDeckState(db, null, slug).deck.owner.display_name, "painter");
+    setVisibility(db, me, id, "public");
     assert.equal(publicProfile(db, null, "painter").display_name, "painter");
     // Scryfall oracle ids are UUIDs; the fixture's are not.
     db.exec("PRAGMA foreign_keys = OFF");
