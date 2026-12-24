@@ -8,7 +8,7 @@ use crate::engine::{
     AbilityKey, Action, ActivatedAbilityIdentity, Candidate, CandidateLabel, CardFace,
     DamageEffectCandidate, DamageEffectKind, DecisionSource, DecisionSourceKind, EffectKey,
     EffectiveTriggerAbility, FaceDownKind, FaceUpRoute, Flag, Frame, GainedAbilityLocation,
-    HandExiled, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity, ReplacementKey,
+    HandExiled, KeywordAbility, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity, ReplacementKey,
     ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
     VisibleDamageEffectCandidate, ability_layers, face_down, last_known, replacement, rooms,
 };
@@ -145,7 +145,15 @@ fn activated_ability_label(
                     .filter(|quote| !mana_symbols(quote).is_empty());
             }
             let holder = || Some(object_candidate_text(txn, viewer, object, false));
-            wording::activation(ability, holder, source.as_ref())
+            // CR 702.177a: the keyword comes first and nothing is left out.
+            let once = matches!(
+                ability.keyword,
+                Some(KeywordAbility::Exhaust | KeywordAbility::PowerUp)
+            );
+            match source.as_ref().filter(|line| once && !line.text.is_empty()) {
+                Some(line) => line.text.trim_end_matches('.').into(),
+                None => wording::activation(ability, holder, source.as_ref()),
+            }
         }
     };
     (text, source, mana)

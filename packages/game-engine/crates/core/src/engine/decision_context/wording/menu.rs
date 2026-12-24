@@ -4,8 +4,8 @@
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
+    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
+    CombatObstacle, Cond, CounterKind, Domain, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
     InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
     LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
     PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
@@ -628,6 +628,46 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             .all(|node| matches!(node.verb(), Some(Verb::SetDayNight { .. }))) =>
         {
             "Change day or night".into()
+        }
+        // CR 701.46a: adapt, "if this permanent has no +1/+1 counters".
+        Node::If {
+            condition:
+                Cond::Compare {
+                    left:
+                        Amount::CountersOn {
+                            object: Ref::Source,
+                            counter: Some(CounterKind::PlusOnePlusOne),
+                        },
+                    cmp: Cmp::AtMost,
+                    right,
+                },
+            then,
+            otherwise: None,
+        } if right.as_fixed() == Some(&Quantity::from(0i64))
+            && let Some(Verb::PutCounters { parts }) = then.verb()
+            && let [part] = parts.as_slice()
+            && part.counter == CounterKind::PlusOnePlusOne =>
+        {
+            format!("Adapt {}", part.amount.as_fixed()?)
+        }
+        // CR 707.2: one token copy of each of them.
+        Node::ForEach {
+            var,
+            over:
+                Domain::Objects {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                },
+            body,
+        } if matches!(body.verb(), Some(Verb::CreateTokens { parts, .. })
+            if matches!(parts.as_slice(), [part] if part.count.as_fixed() == Some(&Quantity::from(1i64))
+                && matches!(&part.token, TokenSpec::Copy { original: Ref::BoundVar { id }, .. } if id == var))) =>
+        {
+            let noun = nouns::object_noun(filter, "permanent")?.label();
+            format!("Copy each {}", offers::uncapitalized(&noun))
         }
         Node::Choose { domain, body, .. } => match domain {
             ChoiceDomain::Value { kind } => match kind {

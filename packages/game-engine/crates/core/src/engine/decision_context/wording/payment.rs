@@ -218,7 +218,29 @@ pub(super) fn describe(
                 commit = Some("Add mana");
                 ("Mana", format!("Split {total} mana"))
             }
-            _ => ("Mana", "Choose mana to add".into()),
+            _ => {
+                // CR 106.1b: several mana of the one colour chosen here.
+                let several = match &d.reason {
+                    ManaColor {
+                        amount: Some(amount),
+                        ..
+                    } => amount.to_u32().filter(|&amount| amount > 1),
+                    _ => None,
+                }
+                .filter(|_| {
+                    (d.candidates.iter()).all(|c| matches!(c, Candidate::Color { .. }))
+                });
+                let prompt = match several {
+                    Some(amount) => {
+                        // What it may pay for is in the instruction.
+                        let line = ctx.instruction.as_ref().map(|i| i.text.clone());
+                        ctx.detail = ctx.detail.take().or(line);
+                        format!("Add {amount} mana of one colour")
+                    }
+                    None => "Choose mana to add".into(),
+                };
+                ("Mana", prompt)
+            }
         },
         Mana { .. } => {
             if let Shape::Pay {
