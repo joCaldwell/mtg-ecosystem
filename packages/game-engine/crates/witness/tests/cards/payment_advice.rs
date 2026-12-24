@@ -2331,8 +2331,12 @@ fn a_signets_spare_mana_pays_for_another_only_when_picked() {
         pays: to(coffers).unwrap(),
         amount: 1.into(),
     };
-    let judged = pay(&after, &[to_coffers]);
+    let judged = pay(&after, std::slice::from_ref(&to_coffers));
     assert_eq!(waits(&judged), (of(third), one(), vec![]));
+    // It stays picked when what its source paid for is taken back.
+    let [_, island, coffers, _] = after;
+    let judged = pay(&[(first, 0, 0, None), island, coffers], &[to_coffers]);
+    assert_eq!(waits(&judged).1, one());
     let picks = [pick.clone()];
     // Each Signet once its cost can be paid at once.
     let plan = [2, 1, 0, 3].map(|at| plan[at].clone());

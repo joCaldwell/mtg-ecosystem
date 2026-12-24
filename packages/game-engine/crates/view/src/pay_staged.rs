@@ -982,16 +982,17 @@ impl<'a> Staging<'a> {
             return None;
         }
         for (at, step) in plan.iter().enumerate() {
-            let Some(pays) = step.pays.as_ref().filter(|_| step.source == *source) else {
+            if step.source != *source {
                 continue;
-            };
+            }
             let production = self.production(step)?;
             let mut units = self.pickable(plan, at, &production)?;
             picks.leave_out(at, &mut units);
             let mut spare = units.iter().filter(|unit| **unit == color).count();
-            // Its own pick is fitted already only if it is for a symbol and
-            // this one for generic mana.
-            if pays.is_generic() || !pick.pays.is_generic() {
+            // Its own pick, if it has one, is fitted already only if it is for
+            // a symbol and this one for generic mana.
+            let own = step.pays.as_ref();
+            if let Some(pays) = own.filter(|own| own.is_generic() || !pick.pays.is_generic()) {
                 let only = matches!(pays, ManaUse::Part { part }
                     if self.slot(*part) == CostPart::Color(color));
                 spare -= usize::from(spare > 0 && (only || spare == units.len()));
