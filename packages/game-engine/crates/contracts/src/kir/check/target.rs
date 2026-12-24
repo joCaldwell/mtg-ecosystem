@@ -221,7 +221,7 @@ impl Knows for Aimed<'_> {
         self.0.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
-        if self.1.card || !query.event.binds_candidate() {
+        if !query.event.binds_candidate() || self.1.card != query.event.binds_card() {
             return unaudited("target history");
         }
         crate::kir::described::candidate_history(query)

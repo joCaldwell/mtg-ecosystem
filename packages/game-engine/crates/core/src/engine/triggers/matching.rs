@@ -1,11 +1,11 @@
 //! Trigger event predicate evaluation and frozen-fact matching helpers.
 use super::{AttackDestination, CastOccurrence, CopyOccurrence, TriggerEventWitness};
-use crate::engine::history_query;
 use crate::engine::{
     BeginningStep, Binder, Characteristics, Color, CounterChange, KeywordAbility,
     ManaProductionFacts, ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackId, TurnState,
     TurnStep, Zone, chosen_cost,
 };
+use crate::engine::{condition, history_query};
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
@@ -283,6 +283,25 @@ impl ObjectFacts for Frozen<'_> {
             Err(_) => Tri::Unknown,
         }
     }
+    fn did(
+        &self,
+        query: &kir::HistoryQuery,
+        cmp: kir::Cmp,
+        value: &Quantity,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Tri {
+        let context = history_query::HistoryContext {
+            candidate: Some(self.facts.object),
+            candidate_controller: Some(self.facts.controller),
+            source,
+            ..history_query::HistoryContext::for_controller(you)
+        };
+        match self.game.read_history(query, context) {
+            Ok(found) => condition::compare(&found, cmp, value).into(),
+            Err(_) => Tri::Unknown,
+        }
+    }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
     }
@@ -353,6 +372,9 @@ pub(in crate::engine) fn holds<F: ObjectFacts>(
             },
             Some(facts),
         ) => facts.shares(*characteristic, set, identity(&Ref::Source)),
+        (Atom::History { query, cmp, value }, Some(facts)) => {
+            facts.did(query, *cmp, value, players.you, identity(&Ref::Source))
+        }
         _ => names(atom, Some(subject), identity).unwrap_or_else(|| match facts {
             Some(facts) => query::matches_atom(facts, players, atom),
             None => Tri::Unknown,

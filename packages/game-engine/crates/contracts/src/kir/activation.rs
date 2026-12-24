@@ -9,24 +9,29 @@ use super::*;
 impl Atom {
     /// CR 400.7: whether this incarnation entered the battlefield this turn.
     pub fn entered_this_turn(entered: bool) -> Self {
-        Self::moved_this_turn(HistoryZone::Any, HistoryZone::Battlefield, entered)
-    }
-
-    pub fn moved_this_turn(from: HistoryZone, to: HistoryZone, moved: bool) -> Self {
         Self::History {
             query: Box::new(HistoryQuery {
                 window: HistoryWindow::Turn,
                 event: HistoryEvent::Move {
-                    from,
-                    to,
+                    from: HistoryZone::Any,
+                    to: HistoryZone::Battlefield,
                     object: Pred::default(),
                     candidate: true,
                 },
                 player: HistoryPlayer::Any,
                 aggregate: HistoryAggregate::Exists {},
             }),
-            cmp: if moved { Cmp::AtLeast } else { Cmp::Exactly },
-            value: Quantity::from(i64::from(moved)),
+            cmp: if entered { Cmp::AtLeast } else { Cmp::Exactly },
+            value: Quantity::from(i64::from(entered)),
+        }
+    }
+
+    /// CR 400.7, 608.2i: that the record says so of the bound candidate.
+    pub fn history(query: HistoryQuery) -> Self {
+        Self::History {
+            query: Box::new(query),
+            cmp: Cmp::AtLeast,
+            value: 1.into(),
         }
     }
 }

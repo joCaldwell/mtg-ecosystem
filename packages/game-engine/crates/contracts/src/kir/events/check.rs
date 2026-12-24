@@ -1,9 +1,9 @@
 //! Event pattern admission (`check_event`, `check_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
-    Atom, Compared, Context, ControllerRole, FoundOn, KirError, Knows, Links, Past, Place,
-    PlayerExpr, Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr,
-    described,
+    Atom, Compared, Context, ControllerRole, FoundOn, HistoryQuery, KirError, Knows, Links, Past,
+    Place, PlayerExpr, Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr,
+    described, described::candidate_history,
 };
 
 use super::check_actions;
@@ -120,6 +120,12 @@ impl Knows for ObjectReads<'_> {
     }
     fn answer(&self, what: ValueKind, of: &Ref) -> bool {
         self.links.answers(of, what)
+    }
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        if !self.permanent {
+            return Err(KirError::Unaudited("event object's history".into()));
+        }
+        candidate_history(query)
     }
     fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
         if !self.cast {

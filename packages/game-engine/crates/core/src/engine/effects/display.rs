@@ -672,10 +672,14 @@ fn fallback(kind: &str, source: &str) -> String {
 fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> String {
     match from {
         None | Some(HistoryZone::Any) => String::new(),
-        Some(HistoryZone::OwnHand) => format!(" from {} hand", own(viewer, caster)),
+        Some(HistoryZone::OwnHand | HistoryZone::YourHand) => {
+            format!(" from {} hand", own(viewer, caster))
+        }
         Some(HistoryZone::Hand) => " from a hand".into(),
         Some(HistoryZone::Graveyard) => " from a graveyard".into(),
-        Some(HistoryZone::OwnGraveyard) => format!(" from {} graveyard", own(viewer, caster)),
+        Some(HistoryZone::OwnGraveyard | HistoryZone::YourGraveyard) => {
+            format!(" from {} graveyard", own(viewer, caster))
+        }
         Some(HistoryZone::Exile) => " from exile".into(),
         Some(HistoryZone::Battlefield) => " from the battlefield".into(),
         Some(HistoryZone::Command) => " from the command zone".into(),

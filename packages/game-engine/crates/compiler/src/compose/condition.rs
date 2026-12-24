@@ -401,6 +401,15 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         C::LifeTotal(life) => players::life_total(site, path, life)?,
         C::PlayerCounters(counters) => players::player_counters(site, path, counters)?,
         C::ZoneChangeHistory(history) => source_entered_this_turn(site, history)?,
+        // CR 120.3, 608.2i: what one thing dealt or was dealt.
+        C::DamageHistory(damage) => {
+            let (at, what, said) =
+                super::object_damage(damage).ok_or_else(|| reject("damage_history"))?;
+            Cond::Satisfies {
+                object: board::named(site, &format!("{path}/{at}"), what, Read::Was)?,
+                filter: kir::Pred(vec![said]),
+            }
+        }
         C::ControlsSubset(subset) => board::controls_subset(site, path, subset)?,
         C::RingTempted(t) if matches!(t.who.as_ref(), ast::PlayerRef::You(_)) => {
             let (cmp, value) = compared(site, &t.comparison)?;

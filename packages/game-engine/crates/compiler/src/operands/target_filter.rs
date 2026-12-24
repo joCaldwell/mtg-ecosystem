@@ -34,7 +34,7 @@ pub(super) fn described(
         announced,
         ..
     } = reads;
-    const TERMS: [&str; 36] = [
+    const TERMS: [&str; 37] = [
         "implicit_comparison",
         "characteristic_relations",
         "blocking",
@@ -71,6 +71,7 @@ pub(super) fn described(
         "counter_constraints",
         "combat_history",
         "zone_change_history",
+        "damage_history",
     ];
     if let Some(field) = present_fields(filter)
         .into_iter()
@@ -177,12 +178,7 @@ pub(super) fn described(
     atoms.extend(name_atoms(filter, "target_filter")?);
     lower_color_cardinality(filter, &mut atoms)?;
     lower_counter_constraints(filter, "target_filter", &mut atoms)?;
-    if let Some(history) = &filter.combat_history {
-        atoms.push(combat_history(history, "target_filter")?);
-    }
-    if let Some(history) = &filter.zone_change_history {
-        atoms.push(zone_change_history(history, None, "target_filter")?);
-    }
+    atoms.extend(history_terms(filter, "target_filter")?);
     if token {
         atoms.push(Atom::Token);
     }
@@ -290,10 +286,27 @@ pub(super) fn target_properties(
         .collect()
 }
 
+/// CR 400.7, 608.2i: what the thing described did, or had done to it. `name`
+/// is the operand that reports a refusal.
+pub(super) fn history_terms(filter: &ast::ObjectFilter, name: &str) -> Result<Vec<Atom>, Failure> {
+    let mut terms = vec![];
+    if let Some(history) = &filter.combat_history {
+        terms.push(combat_history(history, name)?);
+    }
+    if let Some(history) = &filter.zone_change_history {
+        terms.push(zone_change_history(history, None, name)?);
+    }
+    if let Some(history) = &filter.damage_history {
+        let term = crate::compose::dealt_or_received(history);
+        terms.push(term.ok_or_else(|| operand(name, "damage_history"))?);
+    }
+    Ok(terms)
+}
+
 /// CR 400.7, 603.6a, 700.4: the candidate's own move this turn. An entry
 /// onto the battlefield, from anywhere, reads a battlefield candidate; a
-/// move from the battlefield to a graveyard reads only a graveyard set,
-/// whose printed zone is `graveyard`. One lowering for targets and sets;
+/// move to a graveyard reads only a graveyard set, whose printed zone is
+/// `graveyard`. One lowering for targets and sets;
 /// `name` is the operand that reports a refusal.
 pub(crate) fn zone_change_history(
     history: &ast::ObjectFilterZoneChangeHistory,
@@ -301,7 +314,6 @@ pub(crate) fn zone_change_history(
     name: &str,
 ) -> Result<Atom, Failure> {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
-    use kir::HistoryZone;
     let ast::ObjectFilterZoneChangeHistory {
         event,
         from,
@@ -311,7 +323,7 @@ pub(crate) fn zone_change_history(
         negated,
     } = history;
     let unsupported = |why: &str| operand(name, format!("zone_change_history:{why}"));
-    let route = match (event, graveyard) {
+    match (event, graveyard) {
         (Event::Enters, None) => {
             if from.is_some()
                 || to.as_deref().is_some_and(|zone| {
@@ -323,34 +335,44 @@ pub(crate) fn zone_change_history(
             {
                 return Err(unsupported("route"));
             }
-            (HistoryZone::Any, HistoryZone::Battlefield)
         }
         // The candidate sits in its owner's graveyard (CR 404.1), so a
         // printed destination owner must be the set's own.
         (Event::Dies | Event::PutIntoZone, Some(set)) => {
-            if !crate::compose::departure(history, set.owner.as_deref()) {
-                return Err(unsupported("route"));
+            let (from, _) = crate::compose::burial(history)
+                .filter(|(_, owner)| owner.is_none() || *owner == set.owner.as_deref())
+                .ok_or_else(|| unsupported("route"))?;
+            if controller_at_move.is_some() {
+                return Err(unsupported("controller_at_move"));
             }
-            (HistoryZone::Battlefield, HistoryZone::Graveyard)
+            return Ok(Atom::history(kir::HistoryQuery {
+                aggregate: kir::HistoryAggregate::Exists {},
+                ..kir::HistoryQuery::count(
+                    kir::HistoryWindow::Turn,
+                    kir::HistoryEvent::EnterGraveyard {
+                        from,
+                        card: Pred::default(),
+                        candidate: true,
+                    },
+                    kir::HistoryPlayer::Any,
+                )
+            }));
         }
         (Event::Enters, Some(_)) => return Err(unsupported("route")),
         (Event::Dies | Event::PutIntoZone, None) => return Err(unsupported("departure")),
-    };
+    }
     if controller_at_move.is_some() {
         return Err(unsupported("controller_at_move"));
     }
     // "that didn't enter this turn": the same read finds no entry.
-    Ok(Atom::moved_this_turn(route.0, route.1, negated.is_none()))
+    Ok(Atom::entered_this_turn(negated.is_none()))
 }
 
 /// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role;
 /// with no counterpart, CR 400.7, 508.1, 509.1: whether the candidate itself
 /// attacked or blocked this turn. One lowering for a target and a set;
 /// `name` is the operand that reports a refusal.
-pub(super) fn combat_history(
-    history: &ast::ObjectFilterCombatHistory,
-    name: &str,
-) -> Result<Atom, Failure> {
+fn combat_history(history: &ast::ObjectFilterCombatHistory, name: &str) -> Result<Atom, Failure> {
     use ast::{
         ObjectFilterCombatHistory as History, PlayerFilterDamageHistoryWindowDuringDuring as During,
     };
@@ -387,8 +409,8 @@ pub(super) fn combat_history(
         During::ThisCombat if counterpart.is_some() => HistoryWindow::Combat,
         During::ThisCombat => return Err(unsupported("this_combat")),
     };
-    let declared = |counterpart| Atom::History {
-        query: Box::new(HistoryQuery {
+    let declared = |counterpart| {
+        Atom::history(HistoryQuery {
             window,
             event: HistoryEvent::CombatDeclaration {
                 role,
@@ -399,9 +421,7 @@ pub(super) fn combat_history(
             },
             player: HistoryPlayer::Any,
             aggregate: HistoryAggregate::Exists {},
-        }),
-        cmp: kir::Cmp::AtLeast,
-        value: Quantity::from(1),
+        })
     };
     let Some(counterpart) = counterpart else {
         return Ok(declared(None));

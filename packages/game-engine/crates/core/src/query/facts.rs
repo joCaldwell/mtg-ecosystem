@@ -152,6 +152,19 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
+    /// CR 400.7, 608.2i: what the record says of this very object, asked by
+    /// an ability of `source` that `you` control.
+    fn did(
+        &self,
+        _query: &HistoryQuery,
+        _cmp: Cmp,
+        _value: &Quantity,
+        _you: PlayerId,
+        _source: Option<ObjectId>,
+    ) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     fn names(&self) -> Option<Vec<&str>> {
         self.unsupplied();
         None

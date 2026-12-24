@@ -15,9 +15,7 @@ mod eval;
 mod invariants;
 
 pub(super) use eval::zone_matches;
-use eval::{
-    entered_this_turn, history_matches, left_battlefield_this_turn, read_history, source_successor,
-};
+use eval::{entered_this_turn, history_matches, read_history, source_successor};
 pub(super) use invariants::validate_receipt;
 use invariants::{validate_history, validate_history_appearance, validate_stack_cast_history};
 
@@ -131,6 +129,16 @@ pub enum HistoryFact {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         state_based: bool,
     },
+    /// CR 404.1: this card was put into its owner's graveyard, the record's
+    /// player's. A merged permanent leaves a row for each card, a token none.
+    EnteredGraveyard {
+        from: Zone,
+        card: Box<HistoryAppearance>,
+    },
+    /// CR 404.1: this card left the record's player's graveyard.
+    LeftGraveyard {
+        card: Box<HistoryAppearance>,
+    },
     Declared {
         role: HistoryCombatRole,
         participant: Box<HistoryAppearance>,
@@ -143,6 +151,18 @@ pub enum HistoryFact {
         source: Box<HistoryAppearance>,
         combat: bool,
         amount: Quantity,
+    },
+    /// CR 120.3c-e: damage dealt to a permanent the record's player
+    /// controlled, as it was right after. Not a [`Self::Damaged`] player.
+    ObjectDamaged {
+        object: Box<HistoryAppearance>,
+        source: Box<HistoryAppearance>,
+        combat: bool,
+        amount: Quantity,
+        /// CR 120.10: how much of all the damage dealt to it at once was more
+        /// than lethal, on the last row of that damage.
+        #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+        excess: Quantity,
     },
     Life {
         gain: bool,
@@ -739,15 +759,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn entered_this_turn(&self, object: ObjectId) -> Result<bool, String> {
         entered_this_turn(self, object)
-    }
-
-    /// CR 400.7: whether this graveyard card is the next incarnation of a
-    /// permanent that went from the battlefield into a graveyard this turn.
-    /// A row with no object identity never matches. The one "put into a
-    /// graveyard from the battlefield this turn" reader.
-    #[inline]
-    pub(super) fn left_battlefield_this_turn(&self, object: ObjectId) -> Result<bool, String> {
-        left_battlefield_this_turn(self, object)
     }
 
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its

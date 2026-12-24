@@ -574,6 +574,7 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let mut completed = BTreeSet::new();
     let mut action_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
+    let mut graveyard_cards = BTreeSet::new();
     let mut departures = BTreeMap::new();
     for record in history.records.iter() {
         if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
@@ -669,6 +670,36 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
                         txn.validate_history_appearance(source, record.turn)?;
                         1
+                    }
+                    HistoryFact::EnteredGraveyard { card, .. }
+                    | HistoryFact::LeftGraveyard { card }
+                        if card.zone
+                            == (Zone::Graveyard {
+                                owner: record.player,
+                            })
+                            && card.controller == record.player =>
+                    {
+                        txn.validate_history_appearance(card, record.turn)?;
+                        // CR 731.3: one row for each card of a merged permanent.
+                        if !graveyard_cards.insert((&record.id, card.object)) {
+                            return Err(invalid());
+                        }
+                        continue;
+                    }
+                    HistoryFact::ObjectDamaged {
+                        object,
+                        source,
+                        amount,
+                        excess,
+                        ..
+                    } if positive(amount)
+                        && !excess.is_negative()
+                        && object.zone == Zone::Battlefield
+                        && object.controller == record.player =>
+                    {
+                        txn.validate_history_appearance(object, record.turn)?;
+                        txn.validate_history_appearance(source, record.turn)?;
+                        8
                     }
                     HistoryFact::Life { amount, .. } if positive(amount) => 2,
                     HistoryFact::Drew {} => 3,

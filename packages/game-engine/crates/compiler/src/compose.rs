@@ -53,8 +53,8 @@ mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
-    spent_amount,
+    burial, dealt_or_received, history_amount, mana_spent, moves_this_turn, object_damage,
+    player_history, reads_player_history, spent_amount,
 };
 pub(crate) mod vars;
 

@@ -42,21 +42,12 @@ pub(crate) fn board_filter(
         return Err(operand("filter", "other"));
     }
     plain.other = None;
-    // The history clause is lowered first, so its own refusals name it.
-    let mut history = Vec::new();
-    if let Some(clause) = plain.combat_history.take() {
-        history.push(combat_history(&clause, "filter")?);
-    }
-    if let Some(clause) = plain.zone_change_history.take() {
-        history.push(zone_change_history(&clause, None, "filter")?);
-    }
     let site = FilterSite {
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))
     };
     let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &site)?;
-    pred.0.extend(history);
     pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
 }
@@ -303,6 +294,7 @@ pub(crate) fn lower_filter_for(
         });
     }
     atoms.extend(name_atoms(filter, "filter")?);
+    atoms.extend(history_terms(filter, "filter")?);
     for c in listed(&filter.colors, "colors")? {
         atoms.push(Atom::Color { color: color(c) });
     }
@@ -761,7 +753,10 @@ pub(super) fn lower_control(
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 30] = [
+const BOARD_FILTER_TERMS: [&str; 33] = [
+    "combat_history",
+    "zone_change_history",
+    "damage_history",
     "attached_to",
     "blocking",
     "blocked_by",

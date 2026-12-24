@@ -28,6 +28,13 @@ pub enum HistoryWindow {
     Game,
 }
 
+impl HistoryWindow {
+    /// This turn, a part of it, or the turn before.
+    fn is_recent(self) -> bool {
+        matches!(self, Self::Turn | Self::PreviousTurn | Self::Combat)
+    }
+}
+
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -63,6 +70,20 @@ pub enum HistoryEvent {
         #[serde(default, skip_serializing_if = "super::is_false")]
         candidate: bool,
     },
+    /// CR 404.1, 700.11: a card, never a token, was put into the player's
+    /// graveyard: that of its owner. The bound candidate is that card there.
+    EnterGraveyard {
+        from: HistoryZone,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
+    },
+    /// CR 404.1: a card left the player's graveyard.
+    LeaveGraveyard {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
+    },
     CombatDeclaration {
         role: HistoryCombatRole,
         participant: Pred,
@@ -72,9 +93,27 @@ pub enum HistoryEvent {
         #[serde(default, skip_serializing_if = "super::is_false")]
         candidate: bool,
     },
+    /// CR 120.3a: damage dealt to the player.
     Damage {
         source: Pred,
-        combat: bool,
+        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
+        kind: DamageKindFilter,
+        /// The bound candidate is what dealt it.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
+    },
+    /// CR 120.3c-e, 608.2i: damage dealt to a permanent, as both were then.
+    /// The bound candidate is one of the two.
+    ObjectDamage {
+        candidate: HistoryDamageRole,
+        /// The other one.
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        other: Pred,
+        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
+        kind: DamageKindFilter,
+        /// CR 120.10: only damage beyond what was lethal.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        excess: bool,
     },
     Life {
         gain: bool,
@@ -152,6 +191,10 @@ pub enum HistoryZone {
     Graveyard,
     /// CR 404.1: the graveyard of the player the reader passes.
     OwnGraveyard,
+    /// CR 109.5: the hand or graveyard of the one who asks, whoever controlled
+    /// what moved there.
+    YourHand,
+    YourGraveyard,
     Exile,
     Command,
     /// CR 401.1: any library, only as a zone cards left.
@@ -166,6 +209,11 @@ impl HistoryZone {
 
     pub fn is_graveyard(self) -> bool {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
+    }
+
+    /// Whether it is told by who asks, not by who acted.
+    fn is_askers(self) -> bool {
+        matches!(self, Self::YourHand | Self::YourGraveyard)
     }
 }
 
@@ -236,6 +284,15 @@ pub enum HistoryCombatRole {
     Either,
 }
 
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryDamageRole {
+    Source,
+    Recipient,
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -267,6 +324,17 @@ impl HistoryEvent {
 }
 
 impl HistoryEvent {
+    /// CR 404.1: the candidate it names is a card in a graveyard.
+    pub(crate) fn binds_card(&self) -> bool {
+        matches!(
+            self,
+            Self::EnterGraveyard {
+                candidate: true,
+                ..
+            }
+        )
+    }
+
     /// CR 400.7: the occurrence names the bound candidate itself.
     pub fn binds_candidate(&self) -> bool {
         matches!(
@@ -277,7 +345,13 @@ impl HistoryEvent {
             } | Self::CombatDeclaration {
                 candidate: true,
                 ..
-            }
+            } | Self::Damage {
+                candidate: true,
+                ..
+            } | Self::EnterGraveyard {
+                candidate: true,
+                ..
+            } | Self::ObjectDamage { .. }
         )
     }
 }
@@ -348,7 +422,8 @@ impl HistoryQuery {
                 window = HistoryWindow::Turn;
                 HistoryEvent::Damage {
                     source: Pred::source(),
-                    combat: true,
+                    kind: DamageKindFilter::Combat,
+                    candidate: false,
                 }
             }
             EventPattern::CountersPlaced {
@@ -647,7 +722,8 @@ impl HistoryQuery {
                 HistoryWindow::Turn,
                 HistoryEvent::Damage {
                     source: Pred::default(),
-                    combat: false,
+                    kind: DamageKindFilter::All,
+                    candidate: false,
                 },
                 HistoryPlayer::Opponents,
             )
@@ -828,7 +904,7 @@ impl HistoryQuery {
                 Sum {
                     field: HistoryField::Amount {},
                 },
-                Life { .. } | Damage { .. },
+                Life { .. } | Damage { .. } | ObjectDamage { .. },
             )
             | (
                 Sum {
@@ -861,6 +937,7 @@ impl HistoryQuery {
                 if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
+                    || filter.from.is_some_and(HistoryZone::is_askers)
                     || filter.of.is_some() && !self.cast_number() && !self.entry_cast()
                 {
                     return Err(error("cast selector is unavailable in this window"));
@@ -878,16 +955,14 @@ impl HistoryQuery {
                 if (*from == HistoryZone::Battlefield) == (*to == HistoryZone::Battlefield) {
                     return Err(error("move must enter or leave the battlefield"));
                 }
+                if from.is_askers() {
+                    return Err(error("a move starts nowhere of the asker's"));
+                }
                 // CR 400.7: the bound candidate is the incarnation that
-                // entered this turn, or the graveyard card that is the next
-                // incarnation of a permanent that left this turn.
+                // entered this turn.
                 if *candidate
                     && (!who.candidate
-                        || !matches!(
-                            (from, to),
-                            (HistoryZone::Any, HistoryZone::Battlefield)
-                                | (HistoryZone::Battlefield, HistoryZone::Graveyard)
-                        )
+                        || (*from, *to) != (HistoryZone::Any, HistoryZone::Battlefield)
                         || !object.0.is_empty()
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
@@ -897,6 +972,24 @@ impl HistoryQuery {
                 }
                 Some(object)
             }
+            EnterGraveyard {
+                from,
+                card,
+                candidate,
+            } => {
+                if from.is_askers() || from.is_graveyard() {
+                    return Err(error("a card enters a graveyard from another zone"));
+                }
+                if *candidate
+                    && (!who.candidate || !card.is_empty() || self.player != HistoryPlayer::Any)
+                {
+                    return Err(error(
+                        "a card put into a graveyard must be a bound candidate",
+                    ));
+                }
+                Some(card)
+            }
+            LeaveGraveyard { card } => Some(card),
             CombatDeclaration {
                 role,
                 participant,
@@ -947,7 +1040,21 @@ impl HistoryQuery {
                 }
                 Some(participant)
             }
-            Damage { source, .. } => Some(source),
+            Damage {
+                source, candidate, ..
+            } => {
+                if *candidate && (!who.candidate || !source.is_empty() || !self.window.is_recent())
+                {
+                    return Err(error("a dealer of damage must be a bound candidate"));
+                }
+                Some(source)
+            }
+            ObjectDamage { other, .. } => {
+                if !who.candidate || !self.window.is_recent() || self.player != HistoryPlayer::Any {
+                    return Err(error("damage to a permanent requires a bound candidate"));
+                }
+                Some(other)
+            }
             CountersPlaced { holder, .. } => Some(holder),
             Sacrifice { object } => Some(object),
             Discard { card, .. } if self.window == EventPrefix => Some(card),
@@ -957,6 +1064,9 @@ impl HistoryQuery {
                     return Err(error("only a source's own discard names its card"));
                 }
                 None
+            }
+            Activate { from } if from.is_askers() => {
+                return Err(error("an ability comes from the actor's own zones"));
             }
             Activate { .. }
             | Life { .. }

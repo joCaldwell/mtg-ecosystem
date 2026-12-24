@@ -210,6 +210,7 @@ pub(crate) fn candidate_history(query: &HistoryQuery) -> Result<(), KirError> {
     match query.event.binds_candidate() {
         true => query.read_by(&Recall {
             candidate: true,
+            source: true,
             ..Recall::default()
         }),
         false => unread("history"),

@@ -32,6 +32,13 @@ pub(super) fn zone_change(
         During::LastTurn => HistoryWindow::PreviousTurn,
         During::ThisCombat => return Err(reject("window")),
     };
+    if member.is_none()
+        && let Some((event, player)) = graveyard_cards(clause, &subject.filter)?
+    {
+        let query = HistoryQuery::count(window, event, player);
+        (query.check()).map_err(|error| reject(&error.to_string()))?;
+        return count_occurrences(query, &subject.comparison, false, &reject).map(Some);
+    }
     // CR 608.2h: a player filter's member is the controller at each move.
     let player = match (controller_at_move, member) {
         (None, None) => HistoryPlayer::Any,
@@ -72,14 +79,16 @@ fn move_count(
     Ok(query)
 }
 
-/// CR 700.4: "dies", or "put into a graveyard from the battlefield": a
-/// move from the battlefield to a graveyard. A printed destination owner
-/// must be `owner`.
-pub(crate) fn departure(
+/// CR 404.1, 700.4: "dies", or "put into a graveyard" from somewhere: the zone
+/// it came from, and whose graveyard, if one is named.
+pub(crate) fn burial(
     history: &ast::ObjectFilterZoneChangeHistory,
-    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
-) -> bool {
+) -> Option<(
+    HistoryZone,
+    Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+)> {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
     let ast::ObjectFilterZoneChangeHistory {
         event,
         from,
@@ -89,26 +98,106 @@ pub(crate) fn departure(
         negated: None,
     } = history
     else {
-        return false;
+        return None;
     };
-    let from_battlefield = matches!(
-        from.as_deref(),
-        Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
-            if zone.zone == ast::Zone::Battlefield
-                && zone.position.is_none()
-                && zone.depth.is_none()
-                && zone.owner.is_none()
-    );
-    let to_graveyard = match to.as_deref() {
-        None => *event == Event::Dies,
-        Some(zone) => {
-            zone.zone == ast::Zone::Graveyard
-                && zone.position.is_none()
-                && zone.depth.is_none()
-                && (zone.owner.is_none() || zone.owner.as_deref() == owner)
+    let from = match from.as_deref() {
+        Some(From::ZoneRef(zone)) => card_origin(&origin(zone))?,
+        Some(From::Anywhere) => HistoryZone::Any,
+        None if *event == Event::Dies => HistoryZone::Battlefield,
+        None => return None,
+    };
+    let owner = match to.as_deref() {
+        None if *event == Event::Dies => None,
+        Some(zone) if zone.zone == ast::Zone::Graveyard => graveyard_owner(zone)?,
+        _ => return None,
+    };
+    let dies = matches!(event, Event::Dies | Event::PutIntoZone)
+        && (*event == Event::PutIntoZone || from == HistoryZone::Battlefield);
+    dies.then_some((from, owner))
+}
+
+/// The zone something is said to have come from.
+fn origin(zone: &ast::ObjectFilterZoneChangeHistoryFromZoneRef) -> ast::ZoneRef {
+    ast::ZoneRef {
+        zone: zone.zone,
+        position: zone.position,
+        depth: zone.depth,
+        owner: zone.owner.clone(),
+    }
+}
+
+/// CR 404.1: where a card put into a graveyard came from. A card in a library
+/// or hand has the owner of the graveyard it goes to.
+fn card_origin(zone: &ast::ZoneRef) -> Option<HistoryZone> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if zone.zone == ast::Zone::Library
+        && zone.position.is_none()
+        && zone.depth.is_none()
+        && matches!(
+            zone.owner.as_deref(),
+            None | Some(Owner::Any | Owner::Their | Owner::ItsOwner)
+        )
+    {
+        return Some(HistoryZone::Library);
+    }
+    move_zone(zone.zone, zone.position, zone.depth, zone.owner.as_deref())
+}
+
+/// The player a whole graveyard is said to be of; `Some(None)` for anyone's.
+fn graveyard_owner(
+    zone: &ast::ZoneRef,
+) -> Option<Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>> {
+    let whole = zone.position.is_none() && zone.depth.is_none();
+    let any = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
+    whole.then(|| zone.owner.as_deref().filter(|owner| **owner != any))
+}
+
+/// CR 404.1, 700.11: a card put into, or gone from, one player's graveyard.
+/// `Ok(None)` where the clause speaks of permanents, tokens among them.
+fn graveyard_cards(
+    clause: &ast::ConditionZoneChangeHistory,
+    subject: &ast::ObjectFilter,
+) -> Result<Option<(HistoryEvent, HistoryPlayer)>, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::PlayerFilterZoneChangeHistoryEvent::{LeavesZone, PutIntoZone};
+    if subject.cls != Some(ast::ObjectFilterCls::Card) || clause.controller_at_move.is_some() {
+        return Ok(None);
+    }
+    let graveyard = |zone: &ast::ZoneRef| {
+        if zone.zone != ast::Zone::Graveyard {
+            return None;
         }
+        Some(match graveyard_owner(zone)? {
+            None => HistoryPlayer::Any,
+            Some(Owner::Your) => HistoryPlayer::Controller,
+            Some(Owner::AnOpponent) => HistoryPlayer::Opponents,
+            Some(_) => return None,
+        })
     };
-    matches!(event, Event::Dies | Event::PutIntoZone) && from_battlefield && to_graveyard
+    let card = || crate::operands::zoned_card_filter(subject);
+    Ok(
+        match (clause.event, clause.from.as_deref(), clause.to.as_deref()) {
+            (LeavesZone, Some(From::ZoneRef(from)), None) => match graveyard(&origin(from)) {
+                Some(player) => Some((HistoryEvent::LeaveGraveyard { card: card()? }, player)),
+                None => None,
+            },
+            (PutIntoZone, from, Some(to)) if let Some(player) = graveyard(to) => {
+                let from = match from {
+                    None | Some(From::Anywhere) => Some(HistoryZone::Any),
+                    Some(From::ZoneRef(from)) => card_origin(&origin(from)),
+                };
+                let Some(from) = from else { return Ok(None) };
+                let event = HistoryEvent::EnterGraveyard {
+                    from,
+                    card: card()?,
+                    candidate: false,
+                };
+                Some((event, player))
+            }
+            _ => None,
+        },
+    )
 }
 
 /// CR 608.2h-i, 700.4: "the number of [creatures] that died [under your
@@ -127,7 +216,6 @@ pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::
     let reject = |detail: &str| {
         crate::operands::operand("amount", format!("count:zone_change_history:{detail}"))
     };
-    let any_owner = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
     let route = match history {
         ast::ObjectFilterZoneChangeHistory {
             negated: Some(_), ..
@@ -137,7 +225,7 @@ pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::
             history.from.as_deref(),
             history.to.as_deref(),
         ),
-        history => departure(history, Some(&any_owner))
+        history => (burial(history) == Some((HistoryZone::Battlefield, None)))
             .then_some((HistoryZone::Battlefield, HistoryZone::Graveyard)),
     }
     .ok_or_else(|| reject("route"))?;
@@ -178,6 +266,7 @@ fn move_route(
     };
     let to = match to {
         None => None,
+        Some(zone) if let Some(yours) = your_zone(zone) => Some(yours),
         Some(zone) => Some(move_zone(
             zone.zone,
             zone.position,
@@ -197,6 +286,22 @@ fn move_route(
         LeavesZone => (from?, to.unwrap_or(Any)),
         PutIntoZone => (from.unwrap_or(Any), to?),
     })
+}
+
+/// CR 109.5: "your hand" or "your graveyard", as where a permanent went.
+fn your_zone(zone: &ast::ZoneRef) -> Option<HistoryZone> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if zone.position.is_some()
+        || zone.depth.is_some()
+        || zone.owner.as_deref() != Some(&Owner::Your)
+    {
+        return None;
+    }
+    match zone.zone {
+        ast::Zone::Hand => Some(HistoryZone::YourHand),
+        ast::Zone::Graveyard => Some(HistoryZone::YourGraveyard),
+        _ => None,
+    }
 }
 
 fn move_zone(

@@ -62,7 +62,7 @@ pub(crate) use subjects::{
     Shape, Subject, attached_host, cast_object, characteristic, compared_object,
     implied_comparison, is_other_creature, lower_attack_subject, shared_value,
 };
-use target_filter::{combat_history, described, one_of, target_properties};
+use target_filter::{described, history_terms, one_of, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};
 pub(crate) use targets::{
     ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
