@@ -731,7 +731,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     }
     let activated = txn.entry_activated(entry)?.clone();
     if !entry.declaration.hybrid.is_empty() {
-        validate_hybrid_choice(&activated.cost().hybrid(), &entry.declaration.hybrid)?;
+        validate_hybrid_choice(activated.cost().hybrid(), &entry.declaration.hybrid)?;
     }
     if entry
         .declaration

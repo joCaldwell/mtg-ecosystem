@@ -29,6 +29,10 @@ impl Walk<'_, '_> {
         let PlayerExpr::ControllerOf { object } = who else {
             return self.control_player(who, true);
         };
+        // It has no target list to judge the payer against.
+        if self.scan {
+            return self.player(who);
+        }
         let on_stack = match object {
             Ref::EventStackObject => self.targeting_event(),
             Ref::Target { slot, .. } => {
@@ -36,7 +40,7 @@ impl Walk<'_, '_> {
             }
             _ => false,
         };
-        match self.scan || on_stack {
+        match on_stack {
             true => self.player(who),
             false => self.control_player(who, true),
         }
@@ -121,7 +125,6 @@ impl Walk<'_, '_> {
             true => self.control_player(who, false),
             false => self.payer(who),
         }?;
-        // A scan has no target list or event to judge the payer against.
         if self.scan {
             for cost in &price.0 {
                 let mana = cost.mana.iter().flat_map(|mana| &mana.plus);
@@ -181,14 +184,11 @@ impl Walk<'_, '_> {
             Some(CostN::Any | CostN::UpTo(_) | CostN::All) => {
                 return unaudited("repeated resolution payment");
             }
-            Some(CostN::X) => {
-                if !matches!(x, Some(CostX::Chosen { .. }))
-                    || !terms.is_empty()
-                    || !(mana.as_ref()).is_some_and(|mana| mana.xs == 0 && mana.plus.is_none())
-                {
-                    return unaudited("repeated resolution payment");
-                }
-            }
+            Some(CostN::X)
+                if matches!(x, Some(CostX::Chosen { .. }))
+                    && terms.is_empty()
+                    && (mana.as_ref()).is_some_and(|mana| mana.xs == 0 && mana.plus.is_none()) => {}
+            Some(CostN::X) => return unaudited("repeated resolution payment"),
         }
         // Every order of them is tried (CR 601.2h).
         if mana.is_none() && terms.is_empty() || terms.len() > 4 {

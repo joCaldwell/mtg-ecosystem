@@ -122,12 +122,9 @@ fn cancel_payment(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
     }
     // Each root's own abandon path reverses its payment, oldest receipts first.
-    match txn.working_frame() {
-        Frame::Paying { mut payment } => {
-            payment.receipts.append(&mut receipts);
-            return payment::paying::abandon(txn, &payment, true, true);
-        }
-        _ => {}
+    if let Frame::Paying { mut payment } = txn.working_frame() {
+        payment.receipts.append(&mut receipts);
+        return payment::paying::abandon(txn, &payment, true, true);
     }
     if let Some(cast) = txn.state.rules.frame.announcement() {
         let mut cast = cast.clone();

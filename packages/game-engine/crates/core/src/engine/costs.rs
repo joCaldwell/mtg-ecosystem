@@ -170,7 +170,7 @@ impl Price {
 fn target_amount(txn: &RulesTxn, target: ObjectId, amount: &Amount) -> Result<Quantity, String> {
     let object = txn.current(target)?;
     let value = match amount {
-        Amount::Total { stat, .. } => txn.total_stat([target].into_iter(), *stat)?,
+        Amount::Total { stat, .. } => txn.total_stat([target], *stat)?,
         Amount::Distinct { characteristic, .. } => {
             txn.distinct_among(&[object], *characteristic, effects::ReadAt::Now)?
         }

@@ -2312,7 +2312,7 @@ fn plan_quote(
                 // object is still used at most once.
                 for (cost, hybrid) in mtg_contracts::mana_announcements(
                     ability.cost().base(),
-                    &ability.cost().hybrid(),
+                    ability.cost().hybrid(),
                 ) {
                     sources.push(Source {
                         object_index,

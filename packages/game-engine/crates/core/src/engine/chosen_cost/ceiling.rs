@@ -520,7 +520,7 @@ fn source_ceiling_groups(
         // CR 107.4e-f, 601.2f: price each announcement before choosing
         // the best net output. Keep gross colours: the input can differ.
         let lock = txn.mana_ability_lock(player, id, &ability).ok()?;
-        for outcome in mtg_contracts::hybrid_outcomes(&ability.cost().hybrid()).ok()? {
+        for outcome in mtg_contracts::hybrid_outcomes(ability.cost().hybrid()).ok()? {
             let mut price = ability.cost().base_mana();
             for payment in outcome.payments {
                 payment.add_to(&mut price);

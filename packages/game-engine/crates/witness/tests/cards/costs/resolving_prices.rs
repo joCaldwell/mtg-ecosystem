@@ -24,6 +24,16 @@ fn resolving_prices() {
             "tok 0=1; pt T-1=4/4",
         ),
         (
+            "a trigger that counters the spell it targets unless its controller pays",
+            &[
+                record!("34d90f98-7af5-4c67-8fb3-620237d94d14"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Silumgar Spell-Eater; 0H Unsummon; 0B Island*9; 0B Grizzly Bears; libs Forest*9",
+            "cast_down 0; pay 2,3,4; settle_stack; cast 1; t 11; pay 5; face_up 0; pay 6,7,8,9,10; t s0; to_choice; opt n; settle_stack",
+            "zone 1=G0; zone 11=B",
+        ),
+        (
             "each opponent chooses a price it can pay, or loses life",
             &[record!("a3643f66-dfa2-4275-a093-23e162496354")],
             "any; 0B Perforating Artist; 1B Grizzly Bears; 1H Island; 2H Forest*2; libs Forest*9",

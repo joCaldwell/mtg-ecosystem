@@ -259,7 +259,7 @@ impl Strategy<'_> {
         let announce = |x: Option<&Quantity>| {
             mana_policy::first_funded_announcement(
                 v,
-                &a.cost().hybrid(),
+                a.cost().hybrid(),
                 |choices, allow_sacrifice| {
                     mana_policy::plan_quotes(
                         self.catalog,

@@ -271,7 +271,7 @@ impl<A> CostTerm<A> {
             },
             Self::The { act, what } => CostTerm::The {
                 act: *act,
-                what: what.clone(),
+                what: *what,
             },
             Self::Things(things) => CostTerm::Things(things.clone()),
             Self::Top { exile, n } => CostTerm::Top {

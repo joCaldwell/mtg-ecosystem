@@ -571,7 +571,7 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility, tap: payment::Deta
             term => words.extend(payment::cost_term_words(term)),
         }
     }
-    mana.push_str(&payment::hybrid_symbols(&ability.cost().hybrid()));
+    mana.push_str(&payment::hybrid_symbols(ability.cost().hybrid()));
     if ability.cost().by_tapping() {
         mana.insert_str(0, "Waterbend ");
     }
