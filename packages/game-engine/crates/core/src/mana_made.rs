@@ -314,7 +314,7 @@ impl ManaMade {
         }
         let bundle = |mut way: Units| {
             way.sort();
-            symbols(&way, MAX_BUNDLE_MANA).ok_or("a mana bundle is too large to list")
+            symbols(&way, MAX_LISTED_MANA).ok_or("a mana bundle is too large to list")
         };
         Ok(ManaQuestion::Bundle {
             bundles: ways.into_iter().map(bundle).collect::<Result<_, _>>()?,
@@ -322,9 +322,9 @@ impl ManaMade {
     }
 
     /// Each answer's mana, symbol by symbol, in the order the question lists
-    /// them, one empty list when nothing is added; none when there are more than `limit` or one has more mana than
-    /// `size`.
-    pub fn outputs(&self, limit: usize, size: usize) -> Option<Vec<Vec<Color>>> {
+    /// them, one empty list when nothing is added; none when there are more
+    /// than `limit` or one is past [`MAX_LISTED_MANA`].
+    pub fn outputs(&self, limit: usize) -> Option<Vec<Vec<Color>>> {
         let mut ways = self.ways(limit)?;
         if ways.is_empty() {
             ways.push(vec![]);
@@ -335,11 +335,12 @@ impl ManaMade {
                 if bundles {
                     way.sort();
                 }
-                symbols(&way, size)
+                symbols(&way, MAX_LISTED_MANA)
             })
             .collect()
     }
 }
 
-/// The most mana one listed bundle holds.
-const MAX_BUNDLE_MANA: usize = 4096;
+/// The most mana that is ever listed symbol by symbol. Only for memory: no
+/// board's amount may be lost to it.
+pub const MAX_LISTED_MANA: usize = 4096;

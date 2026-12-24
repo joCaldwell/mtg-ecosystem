@@ -1557,7 +1557,7 @@ fn planned_outputs(
         }
         Ok(question) => {
             let bundle = !matches!(question, ManaQuestion::Nothing { .. });
-            (made.outputs(mtg_contracts::MAX_MANA_BUNDLES, MAX_PLANNED_MANA))
+            (made.outputs(mtg_contracts::MAX_MANA_BUNDLES))
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|symbols| !symbols.is_empty())
@@ -1567,9 +1567,6 @@ fn planned_outputs(
         Err(_) => vec![],
     }
 }
-
-/// The most mana that one listed output of a planned source holds.
-const MAX_PLANNED_MANA: usize = 256;
 
 /// Whether each option is one color, as many as the devotion to it.
 fn by_devotion(production: &ManaProduction) -> bool {

@@ -7,6 +7,7 @@ use super::{
     granted_mana, kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
 };
 use crate::engine::step_effects;
+use crate::mana_made::MAX_LISTED_MANA;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
     offer_reads_pt, on_cast, spent_mana_matters, static_interference, tap_stable, taps_keep,
@@ -36,8 +37,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_STEPS: usize = 10_000;
 const MAX_ACTIVATIONS: usize = 32;
-/// A multiplier that would take one tap past this many symbols is not counted.
-const MAX_MULTIPLIED: usize = 64;
 /// Most ways to name the mana that one tap asks for that are planned with.
 const MAX_NAMED: usize = 36;
 
@@ -2263,7 +2262,7 @@ impl<'a> ManaTaps<'a> {
         let mut made = symbols.to_vec();
         // CR 106.12b: a multiplier replaces only the tapped permanent's mana.
         for factor in self.factors.iter().filter(|_| certain) {
-            if made.len().saturating_mul(*factor) <= MAX_MULTIPLIED {
+            if made.len().saturating_mul(*factor) <= MAX_LISTED_MANA {
                 made = made.repeat(*factor);
             }
         }
@@ -2288,7 +2287,7 @@ impl<'a> ManaTaps<'a> {
             let count = output.and_then(|output| output.amount.as_fixed()?.to_usize());
             let each = output.is_some_and(|output| output.split == ManaSplit::Each);
             let extra = match count {
-                Some(count) if (each || colors.len() == 1) && count <= MAX_MULTIPLIED => {
+                Some(count) if (each || colors.len() == 1) && count <= MAX_LISTED_MANA => {
                     Some(colors.repeat(count))
                 }
                 _ => None,

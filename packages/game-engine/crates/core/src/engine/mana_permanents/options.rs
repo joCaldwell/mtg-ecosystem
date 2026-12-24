@@ -11,10 +11,9 @@ use mtg_contracts::kir::PlayerCounterKind;
 use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption, ManaSteps};
 
-/// Most outputs one option lists, and most mana in one output; past either
-/// the color is asked as the ability resolves.
+/// Most outputs one option lists; past it the color is asked as the ability
+/// resolves.
 const MAX_OUTPUTS: usize = 16;
-const MAX_OUTPUT_MANA: usize = 16;
 
 /// Most combinations of applied damage rules one offer compares at a time.
 const MAX_DAMAGE_ORDERS: usize = 64;
@@ -273,7 +272,7 @@ fn mana_outputs(
     }
     let reader = ManaReader::of(player, Some(source));
     let made = txn.mana_made(reader, &ability.production)?;
-    Ok((made.outputs(MAX_OUTPUTS, MAX_OUTPUT_MANA)).unwrap_or_default())
+    Ok(made.outputs(MAX_OUTPUTS).unwrap_or_default())
 }
 
 /// By color, the key the pool will show for the mana `source` makes, marked

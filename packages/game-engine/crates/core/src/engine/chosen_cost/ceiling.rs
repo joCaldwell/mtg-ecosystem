@@ -196,10 +196,28 @@ impl Supply {
 
     // CR 602.2b, 601.2h: a source tapped for an ability's cost can't also
     // tap for mana; what it adds by sacrifice alone stays counted.
-    pub(in crate::engine) fn reserving(&self, source: ObjectId) -> Bound {
+    fn reserving(&self, source: ObjectId) -> Bound {
         self.taps
             .get(&source)
             .map_or(self.all, |&tap| self.all.without(tap))
+    }
+
+    /// CR 702.51a, 702.126a: `taps` that each pay without making mana, beside
+    /// everything else but `reserved`. One permanent taps for the better.
+    pub(in crate::engine) fn beside_taps(
+        &self,
+        reserved: Option<ObjectId>,
+        taps: impl IntoIterator<Item = (ObjectId, Bound)>,
+    ) -> Option<Bound> {
+        let mut all = reserved.map_or(self.all, |source| self.reserving(source));
+        for (id, mut pays) in taps.into_iter().filter(|(id, _)| reserved != Some(*id)) {
+            if let Some(&makes) = self.taps.get(&id) {
+                all = all.without(makes);
+                pays.join(makes);
+            }
+            all.add(pays)?;
+        }
+        Some(all)
     }
 }
 

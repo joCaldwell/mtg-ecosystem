@@ -882,6 +882,13 @@ fn payment_advice_pays_what_it_names() {
             "chk tap 1=n",
         ),
         (
+            // One source of 18 mana.
+            &[record!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db")][..],
+            "any; 0H Colossal Dreadmaw; 0B Gaea's Cradle; 0B Grizzly Bears*18",
+            "cast 0",
+            "",
+        ),
+        (
             // The other card in hand needs both Swamps.
             &[
                 record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
@@ -1346,6 +1353,7 @@ fn mana_hints_for_filter_lands_ward_and_x() {
     let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
     let rats = &[record!("104095ed-55e3-408e-bf70-4fe06bb16d2f")][..];
     let golem = &[record!("29b925e9-1e98-471c-9b23-e0372ac86485")][..];
+    let chord = &[record!("6789a170-f2c5-4fc0-8a45-2b2361e67410")][..];
     let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
     let island = "any; 0H Daze; 0H Grizzly Bears; 0B Forest*2; 0B Island";
     let second = format!("{island}; 0B Island");
@@ -1375,6 +1383,13 @@ fn mana_hints_for_filter_lands_ward_and_x() {
             "0B Crypt Rats; 0B Swamp*2; 0B Forest*2",
             "act 0",
             highest(2),
+        ),
+        // CR 702.51a: the Elves tap for mana or for convoke.
+        (
+            chord,
+            "0H Chord of Calling; 0B Forest*5; 0B Llanowar Elves; 0B Grizzly Bears",
+            "cast 0",
+            highest(4),
         ),
         // CR 107.4h: no source of theirs is snow.
         (

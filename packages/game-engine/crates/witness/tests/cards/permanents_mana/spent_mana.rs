@@ -3,7 +3,7 @@
 use mtg_witness::{record, run_cases};
 
 const BERG: &str = record!("9bdd68e7-7787-4579-a128-09e78fdbf0e2");
-const COLONY: &str = record!("20f3388f-0931-4a09-bcda-96deb01e1787");
+const COLONY: &str = record!(witness_only "20f3388f-0931-4a09-bcda-96deb01e1787");
 const DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const HENGE: &str = record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407");
 const KALAIN: &str = record!("4fca09ac-8134-43d9-a84b-686db5e2bf69");
