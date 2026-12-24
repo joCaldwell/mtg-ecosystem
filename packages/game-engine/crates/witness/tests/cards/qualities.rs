@@ -13,6 +13,12 @@ const DUSKANA: &str = record!("68d97ebb-63f8-4795-bddb-03582e13b34d");
 const GLACIAL_DRAGONHUNT: &str = record!("8f976399-29a9-4eb7-844d-3d3f2fdf6ea7");
 const UNIFIED_STRIKE: &str = record!("4649991c-4f2c-49c8-9e18-d0ae36328553");
 const ARC_SPITTER: &str = record!("9376ccf6-1b18-44e9-8f9d-c5ad38927e2f");
+const PATTERN_MATCHER: &str = record!("d5b33c1a-6e15-4a08-b834-38b0465b0cfb");
+const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
+const CLEMENT: &str = record!("57ce5ebd-cfac-4bb9-b010-04d0c285be27");
+const REMEMBRANCE: &str = record!("02d0b0fd-ff73-4e26-be44-d85c743d51e4");
+const MARTYRS_BOND: &str = record!("7de8ffa5-f6e5-4987-b3f8-6d6fc83f8fa8");
+const COLFENOR: &str = record!("90dd050d-f58d-4590-9fc7-af624ee4a13f");
 
 #[test]
 fn qualities_and_relations_are_read_where_things_are_described() {
@@ -86,6 +92,41 @@ fn qualities_and_relations_are_read_where_things_are_described() {
             "any; 0B Grizzly Bears; 0B Arc Spitter; 0B Mountain*2; 1B Grizzly Bears; 1B Llanowar Elves; libs Island*6",
             "act 1; t 0; pay 2; settle; atk 0->1; pass 4; blk 5->0; act_grant 0; chk offer_objs=5; t 5; pay 3; settle",
             "zone 5=G1; life 1=40",
+        ),
+        (
+            "CR 708.2, 201.2a: a face-down creature shares no name",
+            &[PATTERN_MATCHER, THELONITE_HERMIT],
+            "any; 0H Pattern Matcher; 0H Thelonite Hermit; 0B Grizzly Bears; 0B Forest*7; 0L Thelonite Hermit; 0L Grizzly Bears; 0L Pattern Matcher; libs Island*6",
+            "cast_down 1; pay 3,4,5; settle; cast 0; pay 6,7,8,9; to_choice; opt y; choice; chk offer_objs=11; pickc 11; settle",
+            "zone 11=H0; face_down 1=y",
+        ),
+        (
+            "\"lesser\" is less than the creature that entered",
+            &[CLEMENT],
+            "any; 0B Clement, the Worrywort; 0B Llanowar Elves; 0B Grizzly Bears; 0H Grizzly Bears; 0B Forest*2; libs Island*6",
+            "cast 3; pay 4,5; to_pending; chk offer_objs=1; t 1; settle",
+            "zone 1=H0",
+        ),
+        (
+            "a creature that died is compared by the name it had",
+            &[REMEMBRANCE],
+            "any; 0B Remembrance; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; 0L Llanowar Elves; 0L Grizzly Bears; libs Island*6",
+            "cast 2; t 1; pay 3,4,5; to_choice; opt y; choice; chk offer_objs=7; pickc 7; settle",
+            "zone 7=H0",
+        ),
+        (
+            "each opponent sacrifices what shares a card type with it",
+            &[MARTYRS_BOND],
+            "any; 0B Martyr's Bond; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; 1B Grizzly Bears; 1B Forest; 2B Forest; libs Island*6",
+            "cast 2; t 1; pay 3,4,5; settle; recover",
+            "zone 6=G1; zone 7=B; zone 8=B",
+        ),
+        (
+            "CR 608.2h: \"lesser\" is less than the toughness it last had",
+            &[COLFENOR],
+            "any; 0B Colfenor, the Last Yew; 0B Llanowar Elves; 0H Giant Growth; 0H Murder; 0B Swamp*3; 0B Forest; 0G Grizzly Bears; 0G Colossal Dreadmaw; libs Island*6",
+            "play 2 t=1 pay=7; cast 3; t 1; pay 4,5,6; to_pending; chk offer_objs=8; t 8; settle",
+            "zone 8=H0",
         ),
     ]);
 }

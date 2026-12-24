@@ -108,8 +108,10 @@ pub(super) fn lower(
         .then(|| pilot_amount(cx, &selection.count))
         .transpose()?;
     let mut source_filter = (*selection.filter).clone();
+    let compared = compared(cx, &selection.filter, &mut source_filter)?;
     let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
+    filter.0.extend(compared);
     filter.0.extend(other);
     Ok(wrap(
         cx,

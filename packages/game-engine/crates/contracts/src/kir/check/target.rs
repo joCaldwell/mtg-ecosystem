@@ -3,9 +3,11 @@ use super::*;
 
 /// Whose stats a target comparison may read besides X and fixed offsets.
 #[derive(Clone, Copy, Default)]
-struct BoundReads {
+struct BoundReads<'e> {
     /// The source's stat, current or last known (CR 113.7a).
     source: bool,
+    /// The trigger's event, whose objects keep their facts.
+    event: Option<&'e EventPattern>,
     /// The triggering spell's mana value, its X included (CR 202.3e).
     cast_spell: bool,
     /// Public numbers of the table: a count, a life total, the source's
@@ -15,7 +17,7 @@ struct BoundReads {
 
 /// CR 107.3a, 601.2c, 608.2b, 701.23a: whether a comparison reads only X,
 /// fixed offsets and what `reads` allows.
-fn target_bound(value: &Amount, reads: BoundReads) -> bool {
+fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {
@@ -29,6 +31,14 @@ fn target_bound(value: &Amount, reads: BoundReads) -> bool {
                 },
             stat: Stat::ManaValue,
         } => reads.cast_spell,
+        // CR 603.3d, 608.2h: "with lesser power" than what the event names, as
+        // it is or last was.
+        Amount::StatOf {
+            object: Ref::EventObject { role },
+            ..
+        } => reads
+            .event
+            .is_some_and(|event| event.supplies_object(*role)),
         Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, reads)),
         Amount::Difference {
             minuend,
@@ -141,7 +151,7 @@ impl TargetSite<'_> {
         }
     }
 
-    fn stats(&self) -> BoundReads {
+    fn stats(&self) -> BoundReads<'_> {
         // CR 202.3e, 707.10: each cast or copy records the spell's mana
         // value; the other events that name a spell do not.
         let cast_spell = self.event.is_some_and(|event| {
@@ -150,6 +160,7 @@ impl TargetSite<'_> {
                 .all(|e| matches!(e, EventPattern::Cast { .. } | EventPattern::Copy { .. }))
         });
         BoundReads {
+            event: self.event,
             source: true,
             cast_spell,
             table: true,
@@ -194,7 +205,7 @@ impl Knows for Aimed<'_> {
             SetExpr::One { object } => match object {
                 Ref::Source => true,
                 Ref::EventObject { role } => {
-                    (self.0.event).is_some_and(|event| event.supplies_battlefield_object(*role))
+                    (self.0.event).is_some_and(|event| event.supplies_object(*role))
                 }
                 _ => false,
             },

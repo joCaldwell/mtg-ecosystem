@@ -81,12 +81,13 @@ pub(super) fn search(
     {
         return Err(search_error("zones"));
     }
+    let announced = cx.x.is_none();
     let Found {
         filter,
         maximum,
         up_to,
         group,
-    } = found(&searched.r#for, cx.x.is_none())?;
+    } = found(cx, &searched.r#for, announced)?;
     if joined_x && (player.is_group() || !up_to || !matches!(maximum, Maximum::X)) {
         return Err(search_error("found_cards"));
     }
@@ -526,7 +527,11 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found<'_>, Failure> {
+fn found<'f>(
+    cx: &mut StepCx<'_>,
+    find: &'f ast::ObjectRef,
+    announced: bool,
+) -> Result<Found<'f>, Failure> {
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
         ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
@@ -563,7 +568,9 @@ fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found<'_>, Failure> {
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };
-    let filter = crate::operands::lower_search_filter(&found.filter, announced)?;
+    let filter = card_filter(cx, &found.filter, |filter| {
+        crate::operands::lower_search_filter(filter, announced)
+    })?;
     if group.is_some() && filter.0.is_empty() {
         return Err(search_error("group"));
     }

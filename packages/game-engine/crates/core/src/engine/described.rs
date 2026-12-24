@@ -333,32 +333,6 @@ impl<'a> Binder<'a> {
                 .ok_or("triggering spell outside its trigger")?
                 .kind
                 .cast_mana_value()?,
-            Amount::Sum { terms } => {
-                let mut total = Quantity::zero();
-                for term in terms {
-                    match self.target_bound(txn, term)? {
-                        Some(Resolved::Present(term)) => total.add(&term),
-                        other => return Ok(other),
-                    }
-                }
-                total
-            }
-            Amount::Difference {
-                minuend,
-                subtrahend,
-            } => match (
-                self.target_bound(txn, minuend)?,
-                self.target_bound(txn, subtrahend)?,
-            ) {
-                (Some(Resolved::Present(mut total)), Some(Resolved::Present(less))) => {
-                    total.subtract(&less);
-                    total
-                }
-                (Some(Resolved::Absent(reason)), _) | (_, Some(Resolved::Absent(reason))) => {
-                    return Ok(Some(Resolved::Absent(reason)));
-                }
-                _ => return Ok(None),
-            },
             // CR 903.4f: read only as an activation's locked life cost.
             Amount::CommanderIdentityColors { .. } => {
                 return Err("commander identity colors outside an activation's life cost".into());

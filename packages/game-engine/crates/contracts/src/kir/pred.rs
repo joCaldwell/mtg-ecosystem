@@ -11,7 +11,7 @@ pub enum Cmp {
     Exactly,
 }
 
-/// Overlap of current values (CR 201.2a, 205.3m, 105.2c).
+/// Overlap of current values (CR 201.2a, 205.2a, 205.3m, 105.2c).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -20,6 +20,7 @@ pub enum SharedCharacteristic {
     Name,
     CreatureType,
     Color,
+    CardType,
 }
 
 /// One conjunct of an object predicate. Card types, supertypes and subtypes

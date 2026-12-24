@@ -98,10 +98,13 @@ fn prefix_pool(pool: &ast::ObjectRef, face_down: bool) -> Result<Option<u32>, Fa
 /// CR 107.3a, 607.2d, 608.2c: the filter of a card picked among inspected
 /// ones. X is the announced one unless the sentence defines it.
 pub(super) fn picked_filter(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<kir::Pred, Failure> {
-    crate::operands::lower_picked_card_filter(filter, cx.x.is_none())
+    let announced = cx.x.is_none();
+    card_filter(cx, filter, |filter| {
+        crate::operands::lower_picked_card_filter(filter, announced)
+    })
 }
 
 /// CR 608.2c, 608.2g: the inspected cards `among` names, in a library or a
@@ -133,7 +136,7 @@ pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failu
 /// printed "may" the control peel left on the step; `face_down` as in
 /// [`prefix_pool`].
 fn selection(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     optional: bool,
     face_down: bool,
@@ -158,11 +161,12 @@ fn selection(
             else {
                 return Err(reject("selection"));
             };
-            let mut filter = (**filter).clone();
-            filter.from_among = None;
+            let mut plain = (**filter).clone();
+            plain.from_among = None;
+            let plain = crate::references::copied(&**filter, plain);
             (
                 pool,
-                picked_filter(cx, &filter)?,
+                picked_filter(cx, &plain)?,
                 count,
                 *up_to == Some(true),
             )
@@ -205,7 +209,7 @@ fn selection(
 /// cards of a library-prefix inspection and its variable. `None` for any
 /// other object: the account names an "all" by a step only as this.
 fn revealed_group(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Option<(u32, kir::Pred)>, Failure> {
     let ast::ObjectRef::All(all) = what else {
@@ -220,13 +224,17 @@ fn revealed_group(
     if filter.from_among.take().is_none() {
         filter.relation = None;
     }
+    let filter = crate::references::copied(&*all.filter, filter);
     Ok(Some((pool, picked_filter(cx, &filter)?)))
 }
 
 /// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
 /// them": the filter of each slot, which a different card fills or none
 /// does. `None` for any other object.
-fn slots(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<(u32, Vec<kir::Pred>)>, Failure> {
+fn slots(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<(u32, Vec<kir::Pred>)>, Failure> {
     let ast::ObjectRef::CardExtractionGroup(group) = what else {
         return Ok(None);
     };
@@ -530,7 +538,7 @@ enum Picked {
 }
 
 fn picked(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     face_down: bool,
 ) -> Result<Option<Picked>, Failure> {

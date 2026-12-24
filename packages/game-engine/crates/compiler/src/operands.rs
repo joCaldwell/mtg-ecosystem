@@ -57,9 +57,10 @@ pub(crate) use scope::{
 };
 pub(crate) use stack_objects::stack_kinds;
 use stack_objects::{aimed, aims};
+use subjects::shared_with_one;
 pub(crate) use subjects::{
-    Shape, Subject, attached_host, cast_object, is_other_creature, lower_attack_subject,
-    lower_damage_subject, shared_value,
+    Shape, Subject, attached_host, cast_object, compared_object, implied_comparison,
+    is_other_creature, lower_attack_subject, lower_damage_subject, shared_value,
 };
 use target_filter::{combat_history, described, one_of, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};

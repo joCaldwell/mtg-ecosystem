@@ -51,12 +51,13 @@ impl CreatureTypeSet {
     }
 }
 
-/// CR 201.2a, 205.3m, 105.2c: bind the comparison once, testing each
+/// CR 201.2a, 205.2a, 205.3m, 105.2c: bind the comparison once, testing each
 /// candidate once even when several values overlap.
 pub(in crate::engine) enum SharedValues<'a> {
     Names(Vec<&'a str>),
     CreatureTypes(CreatureTypeSet),
     Colors(Vec<Color>),
+    CardTypes(Vec<mtg_contracts::CardKind>),
 }
 
 impl<'a> SharedValues<'a> {
@@ -78,6 +79,11 @@ impl<'a> SharedValues<'a> {
                 }
                 Self::CreatureTypes(types)
             }
+            kir::SharedCharacteristic::CardType => Self::CardTypes(
+                (objects.iter())
+                    .flat_map(|facts| card_types(&facts.characteristics))
+                    .collect(),
+            ),
             kir::SharedCharacteristic::Color => Self::Colors(
                 (objects.iter())
                     .flat_map(|facts| facts.characteristics.colors.iter().copied())
@@ -94,11 +100,18 @@ impl<'a> SharedValues<'a> {
             Self::CreatureTypes(types) => {
                 candidate.structural().is_some_and(|c| types.shared_by(&c))
             }
+            Self::CardTypes(types) => (candidate.structural())
+                .is_some_and(|c| card_types(&c).any(|kind| types.contains(&kind))),
             Self::Colors(colors) => candidate
                 .current()
                 .is_some_and(|c| c.colors.iter().any(|color| colors.contains(color))),
         }
     }
+}
+
+/// CR 205.2a: an object's card types.
+fn card_types(c: &Characteristics) -> impl Iterator<Item = mtg_contracts::CardKind> {
+    std::iter::once(c.kind).chain(c.additional_types.iter().copied())
 }
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of

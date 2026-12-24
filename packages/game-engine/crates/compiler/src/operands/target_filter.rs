@@ -34,7 +34,9 @@ pub(super) fn described(
         announced,
         ..
     } = reads;
-    const TERMS: [&str; 35] = [
+    const TERMS: [&str; 37] = [
+        "implicit_comparison",
+        "characteristic_relations",
         "blocking",
         "blocked_by",
         "attacking",
@@ -170,6 +172,8 @@ pub(super) fn described(
         });
     }
     atoms.extend(target_properties(filter, announced, &reads.measured)?);
+    atoms.extend(implied_comparison(filter, reads.than.as_ref())?);
+    atoms.extend(shared_with_one(filter, &mut filter.clone())?);
     target_characteristic_atoms(filter, &mut atoms)?;
     atoms.extend(name_atoms(filter, "target_filter")?);
     lower_color_cardinality(filter, &mut atoms)?;

@@ -9,7 +9,7 @@ use crate::compose::{
     Subject, attached_host, cast_object, cast_trigger, class, linked_exile, lower_event_filter,
     present_fields, shared_value, trigger_field, unsupported,
 };
-use crate::operands::one_filter as one;
+use crate::operands::{compared_object, one_filter as one};
 
 pub(super) fn cast(
     trigger: &ast::Trigger,
@@ -74,8 +74,8 @@ pub(super) fn taps_for_mana(
         what => {
             let printed = one(what).ok_or_else(|| fail("what"))?;
             let mut plain = printed.clone();
-            let relation = shared_value(printed, &mut plain, |operand| {
-                if linked_exile::read(operand) {
+            let relation = shared_value(printed, &mut plain, |with| {
+                if linked_exile::read(compared_object(with)?) {
                     Ok(SetExpr::LinkedExile {
                         filter: kir::Pred::default(),
                     })

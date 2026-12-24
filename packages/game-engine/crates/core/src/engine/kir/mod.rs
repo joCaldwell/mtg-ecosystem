@@ -596,23 +596,20 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             Resolved::Present(count) => Ok(count),
             Resolved::Absent(_) => Ok(Quantity::zero()),
         },
-        // CR 608.2h: the greatest current power or toughness (CR 613.4)
-        // or mana value (CR 202.3) among the matching permanents. Zero
+        // CR 608.2h: the greatest or least current power or toughness (CR
+        // 613.4) or mana value (CR 202.3) among the matching permanents. Zero
         // when none match; signed, the consumer clamps (CR 107.1b).
-        greatest @ Amount::Greatest { .. }
+        extreme
             if let Some((
+                extremum,
                 set @ SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     ..
                 },
                 stat,
-            )) = greatest.greatest_stat() =>
+            )) = extreme.extremum_stat() =>
         {
-            Ok(txn.extreme_stat(
-                txn.kernel_set(frame, set)?,
-                stat,
-                mtg_contracts::kir::Extremum::Greatest,
-            )?)
+            txn.extreme_stat(txn.kernel_set(frame, set)?, stat, extremum)
         }
         // CR 208.3, 608.2h: the summed current power or toughness of the
         // matching permanents; one with no power adds nothing.

@@ -169,6 +169,66 @@ pub(super) fn named_board_filter(
     Ok(filter)
 }
 
+/// CR 201.2a, 608.2h: what `printed` compares with other objects ("with the
+/// same name as that creature", "with lesser power"), each read once as the
+/// step is performed; `copy` loses it.
+pub(super) fn compared(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    copy: &mut ast::ObjectFilter,
+) -> Result<Vec<Atom>, Failure> {
+    let shared = shared_value(printed, copy, |with| shared_set(cx, with))?;
+    let than = than(cx);
+    copy.implicit_comparison = None;
+    let implied = crate::operands::implied_comparison(printed, than.as_ref())?;
+    Ok(shared.into_iter().chain(implied).collect())
+}
+
+/// What "with lesser power" is less than: the trigger event's own object.
+pub(super) fn than(cx: &StepCx<'_>) -> Option<Ref> {
+    let role = cx.event.subject()?;
+    Some(Ref::EventObject { role })
+}
+
+fn shared_set(cx: &mut StepCx<'_>, with: &ast::CharacteristicOperand) -> Result<SetExpr, Failure> {
+    use crate::compose::linked_exile;
+    let ast::CharacteristicOperand::MatchingSet(set) = with else {
+        let what = crate::operands::compared_object(with)?;
+        if linked_exile::read(what) {
+            return Ok(SetExpr::LinkedExile {
+                filter: Pred::default(),
+            });
+        }
+        let object = measured_object(cx, what)?;
+        return Ok(SetExpr::One { object });
+    };
+    if set.quantifier != ast::CharacteristicOperandMatchingSetQuantifier::Any {
+        return Err(operand("filter", "characteristic_relations"));
+    }
+    if let Some(linked) = linked_exile::counted(&set.filter)? {
+        return Ok(linked);
+    }
+    if let Some(cards) = graveyard_filter(cx, &set.filter, None)? {
+        return Ok(cards);
+    }
+    pilot_filter_relative(cx, &set.filter, None).map(SetExpr::battlefield)
+}
+
+/// A card's description where cards are searched for, picked or found, with
+/// everything it compares them with; `lower` reads the printed rest.
+pub(super) fn card_filter(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
+) -> Result<Pred, Failure> {
+    let mut plain = printed.clone();
+    let mut terms = compared(cx, printed, &mut plain)?;
+    terms.extend(measured_properties(cx, printed, &mut plain, None)?);
+    let mut filter = lower(&crate::references::copied(printed, plain))?;
+    filter.0.extend(terms);
+    Ok(filter)
+}
+
 pub(super) fn pilot_filter_relative(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectFilter,
@@ -187,10 +247,7 @@ pub(super) fn pilot_filter_relative(
         filter.control = None;
         filter.controlled_by = None;
     }
-    let relation = shared_value(printed, &mut filter, |what| {
-        let object = referent::resolve(cx, what)?;
-        Ok(SetExpr::One { object })
-    })?;
+    let relation = compared(cx, printed, &mut filter)?;
     let other = referent::other_atom(cx, printed, &mut filter)?;
     // CR 400.7: "that entered this turn" is the candidate's own entry.
     let entered = filter
@@ -301,6 +358,7 @@ pub(super) fn graveyard_filter(
         }
         _ => return Err(operand("set", "graveyard_owner")),
     };
+    let whole = filter;
     let mut filter = filter.clone();
     let printed = filter.zone.take();
     // CR 400.7, 700.4: "put there from the battlefield this turn".
@@ -309,7 +367,9 @@ pub(super) fn graveyard_filter(
         .take()
         .map(|clause| crate::operands::zone_change_history(&clause, printed.as_deref(), "filter"))
         .transpose()?;
+    let compared = compared(cx, whole, &mut filter)?;
     let mut filter = lower_card_filter(&filter)?;
+    filter.0.extend(compared);
     filter.0.extend(departed);
     Ok(Some(SetExpr::Matching { zone, filter }))
 }

@@ -213,6 +213,8 @@ pub(crate) struct TargetReads<'a> {
     /// The event object's stat each printed comparison names ("that spell's
     /// mana value"), by the comparison's position.
     pub measured: Vec<Option<Amount>>,
+    /// What "with lesser power" is less than.
+    pub than: Option<Ref>,
 }
 
 impl TargetReads<'_> {
@@ -224,6 +226,7 @@ impl TargetReads<'_> {
             announced,
             number: TargetNumber::default(),
             measured: vec![],
+            than: None,
         }
     }
 
@@ -233,6 +236,7 @@ impl TargetReads<'_> {
         Self {
             controller: self.controller,
             owner: self.owner,
+            than: self.than.clone(),
             ..Self::new(self.context, self.announced)
         }
     }
@@ -705,6 +709,9 @@ fn graveyard_kind(
             printed.properties = None;
         }
     }
+    dynamic.extend(implied_comparison(&printed, reads.than.as_ref())?);
+    printed.implicit_comparison = None;
+    dynamic.extend(shared_with_one(filter, &mut printed)?);
     let mut predicate = lower_linked_card_filter(&printed)?;
     // "Instant or sorcery card": one term for the types.
     if let [Atom::AnyOf { alternatives }] = predicate.0.as_mut_slice() {

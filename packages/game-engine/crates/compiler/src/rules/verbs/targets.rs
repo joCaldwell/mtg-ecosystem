@@ -107,6 +107,7 @@ pub(super) fn target_reads<'a>(
     controller: Option<&'a PlayerExpr>,
 ) -> TargetReads<'a> {
     let (context, announced) = (cx.context, cx.x.is_none());
+    let than = than(cx);
     let named = |cx: &StepCx<'_>, amount: &_| match crate::operands::measured_attribute(amount)? {
         (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
             let role = references::object(object)?.event_object_role()?;
@@ -127,6 +128,7 @@ pub(super) fn target_reads<'a>(
     };
     TargetReads {
         controller,
+        than,
         measured: printed
             .properties
             .iter()

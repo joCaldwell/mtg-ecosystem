@@ -269,6 +269,51 @@ impl<'a> Binder<'a> {
     /// CR 608.2h: a number a term compares with; `None` for X before it is
     /// announced.
     fn number(&self, txn: &RulesTxn, value: &Amount) -> Result<Option<Resolved<Quantity>>, String> {
+        match value {
+            Amount::Sum { terms } => {
+                let mut sum = Quantity::zero();
+                for term in terms {
+                    match self.number(txn, term)? {
+                        Some(Resolved::Present(n)) => sum.add(&n),
+                        missing => return Ok(missing),
+                    }
+                }
+                return Ok(Some(Resolved::Present(sum)));
+            }
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                let less = match self.number(txn, subtrahend)? {
+                    Some(Resolved::Present(n)) => n,
+                    missing => return Ok(missing),
+                };
+                return Ok(match self.number(txn, minuend)? {
+                    Some(Resolved::Present(mut n)) => {
+                        n.subtract(&less);
+                        Some(Resolved::Present(n))
+                    }
+                    missing => missing,
+                });
+            }
+            // CR 608.2b: an illegal target tells nothing.
+            Amount::StatOf {
+                object: Ref::Target { slot, member },
+                ..
+            } if (self.frame).is_some_and(|frame| !frame.legal(TargetUse::of(slot, member))) => {
+                return Ok(Some(Resolved::Absent(AbsentReason::IllegalTarget)));
+            }
+            Amount::StatOf { object, stat }
+                if matches!(object, Ref::AttachedTo | Ref::BoundVar { .. })
+                    || matches!(object, Ref::EventObject { role } if *role != EventObjectRole::CastSpell) =>
+            {
+                return Ok(Some(match self.measured(txn, object)? {
+                    Some(facts) => Resolved::Present(txn.stat_of(&facts, *stat)),
+                    None => Resolved::Absent(AbsentReason::Unattached),
+                }));
+            }
+            _ => {}
+        }
         match (self.frame, self.task) {
             (Some(_), Some(task)) => txn.evaluated_amount(task, value).map(Some),
             (Some(frame), None) => txn
