@@ -95,6 +95,9 @@ export function printedCard(view: PlaytestView, oracleId: string): PlayCard | nu
   return { id: `printed:${oracleId}`, ...facePair(playFaces(card), 0) };
 }
 
+function physical(card: TableCard, obj: TableObject) {
+  return obj.printing ? { ...card, ...obj.printing } : card;
+}
 function playFace(card: TableCard, face: number): PlayFace {
   const f = faceOf(card, face);
   return { name: f.name || NAMELESS, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: printedStats(f) };
@@ -235,13 +238,13 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   /** A card merged under a permanent (CR 731.2): what everyone sees of it, and
    * its real face if face down. A face-down permanent has no text (CR 708.2). */
   function covered(id: string, bare: boolean): PlayCovered {
-    const o = f.objects[id]!, face = playFace(s.cards[o.oracle_id]!, ownFace(o));
+    const o = f.objects[id]!, face = playFace(physical(s.cards[o.oracle_id]!, o), ownFace(o));
     const tags = [o.role === "commander" ? "Commander" : null, o.face_down ? null : copyOf(s.cards, o)?.label].filter((x) => !!x), tag = tags.length ? { tag: tags.join(" · ") } : {};
     return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, sleeved: o.owner === 0, hiddenFace: face, ...tag }
       : { face, ...tag, ...(bare || !face.text ? {} : { rules: face.text.split("\n") }) };
   }
   function card(id: string): PlayCard {
-    const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
+    const obj = f.objects[id], tc = physical(s.cards[obj.oracle_id], obj), zone = zoneOf.get(id)!;
     const onField = zone === "battlefield";
     const counters = Object.entries(obj.counters).map(([key, value]) => counterBadge(key, value, onField));
     const marks: PlayBadge[] = [];
@@ -341,7 +344,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !obj.covered && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
+        ?JSON.stringify([obj.oracle_id, obj.printing?.image_normal, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
           obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous, obj.copied ?? null,
           // Permanents holding different cards stay apart; the same names may pile, as live.
           obj.exiled_with?.cards.map((held) => f.objects[held]?.oracle_id).sort() ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
@@ -423,7 +426,7 @@ export function effectsOf(view: PlaytestView): PlayEffect[] {
     const source = !printed ? { name: seatName(view, e.controller), image: null }
       // A source still face down elsewhere keeps its secret (CR 708.5).
       : held?.face_down && !there ? { name: "Face-down", image: null }
-        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? kept };
+        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(there ? physical(printed, there) : printed, there?.face ?? 0), id: there?.id ?? kept };
     const affects = [...cards.map(shown), ...e.seats.map((seat) => seatName(view, seat))];
     return {
       id: e.id, text: e.text, source, affects: affects.join(", ") || null,

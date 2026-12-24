@@ -386,12 +386,15 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             ..
         } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
-            when: ReflexiveWhen::Did {
-                of: Past::Kept { id },
-            },
+            when:
+                ReflexiveWhen::Did {
+                    of: Past::Kept { id },
+                    filter,
+                },
             ..
         } => {
-            txn.collect_reflexive_step(&task, *id)?;
+            let (id, filter) = (*id, filter.clone());
+            txn.collect_reflexive_step(&task, id, &filter)?;
             txn.return_kernel(task.resume)?;
         }
         Node::Delayed { take, .. } => {

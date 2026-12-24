@@ -5,7 +5,7 @@ export function importName(diff: ImportDiff): string {
   return diff.commanders.map(id => diff.commander_options.find(card => card.oracle_id === id)!.name).join(" + ") || "Imported deck";
 }
 function hasImportChanges(diff: ImportDiff): boolean {
-  return diff.add_count + diff.cut_count + diff.role_changes.length + diff.set_aside.length > 0;
+  return !!diff.printings || diff.add_count + diff.cut_count + diff.role_changes.length + diff.set_aside.length > 0;
 }
 /** Whether nothing in the list still has to be fixed or left out. */
 export function canApply(diff: ImportDiff): boolean {

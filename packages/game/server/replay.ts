@@ -47,7 +47,7 @@ const READ_KEYS = new Set(["match_id", "viewer", "profile", "catalog_sha256", "p
 const META_KEYS = new Set(["presentation_version", "catalog_sha256", "cards"]);
 const CARD_KEYS = new Set(["oracle_id", "printing_id", "source_sha256", "ability_mapping", "faces"]);
 const FACE_KEYS = new Set(["face_index", "name", "oracle_text", "mana_cost", "type_line", "image_url"]);
-const STEP_KEYS = new Set(["cursor", "observation", "events"]);
+const STEP_KEYS = new Set(["cursor", "observation", "looks", "events"]);
 const OBS_KEYS = new Set(["observation_version", "view", "decision", "decision_context", "combat_forecast"]);
 
 function checkOutcome(value: unknown, game: GameRecord): StoredReplayRead["outcome"] {
@@ -157,12 +157,20 @@ function validateReplay(json: string, game: GameRecord) {
   const read = checkIdentity(input.read, game);
   const metadata = checkMetadata(input.metadata, read.catalog_sha256);
   if (!isRecord(input.pools)) invalid();
-  checkKeys(input.pools, new Set(POOLED_KEYS));
+  checkKeys(input.pools, new Set([...POOLED_KEYS, "looks"]));
   const pools = input.pools as ReplayPools;
+  const { looks: _, ...rows } = pools;
   let weight = 0;
   for (const key of POOLED_KEYS) {
     if (!Array.isArray(pools[key]) || pools[key].length > MAX_REPLAY_POOL) invalid();
     weight += pools[key].length;
+  }
+  if (pools.looks !== undefined) {
+    if (!Array.isArray(pools.looks) || pools.looks.length > MAX_REPLAY_POOL) invalid();
+    for (const row of pools.looks) {
+      if (!Array.isArray(row) || row.length !== 2) invalid();
+      str(row[0], 1, 64); str(row[1], 1, 64);
+    }
   }
   for (const item of pools.objects) {
     if (!isRecord(item) || typeof item.handle !== "string" || !item.handle.length
@@ -195,7 +203,12 @@ function validateReplay(json: string, game: GameRecord) {
       for (const idx of view[key]) int(idx, 0, pools[key].length - 1);
     }
     // Validate each pooled row once with the SDK, never expanding repeated references.
-    const observation = { ...obs, view: { ...view, ...(index === 0 ? pools : { objects: [], stack: [], players: [], commanders: [] }) } };
+    const observation = { ...obs, view: { ...view, ...(index === 0 ? rows : { objects: [], stack: [], players: [], commanders: [] }) } };
+    const looks = rawStep.looks as StoredReplayStep["looks"];
+    if (looks !== undefined) {
+      if (!Array.isArray(looks) || looks.length > view.objects.length) invalid();
+      for (const idx of looks) int(idx, 0, (pools.looks?.length ?? 0) - 1);
+    }
     const events = rawStep.events as StoredReplayStep["events"];
     const publication = { kind: "view_replaced", observation, ...(events !== undefined && { events }) };
     try {
@@ -218,6 +231,7 @@ function validateReplay(json: string, game: GameRecord) {
         ...(obs.decision_context !== undefined ? { decision_context: obs.decision_context as StoredReplayStep["observation"]["decision_context"] } : {}),
         ...(obs.combat_forecast !== undefined ? { combat_forecast: obs.combat_forecast as StoredReplayStep["observation"]["combat_forecast"] } : {}),
       },
+      ...(looks !== undefined ? { looks } : {}),
       ...(events !== undefined ? { events } : {}),
     };
   });

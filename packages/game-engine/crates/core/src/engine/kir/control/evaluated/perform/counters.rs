@@ -9,7 +9,8 @@ use super::super::super::{Stage, Task, bound_share};
 use super::super::{ResultObject, StepProgress, StepResult};
 use crate::engine::{
     Actual, CounterHolder, CounterPlacementMember, EventGroup, Frame, FrameLink,
-    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, counter_placement,
+    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, TargetEntity,
+    counter_placement,
 };
 
 impl RulesTxn {
@@ -154,6 +155,13 @@ pub(in crate::engine::kir::control::evaluated) fn recipient_amount(
     part: &CounterPart,
     object: ObjectId,
 ) -> Result<Quantity, String> {
+    if let Some(slot) = part.amount.divided_share() {
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        return (entry
+            .targets
+            .share_of(slot, TargetEntity::Object { object }))
+        .ok_or_else(|| "a divided placement on no target".into());
+    }
     match part.amount {
         Amount::Share { var } => bound_share(task, var, object),
         _ => Ok(txn.current(object)?.counter_count(&part.counter)),

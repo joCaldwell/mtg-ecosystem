@@ -48,8 +48,6 @@ pub(crate) fn cast_trigger(
     Ok(EventPattern::Cast {
         caster,
         spell,
-        targets_source: false,
-        target: Pred::default(),
         from,
         not_from,
     })
@@ -103,8 +101,6 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
         second: Box::new(EventPattern::Cast {
             caster: player,
             spell: move_subject(&what, false).ok_or_else(|| field("what"))?,
-            targets_source: false,
-            target: Pred::default(),
             from,
             not_from,
         }),

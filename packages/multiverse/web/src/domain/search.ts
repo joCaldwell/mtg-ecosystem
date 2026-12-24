@@ -26,7 +26,7 @@ export function annotateResults(
 ): AnnotatedResult[] {
   const rows = new Map(state.cards.map((c) => [c.oracle_id, c]));
   const proposed = new Map<string, "add" | "cut">();
-  for (const item of pendingOf(state)) if (!proposed.has(item.oracle_id)) proposed.set(item.oracle_id, item.action);
+  for (const item of pendingOf(state)) if (item.action !== "printing" && !proposed.has(item.oracle_id)) proposed.set(item.oracle_id, item.action);
 
   // The log is newest first, so the first reject that names a card is its latest.
   const rejection = new Map<string, { revision: number; reason: string }>();

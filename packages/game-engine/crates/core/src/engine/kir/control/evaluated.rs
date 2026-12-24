@@ -6,11 +6,10 @@ mod kept;
 pub(in crate::engine) use kept::{KeptSteps, NamedStep, nothing_kept};
 mod operands;
 use mtg_contracts::kir::{
-    self, Absent, AbsentReason, Atom, Evaluated, EvaluatedVerb, OperandSlot, Past, PlayAction,
-    Resolved, Side, StepDecision, StepRole,
+    self, Absent, AbsentReason, Evaluated, EvaluatedVerb, OperandSlot, Past, PlayAction, Resolved,
+    Side, StepDecision, StepRole,
 };
-pub(in crate::engine::kir) use operands::denoted_players_in_frame;
-pub(in crate::engine) use operands::result_zone;
+pub(in crate::engine) use operands::{denoted_players_in_frame, measured_object, result_zone};
 mod hidden;
 use hidden::{departed_facts, hidden_zone};
 mod movement;

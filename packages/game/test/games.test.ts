@@ -470,10 +470,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
       partial: false,
       metadata: meta,
-      pools: { objects, stack, players, commanders },
+      pools: { objects, stack, players, commanders, looks: [[objects[0].handle, "art"]] },
       steps: [
         { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
-        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, events: [] },
+        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, looks: [0], events: [] },
         { cursor: "3", observation: { ...obs2, view: { ...obs2.view, ...refs } }, events: [] },
       ],
       choices: [],
@@ -508,6 +508,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const stored = JSON.parse((await f.coordinator.getReplay(OWNER, id)).json) as StoredReplay;
     assert.deepEqual(stored.steps.map(s => s.cursor), ["1", "2", "3"]);
     assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
+    assert.deepEqual([stored.pools.looks, stored.steps.map(s => s.looks)], [[[objects[0].handle, "art"]], [undefined, [0], undefined]]);
     assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
     assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
     // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.

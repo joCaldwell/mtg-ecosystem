@@ -51,7 +51,7 @@ export function adminInfo(db: Database, actor: Actor) {
 const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
 // All global tables are explicit. Unknown tables must lead to a tenant root
 // through a real FK or known principal column; otherwise lifecycle fails closed.
-const globals = new Set(["cards", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs", "game_server_pairings",
+const globals = new Set(["cards", "printing_catalog", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs", "game_server_pairings",
   // Moderation records (§19.6) outlive the accounts they name; banned sign-ins are digests only.
   "moderation_log", "banned_identities", "moderation_targets"]);
 const isIndex = (name: string) => /^(cards_fts|memories_fts)(_|$)/.test(name);

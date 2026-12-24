@@ -115,5 +115,12 @@ fn cross_zone_spell_or_permanent_targets_and_color_changes() {
             "cast 0; t 2; pay 5; pass; cast 1; t s0; pay 8; pass 4; req; chk col 0=R; pass 4; req; chk zone 0=G0; chk zone 2=B; cast 3; pay 6,7; act 4; t s0; pass 4; req; chk col 3=-; pass 4; req; recover",
             "zone 3=B; col 3=-; inc 3=2",
         ),
+        (
+            "a mode that names a spell or creature beside one that names a creature",
+            &[record!("71d178b3-e5ca-4576-83f7-8dce74758acd"), THINK_TWICE],
+            "any; 0H Brutal Expulsion; 1H Think Twice; 1B Grizzly Bears; 0B Island*2; 0B Mountain*2; 1B Island*2",
+            "pass; cast 1; pay 7,8; pass 3; cast 0; mode 0,1; t s0 | 2; pay 3..=6; req; recover; settle",
+            "zone 1=H1; zone 2=E",
+        ),
     ]);
 }

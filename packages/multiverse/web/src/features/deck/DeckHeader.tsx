@@ -1,3 +1,4 @@
+import { PriceLink } from "./printing/Choices.tsx";
 import { GuestStatus } from "./GuestSave.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 // The deck's identity and its vital signs (contract §5.1): the commander's art
@@ -163,7 +164,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
           {(commanders.length > 0 || cost.as_of || showPower) && <p className={styles.facts}>
             {commanders.length > 0 && <ColorIdentity colors={deck.color_identity} />}
             <span>
-              {cost.as_of && <span title={costCaption(cost)}>About {wholePrice(cost.cents, cost.currency)}</span>}
+              {computed.chosen ? <PriceLink state={state} /> : cost.as_of && <span title={costCaption(cost)}>About {wholePrice(cost.cents, cost.currency)}</span>}
               {cost.as_of && showPower && ", "}
               {showPower && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>{cost.as_of ? power : power[0].toUpperCase() + power.slice(1)}</button>}
             </span>

@@ -58,10 +58,9 @@ test('a trigger says what it does, and each target the sentence it belongs to, o
     ['Whenever you draw a card, Niv-Mizzet deals 1 damage to any target.'], ['When Niv-Mizzet, Parun dies, draw a card.', 'Niv-Mizzet, Parun'],
     ['Storm (When you cast this spell, copy it for each spell cast before it this turn.)'], ['Whenever you cast an artifact, instant, or sorcery spell, draw a card.'],
   ].map(([text, name]) => triggerDoes(text, name)), ['Niv-Mizzet deals 1 damage to any target', 'Draw a card', 'Storm: copy it for each spell cast before it this turn', undefined]);
-  const lists = { targets: 0, player_targets: 0, stack_targets: 0, entity_targets: 2 };
-  assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', lists),
+  assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', 2),
     [{ text: 'Explosion deals X damage to any target', targets: [0] }, { text: 'Target player draws X cards', targets: [1] }]);
-  assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', { ...lists, targets: 2, entity_targets: 0 }), undefined);
+  assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', 2), undefined);
 });
 
 test('a permanent says when another seat owns it and when its basic land types changed', () => {
@@ -159,7 +158,7 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
   Object.assign(dead, { owner: 1, controller: 1, zone: { zone: 'graveyard', owner: 1 } }); v.players[1]!.graveyard = [dead.handle];
   const known = metadata.cards.find(c => c.faces.length === 1)!;
   v.known_library_positions = [{ library_owner: 1, position: 1, oracle_id: known.oracle_id }, { library_owner: 0, position: 2, oracle_id: known.oracle_id }];
-  v.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ announced: dead.handle, current: dead.handle }], handle: 'k1',
+  v.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ entity: 'object', object: { announced: dead.handle, current: dead.handle } }], handle: 'k1',
     triggered: { handle: 't1', ability: { origin: 'rule', label: 'A trigger' } } }];
   const table = livePlayModel(changed, metadata)!;
   const piles = table.opponents!.find(seat => seat.id === 'seat:1')!.piles!;
@@ -307,14 +306,14 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   v.objects.push(spell);
   v.passed = [3, 0];
   v.stack = [
-    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle, legal: false }, { announced: 'gone-1', current: null, legal: false }], player_targets: [2], x: '9007199254740993',
+    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ entity: 'object', object: { announced: cmd.handle, current: cmd.handle, legal: false } }, { entity: 'object', object: { announced: 'gone-1', current: null, legal: false } }, { entity: 'player', player: 2 }], x: '9007199254740993',
       paid_costs: { objects: [{ action: 'convoke', handle: 'a', name: 'Rat Token' }, { action: 'convoke', handle: 'b', name: 'Rat Token' },
         { action: 'sacrifice', handle: 'retired', name: 'Relentless Rats' }, { action: 'return_to_hand', handle: 'old', name: 'Treasure Token' }, { action: 'discard' }],
       counters: [{ on: 'source', removed: true, counter: 'quest', count: '3' }], life: '4' },
       mana_value: '9007199254740995', declared: [{ label: 'Multikicker', times: 2, mana: { generic: '1', colored: ['G'] } }], hybrid_colors: ['U', 'pay_two_life'], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1', tax: '2' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
-    { spell: spell.handle, controller: 0, cast_complete: true, copy: true, targets: [{ announced: cmd.handle, current: cmd.handle, legal: true }], player_targets: [2], x: '2', handle: 'c1', chosen_mode_labels: ['Target player gains 3 life.', 'Draw a card.', 'Tap target creature.'],
-      mode_targets: [[{ list: 'player_targets', index: 0 }], [], [{ list: 'targets', index: 0 }]], bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: { exile: { from: 'graveyard' } } } },
+    { spell: spell.handle, controller: 0, cast_complete: true, copy: true, targets: [{ entity: 'player', player: 2 }, { entity: 'object', object: { announced: cmd.handle, current: cmd.handle, legal: true } }], x: '2', handle: 'c1', chosen_mode_labels: ['Target player gains 3 life.', 'Draw a card.', 'Tap target creature.'],
+      mode_targets: [[0], [], [1]], bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: { exile: { from: 'graveyard' } } } },
     // A sacrificed Blood token's ability keeps the token's name (CR 111.4) and creator.
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'b1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: 'discard' }, ability: { handle: 'b1', oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator, ability: { ability: 'printed', index: 0 }, source: { announced: 'gone-2', current: null } } },
     { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', event_reads: [{ kind: 'stack', stack: 'b1' }, { kind: 'object', label: 'Died', object: 'gone-3', role: 'died' }, { kind: 'object', label: 'Died', object: cmd.handle, role: 'zone_change_successor' },

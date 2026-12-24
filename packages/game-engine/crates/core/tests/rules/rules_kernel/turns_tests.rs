@@ -24,7 +24,7 @@ fn cast_bears(g: &mut Game) {
     assert!(d.player == p(0) && matches!(d.reason, Reason::Mana { .. }));
     g.finish_pay().pay(&[0, 1]).to_priority();
     let s = &g.state.rules.stack;
-    assert!(s.len() == 1 && s[0].targets.is_empty() && s[0].payment.paid.is_some());
+    assert!(s.len() == 1 && s[0].targets.count() == 0 && s[0].payment.paid.is_some());
 }
 
 #[test]

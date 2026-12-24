@@ -6,23 +6,12 @@ use mtg_contracts::kir::{
     Amount, Atom, Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr,
 };
 
-use super::super::{Binding, Task, bound_number, bound_player, bound_values, pool_exclusions};
-use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, condition::CondCtx};
+use super::super::{Binding, Task, bound_number, bound_player};
+use crate::engine::{
+    Binder, ObjectId, PlayerId, Quantity, RulesTxn, TargetUse, Zone, condition::CondCtx,
+};
 
 impl RulesTxn {
-    /// CR 108.3, 608.2c: a board set whose ownership names the player an
-    /// enclosing `ForEach` binds ("all creatures they own"). The rest of the
-    /// filter is read as performed, then only that player's cards remain.
-    #[inline]
-    pub(in crate::engine) fn bound_set(
-        &self,
-        task: &Task,
-        zone: &ZoneExpr,
-        filter: &Pred,
-    ) -> Result<Vec<ObjectId>, String> {
-        bound_set(self, task, zone, filter)
-    }
-
     #[inline]
     pub(in crate::engine) fn control_objects(
         &self,
@@ -170,75 +159,6 @@ fn inspected_offer(txn: &RulesTxn, eligible: &[ObjectId]) -> Vec<ObjectId> {
         .collect()
 }
 
-fn bound_set(
-    txn: &RulesTxn,
-    task: &Task,
-    zone: &ZoneExpr,
-    filter: &Pred,
-) -> Result<Vec<ObjectId>, String> {
-    // CR 402.3, 608.2d: a card of one player's hand, or in the command zone,
-    // is read by its own facts.
-    if let ZoneExpr::Hand { .. } | ZoneExpr::Command { .. } = zone {
-        return Ok(match txn.evaluated_set(task, zone, filter)? {
-            Resolved::Present(cards) => cards,
-            Resolved::Absent(_) => vec![],
-        });
-    }
-    let mut owners = vec![];
-    // CR 608.2b: a comparison an illegal target would supply matches nothing.
-    let Resolved::Present(mut rest) = txn.measured_filter(task, &bound_values(task, filter)?)?
-    else {
-        return Ok(vec![]);
-    };
-    let excluded = pool_exclusions(txn, task, &mut rest)?;
-    rest.0.retain(|atom| match atom {
-        Atom::OwnedBy {
-            player: PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            },
-        } => {
-            owners.push(*id);
-            false
-        }
-        _ => true,
-    });
-    // CR 404.1: the owner's subset of the same public graveyards.
-    // The shared kernel query evaluates each candidate's move history.
-    let frame = txn.kernel_root()?;
-    let mut objects = if let ZoneExpr::Graveyard { of } = zone {
-        let Resolved::Present(owner) = txn.measured_player(task, of)? else {
-            return Ok(vec![]);
-        };
-        let mut cards = txn.kernel_set(frame, &ZoneExpr::Graveyards, &rest)?.0;
-        cards.retain(|id| {
-            txn.current(*id)
-                .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
-        });
-        cards
-    } else {
-        // CR 101.4: a member bound by a choice for each player names the
-        // controller its slot reads.
-        match crate::engine::kir::resolved_kernel_set(txn, frame, Some(task), zone, &rest)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => Vec::new(),
-        }
-    };
-    objects.retain(|object| !excluded.contains(object));
-    for id in owners {
-        let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
-            return Err("missing kernel owner binding".into());
-        };
-        objects.retain(|object| {
-            txn.state
-                .rules
-                .cards
-                .get(&object.card)
-                .is_some_and(|card| owners.contains(&card.owner))
-        });
-    }
-    Ok(objects)
-}
-
 fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, String> {
     let mut prefix = task.clone();
     while prefix.path.pop().is_some() {
@@ -265,7 +185,6 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     Ok(match set {
-        SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
         SetExpr::DamageSources { filter } => {
             let sources = txn.damage_sources(filter, entry.controller)?;
             sources.into_keys().collect()
@@ -287,18 +206,10 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             object: Ref::Source,
         } => vec![entry.source_id()?],
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) == Some(&true) {
-                txn.bound_object_target(entry, slot)
-                    .copied()
-                    .into_iter()
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        }
+            object: Ref::Target { slot, member },
+        } => (frame.legal_object(entry, TargetUse::of(slot, member)))
+            .into_iter()
+            .collect(),
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {
@@ -330,12 +241,13 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         // CR 608.2c: what an earlier step of the same resolution acted on,
         // the cards this object's linked abilities exiled (CR 607.2a), or
         // one object the event or an earlier choice names.
-        SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::One { .. } => {
-            match txn.evaluated_objects(task, set)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            }
-        }
+        SetExpr::Matching { .. }
+        | SetExpr::Past { .. }
+        | SetExpr::LinkedExile { .. }
+        | SetExpr::One { .. } => match txn.evaluated_objects(task, set)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
         _ => return Err("unsupported kernel object expression".into()),
     })
 }
@@ -352,22 +264,10 @@ fn revealed_objects(
         _ => Err("missing inspected binding"),
     };
     let excluded = except.map(objects).transpose()?.unwrap_or_default();
-    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let you = entry.controller;
-    // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
-    // source's linked choice, as last known once the source has left.
-    let bound = bound_values(task, filter)?;
-    let filter = if !bound.reads_source_type() {
-        bound
-    } else {
-        let chosen = txn
-            .source_facts(entry)?
-            .entry_selection
-            .and_then(|s| s.chosen_type());
-        bound.with_source_choice(chosen.as_ref())
-    };
-    // CR 107.3a: "mana value X or less" reads the announced X.
-    let Resolved::Present(filter) = txn.measured_filter(task, &filter)? else {
+    // CR 107.3a, 113.7a, 607.2d, 608.2c-d: an enclosing choice's value, the
+    // source's linked choice as last known, and an announced X.
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(vec![]);
     };
     let mut selected = vec![];
@@ -381,8 +281,7 @@ fn revealed_objects(
         {
             continue;
         }
-        if filter.is_empty() || txn.damage_fact_matches(&filter, you, None, &txn.object_before(id)?)
-        {
+        if filter.is_empty() || is.held_by(txn, &txn.object_before(id)?)? {
             selected.push(id);
         }
     }

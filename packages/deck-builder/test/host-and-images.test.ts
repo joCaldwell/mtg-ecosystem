@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { createApp } from "../src/app.ts";
+import { PIN } from "../src/image-sync.ts";
 import { createCardImages } from "../src/card-images.ts";
 import { OWNER } from "./actors.ts";
 import { testDb } from "./helpers.ts";
@@ -30,6 +31,7 @@ const app = createApp(db, {
   cardImages: { store: {
     async read(key) {
       reads.push(key);
+      if (key === PIN) return gzipSync(JSON.stringify([`front/${ID}@1791578424`]));
       if (key.startsWith("art/")) return WEBP;
       throw Error("Missing");
     },
@@ -56,6 +58,10 @@ test("only exact catalog images reach the bucket and public art is immutable", a
   const privateArt = path.replace("/public/", "/private/");
   assert.equal((await fetch(base + privateArt)).headers.get("cache-control"), "no-store");
   assert.equal(reads.filter(k => k.startsWith("art/")).length, 2, "public bytes never warm the private cache");
+  // A game pin also in the printing index still has a WebP in the bucket.
+  db.prepare("INSERT INTO printing_catalog VALUES (?, 'id-forest', 'TEST', '1', 1791578424, NULL, '{}')").run(ID);
+  const pinned = await fetch(base + path.replace("1791578423", "1791578424"));
+  assert.equal(pinned.headers.get("content-type"), "image/webp");
 });
 
 test("a bucket miss falls back per account with bounded downloads and no private browser cache", async () => {

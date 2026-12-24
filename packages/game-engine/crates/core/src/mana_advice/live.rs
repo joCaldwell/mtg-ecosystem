@@ -16,20 +16,21 @@ use crate::query::production::{
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
     Atom, EventChange, EventPattern, Lasting, Open, PlayerCounterKind, Pred, ProducedType, Ref,
-    ReplacedEvent, Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
+    ReplacedEvent, Replacement, Scope, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, pay_parts, spend};
 use mtg_contracts::{
-    CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
+    CardKind, CastZone, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
     CounterPlacementSubject, FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaSplit,
-    ObjectCost, Quantity, QuantityModification, SourceMarks, TriggerCondition, TriggeredAbility,
+    ObjectCost, Quantity, QuantityModification, SourceMarks, SpentRead, SpentReader,
+    TriggerCondition, TriggeredAbility, spent_reads,
 };
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
     ManaEffect, ManaOption, ManaSource, ManaSteps, ManaText, ObjectHandle, Observation, PayAnswer,
-    PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPay,
-    TapPayKind, TapPick, Viewer, VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject,
-    VisibleStackEntry, Zone, wanted_colors,
+    PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape, SpentWish, Staging, SureMana,
+    TapPay, TapPayKind, TapPick, Viewer, VisibleAbility, VisibleDuration, VisibleEffectKind,
+    VisibleObject, VisibleStackEntry, Zone, wanted_colors,
 };
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -213,7 +214,10 @@ fn advice(
             PayStep::Produce { .. } => PayAnswer::Finish {
                 undo_on_failure: true,
             },
-            PayStep::Spend { .. } => spend,
+            PayStep::Spend { .. } => {
+                let reads = spent_wishes(catalog, view, decision, &mut work).unwrap_or_default();
+                pool.spend_for(cost, &reads).unwrap_or(spend)
+            }
         };
         return Some(PaymentAdvice::Answer {
             anchor: anchor.clone(),
@@ -221,14 +225,7 @@ fn advice(
         });
     }
     let made = OnceCell::new();
-    let made = || {
-        made.get_or_init(|| {
-            let mut work = Work {
-                remaining: Some(steps),
-            };
-            count_made(catalog, view, decision, &mut work).unwrap_or_default()
-        })
-    };
+    let made = || made.get_or_init(|| made_for(catalog, view, decision, steps));
     let planned = |plan: Planned| PaymentAdvice::Plan {
         anchor: anchor.clone(),
         activations: plan.activations,
@@ -236,14 +233,107 @@ fn advice(
         seat_taps: !taps.is_empty(),
     };
     if let Some(plan) = best_plan(&payment, first, false, &made, steps, &mut work)? {
-        return Some(planned(plan));
+        return Some(planned(serve_reads(
+            &payment,
+            plan,
+            first,
+            false,
+            made(),
+            steps,
+        )));
     }
     // CR 118.3, 122.1: a counter is spent only when nothing else pays.
     let last = limit(true, &mut vec![], &mut work)?;
     if last == Limit::Refuse {
         return None;
     }
-    best_plan(&payment, last, true, &made, steps, &mut work)?.map(planned)
+    let plan = best_plan(&payment, last, true, &made, steps, &mut work)??;
+    Some(planned(serve_reads(
+        &payment,
+        plan,
+        last,
+        true,
+        made(),
+        steps,
+    )))
+}
+
+/// Most stricter costs that one payment is planned for.
+const MAX_STRICTER: usize = 24;
+
+/// CR 601.2h: `plan`, or one of the same pass that gives more to those who
+/// read the mana spent. Only to save the spell does it give up more than
+/// `plan` does: counters, permanents, life, creatures without mana of their
+/// own, or floating mana.
+fn serve_reads(
+    payment: &Payment<'_>,
+    plan: Planned,
+    limit: Limit,
+    counters: bool,
+    made: &MadeMana,
+    steps: usize,
+) -> Planned {
+    if made.reads.is_empty() {
+        return plan;
+    }
+    let decision = payment.decision;
+    let own;
+    let staging = match payment.picked {
+        Some(picked) => picked.staging,
+        None => match Staging::new(decision, &[], &[], None, made) {
+            Some(staging) => {
+                own = staging;
+                &own
+            }
+            None => return plan,
+        },
+    };
+    let judged = |plan: &Planned| {
+        let fill: Vec<_> = (plan.activations.iter().cloned()).map(Into::into).collect();
+        staging.serves(&fill, &plan.taps)
+    };
+    // CR 106.4: floating mana that stays unspent is lost.
+    let lost = judged(&plan).map(|(_, left)| left);
+    let taps = plan.taps.clone();
+    let mut best = plan;
+    let mut left = MAX_STRICTER;
+    staging.try_stricter(&taps, |cost, reached, new| {
+        if left == 0 {
+            return false;
+        }
+        left -= 1;
+        let mut decision = decision.clone();
+        if let Shape::Pay { cost: due, .. } = &mut decision.shape {
+            *due = cost.clone();
+        }
+        let payment = Payment {
+            decision: &decision,
+            ..*payment
+        };
+        let mut work = Work {
+            remaining: Some(steps),
+        };
+        let made = || made;
+        let Some(found) = best_plan(&payment, limit, counters, &made, steps, &mut work).flatten()
+        else {
+            return false;
+        };
+        let (gives, gave) = (found.score(), best.score());
+        let saves = made().reads[new].read.saves;
+        if !saves && (0..4).any(|at| gives[at] > gave[at]) {
+            return false;
+        }
+        // What taps pay is no mana spent, so the plan is judged as a whole.
+        let serves = judged(&found).is_some_and(|(served, unspent)| {
+            (saves || lost.as_ref().is_none_or(|lost| unspent <= *lost))
+                && served.iter().zip(reached).all(|(has, wants)| has >= wants)
+        });
+        if serves {
+            best = found;
+        }
+        serves
+    });
+    best
 }
 
 /// The better of the plan without the mana that triggers ask a color for and
@@ -351,12 +441,156 @@ fn offered_sources<'a>(
 /// can't be read or can change what a later tap makes. When only power can
 /// change, just the options that read it aren't counted.
 pub fn surely_made(catalog: &Catalog, observation: &Observation) -> MadeMana {
-    let mut work = Work {
-        remaining: Some(MAX_STEPS),
-    };
     (observation.decision.as_ref())
-        .and_then(|decision| count_made(catalog, &observation.view, decision, &mut work))
+        .map(|decision| made_for(catalog, &observation.view, decision, MAX_STEPS))
         .unwrap_or_default()
+}
+
+fn made_for(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+    steps: usize,
+) -> MadeMana {
+    let work = || Work {
+        remaining: Some(steps),
+    };
+    MadeMana {
+        reads: spent_wishes(catalog, view, decision, &mut work()).unwrap_or_default(),
+        ..count_made(catalog, view, decision, &mut work()).unwrap_or_default()
+    }
+}
+
+/// CR 601.2h, 603.2, 614.12: who reads the mana spent on the spell that the
+/// viewer pays for: the spell's own text, and each permanent that triggers on
+/// this cast or gives the entering permanent counters for it.
+fn spent_wishes(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+    work: &mut Work,
+) -> Option<Vec<SpentWish>> {
+    let Shape::Pay {
+        anchor: Some(PaymentAnchor::Stack { .. }),
+        cost,
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    let entry = (view.stack.last())
+        .filter(|entry| !entry.cast_complete && entry.controller == view.viewer)?;
+    let handle = entry.spell.as_ref()?;
+    work.charge(view.objects.len())?;
+    let spell = view
+        .objects
+        .iter()
+        .find(|object| object.handle == *handle)?;
+    // CR 119.4, 704.5a: no number read here is more than the cost.
+    let life = &view.players.iter().find(|p| p.player == view.viewer)?.life;
+    let frail = *life <= cost.total();
+    let mut wishes = vec![];
+    let mut add = |by: &VisibleObject, (reads, costs_life): (Vec<SpentRead>, bool)| {
+        let reads = reads.into_iter().filter(|_| !(costs_life && frail));
+        wishes.extend(reads.map(|read| SpentWish {
+            by: by.handle.clone(),
+            read,
+        }));
+    };
+    let own_cast = |ability: &TriggeredAbility| {
+        (ability.condition.event()).is_some_and(|event| {
+            (event.alternatives()).any(|event| {
+                matches!(event, EventPattern::Cast { spell, .. } if *spell == Pred::source())
+            })
+        })
+    };
+    let others = |effect: &StaticEffect| {
+        matches!(effect, StaticEffect::EntersWithCounters { affects, .. }
+            if *affects != Scope::Source)
+    };
+    let faces = if spell.face_down {
+        vec![]
+    } else {
+        match object_rows(catalog, spell) {
+            Some(ObjectRows::Active(face)) => vec![face],
+            Some(ObjectRows::Several(faces)) => faces,
+            _ => vec![],
+        }
+    };
+    for face in faces {
+        work.charge(1 + face.triggered.len() + face.static_abilities.len())?;
+        let own = SpentReader::Spell;
+        add(spell, spent_reads(&(&face.spell, &face.modal_spell), own));
+        add(
+            spell,
+            spent_reads(&(&face.activated, &face.mana_abilities), own),
+        );
+        for ability in &face.triggered {
+            if !on_cast(ability) || own_cast(ability) {
+                add(spell, spent_reads(ability, own));
+            }
+        }
+        for ability in &face.static_abilities {
+            if !others(&ability.effect) {
+                add(spell, spent_reads(ability, own));
+            }
+        }
+    }
+    let facts = query::in_view(view, spell);
+    for holder in &view.objects {
+        work.charge(1 + holder.granted_abilities.len())?;
+        if holder.zone != Zone::Battlefield
+            || holder.phased_out
+            || !view.live_turn_order.contains(&holder.controller)
+        {
+            continue;
+        }
+        let you = holder.controller;
+        let reader = if you == view.viewer {
+            SpentReader::Payers
+        } else {
+            SpentReader::Others
+        };
+        let sees = |ability: &TriggeredAbility| {
+            (ability.condition.event()).is_some_and(|event| {
+                (event.alternatives()).any(|event| {
+                    matches!(event, EventPattern::Cast { caster, spell, .. }
+                        if query::player_in(caster, Some(view.viewer), you.into())
+                            && query::matches_pred(&facts, you, spell) != Tri::No)
+                })
+            })
+        };
+        let rows = object_rows(catalog, holder).filter(|_| !no_mana_text(holder));
+        for rows in rows.iter().flat_map(ObjectRows::possible) {
+            work.charge(rows.statics.len() + rows.triggered.len())?;
+            for ability in cast_triggers(&rows, Some(holder)).filter(|ability| sees(ability)) {
+                add(holder, spent_reads(ability, reader));
+            }
+            for ability in rows
+                .statics
+                .iter()
+                .filter(|ability| others(&ability.effect))
+            {
+                if let StaticEffect::EntersWithCounters {
+                    affects: Scope::Matching { filter, .. },
+                    ..
+                } = &ability.effect
+                    && query::matches_pred(&facts, you, filter) != Tri::No
+                {
+                    add(holder, spent_reads(ability, reader));
+                }
+            }
+        }
+        for grant in &holder.granted_abilities {
+            if grant.kind == mtg_view::GrantedAbilityKind::Triggered
+                && let Some(GrantedRef::Triggered(ability)) = granted_ability(catalog, grant)
+                && sees(ability)
+            {
+                add(holder, spent_reads(ability, reader));
+            }
+        }
+    }
+    Some(wishes)
 }
 
 fn count_made(
@@ -415,6 +649,7 @@ fn count_made(
         counted,
         alike,
         colors_matter,
+        reads: vec![],
     })
 }
 
@@ -591,11 +826,10 @@ fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
 
 /// The objects a spell or ability being put on the stack targets.
 fn own_targets(entry: &VisibleStackEntry) -> impl Iterator<Item = &ObjectHandle> {
-    let entities = (entry.entity_targets.iter()).filter_map(|target| match target {
-        mtg_view::VisibleEntityTarget::Object { object } => Some(object),
-        mtg_view::VisibleEntityTarget::Player { .. } => None,
-    });
-    (entry.targets.iter().chain(entities)).filter_map(|target| target.current.as_ref())
+    entry.targets.iter().filter_map(|target| match target {
+        mtg_view::VisibleStackTarget::Object { object } => object.current.as_ref(),
+        _ => None,
+    })
 }
 
 /// What one pass counts that the first doesn't.
@@ -893,22 +1127,16 @@ fn plan(
             .flat_map(own_targets)
             .filter_map(|target| Some(objects.get(&target.0)?.0))
             .collect(),
-        colorless_first: !cost.colored.contains(&Color::C)
-            && !view.objects.iter().any(|object| {
-                object.zone == (Zone::Hand { owner: view.viewer })
-                    && (object.characteristics.as_ref())
-                        .is_some_and(|card| card.mana_cost.colored.contains(&Color::C))
-            }),
-        hand: BTreeMap::new(),
+        colorless_first: !cost.colored.contains(&Color::C),
+        later: BTreeMap::new(),
     };
     for object in &view.objects {
-        if object.zone == (Zone::Hand { owner: view.viewer })
-            && let Some(card) = &object.characteristics
-        {
-            work.charge(1 + card.mana_cost.colored.len())?;
-            for color in &card.mana_cost.colored {
-                let count = card.mana_cost.colored.iter().filter(|c| *c == color);
-                let most = planner.hand.entry(*color).or_default();
+        for cost in later_costs(catalog, view, own, object, work)? {
+            work.charge(1 + cost.colored.len())?;
+            planner.colorless_first &= !cost.colored.contains(&Color::C);
+            for color in &cost.colored {
+                let count = cost.colored.iter().filter(|c| *c == color);
+                let most = planner.later.entry(*color).or_default();
                 *most = count.count().max(*most);
             }
         }
@@ -940,6 +1168,47 @@ fn plan(
         activations,
         taps,
     }))
+}
+
+/// What the seat may still want to pay for `object`: a card in its hand, or
+/// what one in its graveyard, other than the source of this payment, can be
+/// cast or activated for there (CR 113.6, 601.3b).
+fn later_costs<'a>(
+    catalog: &'a Catalog,
+    view: &PermittedView,
+    own: Option<&ObjectHandle>,
+    object: &'a VisibleObject,
+    work: &mut Work,
+) -> Option<Vec<&'a ManaCost>> {
+    let owner = view.viewer;
+    if object.zone == (Zone::Hand { owner }) {
+        let card = object.characteristics.as_ref();
+        return Some(card.map(|card| &card.mana_cost).into_iter().collect());
+    }
+    if object.zone != (Zone::Graveyard { owner }) || own == Some(&object.handle) {
+        return Some(vec![]);
+    }
+    work.charge(1)?;
+    let mut costs = vec![];
+    let card = catalog.definition_by_oracle_id(object.values_oracle_id());
+    for face in definition_faces(card.map(std::slice::from_ref).unwrap_or_default()) {
+        work.charge(face.activated.len() + face.cast_options.len())?;
+        let usable = (face.activated.iter())
+            .filter(|ability| ability.functioning_zone == FunctioningZone::Graveyard);
+        costs.extend(usable.filter_map(|ability| ability.cost.mana()));
+        let opening =
+            (face.cast_options.iter()).filter(|option| option.opens.contains(&CastZone::Graveyard));
+        costs.extend(opening.map(|option| {
+            option
+                .mana
+                .as_ref()
+                .unwrap_or(&face.characteristics.mana_cost)
+        }));
+        if face.only_from_graveyard {
+            costs.push(&face.characteristics.mana_cost);
+        }
+    }
+    Some(costs)
 }
 
 /// A plan as the seat is shown it.

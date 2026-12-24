@@ -166,8 +166,9 @@ pub(super) fn compute_board_clean(
             ..
         } = &effect.kind
         {
-            matching_combat_reads_pt |= ability_layers::pred_reads_pt(filter);
-            matching_combat_reads_board |= ability_layers::pred_reads_board(filter);
+            let needs = filter.needs();
+            matching_combat_reads_pt |= needs.stats;
+            matching_combat_reads_board |= needs.board;
         }
     }
     *pt_dependent_others =

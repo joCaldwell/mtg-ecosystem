@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use crate::Capability;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
 };
 
 impl Walk<'_, '_> {
@@ -106,7 +106,7 @@ impl Walk<'_, '_> {
                     if self.scan {
                         Ok(())
                     } else {
-                        self.resolving_board_filter(filter, true, &self.bound)
+                        self.reads(&ZoneExpr::Battlefield, filter)
                     }
                 })
             }
@@ -128,13 +128,8 @@ impl Walk<'_, '_> {
                 }) =>
             {
                 cards = Some(false);
-                self.set(set).and_then(|()| {
-                    let rest = filter
-                        .0
-                        .iter()
-                        .filter(|atom| !matches!(atom, Atom::OwnedBy { .. }));
-                    Self::graveyard_card_filter(&Pred(rest.cloned().collect()))
-                })
+                self.set(set)
+                    .and_then(|()| self.reads(&ZoneExpr::Graveyards, filter))
             }
             // CR 101.4a, 402.3: or among the cards in that member's own hand,
             // which no other player sees them pick from.
@@ -152,8 +147,7 @@ impl Walk<'_, '_> {
                 && decider.is_none() =>
             {
                 cards = Some(true);
-                self.set(set)
-                    .and_then(|()| Self::library_card_filter(filter))
+                self.set(set).and_then(|()| self.reads_cards(filter))
             }
             _ => Err(KirError::Unaudited(
                 "a choice for each player is among that player's own objects".into(),

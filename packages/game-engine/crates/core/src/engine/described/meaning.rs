@@ -1,0 +1,665 @@
+//! CR 608.2h: a description with everything it compares things with read
+//! once, before any thing is tested: the players and objects it names, its
+//! numbers, a chosen type, and the names, types or colours of other objects.
+use super::*;
+use kir::control;
+use mtg_contracts::kir::{SetExpr, SharedCharacteristic};
+use std::borrow::Cow;
+use triggers::SharedValues;
+
+/// What one term names here, apart from the thing tested.
+enum Known<'a> {
+    Controllers(Vec<PlayerId>),
+    Owners(Vec<PlayerId>),
+    /// The objects a term names, or with `other` excludes.
+    Objects {
+        named: Vec<ObjectId>,
+        other: bool,
+    },
+    Stands {
+        how: Relation,
+        others: Vec<ObjectId>,
+        /// The one it names as it last was, once that has left.
+        last: Option<Box<ObjectBefore>>,
+    },
+    Shares(SharedValues<'a>),
+    /// Nothing says what it names.
+    Unknown,
+}
+
+/// A description as it reads here.
+pub(in crate::engine) struct Meaning<'a> {
+    you: PlayerId,
+    source: Option<ObjectId>,
+    is: Cow<'a, Pred>,
+    known: Vec<(Atom, Known<'a>)>,
+}
+
+/// What a [`Meaning`] is asked of: an object as it is now, or as it was.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Thing {
+    pub id: ObjectId,
+    pub controller: PlayerId,
+}
+
+impl From<&Object> for Thing {
+    fn from(object: &Object) -> Self {
+        Self {
+            id: object.id,
+            controller: object.controller,
+        }
+    }
+}
+impl From<&ObjectBefore> for Thing {
+    fn from(facts: &ObjectBefore) -> Self {
+        Self {
+            id: facts.object,
+            controller: facts.controller,
+        }
+    }
+}
+
+impl<'a> Meaning<'a> {
+    /// Whether an object now in `zone` is what is described.
+    pub(super) fn found(
+        &self,
+        txn: &RulesTxn,
+        row: &Object,
+        zone: &ZoneExpr,
+    ) -> Result<Tri, String> {
+        crate::query::matches_zone_pred_with(
+            &txn.object_facts(row),
+            self.you,
+            zone,
+            &self.is,
+            &|atom| self.answer(txn, &txn.object_facts(row), row.into(), atom),
+        )
+    }
+
+    /// Whether a thing with `facts` is what is described, wherever it is.
+    pub(in crate::engine) fn holds(
+        &self,
+        txn: &RulesTxn,
+        facts: &impl crate::query::ObjectFacts,
+        thing: Thing,
+    ) -> Result<bool, String> {
+        crate::query::matches_pred_with(facts, self.you.into(), &self.is, &|atom| {
+            self.answer(txn, facts, thing, atom)
+        })
+        .map(Tri::is_yes)
+    }
+
+    /// Those of `objects` that are what is described, as they are now.
+    pub(in crate::engine) fn among(
+        &self,
+        txn: &RulesTxn,
+        objects: impl IntoIterator<Item = ObjectId>,
+    ) -> Result<Vec<ObjectId>, String> {
+        let mut found = vec![];
+        for object in objects {
+            let row = txn.current(object)?;
+            if self.is.is_empty() || self.holds(txn, &txn.object_facts(row), row.into())? {
+                found.push(object);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether an object is, or as it last was had been, what is described.
+    pub(in crate::engine) fn held_by(
+        &self,
+        txn: &RulesTxn,
+        facts: &ObjectBefore,
+    ) -> Result<bool, String> {
+        self.holds(txn, &txn.before_facts(facts, None), facts.into())
+    }
+
+    /// What was attached to a permanent it names that has left since.
+    fn last_attached(&self) -> impl Iterator<Item = &ObjectBefore> {
+        let lasts = self.known.iter().filter_map(|(_, known)| match known {
+            Known::Stands {
+                how: Relation::Attached,
+                last,
+                ..
+            } => last.as_deref(),
+            _ => None,
+        });
+        lasts.flat_map(|last| &last.bearing)
+    }
+
+    /// What a term that reads more than the thing itself answers for it.
+    pub(super) fn answer(
+        &self,
+        txn: &RulesTxn,
+        facts: &impl crate::query::ObjectFacts,
+        thing: Thing,
+        atom: &Atom,
+    ) -> Result<Option<Tri>, String> {
+        if let Atom::History { query, cmp, value } = atom {
+            let observed = txn.read_history(
+                query,
+                history_query::HistoryContext {
+                    candidate: Some(thing.id),
+                    candidate_controller: Some(thing.controller),
+                    source: self.source,
+                    ..history_query::HistoryContext::for_controller(self.you)
+                },
+            )?;
+            return Ok(Some(condition::compare(&observed, *cmp, value).into()));
+        }
+        let Some((_, known)) = self.known.iter().find(|(term, _)| term == atom) else {
+            return Ok(None);
+        };
+        Ok(Some(match known {
+            Known::Controllers(players) => players.contains(&thing.controller).into(),
+            Known::Owners(players) => {
+                let card = txn.state.rules.cards.get(&thing.id.card);
+                card.is_some_and(|card| players.contains(&card.owner))
+                    .into()
+            }
+            Known::Objects { named, other } => (named.contains(&thing.id) != *other).into(),
+            Known::Stands { how, others, last } => {
+                let row = txn.current(thing.id);
+                let now = row
+                    .is_ok_and(|row| others.iter().any(|&other| txn.is_related(row, *how, other)));
+                let last = last.as_deref();
+                (now || last.is_some_and(|last| txn.was_related(thing.id, *how, last))).into()
+            }
+            Known::Shares(values) => values.shared_by(facts).into(),
+            Known::Unknown => Tri::Unknown,
+        }))
+    }
+}
+
+impl<'a> Binder<'a> {
+    /// What `is` describes here, or why something it needs is missing.
+    pub(in crate::engine) fn bind<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        is: &'t Pred,
+    ) -> Result<Resolved<Meaning<'t>>, String> {
+        let mut known = vec![];
+        let is = match self.values(txn, is)? {
+            Resolved::Present(is) => is,
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        };
+        if let Resolved::Absent(reason) = self.terms(txn, &is, &mut known)? {
+            return Ok(Resolved::Absent(reason));
+        }
+        Ok(Resolved::Present(Meaning {
+            you: self.you,
+            source: self.source,
+            is,
+            known,
+        }))
+    }
+
+    /// The description with its numbers and its chosen values read.
+    pub(super) fn values<'p>(
+        &self,
+        txn: &RulesTxn,
+        is: &'p Pred,
+    ) -> Result<Resolved<Cow<'p, Pred>>, String> {
+        let mut is = Cow::Borrowed(is);
+        if let Some(task) = self.task
+            && is.reads_chosen_value()
+        {
+            is = Cow::Owned(control::bound_values(task, &is)?);
+        }
+        if is.reads_source_type() {
+            let chosen = linked_type(txn, self.source, self.entry);
+            is = Cow::Owned(is.with_source_choice(chosen.as_ref()));
+        }
+        if is.computed_bounds().next().is_some() {
+            is = match is.measured(&mut |value| self.number(txn, value))? {
+                Resolved::Present(is) => Cow::Owned(is),
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+        }
+        Ok(Resolved::Present(is))
+    }
+
+    fn terms<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        is: &Pred,
+        known: &mut Vec<(Atom, Known<'t>)>,
+    ) -> Result<Resolved<()>, String> {
+        for atom in &is.0 {
+            let meaning = match atom {
+                Atom::ControlledBy { player } => match self.players(txn, player)? {
+                    None => continue,
+                    Some(Resolved::Present(players)) => Known::Controllers(players),
+                    Some(Resolved::Absent(reason)) => return Ok(Resolved::Absent(reason)),
+                },
+                Atom::OwnedBy { player } => match self.players(txn, player)? {
+                    None => continue,
+                    Some(Resolved::Present(players)) => Known::Owners(players),
+                    Some(Resolved::Absent(reason)) => return Ok(Resolved::Absent(reason)),
+                },
+                Atom::Is { object } | Atom::IsNot { object } => match self.objects(txn, object)? {
+                    Some(named) => Known::Objects {
+                        named,
+                        other: matches!(atom, Atom::IsNot { .. }),
+                    },
+                    None => Known::Unknown,
+                },
+                Atom::SharesValue {
+                    characteristic,
+                    set,
+                } => Known::Shares(self.shared(txn, *characteristic, set)?),
+                Atom::AnyOf { alternatives } => {
+                    for alternative in alternatives {
+                        if let Resolved::Absent(reason) = self.terms(txn, alternative, known)? {
+                            return Ok(Resolved::Absent(reason));
+                        }
+                    }
+                    continue;
+                }
+                atom => match atom.relation() {
+                    None => continue,
+                    // CR 301.5, 303.4, 509.1g, 608.2c: "attached to it" reads
+                    // what the pronoun names; a missing one leaves nothing.
+                    Some((how, other)) => {
+                        let last = self.departed(txn, other)?;
+                        let others = match (self.task, self.frame) {
+                            (Some(task), _) => match txn.evaluated_object(task, other)? {
+                                Resolved::Present(other) => Some(vec![other]),
+                                Resolved::Absent(_) if last.is_some() => Some(vec![]),
+                                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                            },
+                            (None, frame) => match self.objects(txn, other)? {
+                                Some(others) if others.is_empty() && frame.is_some() => {
+                                    return Ok(Resolved::Absent(AbsentReason::Unattached));
+                                }
+                                others => others,
+                            },
+                        };
+                        others.map_or(Known::Unknown, |others| Known::Stands { how, others, last })
+                    }
+                },
+            };
+            known.push((atom.clone(), meaning));
+        }
+        Ok(Resolved::Present(()))
+    }
+
+    /// CR 608.2b, 608.2h: the permanent `other` names as it last was, when
+    /// it has left.
+    fn departed(&self, txn: &RulesTxn, other: &Ref) -> Result<Option<Box<ObjectBefore>>, String> {
+        let here = |id| {
+            // CR 702.26b: a phased-out permanent is read as it last was.
+            txn.current(id)
+                .is_ok_and(|row| row.present_on_battlefield())
+        };
+        if matches!(other, Ref::AttachedTo) && self.entry.is_some() {
+            let host = self.host(txn)?.filter(|host| !here(*host));
+            let last = host.and_then(|host| last_known::departed(txn, host));
+            return Ok(last.cloned().map(Box::new));
+        }
+        let kept = match other {
+            Ref::Source if self.source.is_some_and(here) => false,
+            // Only something on the stack keeps what its source was.
+            Ref::Source => self.frame.is_some() || self.entry.is_some(),
+            Ref::EventObject { .. } => true,
+            Ref::Target { .. } => self.frame.is_some(),
+            Ref::Past { .. } => self.task.is_some(),
+            _ => false,
+        };
+        if !kept {
+            return Ok(None);
+        }
+        let last = self.measured(txn, other)?;
+        Ok(last
+            .filter(|last| last.zone == Zone::Battlefield && !here(last.object))
+            .map(Box::new))
+    }
+
+    /// CR 608.2h: a number a term compares with; `None` for X before it is
+    /// announced.
+    fn number(&self, txn: &RulesTxn, value: &Amount) -> Result<Option<Resolved<Quantity>>, String> {
+        match value {
+            Amount::Sum { terms } => {
+                let mut sum = Quantity::zero();
+                for term in terms {
+                    match self.number(txn, term)? {
+                        Some(Resolved::Present(n)) => sum.add(&n),
+                        missing => return Ok(missing),
+                    }
+                }
+                return Ok(Some(Resolved::Present(sum)));
+            }
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                let less = match self.number(txn, subtrahend)? {
+                    Some(Resolved::Present(n)) => n,
+                    missing => return Ok(missing),
+                };
+                return Ok(match self.number(txn, minuend)? {
+                    Some(Resolved::Present(mut n)) => {
+                        n.subtract(&less);
+                        Some(Resolved::Present(n))
+                    }
+                    missing => missing,
+                });
+            }
+            // CR 608.2b: an illegal target tells nothing.
+            Amount::StatOf {
+                object: Ref::Target { slot, member },
+                ..
+            } if (self.frame).is_some_and(|frame| !frame.legal(TargetUse::of(slot, member))) => {
+                return Ok(Some(Resolved::Absent(AbsentReason::IllegalTarget)));
+            }
+            Amount::StatOf { object, stat }
+                if matches!(object, Ref::AttachedTo | Ref::BoundVar { .. })
+                    || matches!(object, Ref::EventObject { role } if *role != EventObjectRole::CastSpell) =>
+            {
+                return Ok(Some(match self.measured(txn, object)? {
+                    Some(facts) => Resolved::Present(txn.stat_of(&facts, *stat)),
+                    None => Resolved::Absent(AbsentReason::Unattached),
+                }));
+            }
+            _ => {}
+        }
+        match (self.frame, self.task) {
+            (Some(_), Some(task)) => txn.evaluated_amount(task, value).map(Some),
+            (Some(frame), None) => txn
+                .kernel_amount(frame, value)
+                .map(|n| Some(Resolved::Present(n))),
+            (None, _) => self.target_bound(txn, value),
+        }
+    }
+
+    /// CR 201.2a, 205.3m, 105.2c: the values the objects of `set` have; none
+    /// where nothing is left to compare with (CR 608.2b).
+    pub(in crate::engine) fn shared<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        what: SharedCharacteristic,
+        set: &SetExpr,
+    ) -> Result<SharedValues<'t>, String> {
+        let facts = match set {
+            SetExpr::One { object } => self.measured(txn, object)?.into_iter().collect(),
+            set => match self.evaluated_set(txn, set)? {
+                Resolved::Present(ids) => (ids.into_iter())
+                    .map(|id| txn.object_before(id))
+                    .collect::<Result<Vec<_>, _>>()?,
+                Resolved::Absent(_) => vec![],
+            },
+        };
+        SharedValues::of(txn, what, &facts)
+    }
+
+    /// CR 608.2h: one named object, as it is or as it last was.
+    fn measured(&self, txn: &RulesTxn, object: &Ref) -> Result<Option<ObjectBefore>, String> {
+        match (self.frame, object) {
+            (Some(frame), Ref::Target { slot, member }) => {
+                let at = TargetUse::of(slot, member);
+                let facts = frame.legal(at).then(|| frame.facts(at)).flatten();
+                Ok(facts.and_then(|facts| facts.object()).cloned())
+            }
+            (_, Ref::AttachedTo) => {
+                let host = self.host(txn)?;
+                host.map(|host| txn.current_source_facts(host)).transpose()
+            }
+            (Some(frame), object) => control::measured_object(txn, frame, self.task, object),
+            (None, Ref::EventObject { role }) => match self.event() {
+                Some(event) => event.measured_object(txn, *role),
+                None => Ok(None),
+            },
+            (None, Ref::Source) => match (self.entry, self.source) {
+                (Some(entry), _) => txn.source_facts(entry).map(Some),
+                (None, Some(source)) => txn.current_source_facts(source).map(Some),
+                (None, None) => Ok(None),
+            },
+            _ => Err("a comparison with an unnamed object".into()),
+        }
+    }
+
+    /// The players `player` names here; `None` when the thing tested answers
+    /// for itself (you, an opponent, anyone).
+    fn players(
+        &self,
+        txn: &RulesTxn,
+        player: &PlayerExpr,
+    ) -> Result<Option<Resolved<Vec<PlayerId>>>, String> {
+        if player.is_you() || player.is_opponents_of_you() || *player == PlayerExpr::EachPlayer {
+            return Ok(None);
+        }
+        Ok(match self.frame {
+            Some(frame) => Some(control::denoted_players_in_frame(
+                txn, frame, self.task, player,
+            )?),
+            None => self
+                .player(txn, player)
+                .map(|named| Resolved::Present(named.into_iter().collect())),
+        })
+    }
+
+    /// The objects `reference` names here, none when it names nothing;
+    /// `None` when nothing says what it names.
+    fn objects(&self, txn: &RulesTxn, reference: &Ref) -> Result<Option<Vec<ObjectId>>, String> {
+        Ok(Some(match reference {
+            Ref::Source => self.source.into_iter().collect(),
+            // CR 301.5, 303.4: "enchanted creature".
+            Ref::AttachedTo => self.host(txn)?.into_iter().collect(),
+            // CR 400.7e, 603.3d, 608.2b: the exact object the trigger's event
+            // named, even if it has moved again. With none known, neither
+            // "that" nor "other than that" is answered.
+            Ref::EventObject { role } => {
+                let mut named = (self.event())
+                    .map(|event| event.captured_objects_at_match(*role))
+                    .unwrap_or_default();
+                if self.frame.is_some() && named.is_empty() {
+                    named.extend(self.event().and_then(|event| event.named_object(*role)));
+                }
+                return Ok((!named.is_empty()).then_some(named));
+            }
+            // CR 608.2b: an illegal target names nothing.
+            Ref::Target { slot, member }
+                if let (Some(frame), Some(entry)) = (self.frame, self.entry) =>
+            {
+                let at = TargetUse::of(slot, member);
+                frame.legal_object(entry, at).into_iter().collect()
+            }
+            reference => match self.task {
+                Some(task) => return control::chosen_or_kept(txn, task, reference),
+                None => return Ok(None),
+            },
+        }))
+    }
+
+    /// CR 608.2h: the objects a set names, as they are now: permanents, cards
+    /// in graveyards or in exile, a hand, or the cards exiled with the source.
+    pub(in crate::engine) fn evaluated_set(
+        &self,
+        txn: &RulesTxn,
+        set: &SetExpr,
+    ) -> Result<Resolved<Vec<ObjectId>>, String> {
+        Ok(match self.found(txn, set)? {
+            Resolved::Present(found) => Resolved::Present(
+                (found.into_iter())
+                    .filter_map(|found| match found {
+                        Found::Now(row) => Some(row.id),
+                        Found::Last(_) => None,
+                    })
+                    .collect(),
+            ),
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        })
+    }
+
+    /// What a set names for an amount that only measures it: also the cards a
+    /// player's graveyard held as that player left the game (CR 800.4a).
+    pub(in crate::engine) fn found<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        set: &'t SetExpr,
+    ) -> Result<Resolved<Vec<Found<'t>>>, String> {
+        let (zone, filter) = match set {
+            SetExpr::Matching { zone, filter } => (Some(zone), filter),
+            SetExpr::LinkedExile { filter } => (None, filter),
+            _ => return Err("a set no description names".into()),
+        };
+        let meaning = match self.bind(txn, filter)? {
+            Resolved::Present(meaning) => meaning,
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        };
+        // CR 400.3, 404.2, 408.3: whose hand, graveyard or commanders.
+        let owners = match zone {
+            Some(ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) => {
+                match self.owners(txn, of)? {
+                    Resolved::Present(owners) => owners,
+                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                }
+            }
+            _ => vec![],
+        };
+        // CR 111.7, 406.3: a token is no card, and nothing is known of a card
+        // exiled face down.
+        let card = |row: &Object| !txn.state.rules.tokens.contains_key(&row.id.card);
+        let there = |row: &Object| match (zone, row.zone) {
+            (Some(ZoneExpr::Battlefield), _) => row.present_on_battlefield(),
+            (Some(ZoneExpr::Exile), Zone::Exile) => card(row) && row.exiled_face_down.is_none(),
+            (Some(ZoneExpr::Graveyards), Zone::Graveyard { .. }) => card(row),
+            (Some(ZoneExpr::Graveyard { .. }), Zone::Graveyard { owner }) => {
+                card(row) && owners.contains(&owner)
+            }
+            (Some(ZoneExpr::Hand { .. }), Zone::Hand { owner })
+            | (Some(ZoneExpr::Command { .. }), Zone::Command { owner }) => owners.contains(&owner),
+            _ => false,
+        };
+        let rows: Vec<&Object> = match (zone, self.source) {
+            // CR 607.2a: also a card exiled face down.
+            (None, Some(source)) => (txn.linked_cards(source).into_iter())
+                .filter_map(|id| txn.current(id).ok())
+                .collect(),
+            (None, None) => vec![],
+            (Some(_), _) => (txn.state.rules.objects.values())
+                .filter(|row| there(row))
+                .collect(),
+        };
+        let mut found = vec![];
+        for row in rows {
+            if meaning.holds(txn, &txn.object_facts(row), row.into())? {
+                found.push(Found::Now(row));
+            }
+        }
+        // CR 608.2h: what was attached to a permanent that has left counts as
+        // it was then, once it has left too.
+        if let Some(ZoneExpr::Battlefield) = zone {
+            for facts in meaning.last_attached() {
+                let here = (txn.current(facts.object)).is_ok_and(Object::present_on_battlefield);
+                if !here && meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
+                    found.push(Found::Last(Cow::Owned(facts.clone())));
+                }
+            }
+        }
+        if let Some(ZoneExpr::Graveyard { .. }) = zone {
+            let left = (owners.iter()).filter_map(|owner| {
+                txn.state.rules.players[owner.0 as usize]
+                    .last_known
+                    .as_ref()
+            });
+            for facts in left.flat_map(|left| &left.graveyard) {
+                if meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
+                    found.push(Found::Last(Cow::Borrowed(facts)));
+                }
+            }
+        }
+        Ok(Resolved::Present(found))
+    }
+
+    /// CR 400.3: the players whose hand or graveyard a set names.
+    fn owners(&self, txn: &RulesTxn, of: &PlayerExpr) -> Result<Resolved<Vec<PlayerId>>, String> {
+        Ok(match self.players(txn, of)? {
+            None if of.is_you() => Resolved::Present(vec![self.you]),
+            None => Resolved::Present(
+                (txn.apnap_players().into_iter())
+                    .filter(|player| !of.is_opponents_of_you() || *player != self.you)
+                    .collect(),
+            ),
+            Some(Resolved::Present(owners)) if owners.is_empty() => {
+                Resolved::Absent(AbsentReason::NoMatchingPlayer)
+            }
+            Some(owners) => owners,
+        })
+    }
+}
+
+impl<'a> Binder<'a> {
+    /// CR 402.2, 608.2h: how many objects a set names, a departed player's
+    /// hand included.
+    pub(in crate::engine) fn size(
+        &self,
+        txn: &RulesTxn,
+        set: &SetExpr,
+    ) -> Result<Resolved<Quantity>, String> {
+        let count = match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { of },
+                filter,
+            } if filter.is_empty() => match self.owners(txn, of)? {
+                Resolved::Present(owners) => owners
+                    .iter()
+                    .map(|owner| txn.player_hand_count(*owner))
+                    .sum(),
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            },
+            set => match self.found(txn, set)? {
+                Resolved::Present(found) => found.len(),
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            },
+        };
+        let count = i64::try_from(count).map_err(|_| "set size exceeds object limit")?;
+        Ok(Resolved::Present(count.into()))
+    }
+}
+
+impl RulesTxn {
+    /// CR 608.2h: the objects `set` names as the step `task` is performed.
+    pub(in crate::engine) fn evaluated_set(
+        &self,
+        task: &kir::Task,
+        set: &SetExpr,
+    ) -> Result<Resolved<Vec<ObjectId>>, String> {
+        Binder::resolving(self, self.kernel_root()?, Some(task))?.evaluated_set(self, set)
+    }
+
+    /// CR 608.2b,h: the objects `set` names to an instruction with no steps;
+    /// none when something it reads is missing.
+    pub(in crate::engine) fn kernel_set(
+        &self,
+        frame: &Resolving,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
+        let found = Binder::resolving(self, frame, None)?.evaluated_set(self, set)?;
+        Ok(match found {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        })
+    }
+
+    /// CR 608.2h: `filter` with its numbers and chosen values read as the step
+    /// `task` is performed. An illegal target supplies nothing (CR 608.2b).
+    /// CR 107.1b: a comparison keeps a negative value.
+    pub(in crate::engine) fn measured_filter(
+        &self,
+        task: &kir::Task,
+        filter: &Pred,
+    ) -> Result<Resolved<Pred>, String> {
+        let values = Binder::resolving(self, self.kernel_root()?, Some(task))?;
+        Ok(match values.values(self, filter)? {
+            Resolved::Present(filter) => Resolved::Present(filter.into_owned()),
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        })
+    }
+}
+
+/// An object a measured set names, as it is now or as it last was.
+pub(in crate::engine) enum Found<'a> {
+    Now(&'a Object),
+    Last(Cow<'a, ObjectBefore>),
+}

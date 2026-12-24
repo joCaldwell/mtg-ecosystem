@@ -63,7 +63,7 @@ fn combine_sets(operands: Vec<SetExpr>, status: bool) -> Option<SetExpr> {
     for operand in operands {
         match operand {
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => {
                 slots.push(slot);
                 announced.get_or_insert(parts.len());
@@ -102,7 +102,10 @@ fn combine_sets(operands: Vec<SetExpr>, status: bool) -> Option<SetExpr> {
     if let Some(at) = announced {
         let set = match slots.as_slice() {
             [slot] => SetExpr::One {
-                object: Ref::Target { slot: *slot },
+                object: Ref::Target {
+                    slot: *slot,
+                    member: None,
+                },
             },
             _ => SetExpr::Targets { slots },
         };

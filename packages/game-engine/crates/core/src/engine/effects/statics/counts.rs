@@ -1,11 +1,16 @@
 //! Static membership, counts, amounts, devotion, and pre-entry condition readers (`static_members`).
-use mtg_contracts::kir::{Amount, Cond, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
-use mtg_contracts::{Characteristics, Color, PaidOptions, Quantity};
+use mtg_contracts::kir::{
+    Amount, Atom, Cond, DistinctCharacteristic, Layer, Needs, PlayerExpr, Pred, Ref, SetExpr,
+    ZoneExpr,
+};
+use mtg_contracts::{Color, PaidOptions, Quantity};
 
-use crate::engine::layers::types::Layer4;
 use crate::engine::{CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone, effects, history_query};
 
-use super::Holder;
+use super::{Holder, ReadAt};
+
+/// The players an "an opponent …" condition has bound around what it reads.
+pub(in crate::engine) type Bound<'a> = &'a [(u32, PlayerId)];
 
 impl RulesTxn {
     /// CR 614.12: counts read the prior zone occupancy. In particular the
@@ -18,17 +23,17 @@ impl RulesTxn {
         objects_for_static_counts(self)
     }
 
-    /// A failed layer read is an error, never a smaller count.
-    /// `types` is the in-progress layer-4 state a layer-4 gate reads (CR
-    /// 613.8a); `None` reads each object's layer-4 result.
+    /// The public objects of `set` as a static ability of `source` counts
+    /// them at `at`. A failed layer read is an error, never a smaller count.
     #[inline]
-    pub(in crate::engine) fn static_count(
-        &self,
-        source: &Object,
+    pub(in crate::engine) fn static_members<'a>(
+        &'a self,
+        source: &'a Object,
         set: &SetExpr,
-        types: Option<&Layer4<'_>>,
-    ) -> Result<usize, String> {
-        static_count(self, source, set, types)
+        at: ReadAt<'a>,
+        bound: Bound<'_>,
+    ) -> Result<Vec<&'a Object>, String> {
+        static_members(self, source, set, at, bound)
     }
 
     #[inline]
@@ -36,9 +41,21 @@ impl RulesTxn {
         &self,
         source: &Object,
         amount: &Amount,
-        types: Option<&Layer4<'_>>,
+        at: ReadAt<'_>,
+        bound: Bound<'_>,
     ) -> Result<Option<Quantity>, String> {
-        static_amount(self, source, amount, types)
+        static_amount(self, source, amount, at, bound)
+    }
+
+    /// How many different values of `characteristic` `members` have.
+    #[inline]
+    pub(in crate::engine) fn distinct_among(
+        &self,
+        members: &[&Object],
+        characteristic: DistinctCharacteristic,
+        at: ReadAt<'_>,
+    ) -> Result<Quantity, String> {
+        distinct_among(self, members, characteristic, at)
     }
 
     /// CR 601.2f, 614.12: an amount read once, as a total cost is determined
@@ -111,14 +128,15 @@ impl RulesTxn {
         entry_amount(self, entrant, amount)
     }
 
-    /// CR 604.1, 611.3a: whether a static ability's condition holds now.
+    /// CR 604.1, 611.3a: whether a static ability's condition holds at `at`.
     #[inline]
     pub(in crate::engine) fn static_condition(
         &self,
         source: &Object,
         condition: &Cond,
+        at: ReadAt<'_>,
     ) -> Result<bool, String> {
-        static_condition(self, source, condition)
+        static_condition(self, source, condition, at)
     }
 }
 
@@ -132,84 +150,107 @@ fn objects_for_static_counts(txn: &RulesTxn) -> impl Iterator<Item = &Object> {
         .chain(entry.and_then(|entry| entry.previous.as_ref()))
 }
 
-fn static_count(
-    txn: &RulesTxn,
-    source: &Object,
+fn static_members<'a>(
+    txn: &'a RulesTxn,
+    source: &'a Object,
     set: &SetExpr,
-    types: Option<&Layer4<'_>>,
-) -> Result<usize, String> {
-    Ok(match set {
+    at: ReadAt<'a>,
+    bound: Bound<'_>,
+) -> Result<Vec<&'a Object>, String> {
+    let (zone, filter) = match set {
         SetExpr::One {
             object: Ref::Source,
-        } => 1,
-        // CR 402.3: only the unfiltered hand size is read.
-        SetExpr::Matching {
-            zone: ZoneExpr::Hand { of },
-            filter,
-        } if filter.0.is_empty() => txn
-            .objects_for_static_counts()
-            .filter(|target| {
-                matches!(target.zone, Zone::Hand { owner }
-                    if txn.static_player(of, source.controller, owner))
-            })
-            .count(),
-        SetExpr::Matching { zone, filter } => {
-            let mut count = 0usize;
-            static_members(txn, source, zone, filter, types, |_| count += 1)?;
-            count
-        }
-        _ => 0,
-    })
-}
-
-/// Visits the characteristics of each public object in `zone` that `filter`
-/// matches, read through the same layer as the count (`types`, else each
-/// object's layer-4 result). Tokens in a graveyard are not cards (CR 111.7).
-fn static_members<'t>(
-    txn: &'t RulesTxn,
-    source: &Object,
-    zone: &ZoneExpr,
-    filter: &Pred,
-    types: Option<&'t Layer4<'_>>,
-    mut visit: impl FnMut(std::borrow::Cow<'t, Characteristics>),
-) -> Result<(), String> {
+        } => return Ok(vec![source]),
+        SetExpr::Matching { zone, filter } => (zone, filter),
+        _ => return Err("static ability's set has no reader".into()),
+    };
+    let named = |player: &PlayerExpr| match player {
+        PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        } => bound
+            .iter()
+            .rev()
+            .find(|(var, _)| var == id)
+            .map(|(_, p)| *p),
+        _ => None,
+    };
+    let is = |of: &PlayerExpr, player: PlayerId| match named(of) {
+        Some(one) => one == player,
+        None => txn.static_player(of, source.controller, player),
+    };
+    // "An opponent controls": each opponent is asked in turn.
+    let mut controllers = vec![];
+    let mut filter = std::borrow::Cow::Borrowed(filter);
+    if !bound.is_empty() {
+        filter.to_mut().0.retain(|atom| {
+            let one = match atom {
+                Atom::ControlledBy { player } => named(player),
+                _ => None,
+            };
+            controllers.extend(one);
+            one.is_none()
+        });
+    }
+    let mut members = vec![];
     for target in txn.objects_for_static_counts() {
-        let present = match zone {
-            ZoneExpr::Battlefield => target.present_on_battlefield(),
-            ZoneExpr::Graveyards => matches!(target.zone, Zone::Graveyard { .. }),
-            ZoneExpr::Graveyard { of } => {
-                matches!(target.zone, Zone::Graveyard { owner }
-                if txn.static_player(of, source.controller, owner))
-            }
+        let there = match (zone, target.zone) {
+            (ZoneExpr::Battlefield, _) => target.present_on_battlefield(),
+            (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
+            (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
+            | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => is(of, owner),
             _ => false,
         };
-        if present
-            && (!matches!(target.zone, Zone::Graveyard { .. })
-                || !txn.state.rules.tokens.contains_key(&target.id.card))
+        // CR 108.2, 111.7: a token is no card.
+        if !there
+            || target.zone != Zone::Battlefield
+                && txn.state.rules.tokens.contains_key(&target.id.card)
+            || controllers.iter().any(|one| *one != target.controller)
         {
-            let characteristics = match types {
-                Some(state) => txn.layer4_facts(state, target.id)?,
-                None => txn.structural_characteristics(target.id)?,
-            };
-            if txn.static_predicate(
-                filter,
-                Holder::of(source),
-                target,
-                &characteristics,
-                target.controller,
-            )? {
-                visit(characteristics);
-            }
+            continue;
+        }
+        if filter.is_empty() || txn.described_at(&filter, Holder::of(source), target, at, None)? {
+            members.push(target);
         }
     }
-    Ok(())
+    Ok(members)
+}
+
+fn distinct_among(
+    txn: &RulesTxn,
+    members: &[&Object],
+    characteristic: DistinctCharacteristic,
+    at: ReadAt<'_>,
+) -> Result<Quantity, String> {
+    let needs = Needs {
+        settled: Some(match characteristic {
+            DistinctCharacteristic::Color => Layer::Color,
+            _ => Layer::Type,
+        }),
+        ..Needs::default()
+    };
+    let values = members
+        .iter()
+        .map(|member| {
+            Ok(txn
+                .facts_at(at, member, needs, None)?
+                .into_characteristics())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    effects::distinct_values(characteristic, values.iter().map(AsRef::as_ref))
+}
+
+fn count_of(members: &[&Object]) -> Result<Quantity, String> {
+    i64::try_from(members.len())
+        .map(Quantity::from)
+        .map_err(|_| "count exceeds object limit".into())
 }
 
 fn static_amount(
     txn: &RulesTxn,
     source: &Object,
     amount: &Amount,
-    types: Option<&Layer4<'_>>,
+    at: ReadAt<'_>,
+    bound: Bound<'_>,
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),
@@ -224,11 +265,13 @@ fn static_amount(
             query,
             history_query::HistoryContext::for_controller(source.controller),
         )?),
-        Amount::Count { set } => Some((txn.static_count(source, set, types)? as i64).into()),
-        Amount::Times { factor, of } => txn.static_amount(source, of, types)?.map(|mut value| {
-            value.multiply(factor);
-            value
-        }),
+        Amount::Count { set } => Some(count_of(&txn.static_members(source, set, at, bound)?)?),
+        Amount::Times { factor, of } => {
+            txn.static_amount(source, of, at, bound)?.map(|mut value| {
+                value.multiply(factor);
+                value
+            })
+        }
         // CR 122.1: counters of one kind on the source; a count of all
         // kinds is rejected at validation (`kir::statics`).
         Amount::CountersOn {
@@ -249,16 +292,13 @@ fn static_amount(
         // CR 205.2a, 404.2: the card types among the static controller's
         // graveyard cards (`kir::statics`), each type counted once.
         Amount::Distinct {
-            set: SetExpr::Matching { zone, filter },
-            characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::CardType,
-        } if matches!(zone, ZoneExpr::Graveyard { .. }) => {
-            let mut members = Vec::new();
-            static_members(txn, source, zone, filter, types, |c| members.push(c))?;
-            Some(effects::distinct_values(
-                *characteristic,
-                members.iter().map(AsRef::as_ref),
-            )?)
-        }
+            set,
+            characteristic,
+        } => Some(txn.distinct_among(
+            &txn.static_members(source, set, at, bound)?,
+            *characteristic,
+            at,
+        )?),
         _ => None,
     })
 }
@@ -275,8 +315,9 @@ fn cost_amount(
             set,
             characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::Color,
         } => {
-            let members = txn.characteristic_set(source, set)?;
-            return effects::distinct_values(*characteristic, members.iter().map(|(_, c)| c))
+            let members = txn.static_members(source, set, ReadAt::Now, &[])?;
+            return txn
+                .distinct_among(&members, *characteristic, ReadAt::Now)
                 .map(Some);
         }
         Amount::CountPlayers { players } if players.is_opponents_of_you() => {
@@ -304,7 +345,8 @@ fn cost_amount(
             stat: Stat::ManaValue,
         } => {
             let mut total = Quantity::zero();
-            for (_, c) in txn.characteristic_set(source, set)? {
+            for member in txn.static_members(source, set, ReadAt::Now, &[])? {
+                let c = txn.structural_characteristics(member.id)?;
                 total.add(&c.printed_mana_value());
             }
             return Ok(Some(total));
@@ -313,15 +355,15 @@ fn cost_amount(
             set,
             stat: stat @ (Stat::Power | Stat::Toughness),
         } => {
-            let members = txn.characteristic_set(source, set)?;
-            let total = txn.total_stat(members.into_iter().map(|(id, _)| id), *stat)?;
+            let members = txn.static_members(source, set, ReadAt::Now, &[])?;
+            let total = txn.total_stat(members.iter().map(|o| o.id), *stat)?;
             return Ok(Some(total.max(Quantity::zero())));
         }
-        _ => return txn.static_amount(source, amount, None),
+        _ => return txn.static_amount(source, amount, ReadAt::Now, &[]),
     };
     let mut result = Quantity::zero();
-    for (id, _) in txn.characteristic_set(source, set)? {
-        let current = txn.characteristics(id)?;
+    for member in txn.static_members(source, set, ReadAt::Now, &[])? {
+        let current = txn.characteristics(member.id)?;
         let value = if stat == Stat::Power {
             current.power
         } else {
@@ -357,23 +399,7 @@ fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize,
     else {
         return Err("entry condition set has no pre-entry reader".into());
     };
-    let mut count = 0;
-    for target in txn
-        .battlefield_static_sources(None)
-        .filter(|target| target.id.card != entrant.id.card)
-    {
-        let characteristics = txn.structural_characteristics(target.id)?;
-        if txn.static_predicate(
-            filter,
-            Holder::of(entrant),
-            target,
-            &characteristics,
-            target.controller,
-        )? {
-            count += 1;
-        }
-    }
-    Ok(count)
+    Ok(txn.entry_candidates(entrant, filter)?.len())
 }
 
 fn entry_candidates(
@@ -386,14 +412,8 @@ fn entry_candidates(
         .battlefield_static_sources(None)
         .filter(|target| target.id.card != entrant.id.card)
     {
-        let characteristics = txn.structural_characteristics(target.id)?;
-        if txn.static_predicate(
-            filter,
-            Holder::of(entrant),
-            target,
-            &characteristics,
-            target.controller,
-        )? {
+        let at = ReadAt::Below(Layer::Color);
+        if txn.described_at(filter, Holder::of(entrant), target, at, None)? {
             candidates.push(target.id);
         }
     }
@@ -423,12 +443,11 @@ fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Qua
     }
 }
 
-fn static_condition(txn: &RulesTxn, source: &Object, condition: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(
-        &CondCtx::Static {
-            source,
-            types: None,
-        },
-        condition,
-    )
+fn static_condition(
+    txn: &RulesTxn,
+    source: &Object,
+    condition: &Cond,
+    at: ReadAt<'_>,
+) -> Result<bool, String> {
+    txn.evaluate_condition(&CondCtx::Static { source, at }, condition)
 }

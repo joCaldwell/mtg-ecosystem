@@ -119,6 +119,11 @@ export function minimumPick(shape: Shape): Answer | undefined {
       }
       case 'picked_at_most': return rule.candidates.every(c => times(c) <= rule.count);
       case 'filled': { const n = rule.slots.filter(slot => (picks[slot]?.length ?? 0) > 0).length; return n >= rule.min && n <= rule.max; }
+      case 'keys': {
+        const keys = rule.slots.flatMap(slot => picks[slot] ?? []).map(id => rule.keys[id]);
+        const kinds = new Set(keys).size;
+        return rule.same ? kinds <= 1 : kinds === keys.length;
+      }
       default: return false;
     }
   });

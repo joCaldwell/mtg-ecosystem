@@ -117,10 +117,9 @@ export type SeenStack = Readonly<Record<string, readonly (string | number)[]>>;
 export function stackAims(stack: readonly StackEntry[]): SeenStack {
   return Object.fromEntries(stack.flatMap((e) => {
     const id = e.handle ?? e.spell;
-    return id ? [[id, [
-      ...(e.player_targets ?? []), ...[...e.targets, ...(e.stack_targets ?? [])].flatMap((t) => t.current ?? []),
-      ...(e.entity_targets ?? []).flatMap((t) => t.entity === 'player' ? t.player : t.object.current ?? []),
-    ]]] : [];
+    return id ? [[id, e.targets.flatMap((t) => (
+      t.entity === 'player' ? t.player : (t.entity === 'object' ? t.object : t).current ?? []
+    ))]] : [];
   }));
 }
 /** Whether the object the host's safety valve stopped at was already on the

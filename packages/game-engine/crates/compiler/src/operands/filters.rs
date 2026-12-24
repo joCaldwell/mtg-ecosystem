@@ -54,6 +54,7 @@ pub(crate) fn board_filter(
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))
     };
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &site)?;
     pred.0.extend(history);
     pred.0.extend(other.map(|object| Atom::IsNot { object }));
@@ -83,6 +84,66 @@ pub(crate) fn excluded_object(filter: &ast::ObjectFilter) -> Result<Option<kir::
         }
         _ => return Err(operand("filter", "other:referent")),
     }))
+}
+
+/// CR 301.5, 303.4, 509.1g-h: what a printed "attached to", "blocking" or
+/// "blocked by" says, the other object named by `name`.
+pub(crate) fn relations(
+    filter: &ast::ObjectFilter,
+    mut name: impl FnMut(&ast::ObjectRef) -> Result<kir::Ref, Failure>,
+) -> Result<Vec<Atom>, Failure> {
+    let mut atoms = vec![];
+    match filter.attached_to.as_deref() {
+        None => {}
+        // CR 303.4: a plural that names no other object is the enchanted player.
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+            if matches!(**host, ast::ObjectRef::Them(_))
+                && crate::references::names_source(host) =>
+        {
+            return Err(operand("filter", "attached_to:player"));
+        }
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {
+            atoms.push(Atom::AttachedTo { host: name(host)? });
+        }
+        Some(_) => return Err(operand("filter", "attached_to:player")),
+    }
+    if let Some(attacker) = filter.blocking.as_deref() {
+        atoms.push(Atom::Blocking {
+            attacker: Some(name(attacker)?),
+        });
+    }
+    if let Some(blocker) = filter.blocked_by.as_deref() {
+        atoms.push(Atom::Blocked {
+            by: Some(name(blocker)?),
+        });
+    }
+    Ok(atoms)
+}
+
+/// Takes them out of a copy of the printed filter.
+pub(crate) fn take_relations(filter: &mut ast::ObjectFilter) {
+    filter.attached_to = None;
+    filter.blocking = None;
+    filter.blocked_by = None;
+}
+
+/// CR 201.5, 303.4, 301.5, 608.2c: the object `node` names where no
+/// instruction binds one: the ability's source, what that is attached to or
+/// the object its trigger event names.
+pub(crate) fn standing_object(node: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
+    if crate::references::grantor(node) {
+        return Err(operand("filter", "relation:grantor"));
+    }
+    if crate::references::names_source(node) {
+        return Ok(kir::Ref::Source);
+    }
+    if crate::references::names_attached_host(node) {
+        return Ok(kir::Ref::AttachedTo);
+    }
+    crate::references::object(node)
+        .and_then(|resolved| resolved.event_object_role())
+        .map(|role| kir::Ref::EventObject { role })
+        .ok_or_else(|| operand("filter", "relation:referent"))
 }
 
 /// "artifact or enchantment": one `allOf` group of single-type alternatives.
@@ -173,7 +234,7 @@ pub(crate) fn lower_filter_for(
     {
         return Err(operand("filter", field));
     }
-    let mut atoms = vec![];
+    let mut atoms = relations(filter, standing_object)?;
     if let Some(chosen) = &filter.chosen_type {
         atoms.push(chosen_type_atom(
             chosen.kind.is_some(),
@@ -215,25 +276,17 @@ pub(crate) fn lower_filter_for(
             kind: card_kind(kind, "filter")?,
         });
     }
-    for (list, field, legendary, basic) in [
-        (
-            &filter.supertypes,
-            "supertypes",
-            Atom::Legendary,
-            Atom::Basic,
-        ),
-        (
-            &filter.non_supertypes,
-            "non_supertypes",
-            Atom::NotLegendary,
-            Atom::NotBasic,
-        ),
+    for (list, field, has) in [
+        (&filter.supertypes, "supertypes", true),
+        (&filter.non_supertypes, "non_supertypes", false),
     ] {
-        for supertype in listed(list, field)? {
-            atoms.push(match supertype.as_str() {
-                "legendary" => legendary.clone(),
-                "basic" => basic.clone(),
-                other => return Err(operand("filter", format!("{field}:{other}"))),
+        for name in listed(list, field)? {
+            let supertype = kir::Supertype::named(name)
+                .ok_or_else(|| operand("filter", format!("{field}:{name}")))?;
+            atoms.push(if has {
+                Atom::Supertype { supertype }
+            } else {
+                Atom::NotSupertype { supertype }
             });
         }
     }
@@ -280,23 +333,10 @@ pub(crate) fn lower_filter_for(
         });
     }
     for status in listed(&filter.status, "status")? {
-        atoms.push(match status.as_str() {
-            "tapped" => Atom::Tapped,
-            "untapped" => Atom::Untapped,
-            "face-up" => Atom::FaceUp,
-            "face-down" => Atom::FaceDown,
-            "attacking" => Atom::Attacking { defender: None },
-            "unblocked" => Atom::Unblocked,
-            "modified" => Atom::Modified,
-            "equipped" => Atom::Equipped,
-            "goaded" => Atom::Designated {
-                designation: kir::ObjectDesignation::Goaded,
-            },
-            "monstrous" => Atom::Designated {
-                designation: kir::ObjectDesignation::Monstrous,
-            },
-            other => return Err(operand("filter", format!("status:{other}"))),
-        });
+        atoms.push(
+            crate::compose::condition::status_atom(status)
+                .ok_or_else(|| operand("filter", format!("status:{status}")))?,
+        );
     }
     if let Some(defenders) = &filter.attacking {
         atoms.push(Atom::Attacking {
@@ -633,13 +673,12 @@ fn property_atom(
     cmp: Cmp,
     value: Amount,
 ) -> Result<Atom, Failure> {
+    use ast::PropertyConstraintProperty::{BasePower, BaseToughness, ManaValue, Power, Toughness};
+    let base = matches!(property.property, BasePower | BaseToughness);
     Ok(match property.property {
-        ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
-        ast::PropertyConstraintProperty::Toughness => Atom::Toughness { cmp, value },
-        ast::PropertyConstraintProperty::ManaValue => Atom::ManaValue { cmp, value },
-        ref other => {
-            return Err(operand("filter", format!("properties:{}", variant(other))));
-        }
+        Power | BasePower => Atom::Power { cmp, value, base },
+        Toughness | BaseToughness => Atom::Toughness { cmp, value, base },
+        ManaValue => Atom::ManaValue { cmp, value },
     })
 }
 
@@ -725,7 +764,10 @@ pub(super) fn lower_control(
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 29] = [
+const BOARD_FILTER_TERMS: [&str; 32] = [
+    "attached_to",
+    "blocking",
+    "blocked_by",
     "controlled_by",
     "ring_bearer",
     "cls",

@@ -69,7 +69,7 @@ export function performStack(session: PlaytestSession, action: StackAction, log:
       // face-down permanent, which has no abilities (CR 708.2a).
       const source = object(f, action.source), from = zoneOf(f, source.id);
       if (from === "library" || (source.face_down && !source.ability)) throw new ServiceError("Choose a face-up card outside the library");
-      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
+      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, printing: source.printing, face: source.face,
         owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text, ...(source.ability ? { copy: true as const } : {}) }, ...(source.ability ? announced(source) : {}) };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
@@ -81,7 +81,7 @@ export function performStack(session: PlaytestSession, action: StackAction, log:
       // then does (new targets, its resolution) by hand.
       const source = object(f, action.id);
       if (zoneOf(f, source.id) !== "stack" || source.ability) throw new ServiceError("Copy a spell on the stack");
-      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
+      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, printing: source.printing, face: source.face,
         owner: source.controller, controller: source.controller, token: true, copy: true, ...announced(source) };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);

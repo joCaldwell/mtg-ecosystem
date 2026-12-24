@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byOther, effectDuration, liveEffect, liveEffects, playerRules, protectionText, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
+import { byOther, commanderNote, effectDuration, liveEffect, liveEffects, playerRules, protectionText, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 const objects: Record<string, { name: string; zone: string }> = {
   a: { name: 'Grizzly Bears', zone: 'battlefield' },
@@ -68,4 +68,10 @@ test('liveEffects and playerRules group matching player rules from one source in
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0]!.text, rows[0]!.affects, rows[0]!.seats], ['You can’t lose life and have hexproof', null, ['seat:0']]);
   assert.deepEqual(playerRules(rules, names), [{ players: [0], every: false, does: 'can’t lose life and have hexproof', lasts: 'until your next turn' }]);
+});
+
+test('the commander question says what brings the card back, only for the card core names', () => {
+  const waits = base({ handle: 'w', kind: 'delayed_trigger', cards: ['s'], text: 'At the beginning of the next end step, return that card to the battlefield under its owner’s control with a +1/+1 counter on it.' });
+  const note = (object: string, zone: string) => commanderNote({ object, destination: { zone } }, [waits], () => 'Long Road Home');
+  assert.deepEqual([note('s', 'exile'), note('a', 'exile'), note('a', 'hand')], ['Long Road Home · returns at the next end step', null, 'On its way to your hand']);
 });

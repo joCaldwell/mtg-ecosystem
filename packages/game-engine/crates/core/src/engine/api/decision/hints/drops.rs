@@ -3,13 +3,14 @@
 //! mana, and what they gave up can change what a cost counts.
 use super::*;
 use crate::query::production::{
-    admits_noncreature, damage_moves_counters, moves_no_counter, own_change, pred_reads_pt,
-    tap_stable,
+    admits_noncreature, damage_moves_counters, moves_no_counter, own_change, tap_stable,
 };
 use costs::OpenCut;
+use effects::{Facts, ReadAt};
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Measure, Node, Pred,
-    Scope, SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb, ZoneExpr,
+    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Layer, Measure,
+    Node, Pred, Scope, SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb,
+    ZoneExpr,
 };
 use mtg_contracts::{CostCardZone, ObjectCost, SpellCostTerm};
 
@@ -256,7 +257,7 @@ impl<'t> Reach<'t> {
         }
         !self.ripples
             && !reads_taps(filter)
-            && !pred_reads_pt(filter)
+            && !filter.needs().stats
             && (!self.acts || tap_stable(filter, self.counters))
             && (self.leaving.is_empty() || !self.bestowed && !admits_noncreature(filter))
     }
@@ -488,6 +489,7 @@ impl<'t> Reach<'t> {
         let sized = (definition.static_abilities.iter())
             .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
         let mut cut = OpenCut::None;
+        let cast = Facts::draft(spell, values, Layer::PowerToughnessModify);
         for (holder, effect) in self.statics()?.into_iter().chain(own) {
             let StaticEffect::Rule {
                 rule:
@@ -506,18 +508,21 @@ impl<'t> Reach<'t> {
             };
             // `cast_if` counts earlier casts, which no mana ability changes.
             if !(self.txn).static_player(caster, holder.controller, self.player)
-                || !self.txn.condition_holds(holder, cast_if.as_ref()).ok()?
+                || !self
+                    .txn
+                    .condition_holds(holder, cast_if.as_ref(), ReadAt::Now)
+                    .ok()?
             {
                 continue;
             }
             let matches = (self.txn)
-                .action_scope_matches(affects, holder, spell, values, &[], None)
+                .action_scope_matches(affects, holder, &cast, None)
                 .ok()?;
             // CR 604.3: the spell's own size can count what they change.
             let varies = self.ripples
                 || self.acts
                     && sized
-                    && matches!(affects, Scope::Matching { filter, .. } if pred_reads_pt(filter));
+                    && matches!(affects, Scope::Matching { filter, .. } if filter.needs().stats);
             let less = if varies && matches != matches!(change, SpellCostChange::Reduce { .. }) {
                 match change.mana().colored.is_empty() {
                     true => OpenCut::Generic,
@@ -554,7 +559,12 @@ impl<'t> Reach<'t> {
             if own.own_mana_cost {
                 return Some(OpenCut::Any);
             }
-            let when = (condition, self.txn.condition_holds(source, condition).ok()?);
+            let when = (
+                condition,
+                self.txn
+                    .condition_holds(source, condition, ReadAt::Now)
+                    .ok()?,
+            );
             let change = self.change(source, &own.change, own.multiplier.as_ref(), when)?;
             cut = both(cut, change);
         }

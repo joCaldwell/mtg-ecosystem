@@ -1,8 +1,7 @@
 // Card prices (contract §4.4): one estimate per card and store — what its cheapest
 // playable paper printing costs.
 //
-// A deck holds cards, not printings (contract §4.1), so "what does this card
-// cost" needs a rule for which printing is meant. Scryfall's oracle-cards
+// Copies without a selection use the cheapest printing. Scryfall's oracle-cards
 // file prices one representative printing per card, chosen for recognisability
 // rather than cost, so the price comes from the default-cards file instead:
 // every printing, reduced here to the cheapest one per card.
@@ -25,7 +24,7 @@ import { ServiceError } from "./errors.ts";
 import { getSetting, setSetting, withTransaction } from "./db.ts";
 import { memoRead } from "./read-context.ts";
 
-export const PRICE_STORES_VERSION = "1";
+export const PRICE_STORES_VERSION = "2";
 
 export type Finish = "nonfoil" | "foil" | "etched";
 
@@ -135,11 +134,11 @@ function resolver(db: Database, choice: PriceSource, currency?: Currency) {
 // copy or its Collectors' Edition one, at a fraction of the real price.
 // Scryfall reports legality per card, not per printing, so `legalities` says
 // "legal" on those too; the set type is what tells them apart.
-function isPlayablePaper(p: ScryfallPrinting): boolean {
+export function isPlayablePaper(p: ScryfallPrinting): boolean {
   return (p.games ?? []).includes("paper") && !p.oversized && p.set_type !== "memorabilia";
 }
 
-function toCents(price: string | null | undefined): number | null {
+export function toCents(price: string | null | undefined): number | null {
   if (price == null || !/^\d+(\.\d+)?$/.test(price)) return null;
   return Math.round(Number(price) * 100);
 }

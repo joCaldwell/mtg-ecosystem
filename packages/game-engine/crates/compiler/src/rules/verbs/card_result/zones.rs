@@ -203,7 +203,7 @@ fn acted_targets(cx: &StepCx<'_>, slot: i64) -> Option<SetExpr> {
     let set = last.verb()?.acted_set()?;
     let names = match set {
         SetExpr::One {
-            object: Ref::Target { slot: at },
+            object: Ref::Target { slot: at, .. },
         } => *at == slot,
         SetExpr::Targets { slots } => slots.contains(&slot),
         _ => false,
@@ -338,9 +338,10 @@ pub(in super::super) fn given_counters(
     };
     let creatures = |set: &SetExpr| match set {
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => (cx.program.targets[*slot as usize].filter.as_ref())
-            .is_some_and(|filter| filter.requires_creature()),
+            object: Ref::Target { slot, .. },
+        } => {
+            (cx.program.targets[*slot as usize].things.iter()).all(|kind| kind.is.only_creatures())
+        }
         SetExpr::Matching { filter, .. } => filter.only_creatures(),
         _ => false,
     };

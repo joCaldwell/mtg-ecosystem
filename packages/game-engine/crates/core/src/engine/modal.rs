@@ -175,11 +175,8 @@ pub(super) fn announcement_unchanged(txn: &RulesTxn, entry: &StackInstance) -> b
         Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::HybridCost { cast }
-        | Frame::EntityTargets { cast }
         | Frame::Divide { cast }
         | Frame::Targets { cast }
-        | Frame::StackTargets { cast }
-        | Frame::PlayerTargets { cast }
         | Frame::Mana { cast }
         | Frame::SpendMana { cast } => {
             cast.stack_id == entry.id && cast.mana_activations.is_empty()
@@ -270,7 +267,10 @@ fn legal_selections<'a>(
             Err(reason) => return Some(Err(reason)),
         }
         let legal = txn
-            .has_target_domain(program, player, source, source_object, entry)
+            .has_required_targets(
+                program,
+                &targets::Targeting::proposed(player, source, source_object, entry),
+            )
             .and_then(|has_targets| match entry {
                 Some(entry) if payable && has_targets => can_pay_mode(txn, entry, key),
                 _ => Ok(has_targets),

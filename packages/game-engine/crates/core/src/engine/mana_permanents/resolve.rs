@@ -708,7 +708,7 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
         invalid |= match txn.state.rules.stack.last() {
             None => true,
             Some(top) => {
-                top.id != cast.stack_id || txn.announced_target_legality(top)?.iter().any(|v| !*v)
+                top.id != cast.stack_id || (txn.target_legality(top)?.iter().flatten()).any(|v| !v)
             }
         };
     }

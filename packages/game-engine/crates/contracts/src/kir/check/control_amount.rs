@@ -89,7 +89,7 @@ impl Walk<'_, '_> {
                         return unaudited("control count controller");
                     }
                 }
-                self.audited_relative_filter(filter)
+                self.reads(&ZoneExpr::Battlefield, filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
             // CR 205.2a, 404.2: the card types among the public cards of
@@ -121,6 +121,20 @@ impl Walk<'_, '_> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // A target's or an event object's, as it is now or last was.
+            Amount::StatOf {
+                object: Ref::Target { .. } | Ref::EventObject { .. },
+                ..
+            } => self.audit_quantity(amount),
+            // "Less than" compares with one more.
+            Amount::Sum { terms }
+                if matches!(
+                    terms.as_slice(),
+                    [Amount::StatOf { .. }, Amount::Fixed { .. }]
+                ) =>
+            {
+                self.audit_control_amount(&terms[0], members)
+            }
             // CR 122.1, 608.2h: the source's counters, read the same way.
             Amount::CountersOn {
                 object: Ref::Source,

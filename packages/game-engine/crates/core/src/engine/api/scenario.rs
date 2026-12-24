@@ -203,6 +203,18 @@ testkit_fields! {
     }
 }
 impl Prepared {
+    /// The copies of `oracle_id` that `owner` brought, in the order fixed at
+    /// the start, whatever zones they begin in.
+    pub fn copies_of(&self, owner: PlayerId, oracle_id: &str) -> impl Iterator<Item = CardId> {
+        let cards = self.config.cards.iter();
+        cards
+            .filter(move |card| card.owner == owner && card.oracle_id == oracle_id)
+            .map(|card| card.id)
+    }
+    /// The card a loaded board's `handle` became.
+    pub fn board_card(&self, handle: &BoardHandle) -> Option<CardId> {
+        self.loaded_board()?.cards.get(handle).copied()
+    }
     pub fn admit_pod(catalog: Catalog, config: MatchConfig) -> Result<Self, MatchAdmissionError> {
         let (pod, verified_digest) = validate_pod_with_digest(&catalog, &config)?;
         let catalog_digest = match verified_digest {

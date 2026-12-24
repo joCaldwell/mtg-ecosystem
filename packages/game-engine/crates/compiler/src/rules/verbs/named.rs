@@ -103,7 +103,7 @@ fn own(cx: &StepCx<'_>, index: usize) -> Option<usize> {
 /// CR 115.1: the announced target the step named `id` acted on.
 pub(super) fn acted_target(cx: &StepCx<'_>, id: u32) -> Option<u32> {
     match acted_object(cx, id)? {
-        Ref::Target { slot } => Some(slot),
+        Ref::Target { slot, .. } => Some(slot),
         _ => None,
     }
 }

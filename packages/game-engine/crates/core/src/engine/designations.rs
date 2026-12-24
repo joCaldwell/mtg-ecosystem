@@ -93,7 +93,6 @@ fn program(node: Node) -> SpellProgram {
         timing: SpellTiming::Instant,
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,
-        variable_target_count: None,
         division: None,
         targets: vec![],
         instructions: vec![Instruction::Kernel {

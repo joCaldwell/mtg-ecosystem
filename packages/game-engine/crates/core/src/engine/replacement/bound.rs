@@ -119,7 +119,11 @@ pub(in crate::engine) fn installed(
     replacement: &Replacement,
 ) -> Result<Vec<ResolvedEffectKind>, String> {
     if let Some(filter) = replacement.each_destroyed() {
-        let (members, _) = txn.kernel_set(frame, &ZoneExpr::Battlefield, filter)?;
+        let destroyed = SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter: filter.clone(),
+        };
+        let members = txn.kernel_set(frame, &destroyed)?;
         let replacement = replacement.for_recipient();
         let effects = members.into_iter().map(|object| {
             let entity = TargetEntity::Object { object };
@@ -195,11 +199,11 @@ pub(in crate::engine) fn bind(
                 });
                 continue;
             }
-            Ref::Target { slot } => {
-                if frame.legal_targets.get(slot as usize) != Some(&true) {
-                    return Ok(None);
+            Ref::Target { slot, member } => {
+                match frame.legal_entity(entry, TargetUse { slot, member }) {
+                    Some(target) => target,
+                    None => return Ok(None),
                 }
-                txn.directed_damage_target(entry, slot)?
             }
             Ref::Source => TargetEntity::Object {
                 object: entry.source_id()?,

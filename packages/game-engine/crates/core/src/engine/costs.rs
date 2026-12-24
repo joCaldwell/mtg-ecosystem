@@ -13,9 +13,7 @@ mod spell;
 mod validate;
 
 pub(crate) use spell::price_cast;
-pub(super) use spell::{
-    base_price, entry_object_targets, opened_or_transformed, opening_option, stack_base_cost,
-};
+pub(super) use spell::{base_price, opened_or_transformed, opening_option, stack_base_cost};
 pub(super) use validate::{
     PriceSymbols, base_symbols, copied_hybrid, entry_symbols, most_symbol_payments,
 };
@@ -559,7 +557,7 @@ fn activation_cost_lock(
             Some(c @ mtg_contracts::kir::Cond::Measured { .. }) => {
                 txn.activation_condition_check(activator, source, c).is_ok()
             }
-            c => txn.condition_holds(object, c.as_ref())?,
+            c => txn.condition_holds(object, c.as_ref(), effects::ReadAt::Now)?,
         };
         if !holds {
             continue;

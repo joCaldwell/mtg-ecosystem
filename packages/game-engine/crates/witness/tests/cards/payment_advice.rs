@@ -50,6 +50,16 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
     g.submit(rcpt).unwrap();
 }
 
+fn step(source: ObjectHandle, option: u32, output: Option<u32>) -> PlannedMana {
+    PlannedMana {
+        source,
+        option,
+        output,
+        hybrid: vec![],
+        pays: None,
+    }
+}
+
 fn staged(
     g: &Game,
     view: &Observation,
@@ -956,13 +966,6 @@ fn payment_advice_pays_what_it_names() {
     }
     // After a land is staged by hand, the fill first drops a second payment of
     // life, then the creature, then a Forest.
-    let step = |source, option, output| PlannedMana {
-        source,
-        option,
-        output,
-        hybrid: vec![],
-        pays: None,
-    };
     for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
         let mut g = setup(
             &[confluence],
@@ -1006,10 +1009,25 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "0cd28580-d718-4d0b-96e3-a836c2911c27"),
     ];
     let stone = [
-        record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"),
+        record!("b5cd9c55-34ad-4e1f-92b2-527c9babc4d4"),
         record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
         asked[3],
     ];
+    let adamant = [record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"), stone[1]];
+    let nethroi = [record!("16da72a3-d980-4dd8-99f2-8191cce00978"), stone[0]];
+    let strider = [
+        record!("9bdd68e7-7787-4579-a128-09e78fdbf0e2"),
+        record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
+        stone[0],
+    ];
+    let mirrored = [
+        stone[1],
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"),
+        record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4"),
+        signet,
+    ];
+    let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
+    let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
         // Any color pays the generic mana that the Mountain leaves.
         (
@@ -1077,15 +1095,69 @@ fn payment_advice_pays_what_it_names() {
         // Generic mana takes {C} first, unless the hand asks for {C}.
         (
             &stone[..],
-            "0H Henge Walker; 0B Island*3; 0B Mind Stone",
+            "0H Steel Golem; 0B Island*3; 0B Mind Stone",
             "cast 0; req",
             Some((&[1, 2, 4], false)),
         ),
         (
             &stone[..],
-            "0H Henge Walker; 0H Matter Reshaper; 0B Island*3; 0B Mind Stone",
+            "0H Steel Golem; 0H Matter Reshaper; 0B Island*3; 0B Mind Stone",
             "cast 0; req",
             Some((&[2, 3, 4], false)),
+        ),
+        // CR 601.2h, 702.44a: the mana that the spell's own text asks about:
+        // three of one color, {G} and {W}, snow, and each color.
+        (
+            &adamant[..],
+            "0H Henge Walker; 0B Island*3; 0B Mind Stone",
+            "cast 0; req",
+            Some((&[1, 2, 3], false)),
+        ),
+        (
+            &nethroi[..],
+            "0H Mythos of Nethroi; 0B Swamp*3; 0B Forest; 0B Plains; 1B Steel Golem",
+            "cast 0; t 6; req",
+            Some((&[1, 4, 5], false)),
+        ),
+        (
+            &strider[..],
+            "0H Berg Strider; 0B Island*5; 0B Snow-Covered Island; 1B Steel Golem",
+            "cast 0; req",
+            Some((&[1, 2, 3, 4, 6], false)),
+        ),
+        (
+            truths,
+            "0H Painful Truths; 0B Swamp*3; 0B Island; 0B Plains",
+            "cast 0; req",
+            Some((&[1, 4, 5], false)),
+        ),
+        // CR 106.4: not at the price of losing the mana that floats.
+        (
+            &adamant[..],
+            "0H Henge Walker; 0B Forest*2; 0B Island*3",
+            "mana 1; mana 2; cast 0; req",
+            Some((&[3], false)),
+        ),
+        // CR 605.3a: only the Signet makes the colored mana that saves it.
+        (
+            &mirrored[..],
+            "0H Mind Stone; 1B Void Mirror; 0B Wastes*2; 0B Izzet Signet",
+            "cast 0; req",
+            Some((&[2, 4], false)),
+        ),
+        // CR 119.3: three colors would be the last three life.
+        (
+            truths,
+            "life 0=3; 0H Painful Truths; 0B Swamp*3; 0B Island; 0B Plains",
+            "cast 0; req",
+            Some((&[1, 2, 3], false)),
+        ),
+        // CR 113.6: the other Haunted Dead's ability wants {B} too.
+        (
+            dead,
+            "0G Haunted Dead*2; 0H Forest*4; 0B Swamp*2; 0B Island*2",
+            "act 0; req",
+            Some((&[6, 8], false)),
         ),
         // Mana Flare gives {G} or {U} for the Chamber's {G}{U}.
         (
@@ -1946,6 +2018,36 @@ fn a_source_a_card_asks_about_is_picked_and_pays() {
     assert_eq!(kinds.len(), 2);
 }
 
+/// CR 601.2h, 603.2: floating mana that pays alone keeps an opponent's Void
+/// Mirror from countering the spell, and a pick that doesn't is named.
+#[test]
+fn mana_that_another_permanent_reads_is_spent_or_named() {
+    let cards = [
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"),
+        record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+        record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4"),
+    ];
+    let board = "any; 0H Sol Ring; 1B Void Mirror; 0B Wastes; 0B Mountain";
+    let mut g = setup(&cards, board);
+    exec(&mut g, "cast 0");
+    let view = read(&mut g, 0);
+    let wastes = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
+    let left_out = staged(&g, &view, &[wastes], &[], &[]).left_out;
+    let mirror = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+    assert!(matches!(&left_out[..], [wish] if wish.by == mirror && wish.read.saves));
+
+    let mut g = setup(&cards, board);
+    exec(&mut g, "mana 2; mana 3; cast 0");
+    for _ in 0..2 {
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Answer { answer: pay, .. }) = advice(&g, &view) else {
+            panic!("floating mana pays")
+        };
+        answer(&mut g, &view, pay);
+    }
+    exec(&mut g, "settle_stack; chk zone 0=B");
+}
+
 /// CR 106.6, 601.2h: of two kinds of restricted mana, a part is paid by the
 /// one the seat picked for it, though the other was made first.
 #[test]
@@ -1995,13 +2097,7 @@ fn two_picks_for_one_source_pay_together() {
     let made = surely_made(&g.prepared.catalog, &view);
     let decision = view.decision.unwrap();
     let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
-    let plan = [PlannedMana {
-        source: source.clone(),
-        option: 0,
-        output: Some(0),
-        hybrid: vec![],
-        pays: None,
-    }];
+    let plan = [step(source.clone(), 0, Some(0))];
     let mut picks = vec![mtg_core::ReservePick {
         group: 0,
         pays: mtg_core::ReserveUse::Source {
@@ -2096,13 +2192,7 @@ fn a_source_that_costs_life_is_picked_by_hand_and_again() {
     exec(&mut g, "cast 1; req");
     assert_no_advice(&g, PlayerId(0));
     let view = read(&mut g, 0);
-    let ogre = PlannedMana {
-        source: g.handle_for(PlayerId(0), g.obj(0)).unwrap(),
-        option: 0,
-        output: Some(0),
-        hybrid: vec![],
-        pays: None,
-    };
+    let ogre = step(g.handle_for(PlayerId(0), g.obj(0)).unwrap(), 0, Some(0));
     let once = staged(&g, &view, std::slice::from_ref(&ogre), &[], &[]);
     assert!(!once.paid.covered && once.uses.iter().any(|open| !open.pays.is_empty()));
     let twice = staged(&g, &view, &[ogre.clone(), ogre], &[], &[]);
